@@ -174,11 +174,6 @@ function holdMeta(view: View, actions: Actions, hold: HoldView, showTopic: boole
   );
 }
 
-/** True for a live decision shown now, with its answer buttons; not one waiting its turn. */
-export function inFront(hold: HoldView): boolean {
-  return hold.live && !hold.waits_turn;
-}
-
 /** A menu that files one task of one home under the chosen topic, by a tag write. */
 export function fileMenu(
   view: View,

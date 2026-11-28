@@ -23,7 +23,7 @@ import { QUEUE_LABEL, agentName } from "./state.js";
 import { topicTagEditor } from "./tags.js";
 import { topicSchedule } from "./schedule-parts.js";
 import { queueCards } from "./cards.js";
-import { frontTurns } from "./wait.js";
+import { shownTurns } from "./wait.js";
 import type { Actions, Page, View } from "./state.js";
 
 /** Ledger lines and summaries shown before the rest fold into 更早的更新; board records always show. */
@@ -213,7 +213,7 @@ function decisions(page: Page, view: View, actions: Actions, id: string): Child 
       page,
       view,
       actions,
-      frontTurns(view, (owner) => owner === id, "priority"),
+      shownTurns(view, (owner) => owner === id, "priority"),
     ),
     deferred.length === 0
       ? null

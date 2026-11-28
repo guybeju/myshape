@@ -3,25 +3,20 @@ import type { CardOrder } from "#board/hashtags.js";
 import { generator } from "#board/seeded-random.test-helper.js";
 import type { TodoView, TurnView } from "#board/view.js";
 import type { Page } from "./state.js";
-import { frontTurns, turnCreatedAt, waitLists } from "./wait.js";
+import { shownTurns, turnCreatedAt, waitLists } from "./wait.js";
 import type { WaitSource } from "./wait.js";
 
 const ORDERS: CardOrder[] = ["priority", "newest", "oldest"];
 
-function turn(
-  kind: TurnView["kind"],
-  key: string,
-  topic: string | null,
-  waitsTurn = false,
-): TurnView {
-  return { kind, key, topic, waits_turn: waitsTurn };
+function turn(kind: TurnView["kind"], key: string, topic: string | null): TurnView {
+  return { kind, key, topic };
 }
 
 function todo(task: string, topic: string | null, createdAt: string, state = "open"): TodoView {
   return { task, topic, created_at: createdAt, state } as unknown as TodoView;
 }
 
-/** A board with one card of every kind in front and one decision waiting its turn. */
+/** A board with a card of every kind, the newest a decision listed last. */
 function board(): WaitSource {
   return {
     turns: [
@@ -30,12 +25,12 @@ function board(): WaitSource {
       turn("close", "gpu", "gpu"),
       turn("idle", "web", "web"),
       turn("stall", "stall:web", "web"),
-      turn("hold", "main\th-waits", "web", true),
+      turn("hold", "main\th-late", "web"),
     ],
     holds: [
       { home: "main", task: "h-old", hold_set: "2026-11-01T00:00:00Z" },
       { home: "main", task: "h-new", hold_set: "2026-11-05T00:00:00Z" },
-      { home: "main", task: "h-waits", hold_set: "2026-11-09T00:00:00Z" },
+      { home: "main", task: "h-late", hold_set: "2026-11-09T00:00:00Z" },
     ],
     topics: { gpu: { close_at: "2026-11-03T00:00:00Z" }, web: { close_at: null } },
     idle: [{ topic: "web", since: "2026-11-04T00:00:00Z" }],
@@ -73,47 +68,64 @@ describe("the creation time of a card in 等你決定", () => {
   });
 });
 
-describe("the cards in front of 等你決定", () => {
+describe("the cards of 等你決定", () => {
+  const all = ["main\th-old", "main\th-new", "gpu", "web", "stall:web", "main\th-late"];
+
   it("keeps the queue's own order under 照優先順序", () => {
-    const { front, waiting } = frontTurns(board(), everything, "priority");
-    expect(keys(front)).toEqual(["main\th-old", "main\th-new", "gpu", "web", "stall:web"]);
-    expect(waiting).toBe(1);
+    expect(keys(shownTurns(board(), everything, "priority"))).toEqual(all);
   });
 
-  it("lists the cards in front newest first or oldest first, a topicless one by its own time", () => {
-    expect(keys(frontTurns(board(), everything, "newest").front)).toEqual([
+  it("lists every card newest first or oldest first, a topicless one by its own time", () => {
+    expect(keys(shownTurns(board(), everything, "newest"))).toEqual([
+      "main\th-late",
       "main\th-new",
       "web",
       "gpu",
       "stall:web",
       "main\th-old",
     ]);
-    expect(keys(frontTurns(board(), everything, "oldest").front)).toEqual([
+    expect(keys(shownTurns(board(), everything, "oldest"))).toEqual([
       "main\th-old",
       "stall:web",
       "gpu",
       "web",
       "main\th-new",
+      "main\th-late",
     ]);
   });
 
-  it("never brings a decision waiting its turn forward, whatever the order", () => {
-    for (const order of ORDERS) {
-      const { front, waiting } = frontTurns(board(), everything, order);
-      expect(keys(front)).not.toContain("main\th-waits");
-      expect(waiting).toBe(1);
-    }
+  it("shows seven close proposals and a decision all at once, with nothing held back", () => {
+    const proposals = Array.from({ length: 7 }, (_, index) =>
+      turn("close", `t${index}`, `t${index}`),
+    );
+    const view = {
+      ...board(),
+      turns: [turn("hold", "main\th-old", "gpu"), ...proposals],
+      topics: Object.fromEntries(proposals.map((entry) => [entry.key, { close_at: null }])),
+    } as unknown as WaitSource;
+    for (const order of ORDERS)
+      expect(keys(shownTurns(view, everything, order)).toSorted()).toEqual([
+        "main\th-old",
+        "t0",
+        "t1",
+        "t2",
+        "t3",
+        "t4",
+        "t5",
+        "t6",
+      ]);
   });
 
-  it("orders only what the filter lets through, and counts only its waiting ones", () => {
+  it("orders only what the filter lets through", () => {
     const web = (topic: string | null): boolean => topic === "web";
-    expect(frontTurns(board(), web, "priority")).toEqual({
-      front: [turn("idle", "web", "web"), turn("stall", "stall:web", "web")],
-      waiting: 1,
-    });
-    expect(keys(frontTurns(board(), web, "oldest").front)).toEqual(["stall:web", "web"]);
+    expect(shownTurns(board(), web, "priority")).toEqual([
+      turn("idle", "web", "web"),
+      turn("stall", "stall:web", "web"),
+      turn("hold", "main\th-late", "web"),
+    ]);
+    expect(keys(shownTurns(board(), web, "oldest"))).toEqual(["stall:web", "web", "main\th-late"]);
     const gpu = (topic: string | null): boolean => topic === "gpu";
-    expect(frontTurns(board(), gpu, "newest").waiting).toBe(0);
+    expect(keys(shownTurns(board(), gpu, "newest"))).toEqual(["gpu", "main\th-old"]);
   });
 
   it("keeps the priority order among equal or unreadable times, in both directions", () => {
@@ -122,22 +134,24 @@ describe("the cards in front of 等你決定", () => {
       holds: [
         { home: "main", task: "h-old", hold_set: "2026-11-05" },
         { home: "main", task: "h-new", hold_set: "2026-11-05T00:00:00.000+00:00" },
-        { home: "main", task: "h-waits", hold_set: null },
+        { home: "main", task: "h-late", hold_set: null },
       ],
       topics: { gpu: { close_at: "not a time" }, web: { close_at: null } },
       idle: [{ topic: "web", since: "2026-11-05T00:00:00Z" }],
       stalls: [{ key: "stall:web", since: "" }],
     } as unknown as WaitSource;
-    expect(keys(frontTurns(view, everything, "newest").front)).toEqual([
+    expect(keys(shownTurns(view, everything, "newest"))).toEqual([
       "main\th-old",
       "main\th-new",
       "web",
       "gpu",
       "stall:web",
+      "main\th-late",
     ]);
-    expect(keys(frontTurns(view, everything, "oldest").front)).toEqual([
+    expect(keys(shownTurns(view, everything, "oldest"))).toEqual([
       "gpu",
       "stall:web",
+      "main\th-late",
       "main\th-old",
       "main\th-new",
       "web",
@@ -146,20 +160,17 @@ describe("the cards in front of 等你決定", () => {
 
   it("is empty when there is no decision, or the filter lets none through", () => {
     for (const order of ORDERS) {
-      expect(frontTurns({ ...board(), turns: [] }, everything, order)).toEqual({
-        front: [],
-        waiting: 0,
-      });
-      expect(frontTurns(board(), () => false, order)).toEqual({ front: [], waiting: 0 });
+      expect(shownTurns({ ...board(), turns: [] }, everything, order)).toEqual([]);
+      expect(shownTurns(board(), () => false, order)).toEqual([]);
     }
   });
 
-  it("only reorders: the same cards in front and the same count waiting under every order", () => {
+  it("only reorders: every card the filter lets through, the same ones under every order", () => {
     const random = generator(20261128);
     for (let round = 0; round < 200; round += 1) {
       const size = Math.floor(random() * 12);
       const turns = Array.from({ length: size }, (_, index) =>
-        turn("hold", `main\th${index}`, random() < 0.3 ? null : "gpu", random() < 0.4),
+        turn("hold", `main\th${index}`, random() < 0.3 ? null : "gpu"),
       );
       const holds = turns.map((entry, index) => ({
         home: "main",
@@ -168,12 +179,9 @@ describe("the cards in front of 等你決定", () => {
       }));
       const view = { ...board(), turns, holds } as unknown as WaitSource;
       const shows = (topic: string | null): boolean => topic !== null || round % 2 === 0;
-      const baseline = frontTurns(view, shows, "priority");
-      for (const order of ORDERS) {
-        const shown = frontTurns(view, shows, order);
-        expect(shown.waiting).toBe(baseline.waiting);
-        expect(keys(shown.front).toSorted()).toEqual(keys(baseline.front).toSorted());
-      }
+      const passing = keys(turns.filter((entry) => shows(entry.topic)));
+      for (const order of ORDERS)
+        expect(keys(shownTurns(view, shows, order)).toSorted()).toEqual(passing.toSorted());
     }
   });
 });
@@ -197,8 +205,7 @@ describe("the 等你 lists", () => {
     const lists = waitLists(page(null, "newest"), source([]), everything);
     expect(lists.order).toBe("newest");
     expect(tasks(lists.todos)).toEqual(["k-normal", "k-high", "k-loose", "k-claimed"]);
-    expect(keys(lists.front)[0]).toBe("main\th-new");
-    expect(lists.waiting).toBe(1);
+    expect(keys(lists.turns)[0]).toBe("main\th-late");
   });
 
   it("follows the chosen saved view's order, not the page's own", () => {
@@ -206,21 +213,27 @@ describe("the 等你 lists", () => {
     const lists = waitLists(page("v1", "newest"), source(views), everything);
     expect(lists.order).toBe("oldest");
     expect(tasks(lists.todos)).toEqual(["k-loose", "k-high", "k-normal", "k-claimed"]);
-    expect(keys(lists.front)[0]).toBe("main\th-old");
+    expect(keys(lists.turns)[0]).toBe("main\th-old");
   });
 
   it("keeps the items waiting on the captain before the claimed ones, and the queue's order by default", () => {
     const lists = waitLists(page(null, "priority"), source([]), everything);
     expect(tasks(lists.todos)).toEqual(["k-high", "k-normal", "k-loose", "k-claimed"]);
-    expect(keys(lists.front)).toEqual(["main\th-old", "main\th-new", "gpu", "web", "stall:web"]);
+    expect(keys(lists.turns)).toEqual([
+      "main\th-old",
+      "main\th-new",
+      "gpu",
+      "web",
+      "stall:web",
+      "main\th-late",
+    ]);
   });
 
   it("lists only what the filter lets through", () => {
     const gpu = (topic: string | null): boolean => topic === "gpu";
     const lists = waitLists(page(null, "oldest"), source([]), gpu);
     expect(tasks(lists.todos)).toEqual(["k-high", "k-claimed"]);
-    expect(keys(lists.front)).toEqual(["main\th-old", "gpu"]);
-    expect(lists.waiting).toBe(0);
+    expect(keys(lists.turns)).toEqual(["main\th-old", "gpu"]);
   });
 
   it("is empty with nothing to do and nothing to decide", () => {
@@ -228,8 +241,7 @@ describe("the 等你 lists", () => {
     expect(waitLists(page(null, "newest"), empty, everything)).toEqual({
       order: "newest",
       todos: [],
-      front: [],
-      waiting: 0,
+      turns: [],
     });
   });
 });

@@ -236,18 +236,13 @@ function turnCard(page: Page, view: View, actions: Actions, turn: TurnView): Chi
   return hold === undefined ? null : holdCard(page, view, actions, hold, true);
 }
 
-/** The turns shown as cards; the rest wait their turn. */
-function inFront(turns: TurnView[]): TurnView[] {
-  return turns.filter((turn) => !turn.waits_turn);
-}
-
 function badWrites(writes: WriteView[]): WriteView[] {
   return writes.filter((write) => BAD_WRITES.includes(write.state));
 }
 
 /**
  * What waits on the captain, whatever the filter shows: the hands-on items
- * still to do, the decisions in front, and the writes that did not arrive.
+ * still to do, every card waiting on a decision, and the writes that did not arrive.
  * The 等你 tab's button carries it.
  */
 export function waitingCount(view: {
@@ -255,29 +250,12 @@ export function waitingCount(view: {
   turns: TurnView[];
   writes: WriteView[];
 }): number {
-  return (
-    view.todos.filter(needsCaptain).length +
-    inFront(view.turns).length +
-    badWrites(view.writes).length
-  );
+  return view.todos.filter(needsCaptain).length + view.turns.length + badWrites(view.writes).length;
 }
 
-/**
- * The one queue's cards in front, as frontTurns lists them, then one line for
- * how many wait their turn.
- */
-export function queueCards(
-  page: Page,
-  view: View,
-  actions: Actions,
-  { front, waiting }: { front: TurnView[]; waiting: number },
-): Child {
-  return [
-    front.map((turn) => turnCard(page, view, actions, turn)),
-    waiting === 0
-      ? null
-      : h("p", { class: "note turns" }, `還有 ${waiting} 個決定排隊，輪到時才顯示`),
-  ];
+/** Every card of the one queue, in the order shownTurns lists them. */
+export function queueCards(page: Page, view: View, actions: Actions, turns: TurnView[]): Child {
+  return turns.map((turn) => turnCard(page, view, actions, turn));
 }
 
 /** Every write that did not arrive, with or without a topic, archived ones too, with 重送 and 忽略. */

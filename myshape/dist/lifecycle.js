@@ -26,7 +26,6 @@ export const LIFECYCLE = {
     T10: board,
     // decisions (read)
     D1: captain,
-    D2: board,
     D3: time,
     D4: time,
     D5: timed("D5"),
@@ -182,7 +181,6 @@ const HOLD_RULES = [
     ["D4", ({ hold, visible }) => hold.bucket === "blocked" && visible()],
     ["D5", ({ hold }) => hold.bucket === "blocked"],
     ["D3", ({ hold }) => !hold.live],
-    ["D2", ({ hold }) => hold.waits_turn],
 ];
 /** A decision's state, first match wins (spec/lifecycle.markdown, 待決事項). */
 function holdState(view, context, hold) {
