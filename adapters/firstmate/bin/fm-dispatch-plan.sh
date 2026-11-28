@@ -991,6 +991,13 @@ MACHINES_VIEW_JQ='
     [$ms[] | select(.record != null)] as $targets
     | [$ms[] | .via as $from | .items[] | . as $it | $targets[]
        | place($it; $list) + {from: $from}];
+  # task_id: the grammar tb_valid_id (bin/myshape-lib.sh) checks, so the
+  # ready-to-run handoff line is printed only for an id it accepts.
+  def task_id: type == "string" and test("\\A[A-Za-z0-9_][A-Za-z0-9._-]{0,127}\\z");
+  # move_lines: the main home of this machine is the only one that hands an
+  # item off, so the fm-backlog-handoff.sh line is printed only for its items
+  # whose id is a task id; a far record claiming the main home gets a line
+  # with no command.
   def move_lines($ms; $placements):
     $ms[] | .via as $from | .items[] | . as $it
     | [$placements[] | select(.from == $from and .home == $it.home and .id == $it.id)] as $mine
@@ -1002,7 +1009,10 @@ MACHINES_VIEW_JQ='
       + (if $own.state == "cannot" then "不行（\($own.why | join("；"))）" else "先等（\($own.load_why | join("；"))）" end)
       + "：" + (if ($others | length) == 0 then "沒有別台的紀錄" else $others | map(placement_text) | join("；") end)
       + (if all($others[]; .state == "cannot") then "。"
+         elif $from != "here" and $it.home == "main"
+         then "。\($from) 的紀錄說它在主 home，但主 home 在這台：不印轉過去的指令，由主 first mate 查。"
          elif $it.home != "main" then "。要轉過去，先請 \($it.home) 把 \($it.id) 交回主 home（dispatch-plan 規格第 12 節）。"
+         elif ($it.id | task_id) | not then "。它的 id 不合 task id 的格式：不印轉過去的指令，由主 first mate 查。"
          elif $to != null then "。要轉過去：bin/fm-backlog-handoff.sh \($to) \($it.id)。"
          else "。" end);
   def view:

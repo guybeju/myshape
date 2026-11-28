@@ -319,6 +319,9 @@ watcher 每 5 分鐘（`CHECK_INTERVAL`）跑一次，最多 30 秒，丟掉 exi
 
 - 每一台寫「可以」（`now` 而且 `load` 是 `room`）、「什麼都不缺，但那台先等（原因）」、「補齊後可以（每個差距）」或「不行（宣告）」，後面加待查。
 - 最後一句是怎麼轉：主 home 的項目用 `bin/fm-backlog-handoff.sh <那台的 second mate> <id>`；在 second mate 手上的項目先請它交回（第 12 節）。
+  那一行是可以照打的指令，所以只在項目來自這台（`from` 是 `here`）的主 home、而且 id 合 task id 的文法（`bin/myshape-lib.sh` 的 `tb_valid_id`：`[A-Za-z0-9._-]`、最多 128 個字、不以 `.` 或 `-` 開頭）時才印。
+  遠端的紀錄整份照收，主 home 不再檢查，所以別台送來、說自己在主 home 的項目（主 home 只在這台）印「<那台的 second mate> 的紀錄說它在主 home，但主 home 在這台：不印轉過去的指令，由主 first mate 查。」；這台的項目 id 不合文法時印「它的 id 不合 task id 的格式：不印轉過去的指令，由主 first mate 查。」。
+  兩者都不帶指令；那台 second mate 的名稱是這台的設定，可信，不可信的只有 id。
 - 補齊值不值得、要不要轉，由主 first mate 判斷：「幾分鐘，不用人」通常比在滿的那台等好；「要 captain 同意」的，短的項目可能不值得（設計第 1 節）。
   補齊照它的主人：裝工具要 captain 同意，登入是 captain 的，權限經過 security second mate；被拒絕的指令仍然停下回報，不換別的路做。
 - 連不到或沒有紀錄的那一台不放，和「不算也不轉交」一樣；`rule-v1` 判成 `unknown` 的那一台照放，`load` 寫 `unknown`。
@@ -335,7 +338,7 @@ watcher 每 5 分鐘（`CHECK_INTERVAL`）跑一次，最多 30 秒，丟掉 exi
 | `stage-4-queues-push.sh` | 第一次送時 stderr 沒有 shell 的錯誤、每台只送一次、沒變不送、30 分鐘再送、失敗下一輪再試、拒收的每小時一次、18 秒、通知只一則、`--to` 只送一台、交給遠端之前先送 |
 | `stage-5-machine.sh` | 紀錄的每個鍵（含 `ready[].needs`）、跨 home 數佔位而 PR 就緒的不佔、secondmate 的紀錄不是 worker、讀不到的訊號是 `null` 並寫原因、沒讀到每個 home、讀不懂的上限檔、沒有路徑、工具清單（找到、比較舊、沒裝、沒有清單）、只有這台的檢視 |
 | `stage-6-machines.sh` | 只在主 home、每台遠端只問一次、連不到、舊版、不是紀錄、`rule-v1` 的每一種情形（設計的 run I）從讀的一方判、該轉告、該通知、機器先等時不請人派、環境差異的每一種、`--json` |
-| `stage-7-placements.sh` | 每個項目放到每一台：沒有 `needs:`、沒裝與比較舊的工具、沒有 clone、宣告的 `project=`、舊程式送來沒有 `needs` 的項目、`os=` 與 `machine=` 的不行、讀不到作業系統時的 `os=` 只是待查、登入與清單以外的工具與看不懂的行只是待查、每個差距的 what／who／cost、`rule-v1` 的答案不變；「放到別台」的每一種行與交回的那一句 |
+| `stage-7-placements.sh` | 每個項目放到每一台：沒有 `needs:`、沒裝與比較舊的工具、沒有 clone、宣告的 `project=`、舊程式送來沒有 `needs` 的項目、`os=` 與 `machine=` 的不行、讀不到作業系統時的 `os=` 只是待查、登入與清單以外的工具與看不懂的行只是待查、每個差距的 what／who／cost、`rule-v1` 的答案不變；「放到別台」的每一種行與交回的那一句、轉過去的指令只印給這台主 home 而 id 合文法的項目（別台說在主 home 的、id 不合文法的都不印） |
 | `stage-8-common-list.sh` | 共用清單和 FORK-SETUP 第 1 節、`bin/fm-lint.sh` 的 ShellCheck pin 兩個方向都對得上 |
 
 `dispatch-plan/test/helpers.sh` 讓每一次 `order` 與 `machine` 讀一台固定的主機：上游的探測程式在 Linux 上讀 `FM_PROC_ROOT_OVERRIDE` 代替 `/proc`，`DP_HOST/bin` 裡的 `getconf` 與 `df` 回答核心數與磁碟，其他呼叫交給真的那一支；所以斷言不看 runner 真的負載。

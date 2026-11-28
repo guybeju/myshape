@@ -197,4 +197,44 @@ test_asks_a_mate_to_hand_back() {
   pass "an item in a secondmate's backlog is asked back before it moves"
 }
 
-fm_test_run test_places_each_item_on_each_machine test_lists_what_could_move test_asks_a_mate_to_hand_back
+# The fm-backlog-handoff.sh line is a command to run, so it is printed only for
+# this machine's main-home items whose id is a task id: a far record that says
+# its item is in the main home, with a clean id or not, and a local id outside
+# the grammar each get a line with no command.
+test_prints_the_handoff_only_for_a_local_task_id() {
+  local out here lines line
+  setup_placements guard
+  awk '{ print } /^## Queued$/ { print "- [ ] bad;id - An id outside the task-id grammar (repo: sample) (kind: ship)" }' \
+    "$MAIN/data/backlog.md" > "$MAIN/data/backlog.md.new" && mv "$MAIN/data/backlog.md.new" "$MAIN/data/backlog.md"
+  far_record farbare '.machine = "farbare" | .platform = {os: "'"$OTHER_OS"'", arch: "arm64"}
+    | .host.load1 = 9 | .homes = [{home: "farbare", code: null, role: "user"}] | .projects_cloned = ["farbare", "sample"]
+    | .tools = [{name: "jq", found: true, version: "1.7.1"}, {name: "dp-tool", found: true, version: "2.0"}]
+    | .ready = [{home: "main", section: "machine-wait", id: "x;touch|cat&", topic: null, topic_name: "（未分類）",
+                 queue: "none", at: 0, repo: "sample", needs: []},
+                {home: "main", section: "machine-wait", id: "clean1", topic: null, topic_name: "（未分類）",
+                 queue: "none", at: 0, repo: "sample", needs: []}]'
+  out=$(machines "$MAIN") || fail "machines failed"
+  here=$(machines "$MAIN" --json | jq -r '.machines[0].record.machine')
+  lines=$(section_lines "$out" "放到別台（補不補齊、轉不轉過去，由主 first mate 判斷）：")
+  line=$(printf '%s\n' "$lines" | grep -F 'main/x;touch|cat&（')
+  assert_contains "$line" "在 farbare 先等" "a far item claiming the main home must still be listed"
+  assert_contains "$line" "。farbare 的紀錄說它在主 home，但主 home 在這台：不印轉過去的指令，由主 first mate 查。" \
+    "a far item claiming the main home must say so instead of a command"
+  assert_not_contains "$line" "fm-backlog-handoff" "a far item with shell characters in its id must print no command"
+  line=$(printf '%s\n' "$lines" | grep -F 'main/clean1（')
+  assert_contains "$line" "。farbare 的紀錄說它在主 home，但主 home 在這台：不印轉過去的指令，由主 first mate 查。" \
+    "a far item claiming the main home with a clean id must say so too"
+  assert_not_contains "$line" "fm-backlog-handoff" "a far item claiming the main home must print no command"
+  line=$(printf '%s\n' "$lines" | grep -F 'main/bad;id（')
+  assert_contains "$line" "main/bad;id（未分類）在 $here 先等（sample 上限 1 都佔了）：farmac 可以；" \
+    "a local item with an id outside the grammar must still be listed"
+  assert_contains "$line" "。它的 id 不合 task id 的格式：不印轉過去的指令，由主 first mate 查。" \
+    "a local id outside the task-id grammar must say so instead of a command"
+  assert_not_contains "$line" "fm-backlog-handoff" "a local id outside the task-id grammar must print no command"
+  assert_contains "$lines" "。要轉過去：bin/fm-backlog-handoff.sh farok plain。" \
+    "a local task id must still get the command"
+  pass "the handoff command is printed only for this machine's main-home items with a task id"
+}
+
+fm_test_run test_places_each_item_on_each_machine test_lists_what_could_move test_asks_a_mate_to_hand_back \
+  test_prints_the_handoff_only_for_a_local_task_id
