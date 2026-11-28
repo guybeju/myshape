@@ -353,9 +353,10 @@ $ORDER_JQ" || {
 
 # needs_line: one "needs: <kind>=<value>" body line as {kind, value}, the
 # kind os, tool, project or login, os in lower case; a machine pin also keeps
-# its "(<reason>)", control characters blanked and cut at 80 characters, or
-# null when the line gives none. Values are labels ([A-Za-z0-9._+-], at most
-# 64), so no path or command crosses machines; any other needs: line is
+# its "(<reason>)", control and format (\p{Cf}, such as U+202E) characters
+# blanked and cut at 80 characters, or null when the line gives none. Values
+# are labels ([A-Za-z0-9._+-], at most 64), so no path or command crosses
+# machines; any other needs: line is
 # {kind: "unreadable"}, which placements show as to check. One need per line.
 # shellcheck disable=SC2016 # jq, not the shell, expands these $names.
 NEEDS_JQ='
@@ -364,7 +365,7 @@ NEEDS_JQ='
     | ($m.rest // "" | capture("^ *[(（](?<why>.*)[)）] *$") // null) as $why
     | if $m == null then {kind: "unreadable"}
       elif $m.kind == "machine" and $why != null
-      then {kind: "machine", value: $m.value, reason: ($why.why | gsub("[[:cntrl:]]"; " ") | .[0:80])}
+      then {kind: "machine", value: $m.value, reason: ($why.why | gsub("[[:cntrl:]\\p{Cf}]"; " ") | .[0:80])}
       elif ($m.rest | test("^ *$")) | not then {kind: "unreadable"}
       elif $m.kind == "machine" then {kind: "machine", value: $m.value, reason: null}
       elif $m.kind == "os" then {kind: "os", value: ($m.value | ascii_downcase)}

@@ -449,12 +449,15 @@ test_tsv_lists_the_items_for_a_program() {
 }
 
 # order --tsv's ninth column: each "needs:" body line, one need per line, as
-# labels only; a pin keeps its reason, bounded; anything else is unreadable.
+# labels only; a pin keeps its reason, bounded and without control or format
+# characters; anything else is unreadable.
 test_tsv_carries_the_needs_lines() {
-  local home out long
+  local home out long rlo zwsp
   home=$(tb_make_home order-needs)
   tb_write_topics "$home"
   long=$(printf '很長%.0s' $(seq 1 60))
+  rlo=$(printf '\342\200\256')
+  zwsp=$(printf '\342\200\213')
   cat > "$home/data/backlog.md" <<EOF
 ## In flight
 
@@ -470,6 +473,8 @@ test_tsv_carries_the_needs_lines() {
   needs: machine=pc ($long)
 - [ ] p3 - Pinned without a reason (repo: sample) (kind: ship)
   needs: machine=pc
+- [ ] p4 - Pinned with format characters (repo: sample) (kind: ship)
+  needs: machine=pc (主 home${rlo}的看板${zwsp}x)
 - [ ] x1 - Unreadable needs (repo: sample) (kind: ship)
   needs: tool=/bin/rm
   needs: a gpu
@@ -486,6 +491,9 @@ EOF
     "a pin's reason must be cut at 80 characters"
   assert_equals '[{"kind":"machine","value":"pc","reason":null}]' \
     "$(printf '%s\n' "$out" | awk -F'\t' '$2 == "p3" { print $9 }')" "a pin without a reason must still pin"
+  assert_equals '[{"kind":"machine","value":"pc","reason":"主 home 的看板 x"}]' \
+    "$(printf '%s\n' "$out" | awk -F'\t' '$2 == "p4" { print $9 }')" \
+    "a pin's reason must lose its format characters (U+202E, U+200B) like its control characters"
   assert_equals '[{"kind":"unreadable"},{"kind":"unreadable"},{"kind":"unreadable"}]' \
     "$(printf '%s\n' "$out" | awk -F'\t' '$2 == "x1" { print $9 }')" "a path, an unknown kind or extra words must be unreadable"
   assert_not_contains "$out" "/bin/rm" "no path may be carried"
