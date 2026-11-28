@@ -307,20 +307,20 @@ describe("parseReport", () => {
 
   it("reads past the decisions_at_once an aggregator written before the board showed every card sends", () => {
     const older = {
-      name: "firstmate",
-      label: "first mate",
+      name: "plain",
+      label: "Plain",
       update_hint: "u",
       decisions_at_once: 1,
     };
     expect(ok({ ...FULL, aggregator: older }).aggregator).toEqual({
-      name: "firstmate",
-      label: "first mate",
+      name: "plain",
+      label: "Plain",
       update_hint: "u",
     });
     // The board's own copy (data/myshape/aggregator.json) an older board wrote loads the same way.
     expect(parseAggregator(older)).toEqual({
-      name: "firstmate",
-      label: "first mate",
+      name: "plain",
+      label: "Plain",
       update_hint: "u",
     });
   });
