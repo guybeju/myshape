@@ -1153,6 +1153,8 @@ describe("lifecycle.json", () => {
           told: { state: "Q9", since: "2026-11-27T00:00:00Z", reminded: true },
           unsure: { state: "Q5", since: "2026-11-27T00:00:00Z", reminded: "yes" },
           bad: { state: "Q99", since: "x" },
+          // An older board's 決定排隊 was never timed; a clock in it is skipped like any untimed state.
+          "hold\tmain\tqueued": { state: "D2", since: "2026-11-27T00:00:00Z" },
         },
         stalls: {
           a: { since: "s", members: ["m"], deferred: { until: "u", members: [1] } },

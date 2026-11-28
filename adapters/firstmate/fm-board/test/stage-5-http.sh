@@ -542,27 +542,29 @@ test_decisions_open_and_close_once() {
   pass "a decision answered on the page, one through its intake by hand and one in chat each leave one opening and one closing"
 }
 
-# The adapter shows one decision at a time: a second call, under Login (after
-# Billing in 一般), waits its turn in the state the page gets, and its queued
-# item says so; with it gone again nothing waits.
-test_a_second_decision_waits_its_turn() {
+# A second call, under Login (after Billing in 一般), shows next to the first in
+# the state the page gets, and its queued item waits on the captain's decision;
+# with it gone again only the first is left.
+test_a_second_decision_shows_too() {
   cp "$MAIN/data/backlog.md" "$TMP_ROOT/backlog.before"
   awk '{ print } /^## Queued$/ { print "- [ ] call-2 - Another call (repo: sample) (kind: captain) (hold: 再一個？ 選項：好 | 不要) (hold-kind: captain)"; print "  Captain hold set: 2026-07-24T00:00:00Z" }' \
     "$TMP_ROOT/backlog.before" > "$MAIN/data/backlog.md"
   mkdir -p "$MAIN/data/call-2"
   printf 'login 2026-07-01T00:00:00Z\n' > "$MAIN/data/call-2/topic"
   api refresh '{}' >/dev/null
-  assert_equals "call-1:false call-2:true" \
-    "$(state '[.holds[] | select(.task | startswith("call-")) | "\(.task):\(.waits_turn)"] | join(" ")')" \
-    "the second live decision must wait its turn behind the first"
-  assert_equals "決定排隊" "$(state '.queued[] | select(.task == "call-2") | .waiting')" \
-    "a queued item whose decision waits its turn must say so"
+  assert_equals "call-1 call-2" \
+    "$(state '[.turns[] | select(.kind == "hold" and (.key | startswith("main\tcall-"))) | .key | sub("^main\t"; "")] | join(" ")')" \
+    "both live decisions must be cards in the queue, Billing's first"
+  assert_equals false "$(state '[.holds[], .turns[] | has("waits_turn")] | any')" \
+    "no decision may be marked as waiting its turn"
+  assert_equals "等你決定" "$(state '.queued[] | select(.task == "call-2") | .waiting')" \
+    "a queued item held for a decision must say 等你決定"
   cp "$TMP_ROOT/backlog.before" "$MAIN/data/backlog.md"
   api refresh '{}' >/dev/null
-  assert_equals "call-1:false" \
-    "$(state '[.holds[] | select(.task | startswith("call-")) | "\(.task):\(.waits_turn)"] | join(" ")')" \
-    "with the second call gone the first is in front again"
-  pass "a second decision waits its turn in the page's state, and its queued item says so"
+  assert_equals "call-1" \
+    "$(state '[.turns[] | select(.kind == "hold" and (.key | startswith("main\tcall-"))) | .key | sub("^main\t"; "")] | join(" ")')" \
+    "with the second call gone only the first is left"
+  pass "a second decision shows next to the first in the page's state"
 }
 
 # The one remote name for the phone (contracts 6.2), from no settings file to a
@@ -616,6 +618,6 @@ test_reset_token() {
 
 fm_test_run test_request_checks test_response_headers_and_exposure test_topic_routes test_merge_takes_two_steps \
   test_answer_takes_two_steps test_messages_and_writes test_quiet_polling_is_not_a_change \
-  test_every_change_leaves_a_record test_decisions_open_and_close_once test_a_second_decision_waits_its_turn \
+  test_every_change_leaves_a_record test_decisions_open_and_close_once test_a_second_decision_shows_too \
   test_remote_name test_reset_token
 t stop >/dev/null

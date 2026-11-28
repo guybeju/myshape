@@ -13,10 +13,8 @@ import {
   parseOptions,
   parseTags,
   placeTask,
-  turnNoticeText,
-  turnsTaken,
 } from "./view.js";
-import type { HomeSnapshot, TurnView, ViewInput } from "./view.js";
+import type { HomeSnapshot, ViewInput } from "./view.js";
 import { NO_METRICS, parseMetrics } from "./metrics.js";
 import type { Metrics } from "./metrics.js";
 
@@ -100,7 +98,6 @@ function input(extra: Partial<ViewInput> = {}): ViewInput {
     nowMs: NOW,
     staleMs: 180_000,
     label: "plain",
-    decisionsAtOnce: null,
     ...extra,
   };
 }
@@ -744,7 +741,6 @@ describe("holds and questions", () => {
       on_answer: "release",
       on_answer_recorded: false,
       live: true,
-      waits_turn: false,
       deferred_reason: null,
       note: null,
       bucket: "live",
@@ -817,7 +813,7 @@ describe("holds and questions", () => {
   });
 });
 
-describe("decisions at once", () => {
+describe("every card waiting on a decision", () => {
   // Across homes, in the board's order: sm1's high topic, then main's normal ones, then no topic.
   const homes = (): HomeSnapshot[] => [
     home("main", {
@@ -843,100 +839,71 @@ describe("decisions at once", () => {
     }),
     home("sm1", { report: report({ holds: [hold("high")], topics: { high: tag("hi") } }) }),
   ];
-  const turns = (cap: number | null) =>
-    buildView(input({ homes: homes(), decisionsAtOnce: cap })).holds.map(
-      (entry) => `${entry.home}/${entry.task}:${entry.live ? "" : "deferred,"}${entry.waits_turn}`,
-    );
 
-  it("shows every live decision when the aggregator sets no cap, as before", () => {
-    expect(turns(null)).toEqual([
-      "sm1/high:false",
-      "main/normal:false",
-      "main/loose:false",
-      "main/deferred:deferred,false",
-    ]);
-  });
-
-  it("lets the first live decisions in the board's order through and queues the rest", () => {
-    expect(turns(1)).toEqual([
-      "sm1/high:false",
+  it("lists every live decision in the board's order, and the deferred one apart", () => {
+    const view = buildView(input({ homes: homes() }));
+    expect(view.holds.map((entry) => `${entry.home}/${entry.task}:${entry.live}`)).toEqual([
+      "sm1/high:true",
       "main/normal:true",
       "main/loose:true",
-      "main/deferred:deferred,false",
+      "main/deferred:false",
     ]);
-    expect(turns(2)).toEqual([
-      "sm1/high:false",
-      "main/normal:false",
-      "main/loose:true",
-      "main/deferred:deferred,false",
+    expect(view.turns.map((turn) => `${turn.kind}:${turn.key}`)).toEqual([
+      "hold:sm1\thigh",
+      "hold:main\tnormal",
+      "hold:main\tloose",
+      "close:n1",
     ]);
-    expect(turns(5)).toEqual(turns(null));
   });
 
-  it("says a queued item whose decision waits its turn is queued for a decision", () => {
-    const view = buildView(input({ homes: homes(), decisionsAtOnce: 1 }));
+  it("says every queued item held for a decision waits on the captain's decision", () => {
+    const view = buildView(input({ homes: homes() }));
     expect(view.queued.map((entry) => `${entry.task}:${entry.waiting}`)).toEqual([
-      "normal:決定排隊",
-      "loose:決定排隊",
+      "normal:等你決定",
+      "loose:等你決定",
       "deferred:等你決定",
     ]);
-    const open = buildView(input({ homes: homes(), decisionsAtOnce: null }));
-    expect(open.queued.every((entry) => entry.waiting === "等你決定")).toBe(true);
   });
 
-  it("finds the decisions whose turn came: queued before, at the front now", () => {
-    const first = buildView(input({ homes: homes(), decisionsAtOnce: 1 }));
-    const seen = turnsTaken(new Set(), first.turns);
-    expect(seen.taken).toEqual([]);
-    // The aggregator's close proposal of n1 is in the same queue, after every decision.
-    expect([...seen.waiting]).toEqual(["hold\tmain\tnormal", "hold\tmain\tloose", "close\tn1"]);
-    // sm1's decision was answered: main/normal comes to the front, main/loose still waits.
-    const [, ...rest] = homes();
-    const next = buildView(
+  it("orders close proposals by their topic's queue, then its place there", () => {
+    const state = topics();
+    for (const id of ["hi", "n2", "lt"])
+      state.doc.topics[id] = {
+        ...(state.doc.topics[id] as (typeof state.doc.topics)[string]),
+        close_proposal: { at: "x", reason: "done" },
+      };
+    // The reverse of the order the topics were made in.
+    state.doc.queues = { high: ["lt"], normal: ["n2", "n1"], later: ["hi"] };
+    const view = buildView(input({ topics: state }));
+    expect(view.turns.map((turn) => turn.key)).toEqual(["lt", "n2", "n1", "hi"]);
+  });
+
+  it("shows seven close proposals and a pending decision at the same time", () => {
+    const state = topics();
+    const ids = ["p1", "p2", "p3", "p4", "p5", "p6", "p7"];
+    for (const id of ids)
+      state.doc.topics[id] = {
+        name: `Proposal ${id}`,
+        goal: "g",
+        status: "confirmed",
+        created_at: "",
+        close_proposal: { at: "x", reason: "done" },
+      };
+    state.doc.queues.normal = ["n2", ...ids];
+    delete state.doc.topics["n1"];
+    state.doc.merged = {};
+    const view = buildView(
       input({
+        topics: state,
         homes: [
-          homes()[0] as HomeSnapshot,
-          ...rest.map((entry) => ({ ...entry, report: report() })),
+          home("main", { report: report({ holds: [hold("ask")], topics: { ask: tag("n2") } }) }),
         ],
-        decisionsAtOnce: 1,
       }),
     );
-    const step = turnsTaken(seen.waiting, next.turns);
-    expect(step.taken.map((entry) => entry.key)).toEqual(["main\tnormal"]);
-    expect([...step.waiting]).toEqual(["hold\tmain\tloose", "close\tn1"]);
-    // A decision that was never queued is not announced, and one gone from every home is forgotten.
-    expect(turnsTaken(new Set(["hold\tmain\tgone"]), first.turns).taken).toEqual([]);
-    expect([...turnsTaken(new Set(["hold\tmain\tgone"]), []).waiting]).toEqual([]);
-  });
-
-  it("writes the notice of a decision's turn as one fixed sentence", () => {
-    const view = buildView(input({ homes: homes(), decisionsAtOnce: 1 }));
-    const [high, normal, loose] = view.turns;
-    expect(turnNoticeText(view, high as TurnView, 2)).toBe(
-      "看板上輪到 sm1/high 的決定了（議題「High」，id hi）；還有 2 個決定排隊",
-    );
-    expect(turnNoticeText(view, normal as TurnView, 0)).toBe(
-      "看板上輪到 main/normal 的決定了（議題「Normal two」，id n2）",
-    );
-    expect(turnNoticeText(view, loose as TurnView, 1)).toBe(
-      "看板上輪到 main/loose 的決定了（沒有議題）；還有 1 個決定排隊",
-    );
-    // The board's own cards and close proposals say whose card it is and where, nothing more.
-    const at = (kind: TurnView["kind"]): TurnView => ({
-      kind,
-      key: "hi",
-      topic: "hi",
-      waits_turn: false,
-    });
-    expect(turnNoticeText(view, at("close"), 0)).toBe(
-      "看板上輪到關閉議題的提議了（議題「High」，id hi）",
-    );
-    expect(turnNoticeText(view, at("idle"), 1)).toBe(
-      "看板上輪到「沒人處理的議題」了（議題「High」，id hi）；還有 1 個決定排隊",
-    );
-    expect(turnNoticeText(view, { ...at("stall"), key: "-", topic: null }, 0)).toBe(
-      "看板上輪到「沒人接」卡了（沒有議題）",
-    );
+    expect(view.turns.map((turn) => `${turn.kind}:${turn.key}`)).toEqual([
+      "hold:main\task",
+      ...ids.map((id) => `close:${id}`),
+    ]);
   });
 });
 
@@ -1496,8 +1463,8 @@ describe("status metrics", () => {
   });
 
   it("changes nothing else the board shows or decides", () => {
-    const plain = evaluateBoard(input({ homes: homes(NO_METRICS), decisionsAtOnce: 1 }));
-    const shown = evaluateBoard(input({ homes: homes(alarming), decisionsAtOnce: 1 }));
+    const plain = evaluateBoard(input({ homes: homes(NO_METRICS) }));
+    const shown = evaluateBoard(input({ homes: homes(alarming) }));
     expect({ ...shown.view, metrics: [] }).toEqual(plain.view);
     expect(shown.evaluation).toEqual(plain.evaluation);
   });

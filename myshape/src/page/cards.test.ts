@@ -7,8 +7,8 @@ function todo(task: string, state: string, topic: string | null = "gpu"): TodoVi
   return { task, state, topic } as unknown as TodoView;
 }
 
-function turn(key: string, waitsTurn: boolean, topic: string | null = "gpu"): TurnView {
-  return { kind: "hold", key, topic, waits_turn: waitsTurn };
+function turn(key: string, topic: string | null = "gpu"): TurnView {
+  return { kind: "hold", key, topic };
 }
 
 function write(id: string, state: string): WriteView {
@@ -20,10 +20,10 @@ describe("the count on the 等你 tab", () => {
     expect(waitingCount({ todos: [], turns: [], writes: [] })).toBe(0);
   });
 
-  it("counts hands-on items still to do, the decisions in front and the writes that did not arrive", () => {
+  it("counts hands-on items still to do, every decision card and the writes that did not arrive", () => {
     const view = {
       todos: [todo("k1", "open"), todo("k2", "failed", null), todo("k3", "claimed")],
-      turns: [turn("main\th1", false), turn("bill", false, null), turn("main\th2", true)],
+      turns: [turn("main\th1"), turn("bill", null), turn("main\th2")],
       writes: [
         write("w1", "failed"),
         write("w2", "undelivered"),
@@ -33,6 +33,6 @@ describe("the count on the 等你 tab", () => {
         write("w6", "retrying"),
       ],
     };
-    expect(waitingCount(view)).toBe(2 + 2 + 3);
+    expect(waitingCount(view)).toBe(2 + 3 + 3);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseReport } from "./report.js";
+import { parseAggregator, parseReport } from "./report.js";
 
 const FULL = {
   schema: 1,
@@ -301,20 +301,28 @@ describe("parseReport", () => {
       name: "plain",
       label: "Plain",
       update_hint: null,
-      decisions_at_once: null,
     });
     expect(ok({ ...FULL, aggregator: "plain" }).aggregator).toBeNull();
   });
 
-  it("caps the decisions shown only at a positive whole number, else not at all", () => {
-    const cap = (value: unknown) =>
-      ok({ ...FULL, aggregator: { name: "plain", decisions_at_once: value } }).aggregator
-        ?.decisions_at_once;
-    expect(cap(1)).toBe(1);
-    expect(cap(3)).toBe(3);
-    for (const value of [0, -1, 1.5, "1", null, true, Number.MAX_SAFE_INTEGER + 1])
-      expect(cap(value)).toBeNull();
-    expect(ok({ ...FULL, aggregator: { name: "plain" } }).aggregator?.decisions_at_once).toBeNull();
+  it("reads past the decisions_at_once an aggregator written before the board showed every card sends", () => {
+    const older = {
+      name: "plain",
+      label: "Plain",
+      update_hint: "u",
+      decisions_at_once: 1,
+    };
+    expect(ok({ ...FULL, aggregator: older }).aggregator).toEqual({
+      name: "plain",
+      label: "Plain",
+      update_hint: "u",
+    });
+    // The board's own copy (data/myshape/aggregator.json) an older board wrote loads the same way.
+    expect(parseAggregator(older)).toEqual({
+      name: "plain",
+      label: "Plain",
+      update_hint: "u",
+    });
   });
 
   it("fills defaults for everything optional", () => {

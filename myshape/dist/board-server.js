@@ -33,7 +33,7 @@ import { TICK_MS, endedNotices, tick } from "./schedule-clock.js";
 import { commitChange, loadBoard } from "./store.js";
 import * as topics from "./topics.js";
 import { boardMetrics, metricFlags } from "./metrics.js";
-import { buildView, evaluateBoard, isFresh, placeTask, turnNoticeText, turnsTaken, } from "./view.js";
+import { buildView, evaluateBoard, isFresh, placeTask } from "./view.js";
 import { scheduleLines } from "./lifecycle.js";
 import { ASK_LABEL, DEFAULT_DEADLINES, STATE_LABEL, TIMED_STATES } from "./lifecycle-settings.js";
 import { findLines } from "./lineage.js";
@@ -434,7 +434,6 @@ function viewInput(service) {
         nowMs: Date.now(),
         staleMs: service.timings.staleMs,
         label: labelOf(service),
-        decisionsAtOnce: service.aggregator?.decisions_at_once ?? null,
         lifecycle: lifecycleContext(service),
     };
 }
@@ -518,40 +517,6 @@ function lifecycleTick(service) {
     }
     catch (error) {
         log(`lifecycle look failed: ${error.stack ?? String(error)}`);
-    }
-}
-/**
- * What a card of the queue's fixed notice id is made from: a decision's home,
- * task and question as before, and for the board's own cards and close
- * proposals their kind, key and when they came, so each comes to the front once.
- */
-function turnIdentity(view, turn) {
-    if (turn.kind === "hold") {
-        const hold = view.holds.find((entry) => `${entry.home}\t${entry.task}` === turn.key);
-        return `${hold?.home ?? ""}\n${hold?.task ?? ""}\n${hold?.question ?? ""}`;
-    }
-    if (turn.kind === "close")
-        return `close\n${turn.key}\n${view.topics[turn.key]?.close_at ?? ""}`;
-    if (turn.kind === "idle")
-        return `idle\n${turn.key}\n${view.idle.find((card) => card.topic === turn.key)?.since ?? ""}`;
-    return `stall\n${turn.key}\n${view.stalls.find((card) => card.key === turn.key)?.since ?? ""}`;
-}
-/**
- * Tells the aggregator once about each card of the queue whose turn came: one
- * it saw waiting behind the cap that is now shown. The fixed id keeps it to
- * one notice per card, across restarts too. A card that never waited sends nothing.
- */
-function noticeTurns(service) {
-    const view = buildView(viewInput(service));
-    const step = turnsTaken(service.waitingTurns, view.turns);
-    service.waitingTurns = step.waiting;
-    for (const turn of step.taken) {
-        const text = turnNoticeText(view, turn, step.waiting.size);
-        const topic = turn.topic === null ? {} : { topic: topicRef(service, turn.topic) };
-        const digest = sha256Hex(turnIdentity(view, turn));
-        submitNotice(service, { kind: "notice", event: "decision.front", text, ...topic }, turn.topic, {
-            id: `w-d-${digest.slice(0, 16)}`,
-        });
     }
 }
 /** Test-only: the whole board state, as the page will get it. Counts as a viewer. */
@@ -982,7 +947,6 @@ function loadService(boot) {
         version: 1,
         ipc: null,
         clock: null,
-        waitingTurns: new Set(),
         lifecycleShown: "",
         aggregator,
         poller: new Poller(run, journal, new Offsets(paths), timings, {
@@ -992,7 +956,6 @@ function loadService(boot) {
             onReport: (home, report, startedAt) => {
                 recordDecisions(service, home, report, startedAt);
                 lifecycleTick(service);
-                noticeTurns(service);
                 // A deliverer that may run again without a start or a confirmation
                 // (a binding put back as it was) hands its waiting writes over here.
                 if (home === MAIN_HOME)
@@ -1075,9 +1038,6 @@ function topicOp(service, op, args, fromPage = false) {
         service.version += 1;
         if (applied.appendError !== null)
             log(`records wait in the outbox: ${applied.appendError}`);
-        // Moving, archiving, merging or reopening a topic can give another decision its turn.
-        if (applied.committed === "topics")
-            noticeTurns(service);
     }
     notifyDecision(service, applied.decisions);
     for (const notice of applied.notices)

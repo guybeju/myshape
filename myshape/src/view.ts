@@ -17,7 +17,7 @@ import { itemTopic } from "./todos.js";
 import type { ItemState, TodoStore } from "./todos.js";
 import { emptyLifecycle, evaluate } from "./lifecycle.js";
 import type { Evaluation, IdleView, LifecycleContext, StallView } from "./lifecycle.js";
-import { BOARD_CAP, TURN_ORDER } from "./lifecycle-settings.js";
+import { TURN_ORDER } from "./lifecycle-settings.js";
 import { boardMetrics } from "./metrics.js";
 import type { HomeMetricsView } from "./metrics.js";
 
@@ -57,8 +57,6 @@ export interface ViewInput {
   staleMs: number;
   /** The agent side's label, which the lines derived from its tag commands use. */
   label: string;
-  /** How many live decisions are shown at a time (the root report's cap), or null for all. */
-  decisionsAtOnce: number | null;
   /** What every card's lifecycle reads besides the view; none means no clocks and every read home fresh. */
   lifecycle?: LifecycleContext;
 }
@@ -148,11 +146,6 @@ export interface HoldView {
   /** False when the hold recorded no outcome and on_answer is the default. */
   on_answer_recorded: boolean;
   live: boolean;
-  /**
-   * True for a live decision behind the first `decisionsAtOnce` in the board's
-   * order: it waits its turn, folded, and cannot be answered on the page yet.
-   */
-  waits_turn: boolean;
   deferred_reason: string | null;
   /** Why a decision is in the queue though the home defers it: aged, dated and due, or overdue (D5). */
   note: string | null;
@@ -245,7 +238,6 @@ export interface TurnView {
   /** "home\ttask" for a decision, the topic id for a close proposal or 沒人處理的議題, the stall key for 沒人接. */
   key: string;
   topic: string | null;
-  waits_turn: boolean;
 }
 
 export interface BoardView {
@@ -264,7 +256,7 @@ export interface BoardView {
   questions: QuestionView[];
   updates: UpdateView[];
   summaries: SummaryView[];
-  /** The captain's one queue, in its order; past the cap a card waits its turn. */
+  /** Every card that waits on the captain's decision, all shown, in the queue's order. */
   turns: TurnView[];
   /** The 沒人接 cards, in front of the captain (N2) or put off (N4). */
   stalls: StallView[];
@@ -625,7 +617,6 @@ function holdsOf(home: HomeSnapshot, stale: boolean, placer: Placer, nowMs: numb
         ...holdTiming(hold, nowMs),
         bucket: hold.hold_bucket,
         blockers: [...hold.unresolved_blocker_ids],
-        waits_turn: false,
         topic: placement.topic,
         stale,
         hold_set: hold.hold_set,
@@ -941,7 +932,7 @@ export function evaluateBoard(input: ViewInput): { view: BoardView; evaluation: 
   const view = baseView(input);
   const context = input.lifecycle ?? plainContext(input);
   const evaluation = evaluate(view, context);
-  return { view: finishView(view, evaluation, context, input.decisionsAtOnce), evaluation };
+  return { view: finishView(view, evaluation, context), evaluation };
 }
 
 function baseView(input: ViewInput): BoardView {
@@ -1011,15 +1002,10 @@ function baseView(input: ViewInput): BoardView {
 
 /**
  * The view with every card's lifecycle in it: a decision waiting on work the
- * board cannot see is in the queue once overdue (D5), and the one queue
- * takes its turns.
+ * board cannot see is in the queue once overdue (D5), and every card of the
+ * one queue shown.
  */
-function finishView(
-  base: BoardView,
-  evaluation: Evaluation,
-  context: LifecycleContext,
-  cap: number | null,
-): BoardView {
+function finishView(base: BoardView, evaluation: Evaluation, context: LifecycleContext): BoardView {
   const holds = base.holds.map((hold) => {
     if (!evaluation.queued.has(`hold\t${hold.home}\t${hold.task}`)) return hold;
     const note = `它等的 ${hold.blockers.join("、")} 看板找不到`;
@@ -1040,12 +1026,7 @@ function finishView(
     stalls: evaluation.stalls,
     idle: evaluation.idle,
   };
-  view.turns = takeTurns(turnEntries(view), cap);
-  const waiting = new Set(view.turns.filter((turn) => turn.waits_turn).map((turn) => turn.key));
-  view.holds = holds.map((hold) =>
-    waiting.has(turnKey(hold)) ? { ...hold, waits_turn: true } : hold,
-  );
-  view.queued = base.queued.map((item) => queuedForTurn(item, view.holds));
+  view.turns = turnEntries(view);
   return view;
 }
 
@@ -1067,7 +1048,7 @@ function byRank(view: BoardView) {
 }
 
 /**
- * Every card of the one queue, in its order (decision 4, TURN_ORDER): the
+ * Every card of the one queue, all shown, in its order (TURN_ORDER): the
  * aggregator's decisions in the board's order, then its close proposals, then
  * the board's 沒人處理的議題 and 沒人接 cards, each by its topic's queue and
  * place, then age.
@@ -1076,89 +1057,25 @@ function turnEntries(view: BoardView): TurnView[] {
   const kinds: Record<TurnView["kind"], TurnView[]> = {
     hold: view.holds
       .filter((hold) => hold.live)
-      .map((hold) => ({ kind: "hold", key: turnKey(hold), topic: hold.topic, waits_turn: false })),
+      .map((hold) => ({ kind: "hold", key: turnKey(hold), topic: hold.topic })),
     close: Object.entries(view.topics)
       .filter(([, topic]) => topic.close_reason !== null)
       .map(([id, topic]) => ({ topic: id, since: topic.close_at ?? "" }))
       .toSorted(byRank(view))
-      .map(({ topic }) => ({ kind: "close", key: topic as string, topic, waits_turn: false })),
+      .map(({ topic }) => ({ kind: "close", key: topic as string, topic })),
     idle: view.idle
       .toSorted(byRank(view))
-      .map((card) => ({ kind: "idle", key: card.topic, topic: card.topic, waits_turn: false })),
+      .map((card) => ({ kind: "idle", key: card.topic, topic: card.topic })),
     stall: view.stalls
       .filter((stall) => stall.state === "N2")
       .toSorted(byRank(view))
-      .map((stall) => ({ kind: "stall", key: stall.key, topic: stall.topic, waits_turn: false })),
+      .map((stall) => ({ kind: "stall", key: stall.key, topic: stall.topic })),
   };
   return TURN_ORDER.flatMap((kind) => kinds[kind]);
 }
 
-/**
- * The queue with every card past the cap waiting its turn. With the
- * aggregator's decisions_at_once every kind counts toward it; without one the
- * decisions are all shown and close proposals and the board's own cards take
- * BOARD_CAP at a time.
- */
-function takeTurns(turns: TurnView[], cap: number | null): TurnView[] {
-  let shown = 0;
-  return turns.map((turn) => {
-    if (cap === null && turn.kind === "hold") return turn;
-    shown += 1;
-    return shown > (cap ?? BOARD_CAP) ? { ...turn, waits_turn: true } : turn;
-  });
-}
-
 function turnKey(hold: Pick<HoldView, "home" | "task">): string {
   return `${hold.home}\t${hold.task}`;
-}
-
-/** A queued captain item whose decision waits its turn says so instead of 等你決定. */
-function queuedForTurn(item: QueuedView, holds: HoldView[]): QueuedView {
-  if (item.waiting !== "等你決定") return item;
-  const own = holds.find((hold) => hold.home === item.home && hold.task === item.task);
-  return own?.waits_turn === true ? { ...item, waiting: "決定排隊" } : item;
-}
-
-function queueKey(turn: Pick<TurnView, "kind" | "key">): string {
-  return `${turn.kind}\t${turn.key}`;
-}
-
-/**
- * Which cards of the queue just got their turn: those `waiting` held (as
- * "kind\tkey") that are now shown. A card that was never seen waiting came
- * to the front when it appeared, which its home already knows.
- *
- * Returns:
- *   The cards whose turn came, in the queue's order, and the keys of those
- *   still waiting, to pass to the next call.
- */
-export function turnsTaken(
-  waiting: ReadonlySet<string>,
-  turns: readonly TurnView[],
-): { taken: TurnView[]; waiting: Set<string> } {
-  const taken = turns.filter((turn) => !turn.waits_turn && waiting.has(queueKey(turn)));
-  return { taken, waiting: new Set(turns.filter((turn) => turn.waits_turn).map(queueKey)) };
-}
-
-/** Where a card of the queue is: its topic's name and id, or no topic. */
-function placeWords(view: BoardView, topic: string | null): string {
-  // A card's topic comes from the placer or the board's own topics, which the view lists.
-  return topic === null
-    ? "沒有議題"
-    : `議題「${(view.topics[topic] as TopicView).name}」，id ${topic}`;
-}
-
-/**
- * The notice that a card's turn came: one fixed sentence naming whose card it
- * is and where, with how many still wait; never the card's question or reasons.
- */
-export function turnNoticeText(view: BoardView, turn: TurnView, stillWaiting: number): string {
-  const rest = stillWaiting > 0 ? `；還有 ${stillWaiting} 個決定排隊` : "";
-  const where = placeWords(view, turn.topic);
-  if (turn.kind === "close") return `看板上輪到關閉議題的提議了（${where}）${rest}`;
-  if (turn.kind === "idle") return `看板上輪到「沒人處理的議題」了（${where}）${rest}`;
-  if (turn.kind === "stall") return `看板上輪到「沒人接」卡了（${where}）${rest}`;
-  return `看板上輪到 ${turn.key.replace("\t", "/")} 的決定了（${where}）${rest}`;
 }
 
 /** Sort key for an item: its topic's queue and place (no topic and archived last), then age. */

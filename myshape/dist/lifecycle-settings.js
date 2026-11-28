@@ -82,11 +82,6 @@ export const KEEP_DEFAULT_DAYS = 14;
 /** Decision 3: the longest 先不關 or 延到 the captain may pick. */
 export const KEEP_MAX_DAYS = 90;
 /**
- * Decision 4, option A: with no decisions_at_once from the aggregator, close
- * proposals and the board's own cards are shown this many at a time (decisions all).
- */
-export const BOARD_CAP = 1;
-/**
  * Decision 4 (the default until the captain answers): the queue's order of
  * kinds: the aggregator's decisions, then its close proposals, then the
  * board's two cards that say nobody picked something up: 沒人處理的議題, then 沒人接.

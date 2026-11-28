@@ -127,8 +127,7 @@ test_the_captains_path() {
   out=$(node "$ROOT/myshape/test/kit/browser.mjs" "$url" "$ROOT/fm-board/test/stage-5-page.mjs" 2>&1) ||
     fail "the browser walk-through failed: $out"
   grep -q 'stdin=call-1	合併	合併	release' "$TB_LOG" || fail "the answer chosen in the page did not reach the hold"
-  grep -q 'stdin=看板上輪到 main/loose-call 的決定了（沒有議題）$' "$TB_LOG" ||
-    fail "the loose call's turn did not reach firstmate as one notice"
+  grep -q 'stdin=看板上輪到' "$TB_LOG" && fail "the board sent a turn notice, though every decision shows at once"
   grep -q 'stdin=［議題：Billing X（billing）］\\n先做這個' "$TB_LOG" || fail "the message typed in the page did not reach firstmate"
   grep -q 'argv=ship-a|看一下 CI|' "$TB_LOG" || fail "the direct message typed in the page did not reach the agent"
   grep -q 'argv=ship-a|/compact|' "$TB_LOG" && fail "a command-like direct message reached the agent"

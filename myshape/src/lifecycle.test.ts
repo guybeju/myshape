@@ -157,7 +157,6 @@ function look(
   extra: {
     todos?: TodoStore;
     context?: Partial<LifecycleContext>;
-    cap?: number | null;
     events?: JournalEvent[];
   } = {},
 ) {
@@ -170,7 +169,6 @@ function look(
     nowMs: NOW,
     staleMs: 180_000,
     label: "plain",
-    decisionsAtOnce: extra.cap ?? null,
     lifecycle: context(store, extra.context),
   };
   return evaluateBoard(input);
@@ -774,27 +772,15 @@ describe("the one queue", () => {
     }),
   ];
 
-  it("orders the aggregator's decisions, its close proposals, then 沒人處理的議題, then 沒人接", () => {
-    const input = look(homes(), store(), { cap: 10 });
-    expect(input.view.turns.map((turn) => `${turn.kind}:${turn.key}`)).toEqual([
+  it("puts every card in it, in order: decisions, close proposals, 沒人處理的議題, 沒人接", () => {
+    const { view, evaluation } = look(homes(), store());
+    expect(view.turns.map((turn) => `${turn.kind}:${turn.key}`)).toEqual([
       "hold:main\task",
       "idle:idle",
       "stall:hi",
     ]);
-  });
-
-  it("shows every decision with no cap from the aggregator, and the board's own cards one at a time", () => {
-    const { view } = look(homes(), store(), { cap: null });
-    expect(view.turns.map((turn) => `${turn.kind}:${turn.waits_turn}`)).toEqual([
-      "hold:false",
-      "idle:false",
-      "stall:true",
-    ]);
-  });
-
-  it("counts every kind toward the aggregator's cap", () => {
-    const { view } = look(homes(), store(), { cap: 1 });
-    expect(view.turns.map((turn) => turn.waits_turn)).toEqual([false, true, true]);
+    // None of them waits behind another: the decision is the captain's now.
+    expect(stateOf(evaluation.cards, "hold\tmain\task")).toBe("D1");
   });
 });
 
@@ -976,7 +962,6 @@ describe("invariant I, over random reads and time", () => {
           nowMs: now,
           staleMs: 180_000,
           label: "plain",
-          decisionsAtOnce: null,
           lifecycle: context(store, { nowMs: now }),
         };
         const { evaluation } = evaluateBoard(input);

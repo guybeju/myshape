@@ -89,10 +89,6 @@ function answerConfirm(page, actions, key, hold) {
 function holdMeta(view, actions, hold, showTopic) {
     return h("div", { class: "meta" }, showTopic ? topicLink(view, hold.topic, actions) : null, h("span", { class: "pill" }, hold.home), h("span", { class: "note" }, hold.task), hold.live ? null : h("span", { class: "pill warn" }, `暫緩：${hold.deferred_reason ?? ""}`), hold.stale ? h("span", { class: "pill warn" }, "可能已過時") : null);
 }
-/** True for a live decision shown now, with its answer buttons; not one waiting its turn. */
-export function inFront(hold) {
-    return hold.live && !hold.waits_turn;
-}
 /** A menu that files one task of one home under the chosen topic, by a tag write. */
 export function fileMenu(view, actions, target, words) {
     const choose = (event) => {

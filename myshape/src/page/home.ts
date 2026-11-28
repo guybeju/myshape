@@ -13,7 +13,6 @@ import {
   closedTodoEntries,
   fileMenu,
   holdCard,
-  inFront,
   liveTodos,
   todoCard,
   needsCaptain,
@@ -75,8 +74,7 @@ function topicCard(view: View, actions: Actions, id: string, shown: Shown): Chil
   if (topic === undefined) return null;
   const agents = view.agents.filter((agent) => agent.topic === id);
   const own = view.holds.filter((hold) => hold.topic === id);
-  const deciding = own.filter(inFront).length;
-  const turns = own.filter((hold) => hold.waits_turn).length;
+  const deciding = own.filter((hold) => hold.live).length;
   const doing = liveTodos(view, id).filter(needsCaptain).length;
   const waiting = view.queued.filter((item) => item.topic === id).length;
   const unsent = view.writes.filter(
@@ -96,7 +94,6 @@ function topicCard(view: View, actions: Actions, id: string, shown: Shown): Chil
       waiting > 0 ? h("span", {}, `排隊 ${waiting}`) : null,
       doing > 0 ? h("span", { class: "pill red" }, `要你動手 ${doing}`) : null,
       deciding > 0 ? h("span", { class: "pill red" }, `待你決定 ${deciding}`) : null,
-      turns > 0 ? h("span", { class: "pill" }, `決定排隊 ${turns}`) : null,
       topic.close_reason === null ? null : h("span", { class: "pill warn" }, "提議關閉"),
       unsent > 0 ? h("span", { class: "pill red" }, `沒送到 ${unsent}`) : null,
     ),
@@ -411,7 +408,7 @@ function waitPart(page: Page, view: View, actions: Actions, shown: Shown): Child
           todos.map((todo) => todoCard(page, view, actions, todo, true)),
         ),
     shown === null ? noTopic(view) : null,
-    section("等你決定", queueCards(page, view, actions, lists)),
+    section("等你決定", queueCards(page, view, actions, lists.turns)),
     undelivered(page, actions),
   ];
 }

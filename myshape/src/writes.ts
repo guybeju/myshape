@@ -47,7 +47,6 @@ export type NoticeEvent =
   | "schedule.due"
   | "schedule.missed"
   | "schedule.closed"
-  | "decision.front"
   | "stall.nudge";
 
 export interface NoticeItem {

@@ -1,8 +1,7 @@
-// The order of the 等你 tab's cards: the hands-on items and the cards in front
-// of 等你決定. They follow the queues' chosen order; only the cards already
-// shown change places, so which decisions are in front and how many wait their
-// turn stay the board's. Pure, so it is tested on its own. The reasons are in
-// spec/card-sort.markdown, decisions 8 to 12.
+// The order of the 等你 tab's cards: the hands-on items and every card of
+// 等你決定. They follow the queues' chosen order; the board shows them all, so
+// the order only changes their places. Pure, so it is tested on its own. The
+// reasons are in spec/card-sort.markdown, decisions 8 to 12.
 import type { CardOrder } from "#board/hashtags.js";
 import type { TodoView, TurnView } from "#board/view.js";
 import { liveTodos } from "./parts.js";
@@ -29,22 +28,14 @@ export function turnCreatedAt(view: WaitSource, turn: TurnView): string | null |
   return CREATED_AT[turn.kind](view, turn.key);
 }
 
-/**
- * The cards of 等你決定 that `shows` lets through: the ones in front, in
- * `order`, and how many wait their turn. Which ones are in front is the
- * board's (`waits_turn`), never the order's.
- */
-export function frontTurns(
+/** The cards of 等你決定 that `shows` lets through, every one, in `order`. */
+export function shownTurns(
   view: WaitSource,
   shows: (topic: string | null) => boolean,
   order: CardOrder,
-): { front: TurnView[]; waiting: number } {
+): TurnView[] {
   const turns = view.turns.filter((turn) => shows(turn.topic));
-  const front = turns.filter((turn) => !turn.waits_turn);
-  return {
-    front: sortCards(front, order, (turn) => turnCreatedAt(view, turn)),
-    waiting: turns.length - front.length,
-  };
+  return sortCards(turns, order, (turn) => turnCreatedAt(view, turn));
 }
 
 /** The 等你 tab's two sorted lists, in the order the page shows them now. */
@@ -52,8 +43,7 @@ export interface WaitLists {
   order: CardOrder;
   /** The hands-on items, the ones waiting on the captain before the claimed ones. */
   todos: TodoView[];
-  front: TurnView[];
-  waiting: number;
+  turns: TurnView[];
 }
 
 /** The 等你 tab's cards that `shows` lets through, in the queues' chosen order. */
@@ -68,5 +58,5 @@ export function waitLists(
     order,
     (todo) => todo.created_at,
   );
-  return { order, todos: liveTodos({ todos }), ...frontTurns(view, shows, order) };
+  return { order, todos: liveTodos({ todos }), turns: shownTurns(view, shows, order) };
 }

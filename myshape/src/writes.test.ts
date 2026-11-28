@@ -267,6 +267,28 @@ describe("expiry", () => {
   });
 });
 
+describe("a notice an older board left", () => {
+  // Boards before every card was shown sent decision.front; such a write may
+  // still be waiting in the audit log when the newer board starts.
+  it("loads a decision.front notice still to go and hands it over as written", async () => {
+    const first = rig(null, [50_000]);
+    first.next(RETRY);
+    const older = {
+      kind: "notice",
+      event: "decision.front",
+      text: "看板上輪到 main/ask 的決定了（沒有議題）；還有 1 個決定排隊",
+    } as unknown as Action;
+    const record = submit(first, "w-d-0123456789abcdef", older);
+    await until(() => record.state === "retrying");
+    first.engine.stop();
+    const second = rig();
+    second.engine.resumeUnfinished();
+    await until(() => second.engine.records.get("w-d-0123456789abcdef")?.state === "delivered");
+    expect(second.calls).toEqual(["w-d-0123456789abcdef"]);
+    expect(second.engine.records.get("w-d-0123456789abcdef")?.action).toEqual(older);
+  });
+});
+
 describe("supersession and voiding", () => {
   it("a due notice expires the coming-up notice of the same occurrence that was not handed over", async () => {
     const r = rig("not bound");
