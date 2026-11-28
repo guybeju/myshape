@@ -80,19 +80,19 @@ export default async function run(page) {
   await page.waitFor("the untagged item", `${untagged}.innerText.includes("loose-1") && ${untagged}.innerText.includes("Loose work") && ${untagged}.innerText.includes("可以派")`);
   if (await page.evaluate(`${untagged}.innerText.includes("loose-call") || ${untagged}.innerText.includes("next-1")`))
     throw new Error("a hold with its own card and tagged work must not be listed as untagged");
-  // The adapter shows one decision at a time: call-1 (Billing) is in front, the loose call
-  // waits its turn as one line, with no question and no buttons.
+  // Every decision shows at once: call-1 (Billing) and the loose call each have their card,
+  // and no line folds any of them away.
   await showTab(page, "等你");
-  await page.waitFor("the loose call waiting its turn", has("還有 1 個決定排隊，輪到時才顯示"));
-  if (await page.evaluate(has("這個要不要做？"))) throw new Error("a decision waiting its turn must not show its question");
-  // A filter (its panel opened from the header) that hides both counts the one in front and
-  // the one waiting apart; the line stays when the panel is closed, and clears it.
+  await page.waitFor("both decisions", `${has("要合併嗎？")} && ${has("這個要不要做？")}`);
+  if (await page.evaluate(has("個決定排隊"))) throw new Error("no decision may be folded into a queued line");
+  // A filter (its panel opened from the header) that hides both counts them both; the line
+  // stays when the panel is closed, and clears it.
   await page.click("header button", "篩選");
   await page.type('[data-key="filter-text"]', "Login");
   await page.click('[data-panel="filter"] button', "收起");
-  await page.waitFor("the owed line under a filter", `${has("這個篩選之外還有：等你決定 1、決定排隊 1")} && document.querySelector('[data-panel="filter"]') === null`);
+  await page.waitFor("the owed line under a filter", `${has("這個篩選之外還有：等你決定 2")} && !${has("決定排隊")} && document.querySelector('[data-panel="filter"]') === null`);
   await page.click("p.owed button", "這個篩選之外還有");
-  await page.waitFor("the filter cleared", `!${has("這個篩選之外還有")} && ${has("還有 1 個決定排隊，輪到時才顯示")}`);
+  await page.waitFor("the filter cleared", `!${has("這個篩選之外還有")} && ${has("要合併嗎？")} && ${has("這個要不要做？")}`);
   await showTab(page, "動態");
 
   // 未分類 lists what still needs a topic; finished work without one is folded below it,
@@ -151,10 +151,10 @@ export default async function run(page) {
     throw new Error("a hands-on item belongs in its own section, not among the decisions");
   // The 等你 cards follow the card order (myshape/spec/card-sort.markdown, decisions 8 to 12).
   // The topicless item an older board adopted (stage-5-page.sh) is the oldest and last by
-  // priority: 舊的在上 lists it first, 新的在上 last. The decision in front, the one waiting its
-  // turn and the tab's count stay as they are, and 照優先順序 brings the queue's order back.
+  // priority: 舊的在上 lists it first, 新的在上 last. Both decisions and the tab's count stay as
+  // they are, and 照優先順序 brings the queue's order back.
   const todoOrder = `[...document.querySelectorAll('.pane[data-pane="wait"] [data-todo]')].map((card) => card.dataset.todo).join(",")`;
-  const waitFacts = `JSON.stringify([document.querySelector('.tabs button[data-tab="wait"] .count').textContent, ${has("還有 1 個決定排隊，輪到時才顯示")}, ${has("要合併嗎？")}, ${has("這個要不要做？")}])`;
+  const waitFacts = `JSON.stringify([document.querySelector('.tabs button[data-tab="wait"] .count').textContent, ${has("要合併嗎？")}, ${has("這個要不要做？")}])`;
   await page.waitFor("the five hands-on items", `${todoOrder}.split(",").length === 5`);
   // The three Idea items may share a second, and then their ids order them: read the order.
   const byPriority = await page.evaluate(todoOrder);
@@ -162,14 +162,14 @@ export default async function run(page) {
     throw new Error(`by priority the 高 item comes first and the topicless one last, got ${byPriority}`);
   const oldestFirst = `loose-hand,${byPriority.slice(0, -",loose-hand".length)}`;
   const facts = await page.evaluate(waitFacts);
-  if (JSON.stringify(JSON.parse(facts).slice(1)) !== JSON.stringify([true, true, false]))
-    throw new Error(`call-1 must be in front and the loose call waiting its turn, got ${facts}`);
+  if (JSON.stringify(JSON.parse(facts).slice(1)) !== JSON.stringify([true, true]))
+    throw new Error(`call-1 and the loose call must both show, got ${facts}`);
   await page.click("#sidebar .order button", "舊的在上");
   await page.waitFor("the hands-on items oldest first", `${todoOrder} === ${JSON.stringify(oldestFirst)}`);
-  if ((await page.evaluate(waitFacts)) !== facts) throw new Error("the order must not change which decisions are in front, nor the 等你 count");
+  if ((await page.evaluate(waitFacts)) !== facts) throw new Error("the order must not change which decisions show, nor the 等你 count");
   await page.click("#sidebar .order button", "新的在上");
   await page.waitFor("the hands-on items newest first", `${todoOrder}.endsWith(",loose-hand") && ${todoOrder}.split(",").length === 5`);
-  if ((await page.evaluate(waitFacts)) !== facts) throw new Error("the order must not change which decisions are in front, nor the 等你 count");
+  if ((await page.evaluate(waitFacts)) !== facts) throw new Error("the order must not change which decisions show, nor the 等你 count");
   await page.click("#sidebar .order button", "照優先順序");
   await page.waitFor("the hands-on items by priority again", `${todoOrder} === ${JSON.stringify(byPriority)}`);
   // A closed hands-on item with no topic (one an older board adopted, stage-5-page.sh): 沒有議題,
@@ -241,12 +241,11 @@ export default async function run(page) {
   const released = () => fs.readFileSync(process.env.TB_LOG, "utf8").includes("stdin=call-1\t合併\t合併\trelease");
   for (let tries = 0; tries < 60 && !released(); tries += 1) await new Promise((resolve) => setTimeout(resolve, 150));
   if (!released()) throw new Error("the answer must release the decision as it recorded");
-  // first mate puts the answered call off until December, so the loose call's turn comes.
+  // first mate puts the answered call off until December; the loose call was shown all along.
   const backlog = `${process.env.TB_MAIN}/data/backlog.md`;
   const held = "(hold: 要合併嗎？ 選項：合併 | 先不要) (hold-kind: captain)";
   fs.writeFileSync(backlog, fs.readFileSync(backlog, "utf8").replace(held, `${held} (hold-until: 2099-12-01)`));
-  await page.waitFor("the loose call's turn", has("這個要不要做？"), 15000);
-  if (await page.evaluate(has("個決定排隊，輪到時才顯示"))) throw new Error("no decision waits once the loose call is in front");
+  await page.waitFor("the answered call put off", `!${has("要合併嗎？")} && ${has("這個要不要做？")}`, 15000);
   // A decision that records no outcome: a typed answer says it will be released by default.
   const looseCard = `[...document.querySelectorAll(".card")].find((card) => card.innerText.includes("這個要不要做？"))`;
   await page.evaluate(`(() => { const input = ${looseCard}.querySelector("input"); input.value = "先給我更多資訊"; input.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
