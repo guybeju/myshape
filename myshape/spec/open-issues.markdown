@@ -534,6 +534,15 @@ C58、C59 合併時留下的三個後續（guybeju/firstmate#63、guybeju/firstm
 - 防呆（第二步）：`report.test.ts` 的新欄位、`lifecycle.test.ts` 的 Q6／Q9／`turn` 與提醒、`stalls.test.ts` 的 N3 與兩種固定句子、`ops.test.ts` 的〔請 <aggregator> 處理〕、`poller.test.ts` 的慢讀（假時間）與過期門檻、`writes.test.ts` 的送達時間；`stage-7-aggregator.sh` 的 `test_plain_lifecycle_fields`、`stage-2-deliver.sh` 的 `test_lifecycle_notices_are_notes`、`stage-1-feed.sh` 的新欄位。
 - 不在這一條（下一個 PR）：同步進 `carry`。
 
+### C63　要使用者決定的卡全部同時顯示
+
+使用者 2026-11-28：「一次只問一件」只管聊天，不管看板上的卡：卡要全部顯示。之前 first mate 宣告 `decisions_at_once` 1，一次提議關閉七個議題時「等你」只顯示其中一張，七張議題卡卻都標「提議關閉」，看起來像卡不見了。使用者另外說明：排列與 hashtag 篩選本來就是用來少看幾張卡的，看板不用挑；一個決定要等另一個先答時，由 aggregator 先問前一個再開下一個。
+**做法**（[lifecycle](lifecycle.markdown) 第 4 節、[contracts](contracts.markdown) C10）：
+
+- 拿掉上限：回報的 `aggregator.decisions_at_once`、看板自己的上限 1（`BOARD_CAP`）、`waits_turn`、D2「決定排隊」、頁面的「還有 N 個決定排隊，輪到時才顯示」與「決定排隊」的標記，與輪到時送的 `decision.front`。佇列的順序（`TURN_ORDER`）與卡片排列不變。
+- 舊資料照讀：回報或看板存的 `aggregator.json` 裡的 `decisions_at_once` 略過；`lifecycle.json` 不曾存過 D2；寫入紀錄裡還沒送完的 `decision.front` 照存下的樣子送完。
+- 防呆：`view.test.ts`（七個提議關閉與一個待決事項同時在佇列裡）、`wait.test.ts`、`cards.test.ts`、`filter.test.ts`、`lifecycle.test.ts` 的一條佇列、`report.test.ts` 與 `writes.test.ts` 的舊資料、`storage.test.ts` 的 D2 計時，與 first mate 這一側的 `stage-3-data.sh`、`stage-5-http.sh`、`stage-5-page.mjs`。
+
 ### C28　使用者的 ub-mode 與全域規範裡沒有做到的
 
 - 測試不是每一步都先寫：第一段與之後的修正是測試先行；第二段起多半是程式與測試一起寫，再用測試把問題找出來（找到的都記在上面）。單元測試是全部寫完之後才補的。

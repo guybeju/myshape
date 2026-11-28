@@ -340,8 +340,7 @@ fork 裡看板新增的檔案、改到上游檔案的三處例外與 fork 的硬
   "ledger": { "status": "delta|continuity-broken|absent",
               "to_offset": 0, "to_prefix_sha256": "-", "more": false, "lines": ["<一行事件>"] },
   "ledger_hint": "<選用：帳本沒開時要顯示的一行>",
-  "aggregator": { "name": "…", "label": "<頁面怎麼稱呼它>", "update_hint": "<選用：版本橫幅後面的一句>",
-                  "decisions_at_once": 1 },
+  "aggregator": { "name": "…", "label": "<頁面怎麼稱呼它>", "update_hint": "<選用：版本橫幅後面的一句>" },
   "secondmates": [ { "id": "…", "read_every_s": 60, "read_timeout_s": 400 } ],
   "closed_holds": [ { "id": "…", "title": "…", "origin": "…", "mode": "answered", "answer": "…", "label": "…",
                      "source": "<經哪裡，直接記下的話是空字串>", "digest": "…", "occurrence": 1,
@@ -366,8 +365,9 @@ fork 裡看板新增的檔案、改到上游檔案的三處例外與 fork 的硬
 - **C7** `topics{}` 是 task 到它的議題標記，每行 `<議題 id> <ISO 時間>`，最後一行有效（第 3.2 節）；還沒有標記的排隊項目用 `queued[].topic_hint` 放到議題底下。
 - **C8** 根 home 是 `main`；其他的 home 只從根 home 回報的 `secondmates[]` 來，用 `feed <id> <offset> <sha>` 讀。`summary`、`which` 的 `--home` 一定要是其中之一。
 - **C9** 其他 home 的 `code_commit` 和根 home 不同時，看板顯示「版本和主 home 不同」，它的資料照用。
-- **C10** 根 home 回報裡的 `aggregator{name, label, update_hint, decisions_at_once}` 與每個 home 的 `ledger_hint` 都可以省略。沒有 `label` 時頁面稱它「aggregator」；`ledger_enabled` 是 `false` 而且有 `ledger_hint` 時，頁面把那一行當成橫幅，沒有就不顯示。
-  `decisions_at_once` 是頁面一次顯示幾張要使用者決定的卡，要是正整數：待決事項、aggregator 的提議關閉，與看板的「沒人處理的議題」「沒人接」卡排同一條佇列（[lifecycle](lifecycle.markdown) 第 4 節）。設了時前面這麼多張照常顯示，其他的是「決定排隊」：頁面只寫有幾個，不顯示內容、沒有按鈕，輪到時才顯示；暫緩的待決事項（`dated` 還沒到、`blocked`）不算在內。省略或不是正整數時，待決事項每一個都顯示（設這個欄位之前的樣子），其他三種受看板自己的上限 1 管。輪到一張排隊中的卡時，看板送一則 `decision.front` 通知（第 7.1 節）。哪些事算待決事項、上限設多少、什麼時候提議關閉，由 aggregator 決定。
+- **C10** 根 home 回報裡的 `aggregator{name, label, update_hint}` 與每個 home 的 `ledger_hint` 都可以省略。沒有 `label` 時頁面稱它「aggregator」；`ledger_enabled` 是 `false` 而且有 `ledger_hint` 時，頁面把那一行當成橫幅，沒有就不顯示。
+  要使用者決定的卡（待決事項、aggregator 的提議關閉，與看板的「沒人處理的議題」「沒人接」卡，[lifecycle](lifecycle.markdown) 第 4 節）全部同時顯示，看板不挑、不藏、不排隊；要少看幾張，用排列與 hashtag 篩選。一個決定要等另一個先答時，由 aggregator 先只開前一個，答了再開下一個；看板沒有這種先後。哪些事算待決事項、什麼時候提議關閉，由 aggregator 決定。
+  較舊的 aggregator 在這個物件裡多送的 `decisions_at_once`（舊版看板一次只顯示那麼多張），看板和其他不認得的欄位一樣略過；看板自己存的那一份（`data/myshape/aggregator.json`）裡有它也一樣。
 - **C11** exit 0 印一份回報；exit 4 是這個 home 無法回報，stderr 一行當它的橫幅；其他 exit 保留上一份回報直到過期。
 - **C12** `holds[].hold_set` 是 hold 開始的時間，看板用它當 `hold.opened` 的時間（第 3.3 節）；沒有或只有日期時看板用讀到的時間。
 - **C13** `closed_holds[]` 是這個 home 已關的待決事項：backlog 裡還在的每一筆，加上上一次給的游標之後才搬進封存的。每一筆用 (`id`, `digest`) 認；`mode`、`answer`、`label`、`source` 是怎麼關的，`occurrence` 是那個 task 的第幾次 hold，`opened_at`、`closed_at` 是 epoch 秒，不知道時是 `null`。
@@ -555,10 +555,10 @@ deliver 的程式能執行之後，`waiting` 的寫入照稽核紀錄的順序�
 
 - `answer` 的 `mode` 照 hold 記下的處理方式（第 8 節），不是使用者選的；`question_sha256` 是問題全文的 SHA-256。
 - `tag` 的 `last_tag_line` 是看板送出時看到的那個 task 最後一行議題標記，沒有就是空字串。重試之前看板先重讀那個 home：標記已經是這個議題就算送達，已經被別人改成別的就算別處已處理。
-- `notice` 的 `event`：`topic.dispatchable`（議題離開「待辦」或重開，之後 30 秒沒再動）、`topic.merged`、`topic.archived`、`topic.kept`（先不關）、`topic.confirmed`（舊版留下的提議在啟動時確認）、`todo.claimed`（使用者按了做完了）、`todo.closed`（一個要你動手的項目離開看板）、`schedule.upcoming`（一場快到了）、`schedule.due`（一場的時間到了）、`schedule.missed`（看板沒在跑時一場整個過去了）、`schedule.closed`（使用者在頁面上結束或跳過一場已經送過通知的時段）、`decision.front`（看板看到在排隊的一張卡輪到了：待決事項、提議關閉、「沒人處理的議題」或「沒人接」，C10）、`stall.nudge`（看板提醒 aggregator：有卡過了提醒期限還沒有人接手，[lifecycle](lifecycle.markdown) 第 1 節）。`text` 寫的是發生了什麼，例如「議題「帳務」重開，排在「高」最後，現在可派」，不寫要跑什麼。
+- `notice` 的 `event`：`topic.dispatchable`（議題離開「待辦」或重開，之後 30 秒沒再動）、`topic.merged`、`topic.archived`、`topic.kept`（先不關）、`topic.confirmed`（舊版留下的提議在啟動時確認）、`todo.claimed`（使用者按了做完了）、`todo.closed`（一個要你動手的項目離開看板）、`schedule.upcoming`（一場快到了）、`schedule.due`（一場的時間到了）、`schedule.missed`（看板沒在跑時一場整個過去了）、`schedule.closed`（使用者在頁面上結束或跳過一場已經送過通知的時段）、`stall.nudge`（看板提醒 aggregator：有卡過了提醒期限還沒有人接手，[lifecycle](lifecycle.markdown) 第 1 節）。`text` 寫的是發生了什麼，例如「議題「帳務」重開，排在「高」最後，現在可派」，不寫要跑什麼。
 - 排程的通知：`text` 是固定的句子，填議題現在的名稱與 id、當地時間、這一場的鍵與 rt 的固定詞，不放排程的標題，例如「排程「週會」11-30（一）10:00 開始，還有 15 分鐘（議題 weekly-sync，這一場 weekly-sync:20261130T0200Z）（hard-rt）」、「排程「週會」11-30（一）10:00 時間到了（議題 …，這一場 …）（晚了 7 分鐘）（hard-rt）」、「排程「看信」11-27（五）06:00 錯過了：看板當時沒在跑，這一場沒有通知（議題 …，這一場 …）（soft-rt）」、「排程「週會」11-30（一）10:00 那一場，使用者在看板上結束了，不用準備了（議題 …，這一場 …）」。rt 是 `none` 時不加詞。另帶 `topic {id, name}` 與 `occurrence`：`key`、`at`（UTC）、`local`（例如 `2026-11-30T10:00+08:00`）、`phase`（`pre`、`start`、`missed`、`closed`）、`rt`，時鐘送的另有 `expires_at`，`pre` 與 `start` 另有 `late_min`。first mate 那一側只把 `text` 轉成筆記。
 - 時鐘送的三種用固定的 `id` `w-s-<排程 id>-<T 的 UTC>-<pre|start|missed>`，同一個 id 不會交兩次。過期就不交出：`schedule.upcoming` 到 T、`schedule.due` 到那一場的 `closes_by`、`schedule.missed` 到同一個排程下一場的「快到了」（提前分鐘數是 0 時到下一場的 T）；每一次嘗試之前、從等待放行之前、重啟後接續之前與重送之前都檢查，過期的記成 `expired`。
-- 輪到一張卡的通知：`text` 是固定的句子，填是誰的卡、議題現在的名稱與 id（沒有議題寫「沒有議題」）與還有幾個在排隊，不放待決事項的標題與問題、提議的原因或成員，例如「看板上輪到 sm1/call-sm 的決定了（議題「帳務重構」，id billing）；還有 2 個決定排隊」、「看板上輪到關閉議題的提議了（議題「X」，id x）」、「看板上輪到「沒人處理的議題」了（議題「X」，id x）」、「看板上輪到「沒人接」卡了（沒有議題）」，沒有在排隊的就不加分號之後那一段；有議題時另帶 `topic {id, name}`。只有看板這個程序看過它在排隊、現在輪到它時才送，所以一出現就在前面的不送；看板重啟之前看過的不記得。`id` 是固定的 `w-d-<SHA-256 前 16 位>`：待決事項是 home、task 與問題全文，提議關閉是議題與提議的時間，看板的兩種卡是種類、鍵與出現的時間；同一張卡只交一次，重啟之後也一樣。
+- 舊版看板送過 `decision.front`（排隊的一張卡輪到了）。看板不再送它；換上這一版之前已經在寫入紀錄裡、還沒送完的那一則，照它存下的樣子送，aggregator 照不認得的 `event` 處理。
 - 提醒（`stall.nudge`）：`text` 是固定的句子，開頭「看板提醒：這些卡沒有人接手，期限到了就交給使用者決定：」，接著每張卡一段，用「；」分開，最後是「。」。一段是「議題「<名稱>」（id <id>）的 <卡的名稱>（<原因>，滿 <交給使用者的期限>交給使用者）」，沒有議題的是「沒有議題的 <卡的名稱>（…）」，議題本身沒有工作的是「議題「<名稱>」（id <id>）沒有任何開著的工作，滿 <期限>成為「沒人處理的議題」交給使用者」；一張卡同時有兩個原因時兩段原因寫在同一個括號裡，用「；」分開；沒有人接的排程寫「連續第 <n> 場沒有人接就交給使用者」。卡的名稱只用 id、不放任何標題：讀來的卡是 `<home>/<task>`，要你動手的項目是「要你動手 <id>」，排程是「排程 <id>」；原因是期限設定裡那一項的名稱（[lifecycle](lifecycle.markdown) 第 5 節）。例如「看板提醒：這些卡沒有人接手，期限到了就交給使用者決定：議題「帳務重構」（id billing）的 main/foo（停著、沒有日期也沒有等的項目，滿 3 天交給使用者）；議題「X」（id x）沒有任何開著的工作，滿 3 天成為「沒人處理的議題」交給使用者。」。不帶 `topic`，不放待決事項的問題、hold 的原因或項目的內容。同一次判斷到期的合成一則；`id` 是固定的 `w-n-<SHA-256 前 16 位>`，雜湊的是每張卡的鍵、狀態與開始計時的時間，同一段卡住只提醒一次，重啟之後也一樣。看板先把「提醒過了」存進 `lifecycle.json`，存好了才交出。
 - 〔請 <aggregator> 處理〕：使用者在一個議題的「沒人接」卡上按了，看板送一則 `message`（既有的種類，議題就是那張卡的議題），`text` 是固定的句子「使用者請你處理議題「<名稱>」（id <id>）的「沒人接」卡：<卡的名稱>（<原因>）；…。<N3 的期限>內這些卡沒有離開逾期的狀態，卡會回到使用者面前，那時不能再請你處理。」（<N3 的期限> 是期限設定的 N3，預設「1 天」），成員是頁面上列的那幾張，名稱與原因的寫法同提醒；`id` 是固定的 `w-a-<SHA-256 前 16 位>`，雜湊的是卡的鍵與它出現的時間，一張卡只送一次。沒有議題的那張卡沒有這個按鈕。
 - 歸到議題：「沒人接」卡上沒有議題的成員有既有的歸併選單（排隊中的項目寫「歸到…」、agent 寫「歸併到…」），送的是既有的 `tag`（`home`、`task` 是那個成員的），和未分類區的歸併一樣。
