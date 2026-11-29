@@ -577,6 +577,22 @@ test_lifecycle_notices_are_notes() {
   pass "the board's reminder and the captain's 請 <aggregator> 處理 are exact notes, under tb-<id>"
 }
 
+# The board's notice of a missing summary (contracts 7.1, summary.missing) is
+# an ordinary note too: exactly its text, under tb-<its fixed id>, whatever
+# home it names.
+test_missing_summary_notice_is_a_note() {
+  local text='看板沒有收到一則摘要：home「architect」的 task「board-record-guarantee-build」已合併（PR https://github.com/guybeju/myshape/pull/52），15 分鐘後看板還沒有收到它的 landed 摘要。這不是要使用者決定的事，不用開待決事項，也不用動任何卡：請照規則裡寫摘要的那一條，為這個 task 寫一則一到三句的 landed 摘要。同一個缺口只通知一次。'
+  fresh
+  assert_equals "$DELIVERED" \
+    "$(deliver "$(jq -c --arg text "$text" '.id = "w-g-0123456789abcdef" | .event = "summary.missing" | .text = $text | del(.topic)' \
+      "$CONTRACT/action-notice.json")")" \
+    "the board's missing-summary notice must be delivered"
+  assert_equals "$(line fm-inbox.sh 'note|--request-id|tb-w-g-0123456789abcdef|-|' "$MAIN" "$text")" \
+    "$(cat "$TB_LOG")" "a missing-summary notice must run only fm-inbox.sh note, with request id tb-<id>"
+  raw_is fm-inbox.sh "$text" "a missing-summary notice must reach the note byte for byte"
+  pass "the board's missing-summary notice is an exact note, under tb-<id>"
+}
+
 # notes_for <home> <request id>: the notes the real inbox holds under that request id, waiting or handled.
 notes_for() {
   grep -rlxF --include='*.note' "request_id=$2" "$1/state/inbox" 2>/dev/null || true
@@ -628,4 +644,4 @@ fm_test_run test_message_and_notice_become_notes test_note_outcomes test_direct_
   test_tag_runs_fm_board_tag test_tag_outcomes test_remote_tag_sends_the_copy_first test_malformed_records_fail \
   test_answer_with_the_real_hold_tool test_closed_item_is_only_a_note \
   test_unknown_notice_event_is_a_note test_lifecycle_notices_are_notes \
-  test_schedule_notice_with_the_real_inbox
+  test_missing_summary_notice_is_a_note test_schedule_notice_with_the_real_inbox

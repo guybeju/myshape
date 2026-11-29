@@ -543,6 +543,17 @@ C58、C59 合併時留下的三個後續（guybeju/firstmate#63、guybeju/firstm
 - 舊資料照讀：回報或看板存的 `aggregator.json` 裡的 `decisions_at_once` 略過；`lifecycle.json` 不曾存過 D2；寫入紀錄裡還沒送完的 `decision.front` 照存下的樣子送完。
 - 防呆：`view.test.ts`（七個提議關閉與一個待決事項同時在佇列裡）、`wait.test.ts`、`cards.test.ts`、`filter.test.ts`、`lifecycle.test.ts` 的一條佇列、`report.test.ts` 與 `writes.test.ts` 的舊資料、`storage.test.ts` 的 D2 計時，與 first mate 這一側的 `stage-3-data.sh`、`stage-5-http.sh`、`stage-5-page.mjs`。
 
+### C64　缺的摘要由看板找出來
+
+2026-11-29 查到（`summary-step-stopped-diagnose` 的報告）：2026-11-20T15:35 之後議題頁上就沒有新的 `ready`、`landed` 摘要。寫摘要只靠 aggregator 記得：沒有事件叫它寫，缺了也沒有地方看得出來，頁面只是少了幾筆，看板也不記被拒絕的要求。架構師定的做法是讓看板自己找出缺口。
+**做法**（[contracts](contracts.markdown) 第 7.1 節「缺摘要」與第 10 節、[stage-3](stage-3-data.markdown)、[stage-5](stage-5-browser.markdown) 議題頁第 4 項）：
+
+- `task.pr_ready` 或 `task.merged` 之後 15 分鐘還沒有對應的摘要，看板交給 aggregator 一則 `summary.missing`，每個缺口一次，重啟之後也一樣；句子只說哪個 home、哪個 task、少了哪一種摘要與 PR 網址，不放指令。議題頁那一列寫「已合併（還沒有摘要）」或「PR 就緒（還沒有摘要）」，摘要來了就拿掉。
+- 上線的那一刻存在 `data/myshape/summary-gaps.json`，之前的列不通知也不標；要不要補寫之前缺的摘要不由看板決定。
+- 被拒絕的每一個 `summary`、`retract` 在 `service.log` 寫一行操作、home、task、kind 與原因，不放本文。
+- 規則範本這一次不改：轉給 aggregator 怎麼處理這則通知的那一行，跟另一個規則範本的改動一起寫。
+- 防呆：`summary-gaps.test.ts`（等待前後、上線、home／task／種類的配對、PR 就緒後合併、同一個 PR 重新登記與換 PR、撤回、帳本欄位的檢查、通知的句子與固定 id、上線檔、拒絕的那一行）、`writes.test.ts`（重啟之後同一個 id 不再交出）、`view.test.ts` 與 `page/parts.test.ts`（頁面的標記）、`storage.test.ts`（撤回的時刻），與 first mate 這一側的 `stage-2-deliver.sh`。
+
 ### C28　使用者的 ub-mode 與全域規範裡沒有做到的
 
 - 測試不是每一步都先寫：第一段與之後的修正是測試先行；第二段起多半是程式與測試一起寫，再用測試把問題找出來（找到的都記在上面）。單元測試是全部寫完之後才補的。
