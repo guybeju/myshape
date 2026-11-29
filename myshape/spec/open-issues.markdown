@@ -552,6 +552,7 @@ C58、C59 合併時留下的三個後續（guybeju/firstmate#63、guybeju/firstm
 - 上線的那一刻存在 `data/myshape/summary-gaps.json`，之前的列不通知也不標；要不要補寫之前缺的摘要不由看板決定。
 - 被拒絕的每一個 `summary`、`retract` 在 `service.log` 寫一行操作、home、task、kind 與原因，不放本文。
 - 規則範本這一次不改：轉給 aggregator 怎麼處理這則通知的那一行，跟另一個規則範本的改動一起寫。
+- 之後主 home 規則範本升到 v17 寫了那一行：寫摘要那一行的時機多了「看板說缺摘要時（照它填參數；不是我的決定）」，同一版也改了提議關閉那一行（`topic-close-propose-diagnose` 的報告）。三個範本合計 1598，上限 1600 不變，靠刪幾個多餘的字。真的 home 要由使用者明講之後重跑 `install-rules`。
 - 防呆：`summary-gaps.test.ts`（等待前後、上線、home／task／種類的配對、PR 就緒後合併、同一個 PR 重新登記與換 PR、撤回、帳本欄位的檢查、通知的句子與固定 id、上線檔、拒絕的那一行）、`writes.test.ts`（重啟之後同一個 id 不再交出）、`view.test.ts` 與 `page/parts.test.ts`（頁面的標記）、`storage.test.ts`（撤回的時刻），與 first mate 這一側的 `stage-2-deliver.sh`。
 
 ### C65　讀取一下有、一下沒有的狀態重複提醒

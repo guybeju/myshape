@@ -150,7 +150,7 @@ fork 補上的方法：把 `carry` 的這個修正移植過去，也就是 `bin/
 
 舊版看板留在寫入紀錄裡、還沒送完的 `decision.front`（contracts 第 7.1 節）照不認得的 `event` 送：一則筆記，內容是 `text`。
 `stall.nudge` 是看板的提醒：有卡過了提醒期限還沒有人接手（lifecycle 第 1 節）；使用者在「沒人接」卡上按的〔請 first mate 處理〕是一則 `message`，request id 是 `tb-w-a-<16 位十六進位>`。兩者這一側都不另外處理，是一則筆記；first mate 怎麼處置寫在規則範本（第 6 節）。
-`summary.missing` 是看板等了 15 分鐘還沒有收到一個 task 的 `ready` 或 `landed` 摘要（contracts 第 7.1 節「缺摘要」），這一側也只是一則筆記，內容逐位元組是 `text`；句子自己說明這不是要使用者決定的事。規則範本還沒有為它寫一行，現在的 v16 會把看不懂的看板通知當成「其他」處理，所以句子不依賴規則也看得懂。
+`summary.missing` 是看板等了 15 分鐘還沒有收到一個 task 的 `ready` 或 `landed` 摘要（contracts 第 7.1 節「缺摘要」），這一側也只是一則筆記，內容逐位元組是 `text`；句子自己說明這不是要使用者決定的事。規則範本從 v17 起把它列為寫摘要的時機之一（照它填 `summary` 的參數，不是使用者的決定）；還沒裝 v17 的 home 會把看不懂的看板通知當成「其他」處理，所以句子不依賴規則也看得懂。
 claude-agg 把 `summary.missing` 和其他它不認得的通知一樣放進 inbox 後直接收掉，記一行 `notice summary.missing is not handled in this version`（`adapters/claude-agg/src/supervisor/inbox.ts`）；它寫 `task.pr_ready`、`task.merged` 之後通常緊接著寫對應的摘要，所以缺口多半只在那則摘要寫失敗時出現，頁面上的標記照樣出現。
 這些通知的內容和改版前一樣（contracts 第 7 節改版前是看板自己跑這些指令）；差別只有「議題變成可派」的通知改成說發生了什麼（「議題「X」離開「待辦」，排在「一般」第 3，現在可派」，規則第 5 行「看板通知議題可派時也重新評估」照樣適用），不再寫「請跑 order 重新評估」，和每一個頁面上的決定各送一則。
 
