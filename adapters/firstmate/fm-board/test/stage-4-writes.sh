@@ -611,6 +611,30 @@ test_hands_on_commands() {
   pass "todo add stores the item on the board after checking; todo done closes only items on it"
 }
 
+test_hands_on_steps() {
+  local out expected
+  out=$(t todo add todo-steps "裝金鑰" --topic billing --do "把金鑰裝進路由器" --cmd date \
+    --step "產生金鑰。" --cmd "$TODO_CMD" --cmd step --step "-n 到網頁上看一下。" --step "重開。" --cmd "sudo reboot" \
+    --cmd -n --cmd --) ||
+    fail "todo add with steps failed: $out"
+  assert_equals "ok todo-steps 已放上看板的「要你動手」（議題 billing）" "$out" "todo add with steps printed the wrong line"
+  expected=$(jq -cn --arg c "$TODO_CMD" '{commands: ["date"], steps: [
+    {text: "產生金鑰。", commands: [$c, "step"]},
+    {text: "-n 到網頁上看一下。", commands: []},
+    {text: "重開。", commands: ["sudo reboot", "-n", "--"]}]}')
+  assert_equals "$expected" "$(jq -c '.items["todo-steps"] | {commands, steps}' "$MAIN/data/myshape/todos.json")" \
+    "each --cmd must belong to the --step before it, in the order given, exactly as written, even one that starts with -"
+  t todo add todo-plain "T" --topic billing --do x --cmd date >/dev/null || fail "todo add without steps failed"
+  assert_equals false "$(jq -c '.items["todo-plain"] | has("steps")' "$MAIN/data/myshape/todos.json")" \
+    "an item without --step must store no steps field"
+  todo_add_refused "an empty step" "--step 後面要有內容" --do x --step " "
+  todo_add_refused "a step without its value" "--step 後面要有值" --do x --step
+  todo_add_refused "a step of two lines" "--step 要是一行" --do x --step "$(printf 'a\nb')"
+  t todo obsolete todo-steps --reason "測試完了" >/dev/null || fail "todo obsolete of the step item failed"
+  t todo obsolete todo-plain --reason "測試完了" >/dev/null || fail "todo obsolete of the plain item failed"
+  pass "todo add --step keeps each instruction with the commands after it, in order"
+}
+
 test_hands_on_hold_with_the_real_hold_tool() {
   local home HOLD_TOOL="$ROOT/bin/fm-captain-hold.sh"
   command -v tasks-axi >/dev/null 2>&1 || { pass "skip: tasks-axi not found"; return 0; }
@@ -689,5 +713,5 @@ setup_fleet
 fm_test_run test_message_to_firstmate test_direct_message test_retries_run_out test_answers test_tagging \
   test_same_home_writes_do_not_overlap test_restart_resumes_or_settles test_answer_notice_survives_a_restart \
   test_dispatchable_notice test_decisions_made_on_the_page_reach_firstmate test_hands_on_items \
-  test_hands_on_commands test_todo_add_moves_a_running_board_to_new_code \
+  test_hands_on_commands test_hands_on_steps test_todo_add_moves_a_running_board_to_new_code \
   test_hands_on_hold_with_the_real_hold_tool test_audit_log

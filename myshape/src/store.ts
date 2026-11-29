@@ -40,7 +40,7 @@ import type {
 } from "./topics.js";
 import { emptyConfirmations } from "./confirmations.js";
 import type { Confirmation, ConfirmationStore } from "./confirmations.js";
-import { carryMarks, emptyTodos, isValidItemId, withProjection } from "./todos.js";
+import { carryMarks, emptyTodos, isValidItemId, parseSteps, withProjection } from "./todos.js";
 import { emptyHashtags, parseHashtags, reconcile } from "./hashtags.js";
 import type { HashtagStore } from "./hashtags.js";
 import { emptySchedules, parseSchedules } from "./schedules.js";
@@ -825,8 +825,9 @@ function parseItem(raw: unknown): TodoItem | null {
   const title = stringField(raw, "title");
   const action = stringField(raw, "action");
   const commands = stringList(raw["commands"]);
+  const steps = parseSteps(raw["steps"]);
   const topic = raw["topic"];
-  if (title === null || action === null || commands === null) return null;
+  if (title === null || action === null || commands === null || steps === null) return null;
   if (topic !== null && typeof topic !== "string") return null;
   return {
     ...itemState(raw["state"]),
@@ -835,6 +836,7 @@ function parseItem(raw: unknown): TodoItem | null {
     action,
     guidance: textField(raw, "guidance"),
     commands,
+    ...(steps.length === 0 ? {} : { steps }),
     reason: stringField(raw, "reason"),
     at: textField(raw, "at"),
     by: textField(raw, "by"),

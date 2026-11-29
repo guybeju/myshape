@@ -10,7 +10,7 @@ import { isRecord, readJsonFile, stringField, stringRecord, textField, writeFile
 import { OPTIONAL_TEXT_FIELDS, stampRecord } from "./records.js";
 import { GOAL_MAX, HISTORY_ACTORS, HISTORY_KINDS, QUEUES, QUEUE_LABEL, TODO_STATES, emptyState, isQueue, oneLine, } from "./topics.js";
 import { emptyConfirmations } from "./confirmations.js";
-import { carryMarks, emptyTodos, isValidItemId, withProjection } from "./todos.js";
+import { carryMarks, emptyTodos, isValidItemId, parseSteps, withProjection } from "./todos.js";
 import { emptyHashtags, parseHashtags, reconcile } from "./hashtags.js";
 import { emptySchedules, parseSchedules } from "./schedules.js";
 import { clockOf, emptyLifecycle } from "./lifecycle.js";
@@ -578,8 +578,9 @@ function parseItem(raw) {
     const title = stringField(raw, "title");
     const action = stringField(raw, "action");
     const commands = stringList(raw["commands"]);
+    const steps = parseSteps(raw["steps"]);
     const topic = raw["topic"];
-    if (title === null || action === null || commands === null)
+    if (title === null || action === null || commands === null || steps === null)
         return null;
     if (topic !== null && typeof topic !== "string")
         return null;
@@ -590,6 +591,7 @@ function parseItem(raw) {
         action,
         guidance: textField(raw, "guidance"),
         commands,
+        ...(steps.length === 0 ? {} : { steps }),
         reason: stringField(raw, "reason"),
         at: textField(raw, "at"),
         by: textField(raw, "by"),

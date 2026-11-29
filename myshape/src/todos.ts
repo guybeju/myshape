@@ -9,6 +9,12 @@ import type { TodoMark, TodoState, TopicState } from "./topics.js";
 /** "unknown" is a state word in todos.json this board does not know (O6): the item stays, not dropped. */
 export type ItemState = "open" | TodoState | "unknown";
 
+/** One step of an item: a short instruction, then the commands to copy for it. */
+export interface TodoStep {
+  text: string;
+  commands: string[];
+}
+
 /** One hands-on item, as `data/myshape/todos.json` stores it. */
 export interface TodoItem {
   title: string;
@@ -19,7 +25,10 @@ export interface TodoItem {
   topic: string | null;
   action: string;
   guidance: string;
+  /** The commands of the card itself, shown before its steps. */
   commands: string[];
+  /** The steps in the order given; only an item that has at least one stores this field. */
+  steps?: TodoStep[];
   state: ItemState;
   /** The word todos.json holds for an item in the "unknown" state, written back as it was. */
   unknown_state?: string;
@@ -88,6 +97,7 @@ export interface TodoInput {
   action: string;
   guidance: string;
   commands: string[];
+  steps: TodoStep[];
   ref: string;
   captainCloses: boolean;
 }
@@ -103,6 +113,7 @@ const REF_MAX = 128;
 const ACTION_MAX = 1000;
 const TEXT_MAX = 20_000;
 const COMMANDS_MAX = 50;
+const STEPS_MAX = 50;
 
 export function emptyTodos(): TodoStore {
   return { v: 1, items: {}, marks: {} };
@@ -181,18 +192,58 @@ function placeItem(topics: Frozen<TopicState>, input: TodoInput): { topic: strin
   return `${input.topic} 不是看板上還開著的議題，沒有放上任何東西。`;
 }
 
+/**
+ * The steps of a `todo-add` request or a stored item: none when the field is
+ * absent, null when it is not a list of an instruction and its commands.
+ */
+export function parseSteps(raw: unknown): TodoStep[] | null {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) return null;
+  const steps: TodoStep[] = [];
+  for (const entry of raw as unknown[]) {
+    if (typeof entry !== "object" || entry === null) return null;
+    const { text, commands } = entry as Record<string, unknown>;
+    if (typeof text !== "string" || !Array.isArray(commands)) return null;
+    if (!commands.every((command) => typeof command === "string")) return null;
+    steps.push({ text, commands: commands as string[] });
+  }
+  return steps;
+}
+
+/** Every command of the input: the card's own, then each step's. */
+function allCommands(input: TodoInput): string[] {
+  return [...input.commands, ...input.steps.flatMap((step) => step.commands)];
+}
+
+/** The commands' and steps' problem as a usage line, or null when they are well formed. */
+function stepsProblem(input: TodoInput): string | null {
+  if (input.steps.length > STEPS_MAX) return `--step 最多 ${STEPS_MAX} 個。`;
+  if (input.steps.some((step) => oneLine(step.text, ACTION_MAX) === null))
+    return `--step 要是一行，最多 ${ACTION_MAX} 個字。`;
+  const commands = allCommands(input);
+  if (commands.length > COMMANDS_MAX) return `--cmd 最多 ${COMMANDS_MAX} 個。`;
+  if (commands.some((command) => command.trim() === "" || command.length > TEXT_MAX))
+    return "--cmd 後面要有內容。";
+  return null;
+}
+
 /** The input's problem as a usage line, or null when it is well formed. */
 function inputProblem(input: TodoInput): string | null {
   if (!isValidItemId(input.id)) return `task id 格式不對：${input.id}`;
   if (oneLine(input.title, GOAL_MAX) === null) return `標題要是一行，最多 ${GOAL_MAX} 個字。`;
   if (oneLine(input.action, ACTION_MAX) === null) return "--do 要是一行。";
   if (input.guidance.length > TEXT_MAX) return "--note 太長。";
-  if (input.commands.length > COMMANDS_MAX) return `--cmd 最多 ${COMMANDS_MAX} 個。`;
-  if (input.commands.some((command) => command.trim() === "" || command.length > TEXT_MAX))
-    return "--cmd 後面要有內容。";
   if (input.ref.length > REF_MAX || /[\n\r]/.test(input.ref))
     return "--ref 要是一行，最多 128 個字。";
-  return null;
+  return stepsProblem(input);
+}
+
+/** The steps as an item keeps them: each instruction trimmed, each command exactly as given. */
+function storedSteps(input: TodoInput): Pick<TodoItem, "steps"> {
+  if (input.steps.length === 0) return {};
+  return {
+    steps: input.steps.map((step) => ({ text: step.text.trim(), commands: step.commands })),
+  };
 }
 
 function sameText(item: Frozen<TodoItem>, input: TodoInput, topic: string | null): boolean {
@@ -201,7 +252,8 @@ function sameText(item: Frozen<TodoItem>, input: TodoInput, topic: string | null
     item.topic === topic &&
     item.action === input.action.trim() &&
     item.guidance === input.guidance &&
-    JSON.stringify(item.commands) === JSON.stringify(input.commands)
+    JSON.stringify(item.commands) === JSON.stringify(input.commands) &&
+    JSON.stringify(item.steps) === JSON.stringify(storedSteps(input).steps)
   );
 }
 
@@ -213,6 +265,24 @@ function addedLine(id: string, topic: string | null): string {
 function addRecord(next: TodoItem, id: string, actor: Actor, rewrite: boolean): TodoRecord {
   if (rewrite) return record("todo.rewritten", next, id, actor, "內容已改寫，回到還沒做");
   return record("todo.opened", next, id, actor, `已開：${next.action}`);
+}
+
+/**
+ * What a rewrite keeps from the item it replaces: its ref unless a new one is
+ * given, a close only the captain may make, and when it was first put on.
+ */
+function kept(
+  current: Frozen<TodoItem> | undefined,
+  input: TodoInput,
+  now: string,
+): Pick<TodoItem, "ref" | "captain_closes" | "created_at"> {
+  if (current === undefined)
+    return { ref: input.ref, captain_closes: input.captainCloses, created_at: now };
+  return {
+    ref: input.ref !== "" ? input.ref : current.ref,
+    captain_closes: input.captainCloses || current.captain_closes,
+    created_at: current.created_at,
+  };
 }
 
 /**
@@ -243,13 +313,12 @@ export function addItem(
     action: input.action.trim(),
     guidance: input.guidance,
     commands: input.commands,
+    ...storedSteps(input),
     state: "open",
     reason: null,
     at: now,
     by: agent.name,
-    ref: input.ref !== "" ? input.ref : (current?.ref ?? ""),
-    captain_closes: input.captainCloses || (current?.captain_closes ?? false),
-    created_at: current?.created_at ?? now,
+    ...kept(current, input, now),
   };
   next.items[input.id] = item;
   const actor: Actor = { by: "aggregator", label: agent.label };

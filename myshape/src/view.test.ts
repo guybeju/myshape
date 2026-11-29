@@ -971,6 +971,17 @@ describe("hands-on items", () => {
     expect(view.todos[0]).toMatchObject({ guidance: "先關 VPN。\n  第二行", commands });
   });
 
+  it("keeps each step's instruction and commands exactly as stored, in order", () => {
+    const steps = [
+      { text: "接上 USB。", commands: [] },
+      { text: "寫入金鑰。", commands: ["sudo tee /etc/k <<'EOF'\n\tkey\nEOF", "  ls  "] },
+    ];
+    const view = buildView(
+      input({ todos: store({ x: item("hi", { commands: ["date"], steps }) }) }),
+    );
+    expect(view.todos[0]).toMatchObject({ commands: ["date"], steps });
+  });
+
   it("reads a hold whose reason starts with 動手： as an ordinary decision, in every home", () => {
     const holds = buildView(
       input({

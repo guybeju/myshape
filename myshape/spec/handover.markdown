@@ -108,6 +108,7 @@ trash "$H"                                        # 再把暫時的 home 丟進�
 | C63 | 完成：要使用者決定的卡全部同時顯示，沒有上限與 `decision.front`；同步進 `carry` 在下一步 | 這一條進 `carry` 的 PR |
 | C64 | 完成：看板找出缺的摘要，送 `summary.missing`、在議題頁標出，`service.log` 記被拒絕的 `summary` 與 `retract`；規則範本 v17 寫了處理它的那一行；同步進 `carry` 在下一步 | 這一條進 `carry` 的 PR |
 | C65 | 完成：回到提醒過的狀態不到 2 小時不再提醒；同步進 `carry` 在下一步 | 這一條進 `carry` 的 PR |
+| C66 | 完成：「要你動手」的卡片可以分步驟，每一步的說明後面接著它自己的指令；規則範本 v18 寫了 `--step`；同步進 `carry`、重跑 `install-rules` 與重新放上真的卡片在下一步 | 這一條進 `carry` 的 PR |
 
 C19 在 2026-11-18 改定：作答時送 `done` 還是 `release`，照開 hold 時記下的處理方式，卡片只剩一個送出鈕（見 C19）。
 
@@ -208,7 +209,7 @@ C19 在 2026-11-18 改定：作答時送 `done` 還是 `release`，照開 hold �
 - `install-rules` 會換掉結束標記之後同一行的文字（有備份）；別處有一行以標記開頭時拒絕安裝（C37）。
 - 程式退回視圖沒有 `order` 的舊版時，下一次存 `hashtags.json` 會丟掉每個視圖的排列，回到新版時那些視圖是照優先順序（[卡片排列](card-sort.markdown)）。
 - 程式退回沒有 `aggregator_must_mark_new` 的舊版時，下一次存 `hashtags.json` 會丟掉這個設定，舊版也不要求 `--new`；回到新版時它是預設的「要」，使用者關掉過的要再關一次。舊版不認得 `--new` 與 `--new-hashtag`，用了是用法錯。
-- 程式退回沒有 `history` 或 `todos` 欄位的舊版時，下一次存檔會丟掉這兩個欄位（見 [rollout](../../fm-board/spec/rollout.markdown)）；退回看板自己存項目之前的版本時，看板上的項目不會顯示（`data/myshape/todos.json` 留著，回到新版又會出現）。
+- 程式退回沒有 `history` 或 `todos` 欄位的舊版時，下一次存檔會丟掉這兩個欄位（見 [rollout](../../fm-board/spec/rollout.markdown)）；退回看板自己存項目之前的版本時，看板上的項目不會顯示（`data/myshape/todos.json` 留著，回到新版又會出現）。退回項目沒有步驟（C66）之前的版本時，舊版不顯示步驟，下一次存 `todos.json` 會丟掉每個項目的 `steps`，回到新版時那些卡片只剩步驟之前的部分，要重跑一次 `todo add`。
 - first mate 自己直接做、沒有派 worker 的項目，在關掉之前會被 `order` 列在「可派」。
 - 經 secondmate 轉達的訊息，看板在送到 secondmate 時就記成已送達。secondmate 之後回報轉不出去，頁面不會改，使用者只會從 first mate 在聊天裡的回報知道。
 - 排隊中的項目沒有議題標記時用內文的 `topic:` 那一行（C51）；內文沒有那一行的轉交項目，在 secondmate 派工之前仍顯示成沒標議題。

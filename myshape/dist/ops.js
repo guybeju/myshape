@@ -394,7 +394,10 @@ function todoInput(args) {
         return "--cmd 要是文字。";
     if (topic !== null && typeof topic !== "string")
         return "--topic 要是議題 id。";
-    return { id, title, topic, action, commands, ...todoOptions(args) };
+    const steps = todos.parseSteps(args["steps"]);
+    if (steps === null)
+        return "--step 要是文字。";
+    return { id, title, topic, action, commands, steps, ...todoOptions(args) };
 }
 /** The item id and one-line reason of a verdict, or why they are missing. */
 function verdictArgs(args) {

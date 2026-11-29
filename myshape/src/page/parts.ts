@@ -257,6 +257,11 @@ function commandBlock(command: string): Child {
   );
 }
 
+/** One step of a card: its instruction, then the commands to copy for it. */
+function todoStep(step: NonNullable<TodoView["steps"]>[number]): Child {
+  return h("li", {}, h("div", {}, step.text), step.commands.map(commandBlock));
+}
+
 const TODO_NOTE: Record<TodoView["state"], (reason: string) => Child> = {
   open: () => null,
   claimed: () => h("div", { class: "wr" }, `你已按做完了，等 ${agentName()} 驗證`),
@@ -312,7 +317,10 @@ function todoConfirm(page: Page, actions: Actions, key: string): Child {
   );
 }
 
-/** Something the captain has to do by hand: what, any guidance, each command to copy, and where it stands. */
+/**
+ * Something the captain has to do by hand: what, any guidance, each command to
+ * copy, then each step with its own commands, and where it stands.
+ */
 export function todoCard(
   page: Page,
   view: View,
@@ -335,6 +343,7 @@ export function todoCard(
     h("div", {}, todo.what),
     todo.guidance === "" ? null : h("div", { class: "guide" }, todo.guidance),
     todo.commands.map(commandBlock),
+    todo.steps === undefined ? null : h("ol", { class: "steps" }, todo.steps.map(todoStep)),
     todoButtons(actions, todo, key),
     todoConfirm(page, actions, key),
   );

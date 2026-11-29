@@ -955,6 +955,7 @@ describe("a change and its record survive a crash between them", () => {
       action: "登入",
       guidance: "",
       commands: [],
+      steps: [],
       ref: "",
       captainCloses: false,
     };

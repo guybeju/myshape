@@ -18,7 +18,7 @@
 #   myshape.sh retract [--home <secondmate-id>] <task-id> <ready|report|failed|landed> -
 #   myshape.sh which [--home <secondmate-id>] <task-id>
 #   myshape.sh find [--all] <keyword>
-#   myshape.sh todo add <task-id> <title> --topic <topic-id> --do <one line> [--note <text>] [--cmd <command>]... [--ref <text>] [--captain-closes]
+#   myshape.sh todo add <task-id> <title> --topic <topic-id> --do <one line> [--note <text>] [--cmd <command>]... [--step <one line> [--cmd <command>]...]... [--ref <text>] [--captain-closes]
 #   myshape.sh todo done <task-id>
 #   myshape.sh todo failed <task-id> --reason <one line>
 #   myshape.sh todo obsolete <task-id> --reason <one line>
@@ -135,16 +135,21 @@
 # is one command, shown exactly as written in its own block with its own copy
 # button. A command of several lines (a here-document, a line continuation) is
 # one --cmd, for example --cmd "$(cat <<'EOF' ... EOF)". An item with no --cmd
-# shows no command. add reads no stdin: the old "-" form is refused. --ref is
-# opaque text of at most 128 characters that the board hands back in its
-# notices about the item. The title is one line of at most 200 characters and
-# --do one of at most 1000, neither with control or direction characters;
-# there are at most 50 --cmd. The page offers 做完了 and 不做了. 做完了 does not close
-# the item: the board tells the aggregator, who checks and then runs done
-# (which closes it) or failed (which puts it back in front of the captain with
-# the reason). obsolete takes an item the aggregator no longer needs off the
-# page at once, with the reason in its topic's updates; an item added with
-# --captain-closes waits instead for the captain's 好，撤下.
+# shows no command. Each --step starts a step: one line of instruction, and
+# every --cmd after it, up to the next --step, is that step's own command; the
+# page shows the steps in the order given, each instruction directly followed
+# by its commands, after the --cmd given before the first --step. An item
+# with no --step shows as before. add reads no stdin: the old "-" form is
+# refused. --ref is opaque text of at most 128 characters that the board hands
+# back in its notices about the item. The title is one line of at most 200
+# characters, and --do and each --step one of at most 1000, none with control
+# or direction characters; there are at most 50 --step and 50 --cmd in all.
+# The page offers 做完了 and 不做了. 做完了 does not close the item: the board
+# tells the aggregator, who checks and then runs done (which closes it) or
+# failed (which puts it back in front of the captain with the reason).
+# obsolete takes an item the aggregator no longer needs off the page at once,
+# with the reason in its topic's updates; an item added with --captain-closes
+# waits instead for the captain's 好，撤下.
 #
 # Every step of an item (put on, rewritten, claimed, failed, marked no
 # longer needed, closed) writes a record on its topic's updates saying who made
@@ -417,17 +422,20 @@ todo_part() {
   printf '%s' "$value"
 }
 
-TODO_ADD_USAGE='todo add 的用法是 <task-id> <標題> --topic <議題 id> --do <要做什麼> [--note <說明>] [--cmd <指令>]…：每個要使用者跑的指令一個 --cmd（多行的指令整段放進同一個 --cmd），不是指令的說明放 --note'
+TODO_ADD_USAGE='todo add 的用法是 <task-id> <標題> --topic <議題 id> --do <要做什麼> [--note <說明>] [--cmd <指令>]… [--step <一步> [--cmd <指令>]…]…：每個要使用者跑的指令一個 --cmd（多行的指令整段放進同一個 --cmd），不是指令的說明放 --note；分步驟做的，每一步一個 --step，那一步的指令接在它後面'
 
 # todo add <task-id> <title> --topic <topic-id> --do <action> [--note <text>]
-# [--cmd <command>]... [--ref <text>] [--captain-closes]: put a
-# hands-on item for the captain on the board. The board checks the topic.
+# [--cmd <command>]... [--step <one line> [--cmd <command>]...]... [--ref <text>]
+# [--captain-closes]: put a hands-on item for the captain on the board. The
+# board checks the topic. The commands and steps go to jq as kind and value
+# pairs in the order given, so each --cmd lands in the step before it; the
+# "--" keeps a value that starts with "-" from being read as a jq option.
 todo_add() {
   local topic="" action="" note="" ref="" captain_closes=false item
-  local -a words=() commands=()
+  local -a words=() parts=()
   while [ "$#" -gt 0 ]; do
     case "$1" in
-      --topic | --do | --note | --cmd | --ref)
+      --topic | --do | --note | --cmd | --step | --ref)
         [ "$#" -ge 2 ] || usage_error "$1 後面要有值。$TODO_ADD_USAGE"
         case "$1" in
           --topic) topic=$2 ;;
@@ -439,7 +447,8 @@ todo_add() {
             [ -z "$note" ] || usage_error "--note 只能有一個；多行的說明放進同一個 --note。$TODO_ADD_USAGE"
             note=$(todo_part --note "$2")
             ;;
-          --cmd) commands+=("$(todo_part --cmd "$2")") ;;
+          --cmd) parts+=(cmd "$(todo_part --cmd "$2")") ;;
+          --step) parts+=(step "$(todo_part --step "$2")") ;;
           --ref) ref=$2 ;;
         esac
         shift 2
@@ -464,10 +473,15 @@ todo_add() {
   item=$(jq -cn --arg id "${words[0]}" --arg title "${words[1]}" --arg topic "$topic" \
     --arg action "$action" --arg guidance "$note" --arg ref "$ref" \
     --argjson captain_closes "$captain_closes" \
-    '{id: $id, title: $title, topic: $topic, action: $action,
-      guidance: $guidance, commands: $ARGS.positional, ref: $ref,
-      captain_closes: $captain_closes}' \
-    --args ${commands[@]+"${commands[@]}"}) || tb_die 1 "組不出項目的內容，沒有放上任何東西。"
+    '$ARGS.positional as $p
+      | reduce range(0; $p | length; 2) as $i ({commands: [], steps: []};
+          if $p[$i] == "step" then .steps += [{text: $p[$i + 1], commands: []}]
+          elif (.steps | length) == 0 then .commands += [$p[$i + 1]]
+          else .steps[-1].commands += [$p[$i + 1]] end)
+      | {id: $id, title: $title, topic: $topic, action: $action,
+         guidance: $guidance, commands, steps, ref: $ref,
+         captain_closes: $captain_closes}' \
+    --args -- ${parts[@]+"${parts[@]}"}) || tb_die 1 "組不出項目的內容，沒有放上任何東西。"
   printf '%s' "$item" | cmd_service todo-add -
 }
 
