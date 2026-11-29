@@ -4,6 +4,7 @@ const REF_MAX = 128;
 const ACTION_MAX = 1000;
 const TEXT_MAX = 20_000;
 const COMMANDS_MAX = 50;
+const STEPS_MAX = 50;
 export function emptyTodos() {
     return { v: 1, items: {}, marks: {} };
 }
@@ -60,6 +61,45 @@ function placeItem(topics, input) {
         return { topic: id };
     return `${input.topic} 不是看板上還開著的議題，沒有放上任何東西。`;
 }
+/**
+ * The steps of a `todo-add` request or a stored item: none when the field is
+ * absent, null when it is not a list of an instruction and its commands.
+ */
+export function parseSteps(raw) {
+    if (raw === undefined)
+        return [];
+    if (!Array.isArray(raw))
+        return null;
+    const steps = [];
+    for (const entry of raw) {
+        if (typeof entry !== "object" || entry === null)
+            return null;
+        const { text, commands } = entry;
+        if (typeof text !== "string" || !Array.isArray(commands))
+            return null;
+        if (!commands.every((command) => typeof command === "string"))
+            return null;
+        steps.push({ text, commands: commands });
+    }
+    return steps;
+}
+/** Every command of the input: the card's own, then each step's. */
+function allCommands(input) {
+    return [...input.commands, ...input.steps.flatMap((step) => step.commands)];
+}
+/** The commands' and steps' problem as a usage line, or null when they are well formed. */
+function stepsProblem(input) {
+    if (input.steps.length > STEPS_MAX)
+        return `--step 最多 ${STEPS_MAX} 個。`;
+    if (input.steps.some((step) => oneLine(step.text, ACTION_MAX) === null))
+        return `--step 要是一行，最多 ${ACTION_MAX} 個字。`;
+    const commands = allCommands(input);
+    if (commands.length > COMMANDS_MAX)
+        return `--cmd 最多 ${COMMANDS_MAX} 個。`;
+    if (commands.some((command) => command.trim() === "" || command.length > TEXT_MAX))
+        return "--cmd 後面要有內容。";
+    return null;
+}
 /** The input's problem as a usage line, or null when it is well formed. */
 function inputProblem(input) {
     if (!isValidItemId(input.id))
@@ -70,20 +110,25 @@ function inputProblem(input) {
         return "--do 要是一行。";
     if (input.guidance.length > TEXT_MAX)
         return "--note 太長。";
-    if (input.commands.length > COMMANDS_MAX)
-        return `--cmd 最多 ${COMMANDS_MAX} 個。`;
-    if (input.commands.some((command) => command.trim() === "" || command.length > TEXT_MAX))
-        return "--cmd 後面要有內容。";
     if (input.ref.length > REF_MAX || /[\n\r]/.test(input.ref))
         return "--ref 要是一行，最多 128 個字。";
-    return null;
+    return stepsProblem(input);
+}
+/** The steps as an item keeps them: each instruction trimmed, each command exactly as given. */
+function storedSteps(input) {
+    if (input.steps.length === 0)
+        return {};
+    return {
+        steps: input.steps.map((step) => ({ text: step.text.trim(), commands: step.commands })),
+    };
 }
 function sameText(item, input, topic) {
     return (item.title === input.title.trim() &&
         item.topic === topic &&
         item.action === input.action.trim() &&
         item.guidance === input.guidance &&
-        JSON.stringify(item.commands) === JSON.stringify(input.commands));
+        JSON.stringify(item.commands) === JSON.stringify(input.commands) &&
+        JSON.stringify(item.steps ?? []) === JSON.stringify(storedSteps(input).steps ?? []));
 }
 function addedLine(id, topic) {
     return `ok ${id} 已放上看板的「要你動手」（${topic === null ? "沒有議題" : `議題 ${topic}`}）`;
@@ -118,6 +163,7 @@ export function addItem(store, topics, input, now, agent) {
         action: input.action.trim(),
         guidance: input.guidance,
         commands: input.commands,
+        ...storedSteps(input),
         state: "open",
         reason: null,
         at: now,

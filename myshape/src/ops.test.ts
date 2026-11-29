@@ -690,6 +690,7 @@ describe("each operation's arguments", () => {
     usage("todo-add", { id: "x", title: "T", action: "a", commands: [1] });
     usage("todo-add", { id: "x", title: "T", action: "a", commands: [], topic: 3 });
     usage("todo-add", { id: "x", title: "T", action: "a", commands: [], topic: null });
+    usage("todo-add", { id: "x", title: "T", action: "a", commands: [], topic: "a", steps: "s" });
     const added = reply("todo-add", {
       id: "x",
       title: "T",
@@ -697,6 +698,7 @@ describe("each operation's arguments", () => {
       action: "a",
       guidance: "g",
       commands: ["c"],
+      steps: [{ text: "s", commands: ["d"] }],
       ref: "r",
       captain_closes: true,
     });
@@ -704,6 +706,7 @@ describe("each operation's arguments", () => {
       topic: "a",
       guidance: "g",
       commands: ["c"],
+      steps: [{ text: "s", commands: ["d"] }],
       ref: "r",
       captain_closes: true,
       by: "plain-agent",

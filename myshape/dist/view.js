@@ -753,6 +753,7 @@ function todoViews(input, view) {
             what: item.action,
             guidance: item.guidance,
             commands: [...item.commands],
+            steps: (item.steps ?? []).map((step) => ({ text: step.text, commands: [...step.commands] })),
             state: item.state,
             reason: item.reason,
             ...(item.unknown_state === undefined ? {} : { unknown_state: item.unknown_state }),

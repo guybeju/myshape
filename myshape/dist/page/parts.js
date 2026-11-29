@@ -133,6 +133,10 @@ function commandBlock(command) {
     const block = h("pre", { class: "cmd" }, command);
     return h("div", { class: "cmd-row" }, block, h("button", { onclick: (event) => copyCommand(command, block, event.currentTarget) }, "複製指令"));
 }
+/** One step of a card: its instruction, then the commands to copy for it. */
+function todoStep(step) {
+    return h("li", {}, h("div", {}, step.text), step.commands.map(commandBlock));
+}
 const TODO_NOTE = {
     open: () => null,
     claimed: () => h("div", { class: "wr" }, `你已按做完了，等 ${agentName()} 驗證`),
@@ -160,10 +164,13 @@ function todoConfirm(page, actions, key) {
         return null;
     return h("div", { class: "confirm" }, `會記成你的答覆「${String(pending.body["answer"])}」，這一項就從看板拿掉，並通知 ${agentName()}。`, h("div", { class: "btns" }, h("button", { class: "danger", onclick: () => actions.confirm(key) }, "確定"), h("button", { onclick: () => actions.cancel(key) }, "取消")));
 }
-/** Something the captain has to do by hand: what, any guidance, each command to copy, and where it stands. */
+/**
+ * Something the captain has to do by hand: what, any guidance, each command to
+ * copy, then each step with its own commands, and where it stands.
+ */
 export function todoCard(page, view, actions, todo, showTopic) {
     const key = `todo:${todo.task}`;
-    return h("div", { class: "card todo", "data-todo": todo.task }, h("div", { class: "meta" }, showTopic ? topicLink(view, todo.topic, actions) : null, h("span", { class: "note" }, todo.task)), h("b", {}, todo.title), todoNote(todo), h("div", {}, todo.what), todo.guidance === "" ? null : h("div", { class: "guide" }, todo.guidance), todo.commands.map(commandBlock), todoButtons(actions, todo, key), todoConfirm(page, actions, key));
+    return h("div", { class: "card todo", "data-todo": todo.task }, h("div", { class: "meta" }, showTopic ? topicLink(view, todo.topic, actions) : null, h("span", { class: "note" }, todo.task)), h("b", {}, todo.title), todoNote(todo), h("div", {}, todo.what), todo.guidance === "" ? null : h("div", { class: "guide" }, todo.guidance), todo.commands.map(commandBlock), todo.steps.length === 0 ? null : h("ol", { class: "steps" }, todo.steps.map(todoStep)), todoButtons(actions, todo, key), todoConfirm(page, actions, key));
 }
 export function holdCard(page, view, actions, hold, showTopic) {
     const key = `answer:${hold.home}/${hold.task}`;

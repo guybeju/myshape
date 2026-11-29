@@ -38,6 +38,7 @@ function input(extra: Partial<TodoInput> = {}): TodoInput {
     action: "用公司帳號登入 VPN",
     guidance: "",
     commands: [],
+    steps: [],
     ref: "",
     captainCloses: false,
     ...extra,
@@ -142,6 +143,113 @@ describe("adding an item", () => {
     expect(refusal(todos.doneItem(todos.emptyTodos(), "toString", "plain"))).toContain(
       "不是開著的",
     );
+  });
+});
+
+describe("an item in steps", () => {
+  const steps = [
+    { text: "先接上路由器的 USB。", commands: [] },
+    {
+      text: "  寫入金鑰。 ",
+      commands: ["sudo tee /etc/k <<'EOF'\n\tkey = 1\nEOF", "  ls -l /etc/k  "],
+    },
+    { text: "重開機。", commands: ["sudo reboot"] },
+  ];
+
+  it("keeps each step's instruction and its own commands, in the order given, after the commands of the card", () => {
+    const result = ok(add({ commands: ["date"], steps }));
+    expect(result.store.items["vpn-login"]?.commands).toEqual(["date"]);
+    expect(result.store.items["vpn-login"]?.steps).toEqual([
+      { text: "先接上路由器的 USB。", commands: [] },
+      {
+        text: "寫入金鑰。",
+        commands: ["sudo tee /etc/k <<'EOF'\n\tkey = 1\nEOF", "  ls -l /etc/k  "],
+      },
+      { text: "重開機。", commands: ["sudo reboot"] },
+    ]);
+    expect(result.events).toEqual([
+      rec("todo.opened", "要你動手「登入 VPN」已開：用公司帳號登入 VPN（plain 用指令）"),
+    ]);
+  });
+
+  it("stores no steps field for an item without steps", () => {
+    expect(Object.keys(added().items["vpn-login"] ?? {})).not.toContain("steps");
+  });
+
+  it("changes nothing when the same steps come again, and starts over when they differ", () => {
+    const claimed = ok(todos.claimItem(added({ steps }), "vpn-login", NOW, "plain")).store;
+    const same = steps.map((step) => ({ ...step, text: ` ${step.text.trim()}\t` }));
+    expect(ok(todos.addItem(claimed, board(), input({ steps: same }), LATER, AGENT)).changed).toBe(
+      false,
+    );
+    const others: TodoInput["steps"][] = [
+      steps.toReversed(),
+      steps.slice(1),
+      [],
+      steps.map((step, n) => (n === 2 ? { ...step, commands: ["sudo reboot now"] } : step)),
+      steps.map((step, n) => (n === 0 ? { ...step, text: "先接上 USB。" } : step)),
+    ];
+    for (const other of others) {
+      const rewritten = ok(todos.addItem(claimed, board(), input({ steps: other }), LATER, AGENT));
+      expect(rewritten.store.items["vpn-login"]?.state).toBe("open");
+      expect(rewritten.events[0]?.kind).toBe("todo.rewritten");
+    }
+  });
+
+  it("refuses a step that is not one short line, or too many steps or commands, as usage", () => {
+    const step = (text: string, commands: string[] = []) => ({ text, commands });
+    const bad: [TodoInput["steps"], string][] = [
+      [[step("a\nb")], "--step 要是一行，最多 1000 個字。"],
+      [[step(" ")], "--step 要是一行，最多 1000 個字。"],
+      [[step("a\u202Eb")], "--step 要是一行，最多 1000 個字。"],
+      [[step("x".repeat(1001))], "--step 要是一行，最多 1000 個字。"],
+      [[step("a", ["\n"])], "--cmd 後面要有內容。"],
+      [[step("a", ["x".repeat(20_001)])], "--cmd 後面要有內容。"],
+      [Array.from({ length: 51 }, () => step("a")), "--step 最多 50 個。"],
+      [
+        [
+          step(
+            "a",
+            Array.from({ length: 26 }, () => "c"),
+          ),
+        ],
+        "--cmd 最多 50 個。",
+      ],
+    ];
+    const card = Array.from({ length: 25 }, () => "c");
+    for (const [extra, line] of bad)
+      expect(add({ commands: card, steps: extra })).toEqual({ ok: false, code: "usage", line });
+    const most = ok(
+      add({
+        commands: card,
+        steps: [
+          step(
+            "x".repeat(1000),
+            Array.from({ length: 25 }, () => "c"),
+          ),
+          ...Array.from({ length: 49 }, () => step("a")),
+        ],
+      }),
+    );
+    expect(most.store.items["vpn-login"]?.steps).toHaveLength(50);
+  });
+});
+
+describe("reading the steps of a request or a file", () => {
+  it("is no steps when there are none, and null when they are malformed", () => {
+    expect(todos.parseSteps(undefined)).toEqual([]);
+    expect(todos.parseSteps([])).toEqual([]);
+    const good = [{ text: "a", commands: ["b"], extra: 1 }];
+    expect(todos.parseSteps(good)).toEqual([{ text: "a", commands: ["b"] }]);
+    for (const bad of [
+      null,
+      "a",
+      [null],
+      [{ text: 1, commands: [] }],
+      [{ text: "a" }],
+      [{ text: "a", commands: [2] }],
+    ])
+      expect(todos.parseSteps(bad)).toBeNull();
   });
 });
 
@@ -414,13 +522,41 @@ describe("the file", () => {
     ]);
   });
 
+  it("reads back the steps it saved, and an item saved before steps as one without them", () => {
+    const { target: at } = target();
+    const first = loadBoard(at, "plain").board;
+    const steps = [{ text: "寫入金鑰。", commands: ["sudo tee /etc/k\n", "ls"] }];
+    const result = todos.addItem(first.todos, board(), input({ steps }), NOW, AGENT);
+    if (!result.ok || !result.changed) throw new Error("expected a change");
+    const change = { file: "todos" as const, next: result.store, records: result.records };
+    expect(commitChange(at, first, change, { by: "aggregator", label: "plain" }).ok).toBe(true);
+    expect(readBoard(at.paths).board.todos.items["vpn-login"]?.steps).toEqual(steps);
+    const old = { ...added().items["vpn-login"] };
+    fs.writeFileSync(at.paths.todos, JSON.stringify({ v: 1, items: { old }, marks: {} }));
+    const read = readBoard(at.paths).board.todos.items["old"];
+    expect(read).toEqual(old);
+    expect(Object.keys(read ?? {})).not.toContain("steps");
+    const unchanged = todos.addItem(
+      readBoard(at.paths).board.todos,
+      board(),
+      input({ id: "old" }),
+      LATER,
+      AGENT,
+    );
+    expect(ok(unchanged).changed).toBe(false);
+  });
+
   it("skips an item it cannot read and refuses a file that is not v1", () => {
     const { paths } = target().target;
     fs.mkdirSync(paths.boardDataDir, { recursive: true });
     const good = added().items["vpn-login"];
     fs.writeFileSync(
       paths.todos,
-      JSON.stringify({ v: 1, items: { ok: good, bad: { title: 1 }, "bad id": good }, marks: {} }),
+      JSON.stringify({
+        v: 1,
+        items: { ok: good, bad: { title: 1 }, "bad id": good, steps: { ...good, steps: [{}] } },
+        marks: {},
+      }),
     );
     expect(Object.keys(readBoard(paths).board.todos.items)).toEqual(["ok"]);
     fs.writeFileSync(paths.todos, JSON.stringify({ v: 2 }));

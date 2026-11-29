@@ -957,6 +957,7 @@ describe("hands-on items", () => {
       what: "登入",
       guidance: "",
       commands: [],
+      steps: [],
       state: "rejected",
       reason: "沒起來",
       created_at: "2026-07-02T05:00:00Z",
@@ -969,6 +970,17 @@ describe("hands-on items", () => {
       input({ todos: store({ x: item("hi", { guidance: "先關 VPN。\n  第二行", commands }) }) }),
     );
     expect(view.todos[0]).toMatchObject({ guidance: "先關 VPN。\n  第二行", commands });
+  });
+
+  it("keeps each step's instruction and commands exactly as stored, in order", () => {
+    const steps = [
+      { text: "接上 USB。", commands: [] },
+      { text: "寫入金鑰。", commands: ["sudo tee /etc/k <<'EOF'\n\tkey\nEOF", "  ls  "] },
+    ];
+    const view = buildView(
+      input({ todos: store({ x: item("hi", { commands: ["date"], steps }) }) }),
+    );
+    expect(view.todos[0]).toMatchObject({ commands: ["date"], steps });
   });
 
   it("reads a hold whose reason starts with 動手： as an ordinary decision, in every home", () => {

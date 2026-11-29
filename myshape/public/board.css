@@ -83,6 +83,8 @@ pre.cmd{white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4;font:12px/1.5 ui-
 pre.q{white-space:pre-wrap;font:inherit;margin:0 0 4px}
 .todo .guide{white-space:pre-wrap;color:var(--mute);margin:2px 0}
 .todo .cmd-row{margin:4px 0}
+.todo ol.steps{margin:6px 0;padding-left:1.5em}
+.todo ol.steps>li{margin:8px 0}
 details>summary{cursor:pointer;color:var(--mute)}
 details.closed{margin:4px 0 4px 12px}
 details.closed>summary{color:var(--ink)}
