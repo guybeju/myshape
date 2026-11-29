@@ -65,6 +65,7 @@
 - **議題與 agent 的關聯**：對每個 (home, task)，取議題標記最後一行的議題 id，過 `merged`。結果是沒封存的議題就歸給它；封存的歸給那個封存議題；其他情況（沒有標記、id 對不上）進未分類區，並帶原因。
 - **每個議題的更新**：帳本事件依「事件時間之前最近的一行標記」歸議題；系統紀錄用自己的 `topic`；里程碑摘要依 (home, task) 目前的議題歸。依時間排，新的在上。
 - **PR 連結**：`task.pr_ready`、`task.merged` 事件自己帶的網址。`ready` 與 `landed` 的摘要接上同一個 (home, task) 在摘要時間之前最近一筆 `task.pr_ready` 或 `task.merged` 的連結；`report` 與 `failed` 不接。
+- **缺的摘要**：`task.pr_ready` 或 `task.merged` 之後 15 分鐘還沒有對應的摘要，那一列標成還沒有摘要（`no_summary`），也不會被每個議題 500 列的上限切掉；什麼算缺口、上線與撤回在 [contracts](contracts.markdown) 第 7.1 節「缺摘要」。
 - **燈號**：照 [contracts](contracts.markdown) 第 5 節。
   什麼算 agent 照 contracts 第 1 節：secondmate 自己不列為 agent，只列它派出的 worker，並標明所在的 home；home 已經沒有的 task 標成已結束（`finished`）。
 - **待決事項**：每個 hold 屬於哪個議題：先看被 hold 的 task 自己的標記，沒有就看 `origin` 那個 task 的標記，都沒有就是未分類。排序：`live` 在前，`aged` 與日期已到的 `dated` 也算在這一組（卡上標「已放超過 14 天」「延到 …，日期到了」），還沒到的 `dated`、`blocked` 與讀不懂的（合稱暫緩）在後；同一組裡依議題的佇列順序（高、一般、待辦，同佇列照陣列順序），同一議題內最舊的在前，未分類排最後。暫緩的寫出原因：「延到 YYYY-MM-DD」「等 <id> 完成」「讀不懂的分類：<讀到的字>」。等看板看不到的工作的 `blocked` 過了期限也進前一組（[lifecycle](lifecycle.markdown) D5）。
@@ -84,6 +85,7 @@
   4. 存好之後才查議題，查不到不影響存檔。
   5. 印出可以直接當聊天提醒開頭的那一行，見下。
 - `which [--home <secondmate-id>] <task-id>`：唯讀，只做第 2 與第 5 步。
+- 服務拒絕的每一個 `summary` 與 `retract` 在 `service.log` 寫一行，例如 `summary refused: home=architect task=foo kind=landed reason=text`：home（沒給 `--home` 是 `main`）、task、kind，不是 id 形狀的值寫 `invalid`、沒給的寫 `-`；`reason` 是 `usage`（task 或 kind 不對）、`text`（本文是空的或太長）、`home`（`--home` 不是看板讀的 home）、`nothing`（沒有可以撤回的摘要）或 `error`（服務處理時出錯）。這一行從不放本文。`myshape.sh` 自己在送出之前就拒絕的（參數個數不對、少了 `-`）不到服務，服務在讀出是哪一個操作之前就拒絕的（要求太大、不是合法的 JSON）也不是這一行，兩者都不記。
 
 第 5 步怎麼決定印什麼：
 

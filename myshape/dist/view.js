@@ -375,8 +375,15 @@ function boardUpdate(event, input) {
         topic: event.topic === null ? null : resolveTopicId(input.topics.doc, event.topic),
     };
 }
-/** Each ledger line with the topic its task had then, the newest LEDGER_PER_TOPIC per topic. */
+function gapKey(home, task, event, ts) {
+    return `${home}\t${task}\t${event}\t${ts}`;
+}
+/**
+ * Each ledger line with the topic its task had then, the newest
+ * LEDGER_PER_TOPIC per topic, and every line marked as missing its summary.
+ */
 function ledgerUpdates(input, placer) {
+    const gaps = new Set(input.gaps?.map((gap) => gapKey(gap.home, gap.task, gap.event, gap.rowTs)));
     const lines = ledgerEvents(input)
         .map((event) => ({
         ts: event.ts,
@@ -387,13 +394,16 @@ function ledgerUpdates(input, placer) {
         text: ledgerText(event),
         pr: prOf(event),
         topic: placer.at(event.home, event.task, event.ts * 1000).topic,
+        ...(gaps.has(gapKey(event.home, event.task, event.event, event.ts))
+            ? { no_summary: true }
+            : {}),
     }))
         .toSorted((a, b) => b.ts - a.ts);
     const kept = new Map();
     return lines.filter((line) => {
         const count = kept.get(line.topic) ?? 0;
         kept.set(line.topic, count + 1);
-        return count < LEDGER_PER_TOPIC;
+        return count < LEDGER_PER_TOPIC || line.no_summary === true;
     });
 }
 /**

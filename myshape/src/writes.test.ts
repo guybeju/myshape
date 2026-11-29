@@ -138,6 +138,24 @@ describe("fixed ids", () => {
     expect(r.audit().filter((line) => line["sending"] !== undefined)).toHaveLength(1);
   });
 
+  it("hands a missing-summary notice over once, even after a restart", async () => {
+    const id = "w-g-0123456789abcdef";
+    const gap: Action = {
+      kind: "notice",
+      event: "summary.missing",
+      text: "看板沒有收到一則摘要：…",
+    };
+    const before = rig();
+    const first = submit(before, id, gap);
+    await until(() => first.state === "delivered");
+    before.engine.stop();
+    const after = rig();
+    after.engine.resumeUnfinished();
+    expect(submit(after, id, gap).state).toBe("delivered");
+    expect([...before.calls, ...after.calls]).toEqual([id]);
+    expect(after.audit().filter((line) => line["sending"] !== undefined)).toHaveLength(1);
+  });
+
   it("a repeat while the first is still waiting does nothing either", () => {
     const r = rig("not bound");
     submit(r, PRE, notice(T0 + 900_000));

@@ -47,7 +47,8 @@ export type NoticeEvent =
   | "schedule.due"
   | "schedule.missed"
   | "schedule.closed"
-  | "stall.nudge";
+  | "stall.nudge"
+  | "summary.missing";
 
 export interface NoticeItem {
   id: string;

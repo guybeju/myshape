@@ -233,8 +233,9 @@ function decisions(page: Page, view: View, actions: Actions, id: string): Child 
 type Entry = { ts: number; row: Child; record: boolean };
 
 /**
- * The topic's updates, newest first. Every board record shows; ledger lines
- * and summaries past the newest MAX_UPDATES fold into 更早的更新.
+ * The topic's updates, newest first. Every board record and every line still
+ * missing its summary shows; other ledger lines and summaries past the newest
+ * MAX_UPDATES fold into 更早的更新.
  */
 function updateRows(view: View, actions: Actions, id: string): { rows: Entry[]; older: Entry[] } {
   const entries: Entry[] = [
@@ -250,7 +251,7 @@ function updateRows(view: View, actions: Actions, id: string): { rows: Entry[]; 
       .map((update) => ({
         ts: update.ts,
         row: updateRow(update),
-        record: update.source !== "ledger",
+        record: update.source !== "ledger" || update.no_summary === true,
       })),
   ];
   const sorted = entries.toSorted((a, b) => b.ts - a.ts);

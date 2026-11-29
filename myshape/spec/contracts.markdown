@@ -51,6 +51,7 @@ fork 裡看板新增的檔案、改到上游檔案的三處例外與 fork 的硬
 | `data/myshape/decisions.json` | 0644 | 每個 home 上一次讀到的待決事項與已關的待決事項的游標（第 3.7 節） | 只有看板服務 |
 | `data/myshape/hashtags.json` | 0644 | hashtag、每個議題貼了哪些、命名視圖與 hashtag 設定（第 3.8 節） | 只有看板服務 |
 | `data/myshape/schedules.json` | 0644 | 排程、開著的場次、每個排程最近十場、使用者的排程設定，與刪掉 30 天內的排程（第 3.9 節） | 只有看板服務 |
+| `data/myshape/summary-gaps.json` | 0644 | 看板開始找缺的摘要的那一刻，`{"v":1,"since":"<UTC>"}`（第 7.1 節「缺摘要」） | 只有看板服務，只在第一次用這一版啟動時 |
 | `data/myshape/lifecycle.json` | 0644 | 期限設定、先不關的日期，與看板記下的每張計時中的卡何時進入那個狀態、兩種看板的卡（[lifecycle](lifecycle.markdown) 第 6 節） | 只有看板服務 |
 | `data/myshape/confirmations.json` | 0644 | 使用者在頁面上確認過的程式：每支程式一筆，完整路徑、程式內容與設定檔內容的 SHA-256、時間，加上一次改動的 `outbox`（第 7 節） | 只有看板服務，只在頁面上的確認動作 |
 | `data/<task-id>/topic` | 0644 | 議題標記，每個 home 各自一份 | `fm-board.sh tag`（first mate 這一側；看板經 feed 讀） |
@@ -67,7 +68,7 @@ fork 裡看板新增的檔案、改到上游檔案的三處例外與 fork 的硬
 | `config/myshape-aggregator.json` | 0644，別的帳號不能寫 | 看板接哪個 aggregator：名稱與 feed、deliver 兩支程式的路徑（第 7 節）；看板只讀 | 使用者，或 aggregator 照使用者的意思寫（first mate 是 `fm-board.sh setup`、`bind` 與 session start） |
 | `config/fleet-ledger` | — | 上游的帳本旗標，每個 home 各一 | `fm-board.sh setup`（first mate 這一側） |
 
-每次改寫整個檔（`topics.json`、`topics-archive.json`、`offsets.json`、`notify-pending.json`、`aggregator.json`、`todos.json`、`decisions.json`、`confirmations.json`、`hashtags.json`、`schedules.json`、`lifecycle.json`、`token`、`port`、`pid`）都用同目錄的暫存檔 `<檔名>.tmp-<pid>` 加 rename。
+每次改寫整個檔（`topics.json`、`topics-archive.json`、`offsets.json`、`notify-pending.json`、`aggregator.json`、`todos.json`、`decisions.json`、`confirmations.json`、`hashtags.json`、`schedules.json`、`lifecycle.json`、`summary-gaps.json`、`token`、`port`、`pid`）都用同目錄的暫存檔 `<檔名>.tmp-<pid>` 加 rename。
 
 ### 3.1 `data/topics.json`
 
@@ -555,11 +556,17 @@ deliver 的程式能執行之後，`waiting` 的寫入照稽核紀錄的順序�
 
 - `answer` 的 `mode` 照 hold 記下的處理方式（第 8 節），不是使用者選的；`question_sha256` 是問題全文的 SHA-256。
 - `tag` 的 `last_tag_line` 是看板送出時看到的那個 task 最後一行議題標記，沒有就是空字串。重試之前看板先重讀那個 home：標記已經是這個議題就算送達，已經被別人改成別的就算別處已處理。
-- `notice` 的 `event`：`topic.dispatchable`（議題離開「待辦」或重開，之後 30 秒沒再動）、`topic.merged`、`topic.archived`、`topic.kept`（先不關）、`topic.confirmed`（舊版留下的提議在啟動時確認）、`todo.claimed`（使用者按了做完了）、`todo.closed`（一個要你動手的項目離開看板）、`schedule.upcoming`（一場快到了）、`schedule.due`（一場的時間到了）、`schedule.missed`（看板沒在跑時一場整個過去了）、`schedule.closed`（使用者在頁面上結束或跳過一場已經送過通知的時段）、`stall.nudge`（看板提醒 aggregator：有卡過了提醒期限還沒有人接手，[lifecycle](lifecycle.markdown) 第 1 節）。`text` 寫的是發生了什麼，例如「議題「帳務」重開，排在「高」最後，現在可派」，不寫要跑什麼。
+- `notice` 的 `event`：`topic.dispatchable`（議題離開「待辦」或重開，之後 30 秒沒再動）、`topic.merged`、`topic.archived`、`topic.kept`（先不關）、`topic.confirmed`（舊版留下的提議在啟動時確認）、`todo.claimed`（使用者按了做完了）、`todo.closed`（一個要你動手的項目離開看板）、`schedule.upcoming`（一場快到了）、`schedule.due`（一場的時間到了）、`schedule.missed`（看板沒在跑時一場整個過去了）、`schedule.closed`（使用者在頁面上結束或跳過一場已經送過通知的時段）、`stall.nudge`（看板提醒 aggregator：有卡過了提醒期限還沒有人接手，[lifecycle](lifecycle.markdown) 第 1 節）、`summary.missing`（一個 task 的 PR 就緒或合併之後，看板等了 15 分鐘還沒有收到它的摘要，見下面「缺摘要」）。`text` 寫的是發生了什麼，例如「議題「帳務」重開，排在「高」最後，現在可派」，不寫要跑什麼；只有 `summary.missing` 用平常的話說要寫哪一種摘要，仍然不放可以直接跑的指令。
 - 排程的通知：`text` 是固定的句子，填議題現在的名稱與 id、當地時間、這一場的鍵與 rt 的固定詞，不放排程的標題，例如「排程「週會」11-30（一）10:00 開始，還有 15 分鐘（議題 weekly-sync，這一場 weekly-sync:20261130T0200Z）（hard-rt）」、「排程「週會」11-30（一）10:00 時間到了（議題 …，這一場 …）（晚了 7 分鐘）（hard-rt）」、「排程「看信」11-27（五）06:00 錯過了：看板當時沒在跑，這一場沒有通知（議題 …，這一場 …）（soft-rt）」、「排程「週會」11-30（一）10:00 那一場，使用者在看板上結束了，不用準備了（議題 …，這一場 …）」。rt 是 `none` 時不加詞。另帶 `topic {id, name}` 與 `occurrence`：`key`、`at`（UTC）、`local`（例如 `2026-11-30T10:00+08:00`）、`phase`（`pre`、`start`、`missed`、`closed`）、`rt`，時鐘送的另有 `expires_at`，`pre` 與 `start` 另有 `late_min`。first mate 那一側只把 `text` 轉成筆記。
 - 時鐘送的三種用固定的 `id` `w-s-<排程 id>-<T 的 UTC>-<pre|start|missed>`，同一個 id 不會交兩次。過期就不交出：`schedule.upcoming` 到 T、`schedule.due` 到那一場的 `closes_by`、`schedule.missed` 到同一個排程下一場的「快到了」（提前分鐘數是 0 時到下一場的 T）；每一次嘗試之前、從等待放行之前、重啟後接續之前與重送之前都檢查，過期的記成 `expired`。
 - 舊版看板送過 `decision.front`（排隊的一張卡輪到了）。看板不再送它；換上這一版之前已經在寫入紀錄裡、還沒送完的那一則，照它存下的樣子送，aggregator 照不認得的 `event` 處理。
 - 提醒（`stall.nudge`）：`text` 是固定的句子，開頭「看板提醒：這些卡沒有人接手，期限到了就交給使用者決定：」，接著每張卡一段，用「；」分開，最後是「。」。一段是「議題「<名稱>」（id <id>）的 <卡的名稱>（<原因>，滿 <交給使用者的期限>交給使用者）」，沒有議題的是「沒有議題的 <卡的名稱>（…）」，議題本身沒有工作的是「議題「<名稱>」（id <id>）沒有任何開著的工作，滿 <期限>成為「沒人處理的議題」交給使用者」；一張卡同時有兩個原因時兩段原因寫在同一個括號裡，用「；」分開；沒有人接的排程寫「連續第 <n> 場沒有人接就交給使用者」。卡的名稱只用 id、不放任何標題：讀來的卡是 `<home>/<task>`，要你動手的項目是「要你動手 <id>」，排程是「排程 <id>」；原因是期限設定裡那一項的名稱（[lifecycle](lifecycle.markdown) 第 5 節）。例如「看板提醒：這些卡沒有人接手，期限到了就交給使用者決定：議題「帳務重構」（id billing）的 main/foo（停著、沒有日期也沒有等的項目，滿 3 天交給使用者）；議題「X」（id x）沒有任何開著的工作，滿 3 天成為「沒人處理的議題」交給使用者。」。不帶 `topic`，不放待決事項的問題、hold 的原因或項目的內容。同一次判斷到期的合成一則；`id` 是固定的 `w-n-<SHA-256 前 16 位>`，雜湊的是每張卡的鍵、狀態與開始計時的時間，同一段卡住只提醒一次，重啟之後也一樣。看板先把「提醒過了」存進 `lifecycle.json`，存好了才交出。
+- 缺摘要（`summary.missing`，`myshape/src/summary-gaps.ts`）：一個 task 的帳本有 `task.pr_ready`（要 `ready` 摘要）或 `task.merged`（要 `landed` 摘要），15 分鐘後看板還沒有對應的摘要，看板交給 aggregator 一則，並在議題頁那一列標出（[stage-5](stage-5-browser.markdown) 議題頁第 4 項）。`text` 是固定的句子「看板沒有收到一則摘要：home「<home>」的 task「<task>」<PR 已就緒｜已合併>（PR <網址>），15 分鐘後看板還沒有收到它的 <ready｜landed> 摘要。這不是要使用者決定的事，不用開待決事項，也不用動任何卡：請照規則裡寫摘要的那一條，為這個 task 寫一則一到三句的 <ready｜landed> 摘要。同一個缺口只通知一次。」；帳本沒有可用的網址時括號裡是「帳本裡沒有可用的 PR 網址」。句子要自己說清楚，因為收到的一方可能把看不懂的看板通知當成要使用者決定的事；它不放指令，`summary` 的寫法由規則給。不帶 `topic` 或任何別的欄位。
+  - 什麼算缺口：每個 (home, task) 只看最新的一筆 `task.pr_ready` 與最新的一筆 `task.merged`，缺口從同一個 PR 網址的第一筆算起：同一個 PR 重新登記不是新的缺口，換了一個 PR 就重新算，舊 PR 的摘要不算數。同一個 home、同一個 task、從那時起有一則對應種類的摘要就不缺；摘要的時間可以早那一列 5 分鐘以內，因為帳本的時間是那個 home 的時鐘。`ready` 缺口由 `ready` 或 `landed` 摘要回答，`landed` 缺口只由 `landed` 摘要回答。PR 就緒之後合併、中間沒有摘要：只算一個缺口，`landed` 的，標在合併那一列；合併之後就緒的摘要已經沒有用，落地的摘要才是使用者要知道的。
+  - 撤回：撤回的是回答過這個缺口的摘要（它的時間在缺口開始之後，或早 5 分鐘以內；撤回舊 PR 的摘要不算）、又沒有其他還有效的摘要回答它時，缺口重開，從撤回那一刻重新等 15 分鐘；等滿了頁面再標出，並送一則新的通知（缺口開始的時間是撤回的時刻，所以 `id` 不同）。15 分鐘內寫了新的摘要就什麼都不發生。
+  - 上線：看板第一次用這一版啟動時把那一刻寫進 `data/myshape/summary-gaps.json`，之後照檔裡的。帳本時間早於它的列從來不是缺口，不通知、不標，撤回也不會讓它們變成缺口；上線之前缺的摘要不補。這個檔讀不懂或寫不進去時，這一次啟動完全不找缺口，`service.log` 寫一行 `summary gaps off: …`，檔照原樣留著：看板從不猜一個更早的時間。
+  - 欄位的來源與檢查：home、task 與網址都來自那個 home 的帳本那一列，看板在算缺口時檢查（帳本本身只檢查型別）。home 與 task 要是 id 的形狀（英數、`.`、`_`、`-`，不以 `.` 或 `-` 開頭），home 最多 64 字、task 最多 128 字，不合的列不是缺口；網址要是 `http://` 或 `https://` 開頭，只有網址用的一般字元（沒有空白、控制字元、格式字元、引號、反引號、`$`、括號），最多 300 字，不合或沒有時句子裡寫「帳本裡沒有可用的 PR 網址」。看板現在不讀的 home 的缺口先不送（那時它的摘要也寫不進來），讀到那個 home 之後再送。
+  - 只送一次：`id` 是固定的 `w-g-<SHA-256 前 16 位>`，雜湊的是 home、task、摘要的種類、PR 網址與缺口開始的時間，不含讀到的時間。交過的 `id` 留在 `audit.jsonl`（只追加，不輪替，第 3.5 節），重啟時讀回來，同一個 `id` 再交一次什麼都不做，所以每個缺口只交一次，重啟之後也一樣。每 30 秒的時鐘找一次。
 - 〔請 <aggregator> 處理〕：使用者在一個議題的「沒人接」卡上按了，看板送一則 `message`（既有的種類，議題就是那張卡的議題），`text` 是固定的句子「使用者請你處理議題「<名稱>」（id <id>）的「沒人接」卡：<卡的名稱>（<原因>）；…。<N3 的期限>內這些卡沒有離開逾期的狀態，卡會回到使用者面前，那時不能再請你處理。」（<N3 的期限> 是期限設定的 N3，預設「1 天」），成員是頁面上列的那幾張，名稱與原因的寫法同提醒；`id` 是固定的 `w-a-<SHA-256 前 16 位>`，雜湊的是卡的鍵與它出現的時間，一張卡只送一次。沒有議題的那張卡沒有這個按鈕。
 - 歸到議題：「沒人接」卡上沒有議題的成員有既有的歸併選單（排隊中的項目寫「歸到…」、agent 寫「歸併到…」），送的是既有的 `tag`（`home`、`task` 是那個成員的），和未分類區的歸併一樣。
 - 要你動手的通知帶 `item`：項目的 `id`、`title`，與放上看板時給的 `ref`（沒給是空字串）。`todo.closed` 另帶 `by`（`captain` 是使用者在頁面上按的，`aggregator` 是 aggregator 自己的 `todo done` 或 `todo obsolete`）與 `words`（`做完了`、`不做了`、`撤下`）。
@@ -642,6 +649,7 @@ first mate 這一側的 `deliver` 每一種跑哪個指令、怎麼對應結果�
 | 同時進行的 `topics` 呼叫 | 所有 home 合起來最多 2 個 |
 | `myshape.sh` 等一個請求的回應 | 12 秒（補讀的上限再加 2 秒，讓回應在 client 放棄前送到） |
 | 生命週期的期限 | 使用者的設定，預設與範圍在 [lifecycle](lifecycle.markdown) 第 5 節（`myshape/src/lifecycle-settings.ts`）；每次讀好一個 home 之後與每 30 秒的時鐘判斷一次 |
+| 缺摘要的等待 | 15 分鐘，從帳本那一列（同一個 PR 的第一筆）或撤回的那一刻起算；摘要可以早那一列 5 分鐘；每 30 秒的時鐘判斷一次（第 7.1 節「缺摘要」） |
 | `service.log` 輪替 | 啟動時超過 1 MiB 就改名成 `service.log.1`，只留一份 |
 | 一次讀取的輸出 | 最多 4 MiB |
 | 狀態數字（第 4.1 節） | 每個 home 最多 16 個組、64 筆；`stale_after_s` 預設 900 秒，範圍 10 到 86400 秒；量的時間最多可以比看板的時鐘晚 60 秒 |

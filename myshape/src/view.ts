@@ -20,6 +20,7 @@ import type { Evaluation, IdleView, LifecycleContext, StallView } from "./lifecy
 import { TURN_ORDER } from "./lifecycle-settings.js";
 import { boardMetrics } from "./metrics.js";
 import type { HomeMetricsView } from "./metrics.js";
+import type { SummaryGap } from "./summary-gaps.js";
 
 export type Light = "decide" | "stuck" | "working" | "done" | "unknown";
 export type HomeVersion = "same" | "different" | "incompatible" | "unreported" | "unknown";
@@ -59,6 +60,8 @@ export interface ViewInput {
   label: string;
   /** What every card's lifecycle reads besides the view; none means no clocks and every read home fresh. */
   lifecycle?: LifecycleContext;
+  /** The summaries still missing (summary-gaps.ts), whose ledger rows are marked. */
+  gaps?: readonly SummaryGap[];
 }
 
 export type Placement =
@@ -176,6 +179,8 @@ export interface UpdateView {
   text: string;
   pr: string | null;
   topic: string | null;
+  /** A task.pr_ready or task.merged line whose summary has not come (summary-gaps.ts). */
+  no_summary?: true;
 }
 
 /** A hands-on item that left the page, with the records of its life on the board, newest first. */
@@ -693,8 +698,16 @@ function boardUpdate(event: BoardEvent, input: ViewInput): UpdateView {
   };
 }
 
-/** Each ledger line with the topic its task had then, the newest LEDGER_PER_TOPIC per topic. */
+function gapKey(home: string, task: string, event: string, ts: number): string {
+  return `${home}\t${task}\t${event}\t${ts}`;
+}
+
+/**
+ * Each ledger line with the topic its task had then, the newest
+ * LEDGER_PER_TOPIC per topic, and every line marked as missing its summary.
+ */
 function ledgerUpdates(input: ViewInput, placer: Placer): UpdateView[] {
+  const gaps = new Set(input.gaps?.map((gap) => gapKey(gap.home, gap.task, gap.event, gap.rowTs)));
   const lines = ledgerEvents(input)
     .map((event): UpdateView => ({
       ts: event.ts,
@@ -705,13 +718,16 @@ function ledgerUpdates(input: ViewInput, placer: Placer): UpdateView[] {
       text: ledgerText(event),
       pr: prOf(event),
       topic: placer.at(event.home, event.task, event.ts * 1000).topic,
+      ...(gaps.has(gapKey(event.home, event.task, event.event, event.ts))
+        ? { no_summary: true }
+        : {}),
     }))
     .toSorted((a, b) => b.ts - a.ts);
   const kept = new Map<string | null, number>();
   return lines.filter((line) => {
     const count = kept.get(line.topic) ?? 0;
     kept.set(line.topic, count + 1);
-    return count < LEDGER_PER_TOPIC;
+    return count < LEDGER_PER_TOPIC || line.no_summary === true;
   });
 }
 

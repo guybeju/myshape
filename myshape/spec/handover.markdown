@@ -106,6 +106,7 @@ trash "$H"                                        # 再把暫時的 home 丟進�
 | C61 | 完成 | 這一條進 `carry` 的 PR |
 | C62 | 完成：生命週期、看板的兩種卡、一條佇列、期限設定（第一步）；提醒、「請 <aggregator> 處理」、讀取契約的新欄位、沒有頁面時的慢讀、兩個 aggregator 的轉接與規則範本 v14（第二步）；同步進 `carry` 在下一步 | 這一條進 `carry` 的 PR |
 | C63 | 完成：要使用者決定的卡全部同時顯示，沒有上限與 `decision.front`；同步進 `carry` 在下一步 | 這一條進 `carry` 的 PR |
+| C64 | 完成：看板找出缺的摘要，送 `summary.missing`、在議題頁標出，`service.log` 記被拒絕的 `summary` 與 `retract`；規則範本與同步進 `carry` 在下一步 | 這一條進 `carry` 的 PR |
 
 C19 在 2026-11-18 改定：作答時送 `done` 還是 `release`，照開 hold 時記下的處理方式，卡片只剩一個送出鈕（見 C19）。
 

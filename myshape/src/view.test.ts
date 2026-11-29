@@ -1132,6 +1132,37 @@ describe("updates and summaries", () => {
     expect(view.updates.at(-1)).toMatchObject({ source: "board", text: "created long ago" });
   });
 
+  it("marks the ledger line of a missing summary, and keeps it past the per-topic cut", () => {
+    const busy = Array.from({ length: LEDGER_PER_TOPIC + 5 }, (_unused, index) =>
+      ledger("t", "task.status", day(5) + 10 + index),
+    );
+    const pr = "https://x/pull/1";
+    const events = [
+      ledger("t", "task.pr_ready", day(5), { pr }),
+      ledger("t", "task.merged", day(5) + 5, { pr }),
+      ledger("u", "task.merged", day(5) + 5, { pr }),
+      ...busy,
+    ];
+    const gap = {
+      home: "main",
+      task: "t",
+      kind: "landed" as const,
+      event: "task.merged" as const,
+      rowTs: day(5) + 5,
+      since: day(5) + 5,
+      pr,
+    };
+    const view = buildView(input({ homes, events, gaps: [gap] }));
+    const merged = view.updates.filter((update) => update.event === "task.merged");
+    expect(merged.map((update) => `${update.task}@${update.topic}:${update.no_summary}`)).toEqual([
+      "t@n2:true",
+      "u@n1:undefined",
+    ]);
+    expect(view.updates.some((update) => update.event === "task.pr_ready")).toBe(false);
+    const plain = buildView(input({ homes, events })).updates;
+    expect(plain.some((update) => update.no_summary !== undefined)).toBe(false);
+  });
+
   it("shows a tag made by command, and a page tag once, through its record", () => {
     const tagged = [
       home("main", {

@@ -253,9 +253,20 @@ function parseRetraction(text: string): Retraction | null {
   };
 }
 
+/** When a summary of `kind` for the home's task, written at `target`, was taken off the board. */
+export interface RetractionMark {
+  ts: number;
+  home: string;
+  task: string;
+  kind: SummaryKind;
+  target: number;
+}
+
 export class Summaries {
   /** The summaries in effect: every stored one that was not retracted later. */
   readonly all: Summary[] = [];
+  /** Every retraction that took a summary off the board, in the order they were made. */
+  readonly retractions: RetractionMark[] = [];
 
   constructor(private readonly file: string) {
     for (const line of readCompleteLines(file)) {
@@ -276,7 +287,10 @@ export class Summaries {
         known.ts === target.ts &&
         known.text === target.text,
     );
-    if (at !== -1) this.all.splice(at, 1);
+    if (at === -1) return;
+    this.all.splice(at, 1);
+    const { ts, home, task } = retraction;
+    this.retractions.push({ ts, home, task, kind: target.kind, target: target.ts });
   }
 
   /** Stores `summary` unless an identical one is in effect; returns whether it was new. */
