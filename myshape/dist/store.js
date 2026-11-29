@@ -13,7 +13,7 @@ import { emptyConfirmations } from "./confirmations.js";
 import { carryMarks, emptyTodos, isValidItemId, withProjection } from "./todos.js";
 import { emptyHashtags, parseHashtags, reconcile } from "./hashtags.js";
 import { emptySchedules, parseSchedules } from "./schedules.js";
-import { emptyLifecycle } from "./lifecycle.js";
+import { clockOf, emptyLifecycle } from "./lifecycle.js";
 import { TIMED_STATES, parseSettings } from "./lifecycle-settings.js";
 const FILE_MODE = 0o644;
 function parseCloseProposal(raw) {
@@ -646,12 +646,19 @@ function parseClock(raw) {
     const since = stringField(raw, "since");
     if (state === undefined || since === null || Number.isNaN(Date.parse(since)))
         return null;
-    return {
-        state,
-        since,
-        sig: textField(raw, "sig"),
-        ...(raw["reminded"] === true ? { reminded: true } : {}),
-    };
+    return clockOf({ state, since, sig: textField(raw, "sig") }, raw["reminded"] === true, leftOf(raw));
+}
+/** The timed states a clock's card left after a reminder, with a time each; anything else is skipped. */
+function leftOf(raw) {
+    const given = raw["left"];
+    if (!isRecord(given))
+        return {};
+    return Object.fromEntries(Object.entries(given).flatMap(([name, at]) => {
+        const state = TIMED_STATES.find((timed) => timed === name);
+        if (state === undefined || typeof at !== "string" || Number.isNaN(Date.parse(at)))
+            return [];
+        return [[state, at]];
+    }));
 }
 /** A window the captain gave a 沒人接 card: its time field and the members it covers, or null. */
 function windowOf(raw, field) {

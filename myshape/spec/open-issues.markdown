@@ -555,6 +555,16 @@ C58、C59 合併時留下的三個後續（guybeju/firstmate#63、guybeju/firstm
 - 之後主 home 規則範本升到 v17 寫了那一行：寫摘要那一行的時機多了「看板說缺摘要時（照它填參數；不是我的決定）」，同一版也改了提議關閉那一行（`topic-close-propose-diagnose` 的報告）。三個範本合計 1598，上限 1600 不變，靠刪幾個多餘的字。真的 home 要由使用者明講之後重跑 `install-rules`。
 - 防呆：`summary-gaps.test.ts`（等待前後、上線、home／task／種類的配對、PR 就緒後合併、同一個 PR 重新登記與換 PR、撤回、帳本欄位的檢查、通知的句子與固定 id、上線檔、拒絕的那一行）、`writes.test.ts`（重啟之後同一個 id 不再交出）、`view.test.ts` 與 `page/parts.test.ts`（頁面的標記）、`storage.test.ts`（撤回的時刻），與 first mate 這一側的 `stage-2-deliver.sh`。
 
+### C65　讀取一下有、一下沒有的狀態重複提醒
+
+2026-11-29 查到：從 04:30Z 起使用者的收件匣收到同一則「看板提醒」35 次，後來大約每分鐘一次，提醒的是兩個停著的 agent「狀態讀不懂」。home 的讀取給這兩個 agent 的狀態在 `paused` 與 `unknown`（source `none`）之間來回；每次回到 A6（提醒是立刻）計時重新開始，提醒的 id 雜湊了開始計時的時間，所以每次都是一則新的提醒。為什麼讀到 `unknown` 是 first mate 那一側的事，另外處理。
+**做法**（[lifecycle](lifecycle.markdown) 第 1、5、6、7 節，[contracts](contracts.markdown) 第 7.1 節）：
+
+- 每張卡的計時記下它提醒過之後離開的狀態與離開的時刻（`left`）；離開不到 2 小時（`REMIND_AGAIN_MINUTES`）又回到同一個狀態，到期只記下提醒過了，不再交出。提醒的句子、種類與 id 的算法都不變，計時與交給使用者的期限也不變。
+- 沒有改 A6 的預設：`lifecycle.json` 存了完整的期限設定，改預設碰不到已經在跑的看板。
+- 還留著的：中間經過不計時狀態的卡（D9 與 D1、Q9 與 Q2 等）每次回來仍會再提醒（lifecycle 第 7 節）。
+- 防呆：`lifecycle.test.ts` 的「an agent read that comes and goes」（來回的重現、sig 變了照舊、留下的狀態只提醒一次、2 小時的邊界、另一個狀態照常提醒）與 `storage.test.ts`（`left` 讀回來欄位順序不變、不合法的略過）。
+
 ### C28　使用者的 ub-mode 與全域規範裡沒有做到的
 
 - 測試不是每一步都先寫：第一段與之後的修正是測試先行；第二段起多半是程式與測試一起寫，再用測試把問題找出來（找到的都記在上面）。單元測試是全部寫完之後才補的。

@@ -5,6 +5,7 @@
 // commits what evaluate returns.
 import {
   DATE_GRACE_MINUTES,
+  REMIND_AGAIN_MINUTES,
   TIMED_STATES,
   defaultSettings,
   durationWords,
@@ -133,12 +134,17 @@ export interface Card {
   sig: string;
 }
 
-/** When the board first saw a card in the timed state it is in, and whether it reminded the aggregator of it since. */
+/**
+ * When the board first saw a card in the timed state it is in, whether it
+ * reminded the aggregator of it since, and each timed state the card left
+ * after a reminder, with when it last left it.
+ */
 export interface Clock {
   state: TimedState;
   since: string;
   sig: string;
   reminded?: true;
+  left?: Partial<Record<TimedState, string>>;
 }
 
 /**
@@ -631,15 +637,46 @@ export function nextClocks(
   cards: readonly Card[],
   context: Pick<LifecycleContext, "fresh" | "present" | "nowMs">,
 ): Record<string, Clock> {
-  const now = new Date(context.nowMs).toISOString();
   const clocks: Record<string, Clock> = {};
   for (const found of cards) {
     if (!isTimed(found.state)) continue;
     const old = previous[found.key];
     const same = old !== undefined && old.state === found.state && old.sig === found.sig;
-    clocks[found.key] = same ? { ...old } : { state: found.state, since: now, sig: found.sig };
+    clocks[found.key] = same ? { ...old } : restarted(old, found, context.nowMs);
   }
   return { ...carriedClocks(previous, cards, context), ...clocks };
+}
+
+/** Whether `at` is less than REMIND_AGAIN_MINUTES before `nowMs`. */
+function lately(at: string, nowMs: number): boolean {
+  return nowMs - Date.parse(at) < REMIND_AGAIN_MINUTES * 60_000;
+}
+
+/**
+ * A card's new clock from now: it keeps the states its card left lately
+ * after a reminder, the one it leaves now among them when it was reminded of
+ * it. A new sig in the same state is a new run, as before: it leaves nothing.
+ */
+function restarted(old: Frozen<Clock> | undefined, found: Card, nowMs: number): Clock {
+  const now = new Date(nowMs).toISOString();
+  const kept = Object.entries({ ...old?.left }).filter(([, at]) => lately(at, nowMs));
+  const leaves = old?.reminded === true && old.state !== found.state;
+  const leaving = leaves ? [[old.state, now] as const] : [];
+  const left = Object.fromEntries([...kept, ...leaving]);
+  return clockOf({ state: found.state as TimedState, since: now, sig: found.sig }, false, left);
+}
+
+/** A clock with its fields in the order lifecycle.json is read in, so an unchanged one compares equal. */
+export function clockOf(
+  start: Pick<Clock, "state" | "since" | "sig">,
+  reminded: boolean,
+  left: Frozen<Partial<Record<TimedState, string>>>,
+): Clock {
+  return {
+    ...start,
+    ...(reminded ? { reminded: true as const } : {}),
+    ...(Object.keys(left).length > 0 ? { left: { ...left } } : {}),
+  };
 }
 
 /** The clocks that outlast a look that cannot see their card: it is 看不清 now, or its home was not read well. */
@@ -852,9 +889,12 @@ export function evaluate(view: BoardView, context: LifecycleContext): Evaluation
   };
   const step = stallStep(store.stalls, raised.members, nameOf, nowMs);
   const idle = idleStep(store.idle, raised.idle, nameOf, nowMs);
-  const reminded = remindedNow(cards, clocks, context);
-  for (const found of reminded)
-    clocks[found.key] = { ...(clocks[found.key] as Clock), reminded: true };
+  const due = dueNow(cards, clocks, context);
+  const reminded = due.filter((found) => !toldLately(clocks[found.key] as Clock, nowMs));
+  for (const found of due) {
+    const { state, since, sig, left } = clocks[found.key] as Clock;
+    clocks[found.key] = clockOf({ state, since, sig }, true, { ...left });
+  }
   const text = idleText(store.settings, context.label);
   const byKey = new Map(cards.map((found) => [found.key, found]));
   return {
@@ -882,11 +922,11 @@ export function evaluate(view: BoardView, context: LifecycleContext): Evaluation
 }
 
 /**
- * The cards this look reminds the aggregator of: past the reminder deadline,
+ * The cards whose reminder is due in this look: past the reminder deadline,
  * not yet past the escalation one (those go to the captain instead), not
  * reminded since their clock started, and, for a read card, of a home read well.
  */
-function remindedNow(
+function dueNow(
   cards: readonly Card[],
   clocks: Frozen<Record<string, Clock>>,
   context: LifecycleContext,
@@ -899,6 +939,16 @@ function remindedNow(
     if (!due || overdue(clock, settings, context.nowMs)) return false;
     return found.home === null || context.fresh.has(found.home);
   });
+}
+
+/**
+ * Whether the aggregator was reminded of this card in this state lately: the
+ * card left the state after that reminder, and came back, less than
+ * REMIND_AGAIN_MINUTES ago. Then the reminder due now is the same stuck run's.
+ */
+function toldLately(clock: Frozen<Clock>, nowMs: number): boolean {
+  const at = clock.left?.[clock.state];
+  return at !== undefined && lately(at, nowMs);
 }
 
 /** The reminded cards as the reminder names them: one line a card, its late states together (X6). */

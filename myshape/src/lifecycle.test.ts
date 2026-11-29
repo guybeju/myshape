@@ -704,6 +704,7 @@ describe("reminders", () => {
       state: "Q5",
       since: ago(0),
       sig: "",
+      left: { Q8: ago(0) },
     });
   });
 
@@ -751,6 +752,113 @@ describe("reminders", () => {
     expect(schedule.evaluation.nudge?.text).toContain(
       "議題「High」（id hi）的 排程 sync（沒有人接的排程，連續第 5 場沒有人接就交給使用者）",
     );
+  });
+});
+
+describe("an agent read that comes and goes", () => {
+  const topicOf = { w: "hi 2026-01-01T00:00:00Z" };
+  const read = (state: string, detail = ""): HomeSnapshot[] => [
+    home("main", {
+      report: report({ tasks: [task("w", state, { detail })], topics: topicOf }),
+    }),
+  ];
+
+  /** Looks a minute apart, each from the memory the one before saved; the reminders they handed over. */
+  function looks(reads: HomeSnapshot[][], from = emptyLifecycle(), startMs = NOW) {
+    let store = from;
+    const nudges: string[] = [];
+    reads.forEach((homes, index) => {
+      const nowMs = startMs + index * MINUTE;
+      const { evaluation } = evaluateBoard({
+        topics: topics(),
+        todos: emptyTodos(),
+        homes: homes.map((snapshot) => ({ ...snapshot, lastOkAt: nowMs - 1000 })),
+        events: [],
+        summaries: [],
+        nowMs,
+        staleMs: 180_000,
+        label: "plain",
+        lifecycle: context(store, { nowMs, readFrom: new Map([["main", nowMs - 1000]]) }),
+      });
+      if (evaluation.nudge !== null) nudges.push(evaluation.nudge.text);
+      store = { ...store, ...evaluation.memory };
+    });
+    return { nudges, store };
+  }
+
+  const paused = read("paused");
+  const unknown = read("unknown");
+
+  it("reminds once of one stuck run whose state flaps between paused and unreadable", () => {
+    const flap = [paused, unknown, unknown, unknown, paused, unknown, paused, unknown, unknown];
+    const { nudges } = looks([...flap, ...flap, ...flap]);
+    expect(nudges).toEqual([
+      "看板提醒：這些卡沒有人接手，期限到了就交給使用者決定：" +
+        "議題「High」（id hi）的 main/w（狀態讀不懂的 agent，滿 1 天交給使用者）。",
+    ]);
+  });
+
+  it("reminds again of a late state whose sig changes without leaving it, as before", () => {
+    const store = emptyLifecycle();
+    store.clocks["agent\tmain\tw"] = {
+      state: "A4",
+      since: ago(61 * MINUTE),
+      sig: JSON.stringify(["blocked", "a", null]),
+      reminded: true,
+    };
+    const moved = looks([read("blocked", "b")], store);
+    expect(moved.nudges).toEqual([]);
+    expect(looks([read("blocked", "b")], moved.store, NOW + 60 * MINUTE).nudges).toHaveLength(1);
+  });
+
+  it("reminds once when what the unreadable read says changes from read to read", () => {
+    const { nudges } = looks([read("unknown", "a"), paused, read("unknown", "b"), paused]);
+    expect(nudges).toHaveLength(1);
+  });
+
+  it("reminds once of a late state that stays, and not again from the memory it saved", () => {
+    const first = looks([unknown, unknown, unknown, unknown]);
+    expect(first.nudges).toHaveLength(1);
+    expect(first.store.clocks["agent\tmain\tw"]?.reminded).toBe(true);
+    const restarted = looks([unknown, unknown], first.store, NOW + 10 * MINUTE);
+    expect(restarted.nudges).toEqual([]);
+  });
+
+  it("reminds again of a state the card comes back to two hours or more after it left it", () => {
+    const left = looks([unknown, paused]).store;
+    const leftAt = NOW + MINUTE;
+    expect(left.clocks["agent\tmain\tw"]?.left).toEqual({ A6: new Date(leftAt).toISOString() });
+    expect(looks([unknown], left, leftAt + 2 * 60 * MINUTE - 1).nudges).toEqual([]);
+    expect(looks([unknown], left, leftAt + 2 * 60 * MINUTE).nudges).toHaveLength(1);
+  });
+
+  it("counts the two hours to when the reminder comes due, not to when the card came back", () => {
+    const blockedSince = (leftMs: number): LifecycleStore => {
+      const store = emptyLifecycle();
+      store.clocks["agent\tmain\tw"] = {
+        state: "A4",
+        since: ago(61 * MINUTE),
+        sig: JSON.stringify(["blocked", "", null]),
+        left: { A4: ago(leftMs) },
+      };
+      return store;
+    };
+    const blocked = [read("blocked")];
+    expect(looks(blocked, blockedSince(2 * 60 * MINUTE - 1)).nudges).toEqual([]);
+    expect(looks(blocked, blockedSince(2 * 60 * MINUTE)).nudges).toHaveLength(1);
+  });
+
+  it("still reminds of another late state, and forgets a state left two hours ago", () => {
+    const left = looks([unknown, paused]).store;
+    const leftAt = NOW + MINUTE;
+    const blocked = looks([read("blocked"), read("blocked")], left, leftAt + 2 * 60 * MINUTE);
+    expect(blocked.store.clocks["agent\tmain\tw"]?.left).toBeUndefined();
+    const soon = looks([read("blocked")], left, leftAt + 60 * MINUTE);
+    const late = looks([read("blocked")], soon.store, leftAt + 120 * MINUTE);
+    expect(late.nudges).toEqual([
+      "看板提醒：這些卡沒有人接手，期限到了就交給使用者決定：" +
+        "議題「High」（id hi）的 main/w（卡住的 agent，滿 1 天交給使用者）。",
+    ]);
   });
 });
 

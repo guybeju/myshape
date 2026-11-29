@@ -77,6 +77,13 @@ export const DEFAULT_DEADLINES = {
  * there then, the date no longer explains the wait (Q5, or Q1 with nothing held).
  */
 export const DATE_GRACE_MINUTES = DAY;
+/**
+ * A card back in a timed state it was reminded of, within this long after it
+ * left that state, is still the same stuck run: the reminder is not handed
+ * over again. Twice the slowest read interval (a remote home's 60 minutes), so
+ * a read that drops a state for a read or two does not remind twice.
+ */
+export const REMIND_AGAIN_MINUTES = 2 * HOUR;
 /** Decision 3, option A: 先不關 keeps a topic this many days unless the captain picks another. */
 export const KEEP_DEFAULT_DAYS = 14;
 /** Decision 3: the longest 先不關 or 延到 the captain may pick. */

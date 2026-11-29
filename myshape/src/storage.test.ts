@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { emptySchedules } from "./schedules.js";
-import { emptyLifecycle } from "./lifecycle.js";
+import { clockOf, emptyLifecycle } from "./lifecycle.js";
 import { emptyConfirmations } from "./confirmations.js";
 import * as files from "./files.js";
 import { Journal, Offsets, Summaries } from "./journal.js";
@@ -1153,6 +1153,21 @@ describe("lifecycle.json", () => {
     ]);
   });
 
+  it("reads back a clock the look made field for field, so an unchanged memory is not written again", () => {
+    const clock = clockOf(
+      { state: "A6", since: "2026-11-27T00:00:00.000Z", sig: '["unknown","",null]' },
+      true,
+      { A6: "2026-11-26T23:00:00.000Z", A2: "2026-11-26T22:00:00.000Z" },
+    );
+    const memory = { clocks: { "agent\tmain\tw": clock }, homes: {}, stalls: {}, idle: {} };
+    const board = boardOf(emptyState());
+    const result = commitChange(target, board, { file: "memory", memory, records: [] }, actor);
+    if (!result.ok) throw new Error(result.line);
+    expect(JSON.stringify(readBoard(paths).board.lifecycle.clocks)).toBe(
+      JSON.stringify(memory.clocks),
+    );
+  });
+
   it("reads what is whole, skips the rest, and reads a bad setting as its default", () => {
     fs.writeFileSync(
       paths.lifecycle,
@@ -1164,7 +1179,14 @@ describe("lifecycle.json", () => {
           ok: { state: "Q5", since: "2026-11-27T00:00:00Z" },
           told: { state: "Q9", since: "2026-11-27T00:00:00Z", reminded: true },
           unsure: { state: "Q5", since: "2026-11-27T00:00:00Z", reminded: "yes" },
+          back: {
+            state: "A2",
+            since: "2026-11-27T00:00:00Z",
+            left: { A6: "2026-11-26T23:59:00Z", A4: "x", Q99: "2026-11-26T23:59:00Z", A1: 3 },
+          },
+          flat: { state: "A2", since: "2026-11-27T00:00:00Z", left: "A6" },
           bad: { state: "Q99", since: "x" },
+          undated: { state: "Q5", since: "someday" },
           // An older board's 決定排隊 was never timed; a clock in it is skipped like any untimed state.
           "hold\tmain\tqueued": { state: "D2", since: "2026-11-27T00:00:00Z" },
         },
@@ -1190,6 +1212,13 @@ describe("lifecycle.json", () => {
       ok: { state: "Q5", since: "2026-11-27T00:00:00Z", sig: "" },
       told: { state: "Q9", since: "2026-11-27T00:00:00Z", sig: "", reminded: true },
       unsure: { state: "Q5", since: "2026-11-27T00:00:00Z", sig: "" },
+      back: {
+        state: "A2",
+        since: "2026-11-27T00:00:00Z",
+        sig: "",
+        left: { A6: "2026-11-26T23:59:00Z" },
+      },
+      flat: { state: "A2", since: "2026-11-27T00:00:00Z", sig: "" },
     });
     expect(lifecycle.stalls).toEqual({
       a: { since: "s", members: ["m"] },
