@@ -58,6 +58,8 @@ import type { CommitTarget, LeftoverProposal, StoredBoard } from "./store.js";
 import * as topics from "./topics.js";
 import { boardMetrics, metricFlags } from "./metrics.js";
 import type { TodoNotice } from "./todos.js";
+import { gapNotice, loadGoLive, summaryGaps, summaryRefusalLine } from "./summary-gaps.js";
+import type { SummaryGap, SummaryRefusal } from "./summary-gaps.js";
 import { buildView, evaluateBoard, isFresh, placeTask } from "./view.js";
 import type { AskMessage } from "./stalls.js";
 import type { ViewInput } from "./view.js";
@@ -129,6 +131,10 @@ interface Service extends Boot {
   clock: NodeJS.Timeout | null;
   /** What the last lifecycle look put in front of the captain, to tell the page when it changes. */
   lifecycleShown: string;
+  /** Go-live of the missing-summary check, epoch seconds; null leaves it off (summary-gaps.ts). */
+  goLive: number | null;
+  /** The missing summaries the page was last told of, to tell it when they change. */
+  gapsShown: string;
 }
 
 function log(message: string): void {
@@ -266,22 +272,52 @@ function summaryText(args: Record<string, unknown>): string | BoardResponse {
     : text;
 }
 
+type SummaryOp = "summary" | "retract";
+
+/** Turns a `summary` or `retract` request down, with a service.log line that never has its text. */
+function turnDown(
+  op: SummaryOp,
+  args: Record<string, unknown>,
+  reason: SummaryRefusal,
+  response: BoardResponse,
+): BoardResponse {
+  log(summaryRefusalLine(op, args, reason));
+  return response;
+}
+
 /** The summary a `summary` or `retract` request describes, or the response that turns it down. */
 async function summaryArg(
   service: Service,
-  op: string,
+  op: SummaryOp,
   args: Record<string, unknown>,
   deadline: number,
 ): Promise<Summary | BoardResponse> {
   const task = taskArg(args);
   const kind = SUMMARY_KINDS.find((name) => name === args["kind"]);
   if (task === null || kind === undefined)
-    return usage(`${op} 需要 task id 與 ready、report、failed、landed 其中一種。`);
+    return turnDown(
+      op,
+      args,
+      "usage",
+      usage(`${op} 需要 task id 與 ready、report、failed、landed 其中一種。`),
+    );
   const text = summaryText(args);
-  if (typeof text !== "string") return text;
+  if (typeof text !== "string") return turnDown(op, args, "text", text);
   const home = await homeArg(service, args, deadline);
-  if (typeof home !== "string") return home;
+  if (typeof home !== "string") return turnDown(op, args, "home", home);
   return { ts: epochSeconds(), home, task, kind, text };
+}
+
+/** A `summary` or `retract` handler whose failure, too, leaves its service.log line. */
+function logged(op: SummaryOp, handler: AsyncHandler): AsyncHandler {
+  return async (service, args) => {
+    try {
+      return await handler(service, args);
+    } catch (error) {
+      log(summaryRefusalLine(op, args, "error"));
+      throw error;
+    }
+  };
 }
 
 async function summary(service: Service, args: Record<string, unknown>): Promise<BoardResponse> {
@@ -298,7 +334,13 @@ async function retract(service: Service, args: Record<string, unknown>): Promise
   const wanted = await summaryArg(service, "retract", args, lookupDeadline());
   if ("ok" in wanted) return wanted;
   const gone = service.summaries.retract(wanted);
-  if (gone === null) return refused(`${wanted.task} 沒有可以撤回的 ${wanted.kind} 摘要。`);
+  if (gone === null)
+    return turnDown(
+      "retract",
+      args,
+      "nothing",
+      refused(`${wanted.task} 沒有可以撤回的 ${wanted.kind} 摘要。`),
+    );
   service.version += 1;
   return { ok: true, line: `ok 已撤回 ${wanted.task} 的 ${wanted.kind} 摘要：${gone.text}` };
 }
@@ -565,7 +607,38 @@ function viewInput(service: Service): ViewInput {
     staleMs: service.timings.staleMs,
     label: labelOf(service),
     lifecycle: lifecycleContext(service),
+    gaps: currentGaps(service),
   };
+}
+
+/** The summaries still missing now (summary-gaps.ts). */
+function currentGaps(service: Service): SummaryGap[] {
+  return summaryGaps({
+    events: service.journal.events,
+    summaries: service.summaries.all,
+    retractions: service.summaries.retractions,
+    goLive: service.goLive,
+    nowMs: Date.now(),
+  });
+}
+
+/**
+ * One look for missing summaries: tells the page when they changed, and hands
+ * the aggregator one summary.missing notice per gap under its fixed id, so a
+ * gap already handed over, before a restart too, is not handed over again. A
+ * gap of a home the board does not read now waits: its summary could not be
+ * written yet.
+ */
+function summaryGapTick(service: Service): void {
+  const gaps = currentGaps(service);
+  const shown = JSON.stringify(gaps);
+  if (shown !== service.gapsShown) service.version += 1;
+  service.gapsShown = shown;
+  for (const gap of gaps) {
+    if (gap.home !== MAIN_HOME && !service.poller.knows(gap.home)) continue;
+    const { id, text } = gapNotice(gap);
+    submitNotice(service, { kind: "notice", event: "summary.missing", text }, null, { id });
+  }
 }
 
 function sha256Hex(text: string): string {
@@ -713,8 +786,8 @@ const SERVICE_HANDLERS: Record<string, AsyncHandler> = {
   status: async (service) => ({ ok: true, line: "ok", data: statusData(service) }),
   stop: async () => ({ ok: true, line: "ok stop 看板服務已停止" }),
   "reset-token": async (service) => resetToken(service),
-  summary,
-  retract,
+  summary: logged("summary", summary),
+  retract: logged("retract", retract),
   which,
   find,
   "schedule-tick": async (service) => runClock(service),
@@ -893,6 +966,7 @@ function runClock(service: Service): BoardResponse {
     if (saved.appendError !== null) log(`records wait in the outbox: ${saved.appendError}`);
   }
   lifecycleTick(service);
+  summaryGapTick(service);
   voidEndedNotices(service);
   service.writes.expireOverdue();
   for (const notice of result.notices) submitScheduleNotice(service, notice);
@@ -1112,6 +1186,8 @@ function loadService(boot: Boot): Service {
     service.version += 1;
   };
   const decisions = new DecisionStore(paths.decisions);
+  const goLive = loadGoLive(paths.summaryGaps, Date.now());
+  if (goLive.problem !== null) log(goLive.problem);
   const service: Service = {
     ...boot,
     board: loaded.board,
@@ -1124,6 +1200,8 @@ function loadService(boot: Boot): Service {
     ipc: null,
     clock: null,
     lifecycleShown: "",
+    goLive: goLive.since,
+    gapsShown: "",
     aggregator,
     poller: new Poller(
       run,

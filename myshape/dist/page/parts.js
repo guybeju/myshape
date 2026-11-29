@@ -197,9 +197,16 @@ export function agentRow(view, actions, agent) {
 export function summaryRow(view, actions, summary, showTopic) {
     return h("div", { class: summary.kind === "failed" ? "upd summary failed" : "upd summary" }, h("span", { class: "t" }, when(summary.ts)), h("span", { class: "pill" }, SUMMARY_LABEL[summary.kind] ?? summary.kind), " ", showTopic ? [topicLink(view, summary.topic, actions), " "] : null, h("span", { class: "note" }, `${summary.home}/${summary.task}`), h("div", {}, summary.text), prLink(summary.pr));
 }
+/** What a ledger line is, with 「（還沒有摘要）」 while its summary has not come; "" for other lines. */
+export function ledgerLabel(update) {
+    if (update.source !== "ledger")
+        return "";
+    const label = EVENT_LABEL[update.event] ?? update.event;
+    return update.no_summary === true ? `${label}（還沒有摘要）` : label;
+}
 export function updateRow(update) {
     const ledger = update.source === "ledger";
-    const label = ledger ? (EVENT_LABEL[update.event] ?? update.event) : "";
+    const label = ledgerLabel(update);
     return h("div", { class: ledger ? "upd" : "upd system" }, h("span", { class: "t" }, when(update.ts)), update.task === null
         ? null
         : h("span", { class: "note" }, `${update.home ?? ""}/${update.task} `), [label, update.text].filter((part) => part !== "").join(" "), update.pr === null ? null : [" ", prLink(update.pr)]);

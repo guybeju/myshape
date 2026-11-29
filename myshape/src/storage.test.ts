@@ -187,6 +187,7 @@ describe("layout", () => {
       hashtags: "/d/myshape/hashtags.json",
       schedules: "/d/myshape/schedules.json",
       lifecycle: "/d/myshape/lifecycle.json",
+      summaryGaps: "/d/myshape/summary-gaps.json",
     });
   });
 
@@ -733,6 +734,17 @@ describe("journal", () => {
       "t:ready:first PR",
       "other:landed:landed",
     ]);
+    const marks = [
+      { ts: 9, home: "main", task: "t", kind: "landed" },
+      { ts: 9, home: "main", task: "t", kind: "ready" },
+    ];
+    expect(summaries.retractions).toEqual(marks);
+    expect(new Summaries(paths.summaries).retractions).toEqual(marks);
+    const stray = { ...reason, kind: "retract", target: { kind: "report", ts: 1, text: "never" } };
+    fs.appendFileSync(paths.summaries, `${JSON.stringify(stray)}\n`);
+    const reread = new Summaries(paths.summaries);
+    expect(reread.retractions).toEqual(marks);
+    expect(shown(reread)).toEqual(["t:ready:first PR", "other:landed:landed"]);
     expect(summaries.add({ ...landed, ts: 20 })).toBe(true);
     expect(shown(new Summaries(paths.summaries))).toEqual([
       "t:ready:first PR",

@@ -64,6 +64,8 @@ export interface BoardPaths {
   schedules: string;
   /** The lifecycle deadlines, 先不關 dates, and what the board saw of every timed card. */
   lifecycle: string;
+  /** When the board started looking for missing summaries (summary-gaps.ts go-live). */
+  summaryGaps: string;
 }
 
 export function boardPaths(config: Pick<BoardConfig, "state" | "data" | "config">): BoardPaths {
@@ -94,6 +96,7 @@ export function boardPaths(config: Pick<BoardConfig, "state" | "data" | "config"
     hashtags: path.join(boardDataDir, "hashtags.json"),
     schedules: path.join(boardDataDir, "schedules.json"),
     lifecycle: path.join(boardDataDir, "lifecycle.json"),
+    summaryGaps: path.join(boardDataDir, "summary-gaps.json"),
   };
 }
 

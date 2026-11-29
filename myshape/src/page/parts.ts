@@ -448,9 +448,16 @@ export function summaryRow(
   );
 }
 
+/** What a ledger line is, with 「（還沒有摘要）」 while its summary has not come; "" for other lines. */
+export function ledgerLabel(update: UpdateView): string {
+  if (update.source !== "ledger") return "";
+  const label = EVENT_LABEL[update.event] ?? update.event;
+  return update.no_summary === true ? `${label}（還沒有摘要）` : label;
+}
+
 export function updateRow(update: UpdateView): Child {
   const ledger = update.source === "ledger";
-  const label = ledger ? (EVENT_LABEL[update.event] ?? update.event) : "";
+  const label = ledgerLabel(update);
   return h(
     "div",
     { class: ledger ? "upd" : "upd system" },

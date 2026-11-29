@@ -187,6 +187,8 @@ export class Summaries {
     file;
     /** The summaries in effect: every stored one that was not retracted later. */
     all = [];
+    /** Every retraction that took a summary off the board, in the order they were made. */
+    retractions = [];
     constructor(file) {
         this.file = file;
         for (const line of readCompleteLines(file)) {
@@ -206,8 +208,11 @@ export class Summaries {
             known.kind === target.kind &&
             known.ts === target.ts &&
             known.text === target.text);
-        if (at !== -1)
-            this.all.splice(at, 1);
+        if (at === -1)
+            return;
+        this.all.splice(at, 1);
+        const { ts, home, task } = retraction;
+        this.retractions.push({ ts, home, task, kind: target.kind });
     }
     /** Stores `summary` unless an identical one is in effect; returns whether it was new. */
     add(summary) {
