@@ -258,7 +258,7 @@ function commandBlock(command: string): Child {
 }
 
 /** One step of a card: its instruction, then the commands to copy for it. */
-function todoStep(step: TodoView["steps"][number]): Child {
+function todoStep(step: NonNullable<TodoView["steps"]>[number]): Child {
   return h("li", {}, h("div", {}, step.text), step.commands.map(commandBlock));
 }
 
@@ -343,7 +343,7 @@ export function todoCard(
     h("div", {}, todo.what),
     todo.guidance === "" ? null : h("div", { class: "guide" }, todo.guidance),
     todo.commands.map(commandBlock),
-    todo.steps.length === 0 ? null : h("ol", { class: "steps" }, todo.steps.map(todoStep)),
+    todo.steps === undefined ? null : h("ol", { class: "steps" }, todo.steps.map(todoStep)),
     todoButtons(actions, todo, key),
     todoConfirm(page, actions, key),
   );

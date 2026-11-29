@@ -170,7 +170,7 @@ function todoConfirm(page, actions, key) {
  */
 export function todoCard(page, view, actions, todo, showTopic) {
     const key = `todo:${todo.task}`;
-    return h("div", { class: "card todo", "data-todo": todo.task }, h("div", { class: "meta" }, showTopic ? topicLink(view, todo.topic, actions) : null, h("span", { class: "note" }, todo.task)), h("b", {}, todo.title), todoNote(todo), h("div", {}, todo.what), todo.guidance === "" ? null : h("div", { class: "guide" }, todo.guidance), todo.commands.map(commandBlock), todo.steps.length === 0 ? null : h("ol", { class: "steps" }, todo.steps.map(todoStep)), todoButtons(actions, todo, key), todoConfirm(page, actions, key));
+    return h("div", { class: "card todo", "data-todo": todo.task }, h("div", { class: "meta" }, showTopic ? topicLink(view, todo.topic, actions) : null, h("span", { class: "note" }, todo.task)), h("b", {}, todo.title), todoNote(todo), h("div", {}, todo.what), todo.guidance === "" ? null : h("div", { class: "guide" }, todo.guidance), todo.commands.map(commandBlock), todo.steps === undefined ? null : h("ol", { class: "steps" }, todo.steps.map(todoStep)), todoButtons(actions, todo, key), todoConfirm(page, actions, key));
 }
 export function holdCard(page, view, actions, hold, showTopic) {
     const key = `answer:${hold.home}/${hold.task}`;

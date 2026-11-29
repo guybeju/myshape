@@ -74,7 +74,6 @@ function hands(extra: Partial<TodoView> = {}): TodoView {
     what: "把金鑰寫進路由器",
     guidance: "",
     commands: [],
-    steps: [],
     state: "open",
     reason: null,
     created_at: "T",

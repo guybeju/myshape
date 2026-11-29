@@ -957,7 +957,6 @@ describe("hands-on items", () => {
       what: "登入",
       guidance: "",
       commands: [],
-      steps: [],
       state: "rejected",
       reason: "沒起來",
       created_at: "2026-07-02T05:00:00Z",

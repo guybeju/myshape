@@ -131,8 +131,8 @@ export interface TodoView {
   guidance: string;
   /** The card's own commands, shown before its steps. */
   commands: string[];
-  /** Each step's instruction and its own commands, in the order given; none for a card without steps. */
-  steps: TodoStep[];
+  /** Each step's instruction and its own commands, in the order given; only a card with steps has it. */
+  steps?: TodoStep[];
   state: ItemState;
   reason: string | null;
   /** The state word todos.json holds for an item in the "unknown" state (O6); only such an item has it. */
@@ -1114,10 +1114,9 @@ function todoViews(input: ViewInput, view: BoardView): TodoView[] {
       what: item.action,
       guidance: item.guidance,
       commands: [...item.commands],
-      steps:
-        item.steps === undefined
-          ? []
-          : item.steps.map((step) => ({ ...step, commands: [...step.commands] })),
+      ...(item.steps === undefined
+        ? {}
+        : { steps: item.steps.map((step) => ({ ...step, commands: [...step.commands] })) }),
       state: item.state,
       reason: item.reason,
       ...(item.unknown_state === undefined ? {} : { unknown_state: item.unknown_state }),
