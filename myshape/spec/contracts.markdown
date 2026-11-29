@@ -19,7 +19,7 @@
 - **歸併**：把一個 agent 歸到一個議題，或把一個議題併進另一個議題。對 agent 而言就是在它所在的 home 補寫一筆議題標記。
 - **未分類區**：還需要一個議題的東西：沒有有效標記、還在跑的 agent，沒有歸屬的待決事項、worker 提問與這些 agent 的摘要，沒標議題的排隊項目。
   已經結束、沒有有效標記的 agent 與它們的摘要摺在最後的「已結束、沒標議題 N」，仍可歸併（C53）。
-- **要你動手的項目**：要使用者親手做的事（sudo 指令、登入）。看板自己存在 `data/myshape/todos.json`（第 3.6 節）：要做什麼（一行）、可以沒有的說明（不是指令，沒有複製鈕），與零到多個指令，每個原樣保存（C54）。aggregator 用 `myshape.sh todo add` 放上看板，每個項目在一個議題底下。
+- **要你動手的項目**：要使用者親手做的事（sudo 指令、登入）。看板自己存在 `data/myshape/todos.json`（第 3.6 節）：要做什麼（一行）、可以沒有的說明（不是指令，沒有複製鈕）、零到多個指令，每個原樣保存（C54），與可以沒有的依序的步驟：每一步一行說明，後面接著它自己的零到多個指令（C66）。aggregator 用 `myshape.sh todo add` 放上看板，每個項目在一個議題底下。
   看板存項目之前，first mate 的項目是主 home 原因以 `動手：` 開頭的 captain hold；舊版的 first mate 那一側把它們搬上看板，現在這種 hold 和其他 captain hold 一樣是待決事項（[adapter](../../fm-board/spec/adapter.markdown) 第 3.3 節）。看板自己不讀 hold 的文字。
 - **排程**：掛在一個議題上的時間規則：每天或每週某幾天的 `HH:MM`，加一個 IANA 時區。一個議題最多一筆排程；有排程的議題存在「待辦」（第 3.1、3.9 節）。看板自己存在 `data/myshape/schedules.json`，aggregator 用 `myshape.sh schedule …` 建立與回報，使用者的設定、上鎖與撤回只在頁面上（第 6.1 節）。
 - **一場**：排程規則算出的一個時刻 T，鍵是排程 id 加 T 的 UTC 時刻，例如 `weekly-sync:20261130T0200Z`。看板的時鐘在 T 減提前分鐘數時開這一場、送「快到了」，在 T 送「到了」，開著的一場到 `closes_by` 一定結束（第 3.9 節）。
@@ -178,6 +178,10 @@ fork 裡看板新增的檔案、改到上游檔案的三處例外與 fork 的硬
     "vpn-login": {
       "title": "登入 VPN", "topic": "solo", "action": "用公司帳號登入 VPN",
       "guidance": "只在公司網路外", "commands": ["sudo openconnect vpn.example.com"],
+      "steps": [
+        { "text": "確認連上了", "commands": ["ping -c1 intra.example.com"] },
+        { "text": "在瀏覽器打開內部網站", "commands": [] }
+      ],
       "state": "open", "reason": null, "at": "2026-11-20T02:00:00Z",
       "by": "firstmate", "ref": "", "captain_closes": false,
       "created_at": "2026-11-20T02:00:00Z"
@@ -188,7 +192,8 @@ fork 裡看板新增的檔案、改到上游檔案的三處例外與 fork 的硬
 ```
 
 - `state` 是看板不認得的字的項目照樣留著（頁面上是「狀態不明」，只能按「不做了」），寫回檔時照原來的字。
-- `items` 是還在看板上的項目，鍵是項目 id（議題 id 的文法，最長 128 字元，由放上看板的一方選）。`title`（一行，最多 200 字）、`action`（一行，最多 1000 字）、`commands`（最多 50 個）一定有，一行的欄位不能有控制字元或改變文字方向的字元；`guidance` 可以是空字串，`commands` 可以是空陣列，每個指令原樣保存。`topic` 是放上看板時的議題 id（合併後顯示時跟到新的 id），只有較早的看板搬上來、原本沒有議題的項目是 `null`。`state` 是 `open`、`claimed`、`rejected`、`obsolete`；`reason` 是 `rejected` 與 `obsolete` 的一行原因。`by` 是放上看板時 aggregator 的名字。`ref` 是 aggregator 自己選的不透明文字，最長 128 字元，看板只在通知裡原樣交回。`captain_closes` 是 `true` 的項目不再需要時要等使用者按「好，撤下」，不會直接撤下。
+- `items` 是還在看板上的項目，鍵是項目 id（議題 id 的文法，最長 128 字元，由放上看板的一方選）。`title`（一行，最多 200 字）、`action`（一行，最多 1000 字）、`commands` 一定有，一行的欄位不能有控制字元或改變文字方向的字元；`guidance` 可以是空字串，`commands` 可以是空陣列，每個指令原樣保存。`topic` 是放上看板時的議題 id（合併後顯示時跟到新的 id），只有較早的看板搬上來、原本沒有議題的項目是 `null`。`state` 是 `open`、`claimed`、`rejected`、`obsolete`；`reason` 是 `rejected` 與 `obsolete` 的一行原因。`by` 是放上看板時 aggregator 的名字。`ref` 是 aggregator 自己選的不透明文字，最長 128 字元，看板只在通知裡原樣交回。`captain_closes` 是 `true` 的項目不再需要時要等使用者按「好，撤下」，不會直接撤下。
+- `steps` 只在有步驟的項目上，照 `todo add` 給的順序（C66）。每一步是 `text`（一行，最多 1000 字）與 `commands`（那一步自己的指令，可以是空陣列，每個原樣保存），最多 50 步。`commands` 是第一個步驟之前、卡片本身的指令；整個項目的指令（`commands` 加上每一步的）合計最多 50 個。沒有這個欄位就是沒有步驟，頁面照沒有步驟的樣子顯示：說明之後是 `commands`。有這個欄位、但不是這個形狀的項目，讀的一方和 `commands` 不對時一樣略過。頁面在卡片本身的指令之後列出編號的步驟，每一步的說明下面緊接著它自己的指令，每個指令照樣自己一塊、自己一個複製鈕。
 - 項目關掉就從 `items` 拿掉；它的每一步都在 `events.jsonl` 有紀錄（第 3.3 節）。
 - `marks` 是看板第一次以這個格式啟動時，從 `topics.json` 的 `todos` 帶過來、還沒有項目的狀態；`topics.json` 的 `todos` 照樣發布它們，同一個 id 放上看板時拿掉。
 - 較早的看板寫的檔另有項目的 `adopted` 與最上層的 `closed`：讀的一方略過，下一次寫這個檔時就沒有了；那樣的項目照一般的項目顯示、關掉。
