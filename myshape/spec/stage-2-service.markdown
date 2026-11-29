@@ -125,7 +125,7 @@ client 的流程，除了 `status`、`stop` 之外的每個經 socket 的子命�
 
 每個 id 參數都先過 `merged` 表。名稱與目標是單行、去頭尾空白、不能是空的；名稱上限 80 個碼位，目標上限 200 個碼位。`move`、`reopen` 觸發的「議題變成可派」通知是第四段的事，這一段只留一個內部事件的掛點。`create`、`merge`、`close-propose`、`archive`、`reopen` 各寫一筆系統紀錄進 `events.jsonl`；`hashtag` 與帶 `--hashtag` 的 `create` 另寫一筆 `hashtag.added` 或 `hashtag.removed`，`merge`、`split` 帶上 hashtag 時另寫一筆 `hashtag.carried`。`find` 的關鍵字是看板有的 hashtag 時，先列那個 hashtag 與貼著它的議題，而且不把它當成 task id 去讀 home。
 
-`summary` 與 `which` 在第三段。
+`summary` 與 `which` 在第三段，被拒絕的 `summary`、`retract` 在 `service.log` 寫的那一行也是。
 
 ## 驗收
 

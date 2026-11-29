@@ -51,17 +51,17 @@ function answersRow(row, entry) {
 }
 /**
  * When the gap of `latest` opened, or null when it is answered: its first
- * row of the same PR, or the latest retraction of an answering summary since.
- * A summary from then on answers it, and so does a later merge a ready one.
+ * row of the same PR, or the latest retraction of a summary that had answered
+ * it. A summary from then on answers it, and so does a later merge a ready one.
  */
 function openedAt(latest, rows, merges, input) {
     const start = Math.min(...rows.filter((row) => row.pr === latest.pr).map((row) => row.ts));
     if (latest.kind === "ready" && merges.some((merge) => merge.ts >= start))
         return null;
-    const said = input.summaries.some((summary) => answersRow(latest, summary) && summary.ts >= start - CLOCK_SKEW_S);
-    if (said)
+    const answers = (entry) => answersRow(latest, entry) && entry.ts >= start - CLOCK_SKEW_S;
+    if (input.summaries.some(answers))
         return null;
-    const retracted = input.retractions.filter((mark) => answersRow(latest, mark));
+    const retracted = input.retractions.filter((mark) => answers({ ...mark, ts: mark.target }));
     return Math.max(start, ...retracted.map((mark) => mark.ts));
 }
 /** The gap one task's rows of one kind leave once the grace has passed, or null. */
@@ -172,5 +172,6 @@ function shown(value, max) {
 export function summaryRefusalLine(op, args, reason) {
     const home = args["home"] === undefined ? MAIN_HOME : shown(args["home"], ID_MAX.home);
     const task = shown(args["task"], ID_MAX.task);
-    return `${op} refused: home=${home} task=${task} kind=${shownKind(args["kind"])} reason=${reason}`;
+    const kind = shownKind(args["kind"]);
+    return `${op} refused: home=${home} task=${task} kind=${kind} reason=${reason}`;
 }

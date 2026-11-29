@@ -253,12 +253,13 @@ function parseRetraction(text: string): Retraction | null {
   };
 }
 
-/** When a summary of `kind` for the home's task was taken off the board. */
+/** When a summary of `kind` for the home's task, written at `target`, was taken off the board. */
 export interface RetractionMark {
   ts: number;
   home: string;
   task: string;
   kind: SummaryKind;
+  target: number;
 }
 
 export class Summaries {
@@ -289,7 +290,7 @@ export class Summaries {
     if (at === -1) return;
     this.all.splice(at, 1);
     const { ts, home, task } = retraction;
-    this.retractions.push({ ts, home, task, kind: target.kind });
+    this.retractions.push({ ts, home, task, kind: target.kind, target: target.ts });
   }
 
   /** Stores `summary` unless an identical one is in effect; returns whether it was new. */

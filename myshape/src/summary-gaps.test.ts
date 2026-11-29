@@ -178,16 +178,17 @@ describe("a missing summary", () => {
     const events = [row("task.merged", "foo", READY_AT)];
     const retractedAt = READY_AT + 60 * MIN;
     const retractions: RetractionMark[] = [
-      { ts: retractedAt, home: "architect", task: "foo", kind: "landed" },
+      { ts: retractedAt, home: "architect", task: "foo", kind: "landed", target: READY_AT + 30 },
     ];
     expect(gaps(retractedAt + GRACE_S - 1, { events, retractions })).toEqual([]);
     expect(gaps(retractedAt + GRACE_S, { events, retractions })).toMatchObject([
       { kind: "landed", since: retractedAt, rowTs: READY_AT },
     ]);
     const unrelated: RetractionMark[] = [
-      { ts: retractedAt, home: "architect", task: "foo", kind: "report" },
-      { ts: retractedAt, home: "main", task: "foo", kind: "landed" },
-      { ts: READY_AT - 60, home: "architect", task: "foo", kind: "landed" },
+      { ts: retractedAt, home: "architect", task: "foo", kind: "report", target: READY_AT + 30 },
+      { ts: retractedAt, home: "main", task: "foo", kind: "landed", target: READY_AT + 30 },
+      { ts: READY_AT - 60, home: "architect", task: "foo", kind: "landed", target: READY_AT - 90 },
+      { ts: retractedAt, home: "architect", task: "foo", kind: "landed", target: READY_AT - 301 },
     ];
     expect(gaps(retractedAt + 1, { events, retractions: unrelated })).toMatchObject([
       { since: READY_AT },
@@ -197,7 +198,13 @@ describe("a missing summary", () => {
   it("stays closed by an earlier summary still in effect after a later one was retracted", () => {
     const events = [row("task.merged", "foo", READY_AT)];
     const retractions: RetractionMark[] = [
-      { ts: READY_AT + 9 * MIN, home: "architect", task: "foo", kind: "landed" },
+      {
+        ts: READY_AT + 9 * MIN,
+        home: "architect",
+        task: "foo",
+        kind: "landed",
+        target: READY_AT + 2 * MIN,
+      },
     ];
     const summaries = [said("landed", "foo", READY_AT + MIN)];
     expect(gaps(READY_AT + 60 * MIN, { events, retractions, summaries })).toEqual([]);
@@ -206,7 +213,7 @@ describe("a missing summary", () => {
   it("is not revived by a retraction when its row is older than go-live", () => {
     const events = [row("task.merged", "foo", GO - 60)];
     const retractions: RetractionMark[] = [
-      { ts: GO + MIN, home: "architect", task: "foo", kind: "landed" },
+      { ts: GO + MIN, home: "architect", task: "foo", kind: "landed", target: GO - 30 },
     ];
     expect(gaps(GO + 86_400, { events, retractions })).toEqual([]);
   });
@@ -295,20 +302,10 @@ describe("the notice of a gap", () => {
     expect(ready).toContain("一到三句的 ready 摘要");
   });
 
-  it("carries no command line, no reminder lead-in, and no aggregator's own words", () => {
+  // The exact sentence above also pins that it uses only the board's own words.
+  it("carries no command line and no reminder lead-in", () => {
     const { text } = gapNotice(gap);
-    for (const word of [
-      "myshape.sh",
-      "--home",
-      "summary ",
-      " -",
-      "看板提醒",
-      "first mate",
-      "firstmate",
-      "secondmate",
-      "hold",
-      "fm-",
-    ])
+    for (const word of ["myshape.sh", "--home", "summary ", " -", "看板提醒", "hold"])
       expect(text).not.toContain(word);
   });
 

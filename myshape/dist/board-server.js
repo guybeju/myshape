@@ -471,19 +471,24 @@ function currentGaps(service) {
  * the aggregator one summary.missing notice per gap under its fixed id, so a
  * gap already handed over, before a restart too, is not handed over again. A
  * gap of a home the board does not read now waits: its summary could not be
- * written yet.
+ * written yet. A failure is logged and the next clock check looks again.
  */
 function summaryGapTick(service) {
-    const gaps = currentGaps(service);
-    const shown = JSON.stringify(gaps);
-    if (shown !== service.gapsShown)
-        service.version += 1;
-    service.gapsShown = shown;
-    for (const gap of gaps) {
-        if (gap.home !== MAIN_HOME && !service.poller.knows(gap.home))
-            continue;
-        const { id, text } = gapNotice(gap);
-        submitNotice(service, { kind: "notice", event: "summary.missing", text }, null, { id });
+    try {
+        const gaps = currentGaps(service);
+        const shown = JSON.stringify(gaps);
+        if (shown !== service.gapsShown)
+            service.version += 1;
+        service.gapsShown = shown;
+        for (const gap of gaps) {
+            if (gap.home !== MAIN_HOME && !service.poller.knows(gap.home))
+                continue;
+            const { id, text } = gapNotice(gap);
+            submitNotice(service, { kind: "notice", event: "summary.missing", text }, null, { id });
+        }
+    }
+    catch (error) {
+        log(`summary gap look failed: ${error.stack ?? String(error)}`);
     }
 }
 function sha256Hex(text) {

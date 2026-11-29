@@ -85,7 +85,7 @@
   4. 存好之後才查議題，查不到不影響存檔。
   5. 印出可以直接當聊天提醒開頭的那一行，見下。
 - `which [--home <secondmate-id>] <task-id>`：唯讀，只做第 2 與第 5 步。
-- 服務拒絕的每一個 `summary` 與 `retract` 在 `service.log` 寫一行，例如 `summary refused: home=architect task=foo kind=landed reason=text`：home（沒給 `--home` 是 `main`）、task、kind，不是 id 形狀的值寫 `invalid`、沒給的寫 `-`；`reason` 是 `usage`（task 或 kind 不對）、`text`（本文是空的或太長）、`home`（`--home` 不是看板讀的 home）、`nothing`（沒有可以撤回的摘要）或 `error`（服務處理時出錯）。這一行從不放本文。`myshape.sh` 自己在送出之前就拒絕的（參數個數不對、少了 `-`）不到服務，不記。
+- 服務拒絕的每一個 `summary` 與 `retract` 在 `service.log` 寫一行，例如 `summary refused: home=architect task=foo kind=landed reason=text`：home（沒給 `--home` 是 `main`）、task、kind，不是 id 形狀的值寫 `invalid`、沒給的寫 `-`；`reason` 是 `usage`（task 或 kind 不對）、`text`（本文是空的或太長）、`home`（`--home` 不是看板讀的 home）、`nothing`（沒有可以撤回的摘要）或 `error`（服務處理時出錯）。這一行從不放本文。`myshape.sh` 自己在送出之前就拒絕的（參數個數不對、少了 `-`）不到服務，服務在讀出是哪一個操作之前就拒絕的（要求太大、不是合法的 JSON）也不是這一行，兩者都不記。
 
 第 5 步怎麼決定印什麼：
 

@@ -212,7 +212,7 @@ export class Summaries {
             return;
         this.all.splice(at, 1);
         const { ts, home, task } = retraction;
-        this.retractions.push({ ts, home, task, kind: target.kind });
+        this.retractions.push({ ts, home, task, kind: target.kind, target: target.ts });
     }
     /** Stores `summary` unless an identical one is in effect; returns whether it was new. */
     add(summary) {

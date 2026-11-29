@@ -735,8 +735,8 @@ describe("journal", () => {
       "other:landed:landed",
     ]);
     const marks = [
-      { ts: 9, home: "main", task: "t", kind: "landed" },
-      { ts: 9, home: "main", task: "t", kind: "ready" },
+      { ts: 9, home: "main", task: "t", kind: "landed", target: 5 },
+      { ts: 9, home: "main", task: "t", kind: "ready", target: 2 },
     ];
     expect(summaries.retractions).toEqual(marks);
     expect(new Summaries(paths.summaries).retractions).toEqual(marks);
