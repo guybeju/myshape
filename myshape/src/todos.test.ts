@@ -127,6 +127,20 @@ describe("adding an item", () => {
     ]);
   });
 
+  it("keeps on a rewrite the old ref unless a new one is given, a captain-only close, and when it was put on", () => {
+    const first = added({ ref: "r1", captainCloses: true });
+    const rewrite = (extra: Partial<TodoInput>) =>
+      ok(todos.addItem(first, board(), input({ action: "改了", ...extra }), LATER, AGENT)).store
+        .items["vpn-login"];
+    expect(rewrite({})).toMatchObject({ ref: "r1", captain_closes: true, created_at: NOW });
+    expect(rewrite({ ref: "r2" })).toMatchObject({ ref: "r2", captain_closes: true });
+    const plain = added();
+    const closing = ok(
+      todos.addItem(plain, board(), input({ action: "改了", captainCloses: true }), LATER, AGENT),
+    );
+    expect(closing.store.items["vpn-login"]?.captain_closes).toBe(true);
+  });
+
   it("refuses malformed parts as usage", () => {
     const bad: Partial<TodoInput>[] = [
       { id: "bad id" },
@@ -219,6 +233,14 @@ describe("an item in steps", () => {
     const card = Array.from({ length: 25 }, () => "c");
     for (const [extra, line] of bad)
       expect(add({ commands: card, steps: extra })).toEqual({ ok: false, code: "usage", line });
+    const longest = ok(
+      add({
+        guidance: "g".repeat(20_000),
+        ref: "r".repeat(128),
+        steps: [step("a", ["c".repeat(20_000)])],
+      }),
+    );
+    expect(longest.store.items["vpn-login"]?.steps?.[0]?.commands[0]).toHaveLength(20_000);
     const most = ok(
       add({
         commands: card,
@@ -554,7 +576,14 @@ describe("the file", () => {
       paths.todos,
       JSON.stringify({
         v: 1,
-        items: { ok: good, bad: { title: 1 }, "bad id": good, steps: { ...good, steps: [{}] } },
+        items: {
+          ok: good,
+          bad: { title: 1 },
+          "bad id": good,
+          steps: { ...good, steps: [{}] },
+          title: { ...good, title: 1 },
+          action: { ...good, action: 1 },
+        },
         marks: {},
       }),
     );

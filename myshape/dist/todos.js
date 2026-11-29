@@ -128,7 +128,7 @@ function sameText(item, input, topic) {
         item.action === input.action.trim() &&
         item.guidance === input.guidance &&
         JSON.stringify(item.commands) === JSON.stringify(input.commands) &&
-        JSON.stringify(item.steps ?? []) === JSON.stringify(storedSteps(input).steps ?? []));
+        JSON.stringify(item.steps) === JSON.stringify(storedSteps(input).steps));
 }
 function addedLine(id, topic) {
     return `ok ${id} 已放上看板的「要你動手」（${topic === null ? "沒有議題" : `議題 ${topic}`}）`;
@@ -138,6 +138,19 @@ function addRecord(next, id, actor, rewrite) {
     if (rewrite)
         return record("todo.rewritten", next, id, actor, "內容已改寫，回到還沒做");
     return record("todo.opened", next, id, actor, `已開：${next.action}`);
+}
+/**
+ * What a rewrite keeps from the item it replaces: its ref unless a new one is
+ * given, a close only the captain may make, and when it was first put on.
+ */
+function kept(current, input, now) {
+    if (current === undefined)
+        return { ref: input.ref, captain_closes: input.captainCloses, created_at: now };
+    return {
+        ref: input.ref !== "" ? input.ref : current.ref,
+        captain_closes: input.captainCloses || current.captain_closes,
+        created_at: current.created_at,
+    };
 }
 /**
  * Puts an item on the board, or rewrites it. A rewrite of different text
@@ -168,9 +181,7 @@ export function addItem(store, topics, input, now, agent) {
         reason: null,
         at: now,
         by: agent.name,
-        ref: input.ref !== "" ? input.ref : (current?.ref ?? ""),
-        captain_closes: input.captainCloses || (current?.captain_closes ?? false),
-        created_at: current?.created_at ?? now,
+        ...kept(current, input, now),
     };
     next.items[input.id] = item;
     const actor = { by: "aggregator", label: agent.label };

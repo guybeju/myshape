@@ -253,7 +253,7 @@ function sameText(item: Frozen<TodoItem>, input: TodoInput, topic: string | null
     item.action === input.action.trim() &&
     item.guidance === input.guidance &&
     JSON.stringify(item.commands) === JSON.stringify(input.commands) &&
-    JSON.stringify(item.steps ?? []) === JSON.stringify(storedSteps(input).steps ?? [])
+    JSON.stringify(item.steps) === JSON.stringify(storedSteps(input).steps)
   );
 }
 
@@ -265,6 +265,24 @@ function addedLine(id: string, topic: string | null): string {
 function addRecord(next: TodoItem, id: string, actor: Actor, rewrite: boolean): TodoRecord {
   if (rewrite) return record("todo.rewritten", next, id, actor, "內容已改寫，回到還沒做");
   return record("todo.opened", next, id, actor, `已開：${next.action}`);
+}
+
+/**
+ * What a rewrite keeps from the item it replaces: its ref unless a new one is
+ * given, a close only the captain may make, and when it was first put on.
+ */
+function kept(
+  current: Frozen<TodoItem> | undefined,
+  input: TodoInput,
+  now: string,
+): Pick<TodoItem, "ref" | "captain_closes" | "created_at"> {
+  if (current === undefined)
+    return { ref: input.ref, captain_closes: input.captainCloses, created_at: now };
+  return {
+    ref: input.ref !== "" ? input.ref : current.ref,
+    captain_closes: input.captainCloses || current.captain_closes,
+    created_at: current.created_at,
+  };
 }
 
 /**
@@ -300,9 +318,7 @@ export function addItem(
     reason: null,
     at: now,
     by: agent.name,
-    ref: input.ref !== "" ? input.ref : (current?.ref ?? ""),
-    captain_closes: input.captainCloses || (current?.captain_closes ?? false),
-    created_at: current?.created_at ?? now,
+    ...kept(current, input, now),
   };
   next.items[input.id] = item;
   const actor: Actor = { by: "aggregator", label: agent.label };

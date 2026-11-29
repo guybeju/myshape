@@ -1114,7 +1114,10 @@ function todoViews(input: ViewInput, view: BoardView): TodoView[] {
       what: item.action,
       guidance: item.guidance,
       commands: [...item.commands],
-      steps: (item.steps ?? []).map((step) => ({ text: step.text, commands: [...step.commands] })),
+      steps:
+        item.steps === undefined
+          ? []
+          : item.steps.map((step) => ({ ...step, commands: [...step.commands] })),
       state: item.state,
       reason: item.reason,
       ...(item.unknown_state === undefined ? {} : { unknown_state: item.unknown_state }),
