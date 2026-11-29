@@ -614,15 +614,16 @@ test_hands_on_commands() {
 test_hands_on_steps() {
   local out expected
   out=$(t todo add todo-steps "裝金鑰" --topic billing --do "把金鑰裝進路由器" --cmd date \
-    --step "產生金鑰。" --cmd "$TODO_CMD" --cmd step --step "到網頁上看一下。" --step "重開。" --cmd "sudo reboot") ||
+    --step "產生金鑰。" --cmd "$TODO_CMD" --cmd step --step "-n 到網頁上看一下。" --step "重開。" --cmd "sudo reboot" \
+    --cmd -n --cmd --) ||
     fail "todo add with steps failed: $out"
   assert_equals "ok todo-steps 已放上看板的「要你動手」（議題 billing）" "$out" "todo add with steps printed the wrong line"
   expected=$(jq -cn --arg c "$TODO_CMD" '{commands: ["date"], steps: [
     {text: "產生金鑰。", commands: [$c, "step"]},
-    {text: "到網頁上看一下。", commands: []},
-    {text: "重開。", commands: ["sudo reboot"]}]}')
+    {text: "-n 到網頁上看一下。", commands: []},
+    {text: "重開。", commands: ["sudo reboot", "-n", "--"]}]}')
   assert_equals "$expected" "$(jq -c '.items["todo-steps"] | {commands, steps}' "$MAIN/data/myshape/todos.json")" \
-    "each --cmd must belong to the --step before it, in the order given, exactly as written"
+    "each --cmd must belong to the --step before it, in the order given, exactly as written, even one that starts with -"
   t todo add todo-plain "T" --topic billing --do x --cmd date >/dev/null || fail "todo add without steps failed"
   assert_equals false "$(jq -c '.items["todo-plain"] | has("steps")' "$MAIN/data/myshape/todos.json")" \
     "an item without --step must store no steps field"

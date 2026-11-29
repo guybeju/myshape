@@ -428,7 +428,8 @@ TODO_ADD_USAGE='todo add 的用法是 <task-id> <標題> --topic <議題 id> --d
 # [--cmd <command>]... [--step <one line> [--cmd <command>]...]... [--ref <text>]
 # [--captain-closes]: put a hands-on item for the captain on the board. The
 # board checks the topic. The commands and steps go to jq as kind and value
-# pairs in the order given, so each --cmd lands in the step before it.
+# pairs in the order given, so each --cmd lands in the step before it; the
+# "--" keeps a value that starts with "-" from being read as a jq option.
 todo_add() {
   local topic="" action="" note="" ref="" captain_closes=false item
   local -a words=() parts=()
@@ -480,7 +481,7 @@ todo_add() {
       | {id: $id, title: $title, topic: $topic, action: $action,
          guidance: $guidance, commands, steps, ref: $ref,
          captain_closes: $captain_closes}' \
-    --args ${parts[@]+"${parts[@]}"}) || tb_die 1 "組不出項目的內容，沒有放上任何東西。"
+    --args -- ${parts[@]+"${parts[@]}"}) || tb_die 1 "組不出項目的內容，沒有放上任何東西。"
   printf '%s' "$item" | cmd_service todo-add -
 }
 
