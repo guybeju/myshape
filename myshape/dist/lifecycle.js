@@ -396,12 +396,14 @@ function lately(at, nowMs) {
 }
 /**
  * A card's new clock from now: it keeps the states its card left lately
- * after a reminder, the one it leaves now among them when it was reminded of it.
+ * after a reminder, the one it leaves now among them when it was reminded of
+ * it. A new sig in the same state is a new run, as before: it leaves nothing.
  */
 function restarted(old, found, nowMs) {
     const now = new Date(nowMs).toISOString();
     const kept = Object.entries({ ...old?.left }).filter(([, at]) => lately(at, nowMs));
-    const leaving = old?.reminded === true ? [[old.state, now]] : [];
+    const leaves = old?.reminded === true && old.state !== found.state;
+    const leaving = leaves ? [[old.state, now]] : [];
     const left = Object.fromEntries([...kept, ...leaving]);
     return clockOf({ state: found.state, since: now, sig: found.sig }, false, left);
 }

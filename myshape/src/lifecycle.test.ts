@@ -798,6 +798,19 @@ describe("an agent read that comes and goes", () => {
     ]);
   });
 
+  it("reminds again of a late state whose sig changes without leaving it, as before", () => {
+    const store = emptyLifecycle();
+    store.clocks["agent\tmain\tw"] = {
+      state: "A4",
+      since: ago(61 * MINUTE),
+      sig: JSON.stringify(["blocked", "a", null]),
+      reminded: true,
+    };
+    const moved = looks([read("blocked", "b")], store);
+    expect(moved.nudges).toEqual([]);
+    expect(looks([read("blocked", "b")], moved.store, NOW + 60 * MINUTE).nudges).toHaveLength(1);
+  });
+
   it("reminds once when what the unreadable read says changes from read to read", () => {
     const { nudges } = looks([read("unknown", "a"), paused, read("unknown", "b"), paused]);
     expect(nudges).toHaveLength(1);
