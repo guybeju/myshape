@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TodoView, UpdateView } from "#board/view.js";
+import { outline, stubDocument } from "./fake-dom.test-helper.js";
+import type { FakeNode } from "./fake-dom.test-helper.js";
 import { ledgerLabel, todoCard } from "./parts.js";
 import type { Actions, Page, View } from "./state.js";
 
@@ -28,44 +30,6 @@ describe("a ledger line's label", () => {
   });
 });
 
-/** Just enough of the DOM for dom.ts's h(): elements with a class, attributes and children, and text. */
-class FakeNode {
-  readonly childNodes: FakeNode[] = [];
-  appendChild(child: FakeNode): FakeNode {
-    this.childNodes.push(child);
-    return child;
-  }
-}
-
-class FakeText extends FakeNode {
-  constructor(readonly data: string) {
-    super();
-  }
-}
-
-class FakeElement extends FakeNode {
-  className = "";
-  constructor(readonly tagName: string) {
-    super();
-  }
-  setAttribute(): void {}
-  addEventListener(): void {}
-}
-
-/** The element tree as lines: `tag.class` with its own text, children indented under it. */
-function outline(node: FakeNode, depth = 0): string[] {
-  if (node instanceof FakeText) return [];
-  const element = node as FakeElement;
-  const text = element.childNodes
-    .filter((child): child is FakeText => child instanceof FakeText)
-    .map((child) => child.data)
-    .join("");
-  const name =
-    element.className === "" ? element.tagName : `${element.tagName}.${element.className}`;
-  const own = `${"  ".repeat(depth)}${name}${text === "" ? "" : ` ${JSON.stringify(text)}`}`;
-  return [own, ...element.childNodes.flatMap((child) => outline(child, depth + 1))];
-}
-
 function hands(extra: Partial<TodoView> = {}): TodoView {
   return {
     task: "router-keys",
@@ -91,11 +55,7 @@ const BUTTONS = ["  div.btns", '    button "做完了"', '    button "不做了"
 
 describe("a hands-on card", () => {
   beforeEach(() => {
-    vi.stubGlobal("Node", FakeNode);
-    vi.stubGlobal("document", {
-      createElement: (tag: string) => new FakeElement(tag),
-      createTextNode: (data: string) => new FakeText(data),
-    });
+    stubDocument();
   });
   afterEach(() => {
     vi.unstubAllGlobals();

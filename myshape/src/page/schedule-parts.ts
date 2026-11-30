@@ -120,7 +120,7 @@ function marks(view: View, card: ScheduleCard): Child {
 
 /**
  * 排程: the scheduled topics `shown` lets through, under the queues. They stay
- * in 待辦; their time, not a drag, brings them into 現在.
+ * in 暫緩; their time, not a drag, brings them into 現在.
  */
 export function scheduleColumn(
   view: View,
@@ -414,7 +414,7 @@ function deleteControl(page: Page, actions: Actions, card: ScheduleCard): Child 
   return h(
     "div",
     { class: "confirm" },
-    "刪掉之後，你在頁面上不能撤回；開著的那一場會結束。議題變回一般的議題，留在「待辦」，之後可以照常移動。",
+    "刪掉之後，你在頁面上不能撤回；開著的那一場會結束。議題變回一般的議題，留在「暫緩」，之後可以照常移動。",
     h(
       "div",
       { class: "btns" },
@@ -500,7 +500,7 @@ function scheduleDetails(page: Page, view: View, actions: Actions, card: Schedul
   ];
 }
 
-/** A topic's schedule section: its schedule, or the way to add one to a topic in 待辦. */
+/** A topic's schedule section: its schedule, or the way to add one to a topic in 暫緩. */
 export function topicSchedule(page: Page, view: View, actions: Actions, id: string): Child {
   const topic = view.topics[id];
   if (topic === undefined) return null;
@@ -517,7 +517,7 @@ export function topicSchedule(page: Page, view: View, actions: Actions, id: stri
     return h(
       "p",
       { class: "note" },
-      "要加排程，先把議題移到「待辦」：有排程的議題留在待辦，到時間時顯示在「現在」。",
+      "要加排程，先把議題移到「暫緩」：有排程的議題留在暫緩，到時間時顯示在「現在」。",
     );
   const form = `schedule-form:${id}`;
   return h(

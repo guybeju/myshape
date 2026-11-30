@@ -15,7 +15,7 @@ function write(id: string, state: string): WriteView {
   return { id, state } as unknown as WriteView;
 }
 
-describe("the count on the 等你 tab", () => {
+describe("the count on the 待辦 tab", () => {
   it("is zero when nothing waits on the captain", () => {
     expect(waitingCount({ todos: [], turns: [], writes: [] })).toBe(0);
   });

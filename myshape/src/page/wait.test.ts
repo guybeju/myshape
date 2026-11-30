@@ -190,7 +190,7 @@ function page(view: string | null, order: CardOrder): Pick<Page, "filter" | "ord
   return { filter: { view } as Page["filter"], order };
 }
 
-describe("the 等你 lists", () => {
+describe("the 待辦 lists", () => {
   const hands: TodoView[] = [
     todo("k-high", "gpu", "2026-11-02T00:00:00Z"),
     todo("k-claimed", "gpu", "2026-11-09T00:00:00Z", "claimed"),

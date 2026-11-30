@@ -197,10 +197,10 @@ function queueOf(topic) {
 /** Says what a move will and will not do, so nobody expects work to start or stop at once. */
 function moveFeedback(from, to) {
     if (from === "later" && to !== "later") {
-        toast(`會通知 ${agentName()}；拖回「待辦」就不通知。`, Date.now() + NOTIFY_SECONDS * 1000);
+        toast(`會通知 ${agentName()}；拖回「暫緩」就不通知。`, Date.now() + NOTIFY_SECONDS * 1000);
     }
     else if (to === "later") {
-        toast(`已移到「待辦」。已經在跑的 worker 不會停；還在排隊的項目要等 ${agentName()} 下次重新評估才會被停住。`);
+        toast(`已移到「暫緩」。已經在跑的 worker 不會停；還在排隊的項目要等 ${agentName()} 下次重新評估才會被停住。`);
     }
     else {
         toast(`順序已更新。${agentName()} 下次重新評估派工時才會照新順序，不會馬上開工。`);

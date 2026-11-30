@@ -1,9 +1,7 @@
-// The home page in four parts, 等你, 佇列, 動態 and 更多: on a wide screen
-// 佇列 is the left column and the other three are tabs above the right one; on
-// a narrow screen the four are tabs at the bottom. Every part is drawn and
-// board.css shows the ones the tab and the width call for.
+// The home page in four parts, 待辦, 佇列, 動態 and 更多: tabs above the page
+// on a wide screen and at the bottom of a narrow one. Every part is drawn and
+// board.css shows the one the tab calls for.
 import type { CardOrder } from "#board/hashtags.js";
-import type { Queue } from "#board/topics.js";
 import type { AgentView, SummaryView } from "#board/view.js";
 import { h } from "./dom.js";
 import type { Child } from "./dom.js";
@@ -13,9 +11,7 @@ import {
   closedTodoEntries,
   fileMenu,
   holdCard,
-  liveTodos,
   todoCard,
-  needsCaptain,
   queuedRow,
   questionRow,
   summaryRow,
@@ -23,233 +19,24 @@ import {
   topicName,
   untaggedQueued,
 } from "./parts.js";
-import { BAD_WRITES, LIGHT_LABEL, QUEUES, QUEUE_LABEL } from "./state.js";
-import type { Actions, Page, Segment, View } from "./state.js";
-import { dropHint } from "./drop.js";
+import { QUEUES, QUEUE_LABEL } from "./state.js";
+import type { Actions, Page, View } from "./state.js";
 import { TABS, isShown, resolveFilter, shownTopics } from "./filter.js";
 import type { Tab } from "./filter.js";
-import { cardOrder, sortCards } from "./sort.js";
-import {
-  FILTER_PANEL,
-  filterPanel,
-  hashtagBar,
-  mergeTagNote,
-  owedLine,
-  topicChips,
-} from "./tags.js";
-import { nowStrip, scheduleBar, scheduleColumn } from "./schedule-parts.js";
-import { scheduledTopics } from "./schedules.js";
+import { ORDER_LABEL } from "./sort.js";
+import { FILTER_PANEL, filterPanel, hashtagBar, mergeTagNote, owedLine } from "./tags.js";
+import { scheduleBar } from "./schedule-parts.js";
 import { lifecycleSettings, queueCards, undelivered, waitingCount } from "./cards.js";
+import { queuePart, queueTopics } from "./queues.js";
+import type { Shown } from "./queues.js";
 import { usagePanel } from "./usage.js";
 import { waitLists } from "./wait.js";
-
-/** The topics the captain's filter shows, with what each matched; null when nothing is filtered. */
-type Shown = Map<string, string[]> | null;
 
 function shownOf(page: Page, view: View): Shown {
   return shownTopics(view, resolveFilter(page.filter, view.hashtags.hashtags));
 }
 
 const RECENT_SUMMARIES = 12;
-
-function lightCounts(agents: AgentView[]): Child {
-  return Object.keys(LIGHT_LABEL)
-    .map((name) => ({ name, count: agents.filter((agent) => agent.light === name).length }))
-    .filter((entry) => entry.count > 0)
-    .map((entry) =>
-      h("span", {}, h("span", { class: `dot l-${entry.name}` }), String(entry.count)),
-    );
-}
-
-/** Which fields a keyword matched in, under a topic's card. */
-function matchedFields(shown: Shown, id: string): Child {
-  const fields = shown?.get(id) ?? [];
-  return fields.length === 0
-    ? null
-    : h("div", { class: "note matched" }, `符合：${fields.join("、")}`);
-}
-
-function topicCard(view: View, actions: Actions, id: string, shown: Shown): Child {
-  const topic = view.topics[id];
-  if (topic === undefined) return null;
-  const agents = view.agents.filter((agent) => agent.topic === id);
-  const own = view.holds.filter((hold) => hold.topic === id);
-  const deciding = own.filter((hold) => hold.live).length;
-  const doing = liveTodos(view, id).filter(needsCaptain).length;
-  const waiting = view.queued.filter((item) => item.topic === id).length;
-  const unsent = view.writes.filter(
-    (write) => write.topic === id && BAD_WRITES.includes(write.state),
-  ).length;
-  return h(
-    "div",
-    { class: "card topic", draggable: "true", "data-topic": id },
-    // Shown on a touch screen only: a long press on it drags the card (board.ts, touch.ts).
-    h("span", { class: "handle", role: "img", "aria-label": "按住拖曳" }, "⠿"),
-    h("button", { class: "link name", onclick: () => actions.open(id) }, topic.name),
-    h(
-      "div",
-      { class: "meta" },
-      h("span", {}, `${agents.length} 個 agent`),
-      lightCounts(agents),
-      waiting > 0 ? h("span", {}, `排隊 ${waiting}`) : null,
-      doing > 0 ? h("span", { class: "pill red" }, `要你動手 ${doing}`) : null,
-      deciding > 0 ? h("span", { class: "pill red" }, `待你決定 ${deciding}`) : null,
-      topic.close_reason === null ? null : h("span", { class: "pill warn" }, "提議關閉"),
-      unsent > 0 ? h("span", { class: "pill red" }, `沒送到 ${unsent}`) : null,
-    ),
-    topicChips(view, id),
-    matchedFields(shown, id),
-  );
-}
-
-/**
- * The topics a queue box lists: those the filter shows, without the scheduled
- * ones, which stay in 待辦 but are listed under 排程 and cannot be dragged.
- */
-function queueTopics(view: View, queue: Queue, shown: Shown): string[] {
-  const scheduled = scheduledTopics(view.schedules);
-  return view.queues[queue].filter((id) => isShown(shown, id) && !scheduled.has(id));
-}
-
-/**
- * A queue's box, its cards in `order`. `data-filtered` says whether a filter
- * is on and `data-by-time` whether the cards are listed by creation time,
- * which the drop reads.
- */
-function queueBox(
-  view: View,
-  actions: Actions,
-  queue: Queue,
-  shown: Shown,
-  order: CardOrder,
-): Child {
-  const createdAt = (id: string): string => view.topics[id]?.created_at ?? "";
-  const listed = sortCards(queueTopics(view, queue, shown), order, createdAt);
-  const unlisted = view.queues[queue].length - listed.length;
-  const byTime = order !== "priority";
-  return h(
-    "div",
-    {
-      class: "queue",
-      "data-queue": queue,
-      "data-filtered": String(shown !== null),
-      "data-by-time": String(byTime),
-    },
-    h("h3", {}, queue === "later" ? "待辦（不自動開工）" : QUEUE_LABEL[queue]),
-    h(
-      "div",
-      { class: "list" },
-      listed.map((id) => topicCard(view, actions, id, shown)),
-      h("div", { class: "empty" }, dropHint(listed.length, unlisted, shown !== null, byTime)),
-    ),
-  );
-}
-
-function archivedBox(view: View, actions: Actions, shown: Shown): Child {
-  const archived = Object.entries(view.topics).filter(
-    ([id, topic]) => topic.status === "archived" && isShown(shown, id),
-  );
-  return h(
-    "details",
-    { "data-key": "archived" },
-    h("summary", {}, `已封存 ${archived.length}`),
-    archived.map(([id, topic]) =>
-      h(
-        "div",
-        { class: "card" },
-        h("button", { class: "link", onclick: () => actions.open(id) }, topic.name),
-        h("div", { class: "goal" }, topic.goal),
-        h(
-          "div",
-          { class: "btns" },
-          h("button", { onclick: () => actions.topic("reopen", { id }) }, "重開（放「一般」）"),
-        ),
-      ),
-    ),
-  );
-}
-
-const ORDER_LABEL: Record<CardOrder, string> = {
-  priority: "照優先順序",
-  newest: "新的在上",
-  oldest: "舊的在上",
-};
-
-/** The three orders the queues' and 等你's cards can be listed in, and what the chosen one means. */
-function orderButtons(page: Page, view: View, actions: Actions, order: CardOrder): Child {
-  const saved = view.hashtags.views.find((entry) => entry.id === page.filter.view);
-  return h(
-    "div",
-    { class: "order" },
-    h(
-      "div",
-      { class: "btns" },
-      h("span", { class: "note" }, "排列："),
-      (Object.keys(ORDER_LABEL) as CardOrder[]).map((entry) =>
-        h(
-          "button",
-          { class: entry === order ? "primary" : "", onclick: () => actions.setOrder(entry) },
-          ORDER_LABEL[entry],
-        ),
-      ),
-    ),
-    order === "priority"
-      ? null
-      : h(
-          "p",
-          { class: "note" },
-          "照建立時間排列只改顯示的順序，優先順序、派工與哪些決定在前面都不變；佇列與「等你」一起換，拖到別的佇列會排在那裡的最後。",
-        ),
-    saved === undefined ? null : h("p", { class: "note" }, `排列記在視圖「${saved.name}」`),
-  );
-}
-
-const SEGMENT_LABEL: Record<Segment, string> = { ...QUEUE_LABEL, schedules: "排程" };
-
-/** On a narrow screen, the buttons that choose the one box the 佇列 tab shows, each with its count. */
-function segmentButtons(page: Page, actions: Actions, counts: Record<Segment, number>): Child {
-  return h(
-    "div",
-    { class: "segs" },
-    (Object.keys(SEGMENT_LABEL) as Segment[]).map((segment) =>
-      h(
-        "button",
-        {
-          class: segment === page.segment ? "on" : "",
-          "data-segment": segment,
-          onclick: () => actions.setSegment(segment),
-        },
-        SEGMENT_LABEL[segment],
-        h("span", { class: "count" }, String(counts[segment])),
-      ),
-    ),
-  );
-}
-
-/** 佇列: the left column on a wide screen. 用量 heads it there; on a narrow screen it is under 更多. */
-function sidebar(page: Page, view: View, actions: Actions, shown: Shown): Child {
-  const order = cardOrder(page, view.hashtags.views);
-  const scheduled = (id: string): boolean =>
-    isShown(shown, id) && view.topics[id]?.status !== "archived";
-  const counts: Record<Segment, number> = {
-    high: queueTopics(view, "high", shown).length,
-    normal: queueTopics(view, "normal", shown).length,
-    later: queueTopics(view, "later", shown).length,
-    schedules: view.schedules.series.filter((card) => scheduled(card.topic)).length,
-  };
-  return h(
-    "div",
-    { id: "sidebar", "data-segment": page.segment },
-    usagePanel(view.metrics, Date.now()),
-    h("h2", {}, "優先順序"),
-    segmentButtons(page, actions, counts),
-    orderButtons(page, view, actions, order),
-    nowStrip(page, view, actions),
-    QUEUES.map((queue) => queueBox(view, actions, queue, shown, order)),
-    scheduleColumn(view, actions, scheduled),
-    archivedBox(view, actions, shown),
-  );
-}
 
 function section(title: string, ...children: Child[]): Child {
   const content = children
@@ -391,12 +178,40 @@ function noTopic(view: View): Child {
   );
 }
 
+/** The three orders the queues' and 待辦's cards can be listed in, and what the chosen one means. */
+function orderButtons(page: Page, view: View, actions: Actions, order: CardOrder): Child {
+  const saved = view.hashtags.views.find((entry) => entry.id === page.filter.view);
+  return h(
+    "div",
+    { class: "order" },
+    h(
+      "div",
+      { class: "btns" },
+      h("span", { class: "note" }, "排列："),
+      (Object.keys(ORDER_LABEL) as CardOrder[]).map((entry) =>
+        h(
+          "button",
+          { class: entry === order ? "primary" : "", onclick: () => actions.setOrder(entry) },
+          ORDER_LABEL[entry],
+        ),
+      ),
+    ),
+    order === "priority"
+      ? null
+      : h(
+          "p",
+          { class: "note" },
+          "照建立時間排列只改顯示的順序，優先順序、派工與哪些決定在前面都不變；「佇列」分頁的三個佇列也一起換，拖到別的佇列會排在那裡的最後。",
+        ),
+    saved === undefined ? null : h("p", { class: "note" }, `排列記在視圖「${saved.name}」`),
+  );
+}
+
 /**
- * 等你: what waits on the captain, its cards in the queues' order. Its copy of
- * the order buttons shows on a narrow screen only, where the sidebar is a tab
- * of its own (board.css).
+ * 待辦: what waits on the captain, under the buttons that choose the order its
+ * cards and the 佇列 tab's lanes are listed in.
  */
-function waitPart(page: Page, view: View, actions: Actions, shown: Shown): Child {
+export function waitPart(page: Page, view: View, actions: Actions, shown: Shown): Child {
   const lists = waitLists(page, view, (topic) => isShown(shown, topic));
   const { todos } = lists;
   return [
@@ -438,7 +253,7 @@ function activityPart(page: Page, view: View, actions: Actions, shown: Shown): C
           "div",
           { class: "row" },
           topicLink(view, id, actions),
-          h("span", { class: "note" }, "待辦，不自動開工"),
+          h("span", { class: "note" }, `${QUEUE_LABEL.later}，不自動開工`),
         ),
       ),
       mine(view.holds)
@@ -475,18 +290,17 @@ function confirmDot(view: View): Child {
 }
 
 const TAB_LABEL: Record<Tab, string> = {
-  wait: "等你",
+  wait: "待辦",
   queue: "佇列",
   activity: "動態",
   more: "更多",
 };
 
 /**
- * The tabs: above the right column on a wide screen, where 佇列 is the left
- * column and has none, and at the bottom of a narrow one. 等你 always shows
- * its count; 更多 has a dot while a program waits for confirmation.
+ * The tabs: above the page on a wide screen and at the bottom of a narrow one.
+ * 待辦 always shows its count; 更多 has a dot while a program waits for confirmation.
  */
-function tabBar(page: Page, view: View, actions: Actions): Child {
+export function tabBar(page: Page, view: View, actions: Actions): Child {
   const marks: Record<Tab, Child> = {
     wait: waitingPill(view),
     queue: null,
@@ -522,17 +336,13 @@ export function home(page: Page, view: View, actions: Actions, confirms: Child):
     page.open.has(FILTER_PANEL) ? filterPanel(page, view, actions) : null,
     h(
       "div",
-      { class: "side home", "data-tab": page.tab },
-      sidebar(page, view, actions, shown),
-      h(
-        "div",
-        { class: "tabbed" },
-        tabBar(page, view, actions),
-        owedLine(view, actions, shown),
-        pane("wait", waitPart(page, view, actions, shown)),
-        pane("activity", activityPart(page, view, actions, shown)),
-        pane("more", morePart(page, view, actions, confirms)),
-      ),
+      { class: "home", "data-tab": page.tab },
+      tabBar(page, view, actions),
+      owedLine(view, actions, shown),
+      pane("wait", waitPart(page, view, actions, shown)),
+      pane("queue", queuePart(page, view, actions, shown)),
+      pane("activity", activityPart(page, view, actions, shown)),
+      pane("more", morePart(page, view, actions, confirms)),
     ),
   ];
 }
