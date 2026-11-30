@@ -109,6 +109,7 @@ trash "$H"                                        # 再把暫時的 home 丟進�
 | C64 | 完成：看板找出缺的摘要，送 `summary.missing`、在議題頁標出，`service.log` 記被拒絕的 `summary` 與 `retract`；規則範本 v17 寫了處理它的那一行；同步進 `carry` 在下一步 | 這一條進 `carry` 的 PR |
 | C65 | 完成：回到提醒過的狀態不到 2 小時不再提醒；同步進 `carry` 在下一步 | 這一條進 `carry` 的 PR |
 | C66 | 完成：「要你動手」的卡片可以分步驟，每一步的說明後面接著它自己的指令；規則範本 v18 寫了 `--step`；同步進 `carry`、重跑 `install-rules` 與重新放上真的卡片在下一步 | 這一條進 `carry` 的 PR |
+| C67 | 完成：「佇列」是分頁、三欄並排不各自捲動、議題卡有目標的副標題、排列只在「待辦」最上面、分頁「等你」改名「待辦」、第三個佇列在頁面上叫「暫緩」；指令、通知與紀錄的文字仍叫「待辦」，同步進 `carry` 在下一步 | 這一條進 `carry` 的 PR |
 
 C19 在 2026-11-18 改定：作答時送 `done` 還是 `release`，照開 hold 時記下的處理方式，卡片只剩一個送出鈕（見 C19）。
 
@@ -187,8 +188,8 @@ C19 在 2026-11-18 改定：作答時送 `done` 還是 `release`，照開 hold �
 - `MYSHAPE_ROOT_OVERRIDE` 指向 `bin/myshape.sh` 自己的位置以外的目錄時，沒有程式不用確認（contracts 第 7 節）；它擋不住把指令本身放在別處啟動的人。
 - 手機經 `tailscale serve` 打開看板，要在 `config/myshape-remote.json` 寫遠端名稱與 Tailscale 登入，再 `bin/myshape.sh restart`（contracts 第 6.2 節）；服務只在啟動時讀它，`service.log` 記下讀到什麼。遠端名稱下不能確認程式（P-008 的確認只在 PC）。`open` 只印本機的網址，手機的網址要自己把前面換成 `https://<名稱>`。
 
-- aggregator 可以在每個 home 的回報裡帶狀態數字（例如 Claude 的用量與重置時間），首頁側欄最上面的「用量」面板照樣顯示，看板不因為它們做任何事；設計、first mate 這一側推什麼與已知限制（經看板只看得到一個 Claude 帳號、遠端的 home 不推）在 [狀態數字](status-metrics.markdown)，格式在 contracts 第 4.1 節。
-- 側欄與「等你」的卡片可以照建立時間排列（[卡片排列](card-sort.markdown)），只改顯示，兩處是同一個選擇；這時拖曳只能換佇列，排在那裡的最後，「等你決定」哪幾張在前面也不變。頁面自己記的排列在瀏覽器的 `localStorage`，換瀏覽器或換埠就回到照優先順序。
+- aggregator 可以在每個 home 的回報裡帶狀態數字（例如 Claude 的用量與重置時間），首頁「佇列」分頁最上面的「用量」面板照樣顯示，看板不因為它們做任何事；設計、first mate 這一側推什麼與已知限制（經看板只看得到一個 Claude 帳號、遠端的 home 不推）在 [狀態數字](status-metrics.markdown)，格式在 contracts 第 4.1 節。
+- 「佇列」分頁與「待辦」的卡片可以照建立時間排列（[卡片排列](card-sort.markdown)），只改顯示，兩處是同一個選擇；這時拖曳只能換佇列，排在那裡的最後，「等你決定」哪幾張在前面也不變；按鈕只在「待辦」最上面。頁面自己記的排列在瀏覽器的 `localStorage`，換瀏覽器或換埠就回到照優先順序。
 - 頁面上只能用拖的改順序：沒有鍵盤可用的移法，原生拖放在 Chrome 上也還沒驗（第 3 節）；這兩種情況改用 `bin/myshape.sh move`（C55）。
 - 看板認一個 home 的依據是 `state/myshape/token`：全新的 home 要先 `open` 才能 `create`；`open` 在 secondmate 的 home 也不會被拒絕，那裡會開出另一個看板（沒有規則叫 second mate 跑它）。
 - 「要你動手」的項目存在看板上（contracts 第 3.6 節），每一步都在議題的更新留一筆紀錄；按了「做完了」之後使用者不能自己收回；aggregator 不再需要的項目由它直接撤下，原因記在議題的更新裡，只有看板存項目之前搬上來的舊項目要使用者按「好，撤下」。
