@@ -177,7 +177,7 @@ function refuseAsk(line) {
 /** Why the captain may not ask again about a card in front of them, or null when it may. */
 function askProblem(stall, context) {
     if (stall.asked !== undefined)
-        return `這張「沒人接」卡已經請 ${context.label} 處理過一次了；現在只能延到或移到待辦。`;
+        return `這張「沒人接」卡已經請 ${context.label} 處理過一次了；現在只能延到或移到暫緩。`;
     return context.members.length === 0 ? "看板現在列不出這張卡的成員，稍後再按一次。" : null;
 }
 /**

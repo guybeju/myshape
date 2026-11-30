@@ -273,9 +273,9 @@ export default async function run(page) {
   await page.waitFor("the merged topic gone", has("沒有這個議題"));
   await page.click("button.link", "回首頁");
   await page.waitFor("the home page after the merge", has("優先順序"));
-  await page.waitFor("the merged topic to disappear", `!${has("Side idea")}`);
-  // Dragging is done on the 佇列 tab, where the lanes are on screen.
+  // The lanes are on the 佇列 tab, where the merged topic must be gone and the drags are done.
   await showTab(page, "佇列");
+  await page.waitFor("the merged topic to disappear", `${queueHas("normal", "Idea")} && !${has("Side idea")}`);
 
   // Drag a topic out of "later": the order follows, and the notice is announced.
   await page.evaluate(`(() => { const d = ${drag("Parked", "high", "Login")}; d.fire(d.onto, "drop", 0); d.fire(d.card, "dragend", 0); return true; })()`);
