@@ -1,8 +1,9 @@
 // The page at a phone's width and in each colour scheme, run by browser.mjs in
 // a headless Firefox for stage-7-page.sh: at 390 px nothing reaches past the
 // window's edge on any of the home page's tabs, with the deadline, hashtag and
-// schedule settings open under 更多, and on the topic page, and 佇列 is a tab
-// of its own as wide as the page; at 1300 px 佇列 is the left column.
+// schedule settings open under 更多, and on the topic page, and the 佇列 tab
+// shows one lane as wide as the page; at 1300 px it shows its three lanes side
+// by side, none scrolling on its own. 佇列 is a tab of its own at both widths.
 // With TB_COLOR_SCHEME=dark the page must be dark at both widths and keep no
 // white background. With TB_SHOTS set to a directory, each width is saved
 // there as <scheme>-<width>-<page>.png for a person to look at.
@@ -39,14 +40,20 @@ async function fitsTheWidth(page, where) {
   }
 }
 
-/** Whether 佇列 (the sidebar) is hidden, fills the page's width (one column), or sits left of the tabs (two). */
-const sidebarPlace = `(() => {
-  const side = document.querySelector("#sidebar").getBoundingClientRect();
-  const tabbed = document.querySelector(".tabbed").getBoundingClientRect();
-  if (side.width === 0) return "hidden";
-  if (side.width > document.documentElement.clientWidth - 40) return "full";
-  return side.right <= tabbed.left ? "left" : "overlapping";
+/**
+ * Where 佇列's lanes are on screen: hidden (another tab is shown), one lane as
+ * wide as the page, or the three side by side, left to right in one row.
+ */
+const lanePlace = `(() => {
+  const shown = [...document.querySelectorAll(".lanes > .lane")].map((lane) => lane.getBoundingClientRect()).filter((box) => box.width > 0);
+  if (shown.length === 0) return "hidden";
+  if (shown.length === 1) return shown[0].width > document.documentElement.clientWidth - 40 ? "one" : "one, narrower than the page";
+  const row = shown.every((box, at) => at === 0 || (Math.abs(box.top - shown[0].top) < 1 && box.left >= shown[at - 1].right));
+  return shown.length === 3 && row ? "three" : \`\${shown.length} not in one row\`;
 })()`;
+
+/** How many queue lists scroll on their own; the page scrolls as a whole instead. */
+const listsThatScroll = `[...document.querySelectorAll(".queue .list")].filter((list) => ["auto", "scroll"].includes(getComputedStyle(list).overflowY)).length`;
 
 /** Shows a part of the home page by its tab, as the captain does. */
 async function showTab(page, label) {
@@ -84,30 +91,39 @@ async function openTheSettings(page) {
   if (rows === 0) throw new Error("the deadline settings must show their inputs");
 }
 
-/** Where the order buttons can be seen: the sidebar's and 等你's copies, each true when on screen. */
-const orderSeen = `JSON.stringify([...document.querySelectorAll(".order")].map((box) => [box.closest("#sidebar") === null ? "wait" : "sidebar", box.getClientRects().length > 0]))`;
+/** Every set of order buttons: the tab it is in, and whether it is on screen. */
+const orderSeen = `JSON.stringify([...document.querySelectorAll(".order")].map((box) => [box.closest(".pane")?.dataset.pane ?? "none", box.getClientRects().length > 0]))`;
 
 export default async (page) => {
   await page.waitFor("the board", has("優先順序"));
   await checkScheme(page, "the home page at 1300 px");
   await shot(page, "1300-home");
-  // One set of order buttons per width (spec/card-sort.markdown decision 12): the sidebar's at
-  // 1300 px, beside 等你; 等你's own at 390 px, where the sidebar is a tab of its own.
+  // One set of order buttons, at the top of 待辦, at every width (spec/card-sort.markdown decision 12).
   const wideOrder = await page.evaluate(orderSeen);
-  if (wideOrder !== JSON.stringify([["sidebar", true], ["wait", false]])) throw new Error(`at 1300 px only the sidebar's order buttons show, got ${wideOrder}`);
+  if (wideOrder !== JSON.stringify([["wait", true]])) throw new Error(`at 1300 px the one set of order buttons heads 待辦, got ${wideOrder}`);
+  if ((await page.evaluate(lanePlace)) !== "hidden") throw new Error("at 1300 px 佇列 is a tab of its own, not beside 待辦");
+  await showTab(page, "佇列");
+  const wideLanes = await page.evaluate(lanePlace);
+  if (wideLanes !== "three") throw new Error(`at 1300 px the 佇列 tab shows its three lanes side by side, got ${wideLanes}`);
+  if ((await page.evaluate(listsThatScroll)) !== 0) throw new Error("no lane may scroll on its own");
+  if ((await page.evaluate(orderSeen)) !== JSON.stringify([["wait", false]])) throw new Error("the 佇列 tab has no order buttons");
+  await fitsTheWidth(page, "the 佇列 tab at 1300 px");
+  await shot(page, "1300-queue");
+  await showTab(page, "待辦");
 
   await resize(page, NARROW);
-  if ((await page.evaluate(sidebarPlace)) !== "hidden") throw new Error("at 390 px 佇列 is a tab of its own, not under 等你");
-  for (const label of ["等你", "佇列", "動態"]) {
+  if ((await page.evaluate(lanePlace)) !== "hidden") throw new Error("at 390 px 佇列 is a tab of its own, not under 待辦");
+  for (const label of ["待辦", "佇列", "動態"]) {
     await showTab(page, label);
     await fitsTheWidth(page, `the ${label} tab`);
     await checkScheme(page, `the ${label} tab at 390 px`);
   }
-  await showTab(page, "等你");
+  await showTab(page, "待辦");
   const narrowOrder = await page.evaluate(orderSeen);
-  if (narrowOrder !== JSON.stringify([["sidebar", false], ["wait", true]])) throw new Error(`at 390 px 等你 shows its own order buttons, got ${narrowOrder}`);
+  if (narrowOrder !== JSON.stringify([["wait", true]])) throw new Error(`at 390 px the one set of order buttons heads 待辦, got ${narrowOrder}`);
   await showTab(page, "佇列");
-  if ((await page.evaluate(sidebarPlace)) !== "full") throw new Error("at 390 px the 佇列 tab must be one column as wide as the page (C42)");
+  if ((await page.evaluate(lanePlace)) !== "one") throw new Error("at 390 px the 佇列 tab must show one lane as wide as the page (C42)");
+  if ((await page.evaluate(listsThatScroll)) !== 0) throw new Error("no lane may scroll on its own");
   await shot(page, "390-queue");
   await openTheSettings(page);
   await fitsTheWidth(page, "the home page with its settings open");
@@ -125,5 +141,6 @@ export default async (page) => {
   await page.click("button.link", "回首頁");
   await page.waitFor("the home page back on 更多", `${has("期限設定")} && document.querySelector(".tabs") !== null`);
   await resize(page, WIDE);
-  if ((await page.evaluate(sidebarPlace)) !== "left") throw new Error("at 1300 px the sidebar must sit to the left");
+  await showTab(page, "佇列");
+  if ((await page.evaluate(lanePlace)) !== "three") throw new Error("back at 1300 px the 佇列 tab shows its three lanes side by side");
 };
