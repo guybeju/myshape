@@ -229,7 +229,7 @@ export function waitPart(page: Page, view: View, actions: Actions, shown: Shown)
 }
 
 /** 動態: what came back and what is under way. */
-function activityPart(page: Page, view: View, actions: Actions, shown: Shown): Child {
+export function activityPart(page: Page, view: View, actions: Actions, shown: Shown): Child {
   const active = ["working", "stuck", "unknown", "decide"];
   const mine = <T extends { topic: string | null }>(items: T[]): T[] =>
     items.filter((item) => isShown(shown, item.topic));

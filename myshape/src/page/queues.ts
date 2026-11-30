@@ -33,8 +33,8 @@ function lightCounts(agents: AgentView[]): Child {
 
 /** Which fields a keyword matched in, under a topic's card. */
 function matchedFields(shown: Shown, id: string): Child {
-  const fields = shown?.get(id) ?? [];
-  return fields.length === 0
+  const fields = shown?.get(id);
+  return fields === undefined || fields.length === 0
     ? null
     : h("div", { class: "note matched" }, `符合：${fields.join("、")}`);
 }
@@ -103,7 +103,7 @@ function queueBox(
   shown: Shown,
   order: CardOrder,
 ): Child {
-  const createdAt = (id: string): string => view.topics[id]?.created_at ?? "";
+  const createdAt = (id: string): string | undefined => view.topics[id]?.created_at;
   const listed = sortCards(queueTopics(view, queue, shown), order, createdAt);
   const unlisted = view.queues[queue].length - listed.length;
   const byTime = order !== "priority";

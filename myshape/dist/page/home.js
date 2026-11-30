@@ -115,7 +115,7 @@ export function waitPart(page, view, actions, shown) {
     ];
 }
 /** 動態: what came back and what is under way. */
-function activityPart(page, view, actions, shown) {
+export function activityPart(page, view, actions, shown) {
     const active = ["working", "stuck", "unknown", "decide"];
     const mine = (items) => items.filter((item) => isShown(shown, item.topic));
     return [

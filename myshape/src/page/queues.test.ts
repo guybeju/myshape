@@ -154,6 +154,81 @@ describe("the 佇列 tab", () => {
   });
 });
 
+describe("the 佇列 tab under a filter", () => {
+  beforeEach(stubDocument);
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const filtered = (shown: Map<string, string[]> | null): Child => {
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-01T00:00:00Z"));
+    const view = board();
+    const series = (id: string, on: string): unknown => ({
+      ...(view.schedules.series[0] as object),
+      id,
+      topic: on,
+    });
+    view.schedules.series = [
+      view.schedules.series[0]!,
+      series("s2", "old"),
+      series("s3", "gone"),
+    ] as View["schedules"]["series"];
+    return queuePart(page(), view, actions, shown);
+  };
+
+  it("lists only the topics shown and says in each lane how a drop lands among the rest", () => {
+    const all = filtered(
+      new Map([
+        ["billing", ["目標"]],
+        ["weekly", []],
+      ]),
+    );
+    const boxes = byClass(all, "queue");
+    expect(boxes.map((box) => attr(box, "data-filtered"))).toEqual(["true", "true", "true"]);
+    expect(
+      boxes.map((box) => byClass(box, "topic").map((card) => attr(card, "data-topic"))),
+    ).toEqual([[], ["billing"], []]);
+    expect(boxes.map((box) => textOf(byClass(box, "empty")[0]!))).toEqual([
+      "篩選中：這裡沒有看得到的議題，放下會排在沒列出的 1 個之後",
+      "篩選中：只在看得到的 1 個議題之間排順序，沒列出的 1 個位置不變",
+      "篩選中：這裡沒有看得到的議題，放下會排在沒列出的 2 個之後",
+    ]);
+    expect(byClass(all, "matched").map(textOf)).toEqual(["符合：目標"]);
+    const counts = byClass(all, "segs")[0]!.childNodes.map(textOf);
+    expect(counts).toEqual(["高0", "一般1", "暫緩0", "排程1"]);
+  });
+
+  it("without a filter, says nothing of one and lists every schedule but an archived topic's", () => {
+    const all = filtered(null);
+    expect(byClass(all, "queue").map((box) => attr(box, "data-filtered"))).toEqual([
+      "false",
+      "false",
+      "false",
+    ]);
+    expect(byClass(all, "empty").map(textOf)).toEqual(["拖到這裡", "拖到這裡", "拖到這裡"]);
+    expect(byClass(all, "segs")[0]!.childNodes.map(textOf).at(-1)).toBe("排程2");
+  });
+
+  it("shows no matched line for a topic the keyword did not match in, or that the filter does not name", () => {
+    expect(
+      byClass(topicCard(board(), actions, "billing", new Map([["billing", []]])), "matched"),
+    ).toEqual([]);
+    expect(byClass(topicCard(board(), actions, "billing", new Map()), "matched")).toEqual([]);
+  });
+
+  it("skips a queued id the board has no topic for, in any order", () => {
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-01T00:00:00Z"));
+    const view = board();
+    view.queues.normal = ["ghost", "billing", "blank"];
+    const lanes = byClass(queuePart(page("newest"), view, actions, null), "lane");
+    expect(byClass(lanes[1], "topic").map((card) => attr(card, "data-topic"))).toEqual([
+      "billing",
+      "blank",
+    ]);
+  });
+});
+
 describe("a topic card in a lane", () => {
   beforeEach(stubDocument);
   afterEach(() => {
@@ -184,12 +259,59 @@ describe("a topic card in a lane", () => {
     expect(byClass(topicCard(board2, actions, "login", null), "sub")).toEqual([]);
   });
 
+  it("counts the topic's agents by light, its queued work, what waits on the captain and what did not arrive", () => {
+    const view = board();
+    Object.assign(view, {
+      agents: [
+        { topic: "login", light: "working" },
+        { topic: "login", light: "working" },
+        { topic: "login", light: "decide" },
+        { topic: "billing", light: "stuck" },
+      ],
+      queued: [{ topic: "login" }, { topic: "billing" }, { topic: "billing" }],
+      todos: [
+        { topic: "login", state: "open" },
+        { topic: "login", state: "claimed" },
+        { topic: "billing", state: "open" },
+      ],
+      holds: [
+        { topic: "login", live: true },
+        { topic: "login", live: false },
+        { topic: "billing", live: true },
+        { topic: "billing", live: true },
+      ],
+      writes: [
+        { topic: "login", state: "failed" },
+        { topic: "login", state: "delivered" },
+        { topic: "billing", state: "unknown" },
+        { topic: "billing", state: "undelivered" },
+      ],
+    });
+    const [meta] = byClass(topicCard(view, actions, "login", null), "meta");
+    const parts = (meta!.childNodes as FakeElement[]).map((entry) => [
+      entry.className,
+      textOf(entry),
+    ]);
+    expect(parts).toEqual([
+      ["", "3 個 agent"],
+      ["", "1"],
+      ["", "2"],
+      ["", "排隊 1"],
+      ["pill red", "要你動手 1"],
+      ["pill red", "待你決定 1"],
+      ["pill red", "沒送到 1"],
+    ]);
+    const dots = byClass(meta, "dot").map((dot) => dot.className);
+    expect(dots).toEqual(["dot l-decide", "dot l-working"]);
+  });
+
   it("marks a close proposal, and shows nothing for a topic the board does not have", () => {
     const view = board();
     view.topics["login"] = topic("Login", "g", { close_reason: "done" }) as View["topics"][string];
     const pills = byClass(topicCard(view, actions, "login", null), "pill", "warn");
     expect(pills.map(textOf)).toEqual(["提議關閉"]);
-    expect(byClass(card("login"), "pill")).toEqual([]);
+    const [meta] = byClass(card("login"), "meta");
+    expect(meta!.childNodes.map(textOf)).toEqual(["0 個 agent"]);
     expect(topicCard(board(), actions, "gone", null)).toBeNull();
   });
 });
