@@ -16,7 +16,7 @@ export function shownTurns(view, shows, order) {
     const turns = view.turns.filter((turn) => shows(turn.topic));
     return sortCards(turns, order, (turn) => turnCreatedAt(view, turn));
 }
-/** The 等你 tab's cards that `shows` lets through, in the queues' chosen order. */
+/** The 待辦 tab's cards that `shows` lets through, in the queues' chosen order. */
 export function waitLists(page, view, shows) {
     const order = cardOrder(page, view.hashtags.views);
     const todos = sortCards(view.todos.filter((todo) => shows(todo.topic)), order, (todo) => todo.created_at);

@@ -47,25 +47,27 @@ const queueOrder = `["high", "normal", "later"].map((queue) => [...document.quer
 
 export default async function run(page) {
   await page.waitFor("the home page", has("等你決定"));
-  for (const title of ["優先順序", "待辦（不自動開工）"]) {
+  // The queues are a tab of their own, three lanes side by side.
+  await showTab(page, "佇列");
+  for (const title of ["優先順序", "暫緩（不自動開工）"]) {
     await page.waitFor(`section ${title}`, has(title));
   }
-  await showTab(page, "動態");
-  for (const title of ["最近的結果", "進行中", "排定的", "未分類"]) {
-    await page.waitFor(`section ${title}`, has(title));
-  }
-  await page.waitFor("the milestone summary", has("PR 開好了"));
-
   // The 用量 panel shows the Claude usage the stand-in quota-axi reported, measured long
   // ago: the numbers are there, and marked as no longer current.
-  const usage = `(document.querySelector("#sidebar .usage")?.innerText ?? "")`;
+  const usage = `(document.querySelector('.pane[data-pane="queue"] .usage')?.innerText ?? "")`;
   await page.waitFor("the 用量 panel", `${usage}.includes("用量") && ${usage}.includes("5 小時") && ${usage}.includes("37%")`);
   for (const text of ["7 天", "12.5%", "已經過時", "後重置"]) {
     if (!(await page.evaluate(`${usage}.includes(${JSON.stringify(text)})`)))
       throw new Error(`the 用量 panel must show ${text}`);
   }
-  if ((await page.evaluate(`document.querySelectorAll("#sidebar .usage-item.stale").length`)) !== 2)
+  if ((await page.evaluate(`document.querySelectorAll('.pane[data-pane="queue"] .usage-item.stale').length`)) !== 2)
     throw new Error("both of the stand-in's metrics are old and must read as stale");
+
+  await showTab(page, "動態");
+  for (const title of ["最近的結果", "進行中", "排定的", "未分類"]) {
+    await page.waitFor(`section ${title}`, has(title));
+  }
+  await page.waitFor("the milestone summary", has("PR 開好了"));
 
   // Queued work nobody tagged with a topic is listed under 未分類, folded. A captain hold
   // without a topic already has its card, so it is not listed a second time.
@@ -82,7 +84,7 @@ export default async function run(page) {
     throw new Error("a hold with its own card and tagged work must not be listed as untagged");
   // Every decision shows at once: call-1 (Billing) and the loose call each have their card,
   // and no line folds any of them away.
-  await showTab(page, "等你");
+  await showTab(page, "待辦");
   await page.waitFor("both decisions", `${has("要合併嗎？")} && ${has("這個要不要做？")}`);
   if (await page.evaluate(has("個決定排隊"))) throw new Error("no decision may be folded into a queued line");
   // A filter (its panel opened from the header) that hides both counts them both; the line
@@ -118,7 +120,7 @@ export default async function run(page) {
   if ((await page.evaluate(`${finished}.querySelectorAll("select").length`)) !== 2)
     throw new Error("each finished item can still be filed under a topic");
 
-  await showTab(page, "等你");
+  await showTab(page, "待辦");
   // Something the captain has to do by hand: its own section, guidance as plain text, each
   // command exactly as written with its own copy button, and a claim that firstmate checks
   // before the item goes away.
@@ -149,7 +151,7 @@ export default async function run(page) {
   }
   if (!(await page.evaluate(todo(`card.closest("section").querySelector("h2").textContent === "要你動手"`))))
     throw new Error("a hands-on item belongs in its own section, not among the decisions");
-  // The 等你 cards follow the card order (myshape/spec/card-sort.markdown, decisions 8 to 12).
+  // The 待辦 cards follow the card order (myshape/spec/card-sort.markdown, decisions 8 to 12).
   // The topicless item an older board adopted (stage-5-page.sh) is the oldest and last by
   // priority: 舊的在上 lists it first, 新的在上 last. Both decisions and the tab's count stay as
   // they are, and 照優先順序 brings the queue's order back.
@@ -164,13 +166,13 @@ export default async function run(page) {
   const facts = await page.evaluate(waitFacts);
   if (JSON.stringify(JSON.parse(facts).slice(1)) !== JSON.stringify([true, true]))
     throw new Error(`call-1 and the loose call must both show, got ${facts}`);
-  await page.click("#sidebar .order button", "舊的在上");
+  await page.click('.pane[data-pane="wait"] .order button', "舊的在上");
   await page.waitFor("the hands-on items oldest first", `${todoOrder} === ${JSON.stringify(oldestFirst)}`);
-  if ((await page.evaluate(waitFacts)) !== facts) throw new Error("the order must not change which decisions show, nor the 等你 count");
-  await page.click("#sidebar .order button", "新的在上");
+  if ((await page.evaluate(waitFacts)) !== facts) throw new Error("the order must not change which decisions show, nor the 待辦 count");
+  await page.click('.pane[data-pane="wait"] .order button', "新的在上");
   await page.waitFor("the hands-on items newest first", `${todoOrder}.endsWith(",loose-hand") && ${todoOrder}.split(",").length === 5`);
-  if ((await page.evaluate(waitFacts)) !== facts) throw new Error("the order must not change which decisions show, nor the 等你 count");
-  await page.click("#sidebar .order button", "照優先順序");
+  if ((await page.evaluate(waitFacts)) !== facts) throw new Error("the order must not change which decisions show, nor the 待辦 count");
+  await page.click('.pane[data-pane="wait"] .order button', "照優先順序");
   await page.waitFor("the hands-on items by priority again", `${todoOrder} === ${JSON.stringify(byPriority)}`);
   // A closed hands-on item with no topic (one an older board adopted, stage-5-page.sh): 沒有議題,
   // right after 要你動手, folded as 已關 N like a topic page's, each row opening to its records.
@@ -227,7 +229,7 @@ export default async function run(page) {
     throw new Error("a worker that has started must not be marked as unstarted");
 
   // Answer the pending decision: option, then one send that says what it will do.
-  await showTab(page, "等你");
+  await showTab(page, "待辦");
   await page.click(".card button", "合併");
   await page.waitFor("the second step", has("送出後解除等待，這一項回到排隊中"));
   await page.waitFor("the confirmation wording", has("看板自己不會合併或捨棄"));
@@ -271,7 +273,9 @@ export default async function run(page) {
   await page.waitFor("the merged topic gone", has("沒有這個議題"));
   await page.click("button.link", "回首頁");
   await page.waitFor("the home page after the merge", has("優先順序"));
-  await page.waitFor("the merged topic to disappear", `!${has("Side idea")}`);
+  // The lanes are on the 佇列 tab, where the merged topic must be gone and the drags are done.
+  await showTab(page, "佇列");
+  await page.waitFor("the merged topic to disappear", `${queueHas("normal", "Idea")} && !${has("Side idea")}`);
 
   // Drag a topic out of "later": the order follows, and the notice is announced.
   await page.evaluate(`(() => { const d = ${drag("Parked", "high", "Login")}; d.fire(d.onto, "drop", 0); d.fire(d.card, "dragend", 0); return true; })()`);
@@ -288,7 +292,7 @@ export default async function run(page) {
   // board sent back: the drag's end redraws from the board's view, so only an accepted move
   // shows the new order. The last move restores the order the rest of the walk expects.
   if ((await page.evaluate(`document.querySelectorAll(".topic").length`)) === 0)
-    throw new Error("the sidebar must show topic cards");
+    throw new Error("the 佇列 tab must show topic cards");
   if ((await page.evaluate(`document.querySelectorAll(".topic select, .topic option").length`)) !== 0)
     throw new Error("a topic card must not carry a menu for moving it");
   const moves = [
@@ -312,12 +316,12 @@ export default async function run(page) {
   // in the card's own queue sends nothing, a drop in another queue lands last there. Back under
   // 照優先順序 the queues show what the board kept; a last drag restores the walk's order.
   const dropOn = (name, queue, onto, half) => `(() => { const d = ${drag(name, queue, onto, half)}; d.fire(d.onto, "drop", 0); d.fire(d.card, "dragend", 0); return true; })()`;
-  await page.click("#sidebar .order button", "新的在上");
-  await page.waitFor("the cards listed by creation time", `document.querySelector('.queue[data-queue="normal"]').dataset.byTime === "true" && document.querySelector('.queue[data-queue="high"] .empty').textContent.startsWith("照建立時間排列中：拖到別的佇列會排在那裡的最後") && ${has("照建立時間排列只改顯示的順序")}`);
+  await page.click('.pane[data-pane="wait"] .order button', "新的在上");
+  await page.waitFor("the cards listed by creation time", `document.querySelector('.queue[data-queue="normal"]').dataset.byTime === "true" && document.querySelector('.queue[data-queue="high"] .empty').textContent.startsWith("照建立時間排列中：拖到別的佇列會排在那裡的最後") && ${has("排列：新的在上（只改顯示的順序，在「待辦」分頁換回照優先順序）")}`);
   await page.evaluate(dropOn("Idea", "normal", "Billing", "upper"));
   await page.evaluate(dropOn("Login", "normal", "Billing", "upper"));
   await page.waitFor("the drop into another queue", queueHas("normal", "Login"));
-  await page.click("#sidebar .order button", "照優先順序");
+  await page.click('.pane[data-pane="wait"] .order button', "照優先順序");
   await page.waitFor("the priority the two drops left", `${queueOrder} === "Parked|Billing,Idea,Login|"`);
   await page.evaluate(dropOn("Login", "high", "Parked", "lower"));
   await page.waitFor("the walk's order back", `${queueOrder} === "Parked,Login|Billing,Idea|"`);
@@ -364,7 +368,7 @@ export default async function run(page) {
   await page.click("button", "直送");
   await page.waitFor("the direct message to be delivered", `[...document.querySelectorAll(".wr")].some((row) => row.innerText.includes("看一下 CI") && row.innerText.includes("已送達"))`);
 
-  // Archive from the menu, then reopen from the sidebar.
+  // Archive from the menu, then reopen from the 佇列 tab.
   await page.click(".menu > button");
   await page.click(".menu .items button", "封存");
   await page.waitFor("the archive explanation", has("已經在跑的不會停"));
@@ -407,14 +411,15 @@ export default async function run(page) {
   await page.waitFor("the token gone from the address bar", "location.hash === ''");
 
   // A scheduled topic: its open occurrence sits in 現在 above 高, the topic is listed under 排程
-  // and nowhere in 待辦's box or 排定的, and the captain's close takes it out of 現在.
+  // and nowhere in 暫緩's lane or 排定的, and the captain's close takes it out of 現在.
+  await showTab(page, "佇列");
   const strip = `document.querySelector('[data-strip="now"]')`;
   const column = `document.querySelector('[data-column="schedules"]')`;
   await page.waitFor("the open occurrence in 現在", `${strip} !== null && ${strip}.innerText.includes("Weekly") && ${strip}.innerText.includes("快到了") && ${strip}.innerText.includes("hard-rt")`);
   if (!(await page.evaluate(`${strip}.compareDocumentPosition(document.querySelector('.queue[data-queue="high"]')) === Node.DOCUMENT_POSITION_FOLLOWING`)))
     throw new Error("現在 belongs above 高");
   await page.waitFor("the scheduled topic under 排程", `${column}.innerText.includes("Weekly") && ${column}.innerText.includes("下一場")`);
-  if (await page.evaluate(queueHas("later", "Weekly"))) throw new Error("a scheduled topic is not a card in 待辦's box");
+  if (await page.evaluate(queueHas("later", "Weekly"))) throw new Error("a scheduled topic is not a card in 暫緩's lane");
   await showTab(page, "動態");
   const later = `[...document.querySelectorAll("section h2")].find((title) => title.textContent === "排定的").closest("section").innerText`;
   if (await page.evaluate(`${later}.includes("Weekly")`)) throw new Error("排定的 must not list a scheduled topic");

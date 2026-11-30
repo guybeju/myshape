@@ -27,11 +27,13 @@ section{margin-bottom:20px}
 .topic.dragging{opacity:.45;outline:2px dashed var(--accent);background:var(--drag)}
 /* A card a finger lifted by its ⠿ (touch.ts) shows in the inverse colours. */
 .topic.dragging.lifted{opacity:1;background:var(--ink);color:var(--bg);outline:2px solid var(--accent);box-shadow:0 6px 18px var(--shadow)}
-.topic.lifted .link,.topic.lifted .note,.topic.lifted .handle{color:inherit}
+.topic.lifted .link,.topic.lifted .note,.topic.lifted .goal,.topic.lifted .handle{color:inherit}
 .topic.lifted .pill.warn{color:var(--ink)}
 .topic .handle{display:none}
 .topic .name{font-weight:600}
 .goal{color:var(--mute);font-size:13px}
+/* A topic card's subtitle: its goal, cut to two lines; the whole goal is its title. */
+.topic .sub{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;overflow-wrap:anywhere;margin-top:2px}
 .meta{display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:12px;margin-top:4px}
 .pill{border-radius:10px;padding:0 7px;font-size:12px;border:1px solid var(--line);white-space:nowrap}
 .pill.red{background:var(--red);color:var(--on-color);border-color:var(--red)}
@@ -41,15 +43,13 @@ section{margin-bottom:20px}
 .l-done{background:var(--green)}.l-unknown{background:var(--grey)}
 .queue{background:var(--queue);border-radius:6px;padding:8px;min-height:60px;margin-bottom:10px}
 .queue.over{outline:2px dashed var(--accent)}
-.queue .list{max-height:38vh;overflow-y:auto;min-height:24px}
+.queue .list{min-height:24px}
 .queue .empty{display:none;color:var(--mute);font-size:12px;padding:6px}
 .dragging-now .queue .empty{display:block}
 .dragging-now .queue[data-filtered="true"] .empty{position:sticky;bottom:0;background:var(--queue)}
 .row{display:flex;gap:8px;align-items:center;padding:6px 8px;border-bottom:1px solid var(--line);background:var(--card)}
 .row .grow{flex:1;min-width:0}
-.side{display:grid;grid-template-columns:260px 1fr;gap:16px}
 .narrow{max-width:860px}
-@media (max-width:640px){.side{grid-template-columns:1fr}.side>:first-child{order:2}}
 textarea,input[type=text],select{font:inherit;padding:5px;border:1px solid var(--line);border-radius:4px;width:100%}
 select.auto,input.auto{width:auto}
 button{font:inherit;padding:4px 10px;border:1px solid var(--line);border-radius:4px;background:var(--card);cursor:pointer}
@@ -154,8 +154,7 @@ table.settings tr{padding:6px 0;border-bottom:1px solid var(--line)}
 table.settings td{border:0;padding:2px 0}
 table.settings td[data-label]::before{content:attr(data-label) "：";color:var(--mute)}
 }
-/* The home page's tabs: on a wide screen 佇列 is the left column and the other three are tabs above the right one; on a narrow screen all four are tabs at the bottom. */
-.tabbed{min-width:0}
+/* The home page's four tabs: above the page on a wide screen, at the bottom of a narrow one. */
 .tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:12px}
 .tabs button{border:0;border-bottom:3px solid transparent;border-radius:0;background:none;padding:6px 14px;color:var(--mute)}
 .tabs button.on{color:var(--ink);border-bottom-color:var(--accent);font-weight:600}
@@ -163,21 +162,18 @@ table.settings td[data-label]::before{content:attr(data-label) "：";color:var(-
 .tabs .count.red{background:var(--red);color:var(--on-color);border-color:var(--red)}
 .dot-new{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--red);margin-left:5px;vertical-align:middle}
 .pane{display:none}
-.home[data-tab="wait"] .pane[data-pane="wait"],.home[data-tab="activity"] .pane[data-pane="activity"],.home[data-tab="more"] .pane[data-pane="more"]{display:block}
+.home[data-tab="wait"] .pane[data-pane="wait"],.home[data-tab="queue"] .pane[data-pane="queue"],.home[data-tab="activity"] .pane[data-pane="activity"],.home[data-tab="more"] .pane[data-pane="more"]{display:block}
 .pane[data-pane="more"]>.usage{display:none}
-.pane[data-pane="wait"]>.order{display:none}
+.order{margin-bottom:12px}
 .segs{display:none}
+/* 佇列: the three queues as lanes side by side, each as tall as the tallest so an empty one is still a place to drop. */
+.lanes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.lane{min-width:0;display:flex;flex-direction:column}
+.lane>.queue{flex:1}
 .filterpanel{margin-bottom:12px}
-@media (min-width:641px){
-.home[data-tab="queue"] .pane[data-pane="wait"]{display:block}
-.tabs button[data-tab="queue"]{display:none}
-.home[data-tab="queue"] .tabs button[data-tab="wait"]{color:var(--ink);border-bottom-color:var(--accent);font-weight:600}
-}
 @media (max-width:640px){
-.home:not([data-tab="queue"]) #sidebar{display:none}
-#sidebar>.usage{display:none}
+.pane[data-pane="queue"]>.usage{display:none}
 .pane[data-pane="more"]>.usage{display:block}
-.pane[data-pane="wait"]>.order{display:block}
 .tabs{position:fixed;left:0;right:0;bottom:0;z-index:6;margin:0;gap:0;background:var(--card);border-top:1px solid var(--line);border-bottom:0;padding:0 0 env(safe-area-inset-bottom)}
 .tabs button{flex:1;min-height:52px;padding:4px 2px;border-bottom:0;border-top:3px solid transparent}
 .tabs button.on{border-top-color:var(--accent)}
@@ -186,9 +182,9 @@ table.settings td[data-label]::before{content:attr(data-label) "：";color:var(-
 .segs button.on{background:var(--accent);color:var(--on-color);border-color:var(--accent)}
 .segs button.drop{outline:3px dashed var(--accent);outline-offset:-3px;background:var(--drag);color:var(--ink)}
 .segs .count{margin-left:4px;font-size:12px}
-#sidebar[data-segment="high"] .queue:not([data-queue="high"]),#sidebar[data-segment="normal"] .queue:not([data-queue="normal"]),#sidebar[data-segment="later"] .queue:not([data-queue="later"]),#sidebar[data-segment="schedules"] .queue{display:none}
-#sidebar:not([data-segment="schedules"]) [data-column="schedules"]{display:none}
-.queue .list{max-height:none}
+.lanes{grid-template-columns:minmax(0,1fr)}
+.lanes[data-segment="high"] .lane:not([data-lane="high"]),.lanes[data-segment="normal"] .lane:not([data-lane="normal"]),.lanes[data-segment="later"] .lane:not([data-lane="later"]),.lanes[data-segment="schedules"] .lane:not([data-lane="later"]),.lanes[data-segment="schedules"] .queue{display:none}
+.lanes:not([data-segment="schedules"]) [data-column="schedules"]{display:none}
 .poll-note{display:none}
 .filterpanel{position:fixed;left:0;right:0;bottom:calc(55px + env(safe-area-inset-bottom));max-height:70vh;overflow-y:auto;z-index:7;margin:0;border-radius:10px 10px 0 0;box-shadow:0 -2px 12px var(--shadow)}
 body:has(.tabs) #toast{left:8px;right:8px;max-width:none;bottom:calc(64px + env(safe-area-inset-bottom))}

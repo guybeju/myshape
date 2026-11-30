@@ -28,7 +28,7 @@ export function parseFilterHash(hash) {
         view: query.get("view"),
     };
 }
-/** The tab in a URL fragment (`#/f/…&tab=queue`); 等你 when it names none or one the page lacks. */
+/** The tab in a URL fragment (`#/f/…&tab=queue`); 待辦 when it names none or one the page lacks. */
 export function parseTab(hash) {
     const named = queryOf(hash)?.get("tab");
     return TABS.find((tab) => tab === named) ?? "wait";
@@ -54,7 +54,7 @@ function filterQuery(filter) {
         query.set("view", filter.view);
     return query;
 }
-/** The home page's URL fragment for `filter` and `tab`; empty for no filter on 等你. */
+/** The home page's URL fragment for `filter` and `tab`; empty for no filter on 待辦. */
 export function filterHash(filter, tab) {
     const query = filterQuery(filter);
     if (tab !== "wait")

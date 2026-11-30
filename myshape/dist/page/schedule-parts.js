@@ -49,7 +49,7 @@ function marks(view, card) {
 }
 /**
  * 排程: the scheduled topics `shown` lets through, under the queues. They stay
- * in 待辦; their time, not a drag, brings them into 現在.
+ * in 暫緩; their time, not a drag, brings them into 現在.
  */
 export function scheduleColumn(view, actions, shown) {
     const cards = view.schedules.series.filter((card) => shown(card.topic));
@@ -198,7 +198,7 @@ function deleteControl(page, actions, card) {
             class: "danger",
             onclick: () => actions.ask(key, "schedules/delete", { topic: card.topic }),
         }, "刪掉排程…");
-    return h("div", { class: "confirm" }, "刪掉之後，你在頁面上不能撤回；開著的那一場會結束。議題變回一般的議題，留在「待辦」，之後可以照常移動。", h("div", { class: "btns" }, h("button", { class: "danger", onclick: () => actions.confirm(key) }, "刪掉"), h("button", { onclick: () => actions.cancel(key) }, "取消")));
+    return h("div", { class: "confirm" }, "刪掉之後，你在頁面上不能撤回；開著的那一場會結束。議題變回一般的議題，留在「暫緩」，之後可以照常移動。", h("div", { class: "btns" }, h("button", { class: "danger", onclick: () => actions.confirm(key) }, "刪掉"), h("button", { onclick: () => actions.cancel(key) }, "取消")));
 }
 function controls(page, view, actions, card) {
     const topic = card.topic;
@@ -233,7 +233,7 @@ function scheduleDetails(page, view, actions, card) {
         recordStrip(card),
     ];
 }
-/** A topic's schedule section: its schedule, or the way to add one to a topic in 待辦. */
+/** A topic's schedule section: its schedule, or the way to add one to a topic in 暫緩. */
 export function topicSchedule(page, view, actions, id) {
     const topic = view.topics[id];
     if (topic === undefined)
@@ -244,7 +244,7 @@ export function topicSchedule(page, view, actions, id) {
     if (topic.status === "archived")
         return null;
     if (topic.queue !== "later")
-        return h("p", { class: "note" }, "要加排程，先把議題移到「待辦」：有排程的議題留在待辦，到時間時顯示在「現在」。");
+        return h("p", { class: "note" }, "要加排程，先把議題移到「暫緩」：有排程的議題留在暫緩，到時間時顯示在「現在」。");
     const form = `schedule-form:${id}`;
     return h("section", { "data-section": "schedule" }, h("h2", {}, "排程"), page.open.has(form)
         ? scheduleForm(page, view, actions, id)

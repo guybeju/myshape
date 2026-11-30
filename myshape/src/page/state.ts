@@ -94,7 +94,7 @@ export interface Page {
   filter: Filter;
   /** The home page's part on screen; kept in the URL fragment with the filter (filter.ts). */
   tab: Tab;
-  /** On a narrow screen, the one box the 佇列 tab shows: a queue, or 排程. */
+  /** On a narrow screen, the one lane the 佇列 tab shows: a queue, or 排程. */
   segment: Segment;
   /** The page's own card order, used when no saved view is chosen; kept in localStorage (sort.ts). */
   order: CardOrder;
@@ -106,7 +106,7 @@ export interface Page {
   open: Set<string>;
 }
 
-/** The boxes of the 佇列 tab on a narrow screen, one at a time. */
+/** The lanes of the 佇列 tab on a narrow screen, one at a time. */
 export type Segment = Queue | "schedules";
 
 export interface Actions {
@@ -144,7 +144,7 @@ export interface Actions {
 
 /** The queues in display order. Kept here because page scripts cannot load modules outside dist/page. */
 export const QUEUES: readonly Queue[] = ["high", "normal", "later"];
-export const QUEUE_LABEL: Record<Queue, string> = { high: "高", normal: "一般", later: "待辦" };
+export const QUEUE_LABEL: Record<Queue, string> = { high: "高", normal: "一般", later: "暫緩" };
 export const LIGHT_LABEL: Record<string, string> = {
   decide: "待你決定",
   stuck: "卡住",

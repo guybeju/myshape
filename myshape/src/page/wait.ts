@@ -1,4 +1,4 @@
-// The order of the 等你 tab's cards: the hands-on items and every card of
+// The order of the 待辦 tab's cards: the hands-on items and every card of
 // 等你決定. They follow the queues' chosen order; the board shows them all, so
 // the order only changes their places. Pure, so it is tested on its own. The
 // reasons are in spec/card-sort.markdown, decisions 8 to 12.
@@ -8,7 +8,7 @@ import { liveTodos } from "./parts.js";
 import { cardOrder, sortCards } from "./sort.js";
 import type { Page, View } from "./state.js";
 
-/** What the 等你 order needs of the page's view. */
+/** What the 待辦 order needs of the page's view. */
 export type WaitSource = Pick<View, "todos" | "turns" | "holds" | "topics" | "idle" | "stalls"> & {
   hashtags: Pick<View["hashtags"], "views">;
 };
@@ -38,7 +38,7 @@ export function shownTurns(
   return sortCards(turns, order, (turn) => turnCreatedAt(view, turn));
 }
 
-/** The 等你 tab's two sorted lists, in the order the page shows them now. */
+/** The 待辦 tab's two sorted lists, in the order the page shows them now. */
 export interface WaitLists {
   order: CardOrder;
   /** The hands-on items, the ones waiting on the captain before the claimed ones. */
@@ -46,7 +46,7 @@ export interface WaitLists {
   turns: TurnView[];
 }
 
-/** The 等你 tab's cards that `shows` lets through, in the queues' chosen order. */
+/** The 待辦 tab's cards that `shows` lets through, in the queues' chosen order. */
 export function waitLists(
   page: Pick<Page, "filter" | "order">,
   view: WaitSource,

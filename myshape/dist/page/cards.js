@@ -26,14 +26,14 @@ function daysBox(page, actions, key) {
         oninput: (event) => actions.draft(key, event.target.value),
     });
 }
-/** The aggregator's 提議關閉: close and archive, or keep until a date or in 待辦. */
+/** The aggregator's 提議關閉: close and archive, or keep until a date or in 暫緩. */
 export function closeCard(page, view, actions, id) {
     const topic = view.topics[id];
     if (topic === undefined || topic.close_reason === null)
         return null;
     const key = `keep-days:${id}`;
     const days = daysOf(page, key);
-    return h("div", { class: "card", "data-close": id }, h("div", { class: "meta" }, topicLink(view, id, actions), h("span", { class: "pill warn" }, "提議關閉")), h("div", {}, `${agentName()} 認為這個議題可以關了：${topic.close_reason}`), h("div", { class: "btns" }, h("button", { onclick: () => actions.topic("archive", { id }) }, "關閉並封存"), h("button", { onclick: () => actions.topic("keep", { id, days }) }, `先不關，到 ${dayWords(days)}`), daysBox(page, actions, key), h("button", { onclick: () => actions.topic("keep", { id, later: true }) }, "先不關，移到待辦")));
+    return h("div", { class: "card", "data-close": id }, h("div", { class: "meta" }, topicLink(view, id, actions), h("span", { class: "pill warn" }, "提議關閉")), h("div", {}, `${agentName()} 認為這個議題可以關了：${topic.close_reason}`), h("div", { class: "btns" }, h("button", { onclick: () => actions.topic("archive", { id }) }, "關閉並封存"), h("button", { onclick: () => actions.topic("keep", { id, days }) }, `先不關，到 ${dayWords(days)}`), daysBox(page, actions, key), h("button", { onclick: () => actions.topic("keep", { id, later: true }) }, "先不關，移到暫緩")));
 }
 /** The board's 沒人處理的議題: a topic with no work that nobody handled. A fact, not a proposal. */
 export function idleCard(page, view, actions, id) {
@@ -42,7 +42,7 @@ export function idleCard(page, view, actions, id) {
         return null;
     const key = `idle-days:${id}`;
     const days = daysOf(page, key);
-    return h("div", { class: "card", "data-idle": id }, h("div", { class: "meta" }, topicLink(view, id, actions), h("span", { class: "pill warn" }, "沒人處理的議題")), h("div", {}, card.text), h("div", { class: "btns" }, h("button", { onclick: () => actions.topic("archive", { id }) }, "關閉並封存"), h("button", { onclick: () => actions.send("lifecycle/answer", { card: "idle", key: id, days }) }, `先不關，到 ${dayWords(days)}`), daysBox(page, actions, key), h("button", { onclick: () => actions.topic("move", { id, queue: "later" }) }, "移到待辦")));
+    return h("div", { class: "card", "data-idle": id }, h("div", { class: "meta" }, topicLink(view, id, actions), h("span", { class: "pill warn" }, "沒人處理的議題")), h("div", {}, card.text), h("div", { class: "btns" }, h("button", { onclick: () => actions.topic("archive", { id }) }, "關閉並封存"), h("button", { onclick: () => actions.send("lifecycle/answer", { card: "idle", key: id, days }) }, `先不關，到 ${dayWords(days)}`), daysBox(page, actions, key), h("button", { onclick: () => actions.topic("move", { id, queue: "later" }) }, "移到暫緩")));
 }
 const STATE_WORDS = {
     D8: "答了沒關",
@@ -102,7 +102,7 @@ function askPart(actions, stall) {
         button: h("button", { onclick: () => actions.send("lifecycle/answer", ask) }, `請 ${agentName()} 處理`),
     };
 }
-/** The board's 沒人接 card: the cards under a topic past their deadline, with 延到, 移到待辦 and 請 <aggregator> 處理. */
+/** The board's 沒人接 card: the cards under a topic past their deadline, with 延到, 移到暫緩 and 請 <aggregator> 處理. */
 export function stallCard(page, view, actions, stall) {
     const key = `stall-days:${stall.key}`;
     const days = daysOf(page, key);
@@ -113,7 +113,7 @@ export function stallCard(page, view, actions, stall) {
         : topicLink(view, stall.topic, actions), h("span", { class: "pill warn" }, "沒人接")), h("div", {}, `這些卡過了期限，${agentName()} 都沒有接手：`), stall.members.map((member) => memberRow(view, actions, member)), ask.note, h("div", { class: "btns" }, ask.button, h("button", {
         onclick: () => actions.send("lifecycle/answer", { card: "stall", key: stall.key, days }),
     }, `延到 ${dayWords(days)}`), daysBox(page, actions, key), live
-        ? h("button", { onclick: () => actions.topic("move", { id: stall.topic, queue: "later" }) }, "移到待辦")
+        ? h("button", { onclick: () => actions.topic("move", { id: stall.topic, queue: "later" }) }, "移到暫緩")
         : null));
 }
 function turnCard(page, view, actions, turn) {
@@ -134,7 +134,7 @@ function badWrites(writes) {
 /**
  * What waits on the captain, whatever the filter shows: the hands-on items
  * still to do, every card waiting on a decision, and the writes that did not arrive.
- * The 等你 tab's button carries it.
+ * The 待辦 tab's button carries it.
  */
 export function waitingCount(view) {
     return view.todos.filter(needsCaptain).length + view.turns.length + badWrites(view.writes).length;

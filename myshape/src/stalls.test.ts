@@ -201,7 +201,7 @@ describe("請 <aggregator> 處理 on a 沒人接 card", () => {
     const once = { hi: { ...stalls.hi, asked: { at: at(-2 * DAY), members: stalls.hi.members } } };
     expect(askStall(once, "hi", context)).toMatchObject({
       ...refused,
-      line: "這張「沒人接」卡已經請 plain 處理過一次了；現在只能延到或移到待辦。",
+      line: "這張「沒人接」卡已經請 plain 處理過一次了；現在只能延到或移到暫緩。",
     });
     const put = {
       hi: { ...stalls.hi, deferred: { until: at(DAY), members: stalls.hi.members } },

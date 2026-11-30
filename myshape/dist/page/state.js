@@ -1,6 +1,6 @@
 /** The queues in display order. Kept here because page scripts cannot load modules outside dist/page. */
 export const QUEUES = ["high", "normal", "later"];
-export const QUEUE_LABEL = { high: "高", normal: "一般", later: "待辦" };
+export const QUEUE_LABEL = { high: "高", normal: "一般", later: "暫緩" };
 export const LIGHT_LABEL = {
     decide: "待你決定",
     stuck: "卡住",

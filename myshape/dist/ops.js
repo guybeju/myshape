@@ -266,7 +266,7 @@ function keep(ctx, args) {
     if (id === null)
         return { usage: "keep 需要議題 id。" };
     if (args["later"] !== true && daysOf(args) === null)
-        return { usage: `先不關要選幾天（1 到 ${KEEP_MAX_DAYS}），或移到待辦。` };
+        return { usage: `先不關要選幾天（1 到 ${KEEP_MAX_DAYS}），或移到暫緩。` };
     const kept = topics.keepOpen(ctx.topics, id);
     if (!kept.ok || !kept.changed || args["later"] !== true)
         return kept;

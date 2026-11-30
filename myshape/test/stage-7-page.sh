@@ -158,7 +158,7 @@ test_the_page_narrow_and_dark() {
     assert_equals 0 "$rc" "the $scheme walk at 390 and 1300 px failed: $out"
   done
   sa "$home" stop >/dev/null
-  pass "at 390 px the page fits the window with every settings panel open and on the topic page, one column below 640 px and two at 1300; in dark nothing stays white (C42, G5)"
+  pass "at 390 px the page fits the window with every settings panel open and on the topic page, one lane at a time below 640 px and three side by side at 1300; in dark nothing stays white (C42, G5)"
 }
 
 test_nothing_is_left() {

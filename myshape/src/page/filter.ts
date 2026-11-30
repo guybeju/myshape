@@ -23,7 +23,7 @@ export const NO_FILTER: Filter = { any: [], none: [], untagged: false, text: "",
 
 const PREFIX = "#/f/";
 
-/** The home page's four parts: 等你, 佇列, 動態 and 更多. */
+/** The home page's four parts: 待辦, 佇列, 動態 and 更多. */
 export type Tab = "wait" | "queue" | "activity" | "more";
 
 export const TABS: readonly Tab[] = ["wait", "queue", "activity", "more"];
@@ -69,7 +69,7 @@ export function parseFilterHash(hash: string): Filter | null {
   };
 }
 
-/** The tab in a URL fragment (`#/f/…&tab=queue`); 等你 when it names none or one the page lacks. */
+/** The tab in a URL fragment (`#/f/…&tab=queue`); 待辦 when it names none or one the page lacks. */
 export function parseTab(hash: string): Tab {
   const named = queryOf(hash)?.get("tab");
   return TABS.find((tab) => tab === named) ?? "wait";
@@ -92,7 +92,7 @@ function filterQuery(filter: Filter): URLSearchParams {
   return query;
 }
 
-/** The home page's URL fragment for `filter` and `tab`; empty for no filter on 等你. */
+/** The home page's URL fragment for `filter` and `tab`; empty for no filter on 待辦. */
 export function filterHash(filter: Filter, tab: Tab): string {
   const query = filterQuery(filter);
   if (tab !== "wait") query.set("tab", tab);

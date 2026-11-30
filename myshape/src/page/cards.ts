@@ -38,7 +38,7 @@ function daysBox(page: Page, actions: Actions, key: string): Child {
   });
 }
 
-/** The aggregator's 提議關閉: close and archive, or keep until a date or in 待辦. */
+/** The aggregator's 提議關閉: close and archive, or keep until a date or in 暫緩. */
 export function closeCard(page: Page, view: View, actions: Actions, id: string): Child {
   const topic = view.topics[id];
   if (topic === undefined || topic.close_reason === null) return null;
@@ -67,7 +67,7 @@ export function closeCard(page: Page, view: View, actions: Actions, id: string):
       h(
         "button",
         { onclick: () => actions.topic("keep", { id, later: true }) },
-        "先不關，移到待辦",
+        "先不關，移到暫緩",
       ),
     ),
   );
@@ -99,7 +99,7 @@ export function idleCard(page: Page, view: View, actions: Actions, id: string): 
         `先不關，到 ${dayWords(days)}`,
       ),
       daysBox(page, actions, key),
-      h("button", { onclick: () => actions.topic("move", { id, queue: "later" }) }, "移到待辦"),
+      h("button", { onclick: () => actions.topic("move", { id, queue: "later" }) }, "移到暫緩"),
     ),
   );
 }
@@ -182,7 +182,7 @@ function askPart(actions: Actions, stall: StallView): { note: Child; button: Chi
   };
 }
 
-/** The board's 沒人接 card: the cards under a topic past their deadline, with 延到, 移到待辦 and 請 <aggregator> 處理. */
+/** The board's 沒人接 card: the cards under a topic past their deadline, with 延到, 移到暫緩 and 請 <aggregator> 處理. */
 export function stallCard(page: Page, view: View, actions: Actions, stall: StallView): Child {
   const key = `stall-days:${stall.key}`;
   const days = daysOf(page, key);
@@ -218,7 +218,7 @@ export function stallCard(page: Page, view: View, actions: Actions, stall: Stall
         ? h(
             "button",
             { onclick: () => actions.topic("move", { id: stall.topic, queue: "later" }) },
-            "移到待辦",
+            "移到暫緩",
           )
         : null,
     ),
@@ -243,7 +243,7 @@ function badWrites(writes: WriteView[]): WriteView[] {
 /**
  * What waits on the captain, whatever the filter shows: the hands-on items
  * still to do, every card waiting on a decision, and the writes that did not arrive.
- * The 等你 tab's button carries it.
+ * The 待辦 tab's button carries it.
  */
 export function waitingCount(view: {
   todos: TodoView[];

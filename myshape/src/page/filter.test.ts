@@ -248,7 +248,7 @@ describe("the header's 篩選", () => {
 });
 
 describe("the tab in the URL fragment", () => {
-  it("keeps the tab beside the filter, and leaves 等你 out", () => {
+  it("keeps the tab beside the filter, and leaves 待辦 out", () => {
     const chosen = filter({ any: ["A"], text: "gpu" });
     expect(filterHash(chosen, "queue")).toBe("#/f/any=A&text=gpu&tab=queue");
     expect(filterHash(chosen, "wait")).toBe("#/f/any=A&text=gpu");
@@ -263,7 +263,7 @@ describe("the tab in the URL fragment", () => {
     expect(parseTab("#/f/tab=queue")).toBe("queue");
   });
 
-  it("falls back to 等你 for a missing, unknown or misplaced tab", () => {
+  it("falls back to 待辦 for a missing, unknown or misplaced tab", () => {
     for (const hash of [
       "",
       "#/f/any=A",

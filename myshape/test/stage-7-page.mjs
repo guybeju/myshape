@@ -16,7 +16,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 /** True when the first element `css` matches is on screen, not only in the page. */
 const visible = (css) =>
   `(() => { const el = document.querySelector(${JSON.stringify(css)}); return el !== null && el.getClientRects().length > 0; })()`;
-const TABS = ["等你", "佇列", "動態", "更多"];
+const TABS = ["待辦", "佇列", "動態", "更多"];
 
 /** Shows a part of the home page by its tab, as the captain does. */
 async function showTab(page, label) {
@@ -31,17 +31,17 @@ async function noFirstmate(page, where) {
 }
 
 /**
- * Every tab of the home page: the 等你 count is on screen on each, and none
- * names Firstmate (only the tab on screen is in the page's text). Ends on 等你.
+ * Every tab of the home page: the 待辦 count is on screen on each, and none
+ * names Firstmate (only the tab on screen is in the page's text). Ends on 待辦.
  */
 async function everyTab(page, where) {
   for (const label of TABS) {
     await showTab(page, label);
     if (!(await page.evaluate(`${visible('.tabs button[data-tab="wait"] .count')} && /^\\d+$/.test(document.querySelector('.tabs button[data-tab="wait"] .count').textContent)`)))
-      throw new Error(`the 等你 count must be on screen on the ${label} tab`);
+      throw new Error(`the 待辦 count must be on screen on the ${label} tab`);
     await noFirstmate(page, `${where}, ${label} tab`);
   }
-  await showTab(page, "等你");
+  await showTab(page, "待辦");
 }
 
 function received() {
@@ -110,9 +110,9 @@ async function fingerDrag(page, id, to) {
 
 /**
  * A finger's long press on ⠿ drags a card on a phone: within the list it
- * reorders, and on the 待辦 segment button it puts the card last there. Each
+ * reorders, and on the 暫緩 segment button it puts the card last there. Each
  * asks the board for exactly what the mouse's drag of the same move does.
- * Starts and ends on 佇列 with 一般 shown, 一 in 待辦 and 二 in 一般.
+ * Starts and ends on 佇列 with 一般 shown, 一 in 暫緩 and 二 in 一般.
  */
 async function fingerDrags(page) {
   await page.evaluate(RECORD_MOVES);
@@ -131,15 +131,15 @@ async function fingerDrags(page) {
     throw new Error(`a finger's reorder must ask what the mouse's does: finger ${fingerReorder}, mouse ${mouseReorder}`);
 
   await page.evaluate(dropOnQueue("一", "later"));
-  await page.waitFor("一 in 待辦 by the mouse", `${order("later")} === "one"`, 15000);
+  await page.waitFor("一 in 暫緩 by the mouse", `${order("later")} === "one"`, 15000);
   const mouseToLater = await page.evaluate(LAST_MOVE);
   topic("move", "one", "normal");
   await page.waitFor("一 back in 一般", `${order("normal")} === "two,one"`, 15000);
   await fingerDrag(page, "one", await spot(page, '.segs button[data-segment="later"]'));
-  await page.waitFor("一 in 待辦 by the finger", `${order("later")} === "one"`, 15000);
+  await page.waitFor("一 in 暫緩 by the finger", `${order("later")} === "one"`, 15000);
   const fingerToLater = await page.evaluate(LAST_MOVE);
   if (fingerToLater !== mouseToLater || mouseToLater !== JSON.stringify({ id: "one", queue: "later" }))
-    throw new Error(`a finger's drop on 待辦 must ask what the mouse's drag to its end does: finger ${fingerToLater}, mouse ${mouseToLater}`);
+    throw new Error(`a finger's drop on 暫緩 must ask what the mouse's drag to its end does: finger ${fingerToLater}, mouse ${mouseToLater}`);
   const listed = JSON.parse(topic("list", "--json")).find((entry) => entry.id === "one");
   if (listed?.queue !== "later") throw new Error(`list --json must agree with the finger's drop, got ${JSON.stringify(listed)}`);
 }
@@ -221,26 +221,28 @@ async function confirmTheProgram(page) {
   await page.click(".confirm button", "確定執行");
   await page.waitFor("the offer gone", `document.querySelector(".program-confirm") === null`, 15000);
   await page.waitFor("the dot gone from 更多", `document.querySelector(".tabs .dot-new") === null`);
-  await showTab(page, "等你");
+  await showTab(page, "待辦");
 }
 
 async function connected(page) {
   await confirmTheProgram(page);
   await page.waitFor("the fed work", has("建置"));
   await page.waitFor("the two decisions", has("選一個") + " && " + has("沒有議題的決定"), 15000);
-  await page.waitFor("the 等你 count of the two decisions", `document.querySelector('.tabs button[data-tab="wait"] .count').textContent === "2"`);
+  await page.waitFor("the 待辦 count of the two decisions", `document.querySelector('.tabs button[data-tab="wait"] .count').textContent === "2"`);
   await showTab(page, "動態");
   await page.waitFor("the fed workers", has("j1 working"), 15000);
   await everyTab(page, "the home page");
 
   // The 用量 panel shows what the aggregator pushed, as it pushed it, and says what it left out.
-  const usage = `(document.querySelector("#sidebar .usage")?.innerText ?? "")`;
+  // On a PC it heads the 佇列 tab, where the drag below is done too.
+  await showTab(page, "佇列");
+  const usage = `(document.querySelector('.pane[data-pane="queue"] .usage')?.innerText ?? "")`;
   await page.waitFor("the 用量 panel", `${usage}.includes("42%")`);
   for (const text of ["用量", "帳號 A", "五小時", "後重置", "量的", "帳號 B", "讀不到", "這個帳號讀不到", "今天的花費", "3.25 USD", "看板略過了 1 筆"]) {
     if (!(await page.evaluate(`${usage}.includes(${JSON.stringify(text)})`))) throw new Error(`the 用量 panel must show ${text}`);
   }
-  if (!(await page.evaluate(visible("#sidebar .usage")))) throw new Error("on a PC the 用量 panel heads the left column");
-  const marks = await page.evaluate(`["#sidebar .usage-item.sev-warn", "#sidebar .usage-item.stale", "#sidebar .usage meter"].map((css) => document.querySelectorAll(css).length).join(",")`);
+  if (!(await page.evaluate(visible('.pane[data-pane="queue"] .usage')))) throw new Error("on a PC the 用量 panel heads the 佇列 tab");
+  const marks = await page.evaluate(`['.pane[data-pane="queue"] .usage-item.sev-warn', '.pane[data-pane="queue"] .usage-item.stale', '.pane[data-pane="queue"] .usage meter'].map((css) => document.querySelectorAll(css).length).join(",")`);
   if (marks !== "1,0,1") throw new Error(`one current warn metric, none stale, one meter for the one percentage: ${marks}`);
 
   // AT10.1: a drag out of later changes the order, and the toast names plain.
@@ -264,7 +266,7 @@ async function connected(page) {
   })()`);
   if (unsorted !== "true,true,true") throw new Error(`未分類 must offer filing, answers, and nothing for a queued item: ${unsorted}`);
   // Every live decision shows at once; none is folded into a queued line.
-  await showTab(page, "等你");
+  await showTab(page, "待辦");
   if (await page.evaluate(has("個決定排隊"))) throw new Error("no decision may wait its turn");
 
   // AT10.2: the topic page has the timeline with the summary's PR link, the
@@ -314,23 +316,23 @@ async function connected(page) {
 
 /**
  * On a phone the four parts are tabs at the bottom, the 佇列 tab shows one
- * box at a time, and a topic page has no tabs. The tab stays in the URL
+ * lane at a time, and a topic page has no tabs. The tab stays in the URL
  * fragment, and the home page comes back to it.
  */
 async function phoneTabs(page) {
   await page.waitFor("the tabs at the bottom", `(() => { const tabs = document.querySelector(".tabs"); return tabs !== null && Math.abs(tabs.getBoundingClientRect().bottom - innerHeight) < 2; })()`);
-  if (await page.evaluate(visible("#sidebar"))) throw new Error("on a phone 佇列 is a tab of its own, not shown under 等你");
+  if (await page.evaluate(visible(".lanes"))) throw new Error("on a phone 佇列 is a tab of its own, not shown under 待辦");
   await everyTab(page, "the home page on a phone");
   await showTab(page, "更多");
   if (!(await page.evaluate(visible('.pane[data-pane="more"] [data-bar="hashtags"]')))) throw new Error("the hashtag settings belong under 更多");
   await showTab(page, "佇列");
   if ((await page.evaluate("location.hash")) !== "#/f/tab=queue") throw new Error("the tab must be kept in the URL fragment");
-  await page.click(".segs button", "待辦");
-  await page.waitFor("only 待辦's box", `${visible('.queue[data-queue="later"]')} && !${visible('.queue[data-queue="high"]')} && !${visible('.queue[data-queue="normal"]')}`);
+  await page.click(".segs button", "暫緩");
+  await page.waitFor("only 暫緩's lane", `${visible('.queue[data-queue="later"]')} && !${visible('.queue[data-queue="high"]')} && !${visible('.queue[data-queue="normal"]')}`);
   if (!(await page.evaluate(`[...document.querySelectorAll('.queue[data-queue="later"] .topic')].some((card) => card.getClientRects().length > 0 && card.innerText.includes("二"))`)))
-    throw new Error("二 must be on screen in 待辦's box");
+    throw new Error("二 must be on screen in 暫緩's lane");
   await page.click(".segs button", "一般");
-  await page.waitFor("only 一般's box", `${visible('.queue[data-queue="normal"]')} && !${visible('.queue[data-queue="later"]')}`);
+  await page.waitFor("only 一般's lane", `${visible('.queue[data-queue="normal"]')} && !${visible('.queue[data-queue="later"]')}`);
 }
 
 async function alone(page) {

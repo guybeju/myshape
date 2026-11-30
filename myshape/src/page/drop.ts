@@ -1,4 +1,4 @@
-// Where a dragged topic lands in its full queue when the sidebar lists only
+// Where a dragged topic lands in its full queue when the 佇列 tab lists only
 // some of the queue's topics. Only what the captain sees is ordered; the
 // topics a filter hides keep their places. Pure, so it is tested on its own.
 // The reasons are in spec/drag-under-filter.markdown, and for cards listed by
@@ -47,7 +47,7 @@ export function timeDropAnchor(from: Queue, to: Queue): Anchor | null {
 
 /**
  * Where a dragged card is let go: in a queue's list, at `slot` as the page
- * shows it, or on a segment button (高／一般／待辦／排程) with the last card
+ * shows it, or on a segment button (高／一般／暫緩／排程) with the last card
  * that queue lists other than the dragged one.
  */
 export type Target =

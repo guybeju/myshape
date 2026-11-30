@@ -1,4 +1,4 @@
-// How the sidebar lists the cards in each queue, and 等你 its cards: in the
+// How the 佇列 tab lists the cards in each queue, and 待辦 its cards: in the
 // queue's own order, or by when each card was created. Only what is shown
 // changes; the queue, and the order the aggregator dispatches in, stay as they
 // are. Pure, so it is tested on its own. The reasons are in spec/card-sort.markdown.
@@ -10,6 +10,13 @@ type SavedOrder = Pick<SavedView & { id: string }, "id" | "order">;
 
 /** The orders the page offers. Kept here because page scripts cannot load modules outside dist/page. */
 const ORDERS: readonly CardOrder[] = ["priority", "newest", "oldest"];
+
+/** What each order is called on its button at the top of the 待辦 tab. */
+export const ORDER_LABEL: Record<CardOrder, string> = {
+  priority: "照優先順序",
+  newest: "新的在上",
+  oldest: "舊的在上",
+};
 
 /** Where the page keeps its own order, for when no saved view is chosen. */
 export const ORDER_KEY = "myshape.card-order";
@@ -30,7 +37,7 @@ export function shownOrder(
   return saved === undefined ? own : saved.order;
 }
 
-/** The order the sidebar lists the queues' cards in right now, given the board's saved views. */
+/** The order the 佇列 tab lists the queues' cards in right now, given the board's saved views. */
 export function cardOrder(
   page: Pick<Page, "filter" | "order">,
   views: readonly SavedOrder[],
