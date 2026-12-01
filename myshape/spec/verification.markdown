@@ -79,7 +79,7 @@
 | --- | --- |
 | 整套測試 | `topic-board/test/run.sh` 十支全過，含瀏覽器那一支 |
 | 1-3 | `tasks-axi unhold <id>` 存在；`order` 印出的 hold 與 unhold 指令原樣可用。不帶 `--kind` 的 hold 存成 `(hold: topic-board：議題 demo 在待辦)`，snapshot 裡是 `hold_kind: null`、`hold_bucket: null` |
-| `order` 的來回 | 待辦議題的項目列在「該 hold」→ 照做之後到「停著」→ 議題移到「高」之後到「該解除」→ 解除之後只在「可派」 |
+| `order` 的來回 | 暫緩議題的項目列在「該 hold」→ 照做之後到「停著」→ 議題移到「高」之後到「該解除」→ 解除之後只在「可派」 |
 | 4-4 | `done`：項目移到 Done。`release`：項目留在 Queued、hold 拿掉，`order` 把它列為可派。兩種的 stdout 都是 `closed: <id>`，不能靠輸出分辨 |
 | 多行的 hold reason | `tasks-axi` 自己不收多行與括號；`fm-captain-hold.sh` 把 reason 編成 `(hold: fm-hold-v1:<base64>)`，snapshot 會解回來，換行是真的換行。所以「最後一行寫選項」行得通 |
 | 1-5 | hold 的 `body_lines` 是 `Captain hold set: <UTC>` 與 `Captain hold origin: <task>`（用 `hold --title` 建的多一行 `Origin: <task>`） |

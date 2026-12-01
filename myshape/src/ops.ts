@@ -311,7 +311,7 @@ function mergeScheduled(
 
 /**
  * A schedule follows its topic into the one it was merged into, which goes to
- * 待辦 so the schedule decides when it comes up. The schedule keeps the old
+ * 暫緩 so the schedule decides when it comes up. The schedule keeps the old
  * topic id; every reader follows `merged` from it.
  */
 function followMerge(ctx: OpContext, merged: topics.TopicChange, title: string): TopicResult {
@@ -321,7 +321,7 @@ function followMerge(ctx: OpContext, merged: topics.TopicChange, title: string):
   const follow = {
     kind: "schedule.merged" as const,
     topic: into,
-    text: `排程「${title}」跟著議題併到「${name}」，議題放在「待辦」`,
+    text: `排程「${title}」跟著議題併到「${name}」，議題放在「${topics.QUEUE_LABEL.later}」`,
   };
   if (merged.state.doc.queues.later.includes(into))
     return { ...merged, records: [...merged.records, follow] };
@@ -329,7 +329,7 @@ function followMerge(ctx: OpContext, merged: topics.TopicChange, title: string):
   if (!moved.ok || !moved.changed) return moved;
   return {
     ...moved,
-    line: `${merged.line}，排程跟著過來，議題放進「待辦」`,
+    line: `${merged.line}，排程跟著過來，議題放進「${topics.QUEUE_LABEL.later}」`,
     records: [...merged.records, ...moved.records, follow],
   };
 }
@@ -342,7 +342,9 @@ function move(ctx: OpContext, args: Record<string, unknown>): TopicResult | Usag
     return { usage: "move 需要議題 id 與佇列（high、normal、later）。" };
   }
   if (queue !== "later" && scheduled(ctx, id))
-    return refusedTopic("這個議題有排程，位置由時間決定；要移出「待辦」，先刪掉排程。");
+    return refusedTopic(
+      `這個議題有排程，位置由時間決定；要移出「${topics.QUEUE_LABEL.later}」，先刪掉排程。`,
+    );
   return topics.move(ctx.topics, id, queue, position, ctx.now);
 }
 
@@ -396,7 +398,7 @@ function daysOf(args: Record<string, unknown>): number | null {
 
 /**
  * The captain's 先不關 on a close proposal: until a date (`days`, 14 by
- * default, at most 90), or moved to 待辦 (`later: true`); never with no choice.
+ * default, at most 90), or moved to 暫緩 (`later: true`); never with no choice.
  */
 function keep(ctx: OpContext, args: Record<string, unknown>): TopicResult | Usage {
   const id = stringField(args, "id");
@@ -410,12 +412,12 @@ function keep(ctx: OpContext, args: Record<string, unknown>): TopicResult | Usag
   if (!moved.ok || !moved.changed) return kept;
   return {
     ...moved,
-    line: `${kept.line}，移到「待辦」`,
+    line: `${kept.line}，移到「${topics.QUEUE_LABEL.later}」`,
     records: [...kept.records, ...moved.records],
   };
 }
 
-/** 先不關 until a date keeps that date in lifecycle.json; moving to 待辦 needs none. */
+/** 先不關 until a date keeps that date in lifecycle.json; moving to 暫緩 needs none. */
 function keptUntil(
   ctx: OpContext,
   args: Record<string, unknown>,
@@ -793,11 +795,14 @@ export const OPERATIONS = {
       const id = stringField(args, "id");
       const queue = optionalQueue(args);
       if (id === null || queue === null) return { usage: "reopen 需要議題 id。" };
-      // A scheduled topic always comes back to 待辦: its schedule decides when it comes up.
+      // A scheduled topic always comes back to 暫緩: its schedule decides when it comes up.
       if (!scheduled(ctx, id)) return topics.reopen(ctx.topics, id, queue, ctx.now);
       const result = topics.reopen(ctx.topics, id, "later", ctx.now);
       if (!result.ok || !result.changed) return result;
-      return { ...result, line: `${result.line}（有排程，排程議題放在「待辦」）` };
+      return {
+        ...result,
+        line: `${result.line}（有排程，排程議題放在「${topics.QUEUE_LABEL.later}」）`,
+      };
     },
   },
   "todo-add": {

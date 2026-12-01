@@ -1,7 +1,6 @@
-import { QUEUES, resolveTopicId } from "./topics.js";
+import { QUEUES, QUEUE_LABEL, resolveTopicId } from "./topics.js";
 const MAX_TOPICS = 5;
 const MAX_HISTORY = 8;
-const QUEUE_LABEL = { high: "高", normal: "一般", later: "待辦" };
 function nameOf(state, id) {
     return state.doc.topics[id]?.name ?? state.archive.topics[id]?.name ?? null;
 }

@@ -100,8 +100,8 @@ describe("dispatchOrder over the queues", () => {
     });
     expect(topicsOf(result)).toEqual(["h"]);
     expect(result.skipped).toEqual([
-      { topic: "l2", occurrence: null, reason: "in later (待辦) with no open occurrence" },
-      { topic: "l1", occurrence: null, reason: "in later (待辦) with no open occurrence" },
+      { topic: "l2", occurrence: null, reason: "in later (暫緩) with no open occurrence" },
+      { topic: "l1", occurrence: null, reason: "in later (暫緩) with no open occurrence" },
     ]);
   });
 

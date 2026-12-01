@@ -1016,7 +1016,7 @@ function notifyDispatchable(service: Service, ready: Dispatchable[]): void {
     const index = list.indexOf(id);
     const place = index === list.length - 1 ? "最後" : `第 ${index + 1}`;
     const ref = topicRef(service, id);
-    const what = reason === "reopened" ? "重開" : "離開「待辦」";
+    const what = reason === "reopened" ? "重開" : `離開「${topics.QUEUE_LABEL.later}」`;
     const text = `議題「${ref.name}」${what}，排在「${topics.QUEUE_LABEL[queue]}」${place}，現在可派`;
     submitNotice(service, { kind: "notice", event: "topic.dispatchable", text, topic: ref }, id);
   }

@@ -1,7 +1,7 @@
 // Which waiting work starts now, and why the rest waits (plan sections 3.8
 // and 4.3, D6): at most MAX_RUNNING sessions in all (workers and the planner)
 // and at most MAX_PER_TOPIC on one topic; nothing new for a topic in later
-// (待辦) or gone from the board, nor for an occurrence before its time or of
+// (暫緩) or gone from the board, nor for an occurrence before its time or of
 // a silent schedule; nothing new at all while the quota or rate limit has
 // stopped dispatching. Each open occurrence whose work has not started keeps
 // one place free: other work starts only while running sessions plus kept
@@ -43,7 +43,7 @@ export interface Decision {
 export const WAIT = {
   quota: (until: string) =>
     `額度用盡或被限流，暫停派工${until === "" ? "" : `，預計 ${until} 恢復`}`,
-  later: "議題在待辦，不開新工作",
+  later: "議題在暫緩，不開新工作",
   gone: "議題已封存或不在看板上，不開新工作",
   topicBusy: (id: string) => `同一個議題已經有 worker 在跑（${id}）`,
   full: `等空位（${MAX_RUNNING}/${MAX_RUNNING}）`,

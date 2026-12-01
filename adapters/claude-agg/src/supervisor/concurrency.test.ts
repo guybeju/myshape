@@ -1,5 +1,5 @@
 // Step 4 of the plan: at most 2 sessions in all and 1 per topic, the rest
-// queued with a reason; 待辦 stops nothing and starts nothing; the quota stop
+// queued with a reason; 暫緩 stops nothing and starts nothing; the quota stop
 // and its resume; and reconciliation after a restart.
 
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -128,7 +128,7 @@ describe("the semaphore", () => {
   });
 });
 
-describe("待辦 (later)", () => {
+describe("暫緩 (later)", () => {
   it("never stops a running worker and starts no new one for the topic", async () => {
     const world = new World({ normal: ["a"] });
     world.seedQueued([
@@ -149,7 +149,7 @@ describe("待辦 (later)", () => {
     gates[0]?.open();
     await supervisor.idle();
     expect(world.tasks()["a-1"]?.state).toBe("done");
-    expect(holdOf(world, "a-2")).toBe("議題在待辦，不開新工作");
+    expect(holdOf(world, "a-2")).toBe("議題在暫緩，不開新工作");
     expect(world.query.calls).toHaveLength(1);
     world.moveTopics({ normal: ["a"] });
     supervisor.tick();

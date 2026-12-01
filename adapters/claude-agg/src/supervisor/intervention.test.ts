@@ -370,7 +370,7 @@ describe("message", () => {
     supervisor.close();
   });
 
-  it("waits in the inbox while its topic is in 待辦", async () => {
+  it("waits in the inbox while its topic is in 暫緩", async () => {
     const world = new World({ later: ["build"] });
     const supervisor = await world.start();
     world.deliver({ kind: "message", topic: { id: "build", name: "議題 build" }, text: "之後做" });

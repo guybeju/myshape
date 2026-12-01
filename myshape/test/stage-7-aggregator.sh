@@ -298,7 +298,7 @@ test_fm_notices() {
   wait_for "the dispatchable notice" is 1 received_count "$AGG_FM"
   text=$(received "$AGG_FM" '.[0].text')
   assert_equals "topic.dispatchable|mover" "$(received "$AGG_FM" '.[0] | "\(.event)|\(.topic.id)"')" "a move out of later must send a dispatchable notice"
-  assert_equals "議題「移動」離開「待辦」，排在「一般」最後，現在可派" "$text" "the notice must name the queue and the place"
+  assert_equals "議題「移動」離開「暫緩」，排在「一般」最後，現在可派" "$text" "the notice must name the queue and the place"
   assert_not_contains "$text" "order" "the notice must not dictate a command"
   assert_not_contains "$text" ".sh" "the notice must name no program"
   : > "$AGG_FM/received.jsonl"

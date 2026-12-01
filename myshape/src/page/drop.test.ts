@@ -47,7 +47,7 @@ describe("where a drop puts the topic without a filter", () => {
     expect(dropAnchor(start, start, false)).toEqual({ before: "c" });
   });
 
-  it("keeps a scheduled topic, which 待辦 never lists, before the card below the drop", () => {
+  it("keeps a scheduled topic, which 暫緩 never lists, before the card below the drop", () => {
     const state = board({ ...EMPTY, later: ["a", "s", "b", "c"] });
     const anchor = dropAnchor(slot("later", "b", null), slot("later", "a", "b"), false);
     expect(dropped(state, "c", "later", anchor).later).toEqual(["a", "s", "c", "b"]);

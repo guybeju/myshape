@@ -338,7 +338,7 @@ function carriers(board: Pick<Board, "topics" | "archived" | "hashtags">, name: 
 /**
  * The board's hashtags as `myshape.sh hashtags` lists them: most-used first,
  * then by key, at most LIST_MAX. Examples are taken only from topics still on
- * the board (in a queue or 待辦), never archived ones.
+ * the board (in a queue or 暫緩), never archived ones.
  */
 export function hashtagList(board: Pick<Board, "topics" | "archived" | "hashtags">): HashtagList {
   const { keys, locked, settings } = board.hashtags;

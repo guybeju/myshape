@@ -50,7 +50,7 @@ test_create() {
     "a repeated create must not add or move the topic"
   assert_equals 1 "$(field '.topics | length')" "repeating a create must not make a second topic"
   out=$(t create "Billing rework" --goal "a different goal" --queue later)
-  assert_equals "ok billing-rework-2 已建立，排在「待辦」最後" "$out" "--queue must name the queue it lands in"
+  assert_equals "ok billing-rework-2 已建立，排在「暫緩」最後" "$out" "--queue must name the queue it lands in"
   out=$(t create "帳務重構" --goal "純中文名稱" --queue high)
   assert_contains "$out" "ok t1 " "a name with no usable slug must get t<n>"
   assert_equals 2 "$(field '.next_seq')" "next_seq must advance past the id it handed out"
@@ -329,18 +329,18 @@ test_schedules() {
     "an aggregator's schedule must be stored unlocked, unseen and on"
   assert_contains "$(t schedule add wsync --weekly mon --at 10:00 --tz Asia/Taipei)" "本來就有這筆排程" \
     "repeating schedule add must change nothing"
-  expect_code 1 "$(code schedule add loose --daily --at 06:00)" "a schedule on a topic outside 待辦"
-  assert_contains "$(t schedule add loose --daily --at 06:00 2>&1)" "先把議題移到待辦" \
-    "the refusal must say to move the topic to 待辦 first"
+  expect_code 1 "$(code schedule add loose --daily --at 06:00)" "a schedule on a topic outside 暫緩"
+  assert_contains "$(t schedule add loose --daily --at 06:00 2>&1)" "先把議題移到暫緩" \
+    "the refusal must say to move the topic to 暫緩 first"
   expect_code 2 "$(code schedule add mailcheck --daily)" "schedule add without --at"
   expect_code 2 "$(code schedule add mailcheck --weekly funday --at 06:00)" "an unknown weekday"
   expect_code 2 "$(code schedule add mailcheck --daily --at 06:00 --tz Mars/Base)" "an unknown zone"
   expect_code 2 "$(code schedule add mailcheck --daily --at 06:00 --lead 500)" "a lead out of range"
   expect_code 2 "$(code schedule settings)" "a page-only schedule press from the command line"
 
-  expect_code 1 "$(code move wsync high)" "moving a scheduled topic out of 待辦"
+  expect_code 1 "$(code move wsync high)" "moving a scheduled topic out of 暫緩"
   assert_contains "$(t move wsync high 2>&1)" "這個議題有排程，位置由時間決定" "move must say why"
-  expect_code 0 "$(code move wsync later --first)" "a move within 待辦"
+  expect_code 0 "$(code move wsync later --first)" "a move within 暫緩"
 
   assert_contains "$(t schedule edit wsync --at 11:00)" "ok wsync 排程已改：每週一 11:00" "schedule edit must retime"
   assert_contains "$(t schedule rt wsync hard-rt)" "ok wsync rt 改為 hard-rt" "schedule rt must set rt"
@@ -380,15 +380,15 @@ test_schedules() {
 
   assert_contains "$(t archive wsync)" "ok wsync 已封存" "archiving a scheduled topic"
   assert_equals "paused" "$(sched '.series.wsync.state')" "archiving must pause the schedule"
-  assert_contains "$(t reopen wsync --queue high)" "（有排程，排程議題放在「待辦」）" "reopen must say where it landed"
-  assert_contains " $(queue later) " " wsync " "a reopened scheduled topic must land in 待辦"
+  assert_contains "$(t reopen wsync --queue high)" "（有排程，排程議題放在「暫緩」）" "reopen must say where it landed"
+  assert_contains " $(queue later) " " wsync " "a reopened scheduled topic must land in 暫緩"
 
   t schedule add mailcheck --daily --at 06:00 >/dev/null
   expect_code 1 "$(code merge mailcheck wsync)" "merging two scheduled topics"
   assert_contains "$(t merge mailcheck wsync 2>&1)" "先刪掉其中一筆排程" "the merge refusal must say what to do"
   out=$(t merge mailcheck loose)
-  assert_contains "$out" "排程跟著過來，議題放進「待辦」" "a single schedule must follow the merge"
-  assert_contains " $(queue later) " " loose " "the topic merged into must go to 待辦"
+  assert_contains "$out" "排程跟著過來，議題放進「暫緩」" "a single schedule must follow the merge"
+  assert_contains " $(queue later) " " loose " "the topic merged into must go to 暫緩"
   assert_equals "mailcheck" "$(t list --json | jq -r '.[] | select(.id == "loose") | .schedule.id')" \
     "the schedule must follow its topic into the one it was merged into"
 
@@ -399,7 +399,7 @@ test_schedules() {
   # Nine schedule changes so far, under the aggregator's default cap of ten an hour.
   assert_equals "aggregator" "$(jq -r 'select(.kind == "schedule.created") | .by' \
     "$HOME_DIR/data/myshape/events.jsonl" | sort -u | tr -d '\n')" "every schedule change must write a record by its actor"
-  pass "schedule commands keep a topic coming up on a timetable, held in 待辦"
+  pass "schedule commands keep a topic coming up on a timetable, held in 暫緩"
 }
 
 # audit_ids <write id>: how many first lines the audit log has for that write.

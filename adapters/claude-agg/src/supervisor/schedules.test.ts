@@ -1,6 +1,6 @@
 // Step 7 of the plan (section 3.8): the board's schedule notices. A coming-up
 // notice is taken at once and keeps a place free without stopping anything;
-// work starts only at the occurrence's time, for a topic that stays in 待辦;
+// work starts only at the occurrence's time, for a topic that stays in 暫緩;
 // the occurrence is closed done when its work ends; a missed one is made up
 // once (soft-rt) or reported (hard-rt, none). A restart neither takes an
 // occurrence twice nor loses one. The fake board plays take and close against
@@ -46,7 +46,7 @@ function planOne(world: World, title = "整理紀錄"): void {
   });
 }
 
-/** A world with the scheduled topic `weekly` in 待辦, and these ordinary topics. */
+/** A world with the scheduled topic `weekly` in 暫緩, and these ordinary topics. */
 function scheduled(rt = "none", normal: string[] = []): World {
   const world = new World({ normal, later: ["weekly"] });
   world.writeSchedules({ weekly: { topic: "weekly", rt } }, { [KEY]: { at: AT } });
@@ -102,7 +102,7 @@ describe("a coming-up occurrence", () => {
 });
 
 describe("an occurrence at its time", () => {
-  it("is planned from its topic's goal, dispatched though the topic is in 待辦, and closed done", async () => {
+  it("is planned from its topic's goal, dispatched though the topic is in 暫緩, and closed done", async () => {
     const world = scheduled();
     const supervisor = await world.start();
     world.notice("schedule.upcoming", KEY, "weekly");
@@ -285,7 +285,7 @@ describe("a restart", () => {
 describe("a missed occurrence", () => {
   const MISSED = "weekly:20261126T0215Z";
 
-  it("is made up once when soft-rt, though its topic is in 待辦", async () => {
+  it("is made up once when soft-rt, though its topic is in 暫緩", async () => {
     const world = scheduled("soft-rt");
     world.writeSchedules({ weekly: { topic: "weekly", rt: "soft-rt" } });
     world.endOccurrence(KEY);

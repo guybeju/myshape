@@ -459,12 +459,12 @@ describe("the queue rules of scheduled topics", () => {
     return applyOperation(target, board, { op, args, fromPage }, WHO);
   }
 
-  it("move refuses only taking a scheduled topic out of 待辦", () => {
+  it("move refuses only taking a scheduled topic out of 暫緩", () => {
     const board = readBoard(paths).board;
     expect(apply(board, "move", { id: "d", queue: "high" }, true).response).toEqual({
       ok: false,
       code: "refused",
-      line: "這個議題有排程，位置由時間決定；要移出「待辦」，先刪掉排程。",
+      line: "這個議題有排程，位置由時間決定；要移出「暫緩」，先刪掉排程。",
     });
     const within = apply(board, "move", { id: "d", queue: "later", first: true }, true);
     expect(within.board.topics.doc.queues.later[0]).toBe("d");
@@ -474,14 +474,14 @@ describe("the queue rules of scheduled topics", () => {
     });
   });
 
-  it("merge refuses two scheduled topics, and a single schedule follows into 待辦", () => {
+  it("merge refuses two scheduled topics, and a single schedule follows into 暫緩", () => {
     const board = readBoard(paths).board;
     expect(apply(board, "merge", { from: "d", into: "f" }).response).toMatchObject({
       ok: false,
       line: "兩個議題都有排程，一個議題最多一筆排程：先刪掉其中一筆排程。",
     });
     const merged = apply(board, "merge", { from: "d", into: "a" });
-    expect(merged.response.line).toBe("ok d 已併入 a，排程跟著過來，議題放進「待辦」");
+    expect(merged.response.line).toBe("ok d 已併入 a，排程跟著過來，議題放進「暫緩」");
     expect(merged.board.topics.doc.queues.high).toEqual([]);
     expect(merged.board.topics.doc.queues.later.at(-1)).toBe("a");
     expect(merged.dispatchable).toEqual([]);
@@ -521,11 +521,11 @@ describe("the queue rules of scheduled topics", () => {
     ).toEqual(["occurrence.closed", "schedule.paused", "topic.archived"].toSorted());
   });
 
-  it("reopening a scheduled topic always lands in 待辦 and makes nothing dispatchable", () => {
+  it("reopening a scheduled topic always lands in 暫緩 and makes nothing dispatchable", () => {
     const archived = apply(readBoard(paths).board, "archive", { id: "d" });
     const reopened = apply(archived.board, "reopen", { id: "d", queue: "high" });
     expect(reopened.response.line).toBe(
-      "ok d 已重開，放進「待辦」（有排程，排程議題放在「待辦」）",
+      "ok d 已重開，放進「暫緩」（有排程，排程議題放在「暫緩」）",
     );
     expect(reopened.board.topics.doc.queues.later).toContain("d");
     expect(reopened.board.topics.doc.queues.high).not.toContain("d");
@@ -624,7 +624,7 @@ describe("each operation's arguments", () => {
     usage("create", { name: "N", goal: "g", queue: "soon" });
     usage("create", { name: "N", goal: "g", id: 5 });
     expect(reply("create", { name: "N", goal: "g", id: "own", queue: "later" }).response.line).toBe(
-      "ok own 已建立，排在「待辦」最後",
+      "ok own 已建立，排在「暫緩」最後",
     );
   });
 
@@ -962,7 +962,7 @@ describe("the lifecycle operations", () => {
   const lifecycleFile = (): Record<string, unknown> =>
     JSON.parse(fs.readFileSync(paths.lifecycle, "utf8")) as Record<string, unknown>;
 
-  it("先不關 keeps a topic until a date, 14 days by default, or moves it to 待辦; never with no choice", () => {
+  it("先不關 keeps a topic until a date, 14 days by default, or moves it to 暫緩; never with no choice", () => {
     const board = readBoard(paths).board;
     const kept = apply(board, "keep", { id: "b" });
     expect(kept.board.lifecycle.kept["b"]).toBe("2026-12-05T00:00:00.000Z");
@@ -973,7 +973,7 @@ describe("the lifecycle operations", () => {
     expect(days.board.lifecycle.kept["b"]).toBe("2026-12-21T00:00:00.000Z");
     const later = apply(board, "keep", { id: "b", later: true });
     expect(later.records.map((record) => record.kind)).toEqual(["topic.kept", "topic.moved"]);
-    expect(later.response.line).toBe("ok b 先不關，移到「待辦」");
+    expect(later.response.line).toBe("ok b 先不關，移到「暫緩」");
     expect(later.board.topics.doc.queues.later.at(-1)).toBe("b");
     for (const bad of [0, 91, "7"])
       expect(apply(board, "keep", { id: "b", days: bad }).response).toMatchObject({
