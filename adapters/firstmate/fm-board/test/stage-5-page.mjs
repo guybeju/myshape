@@ -431,7 +431,7 @@ export default async function run(page) {
     throw new Error("the 佇列 tab holds only the lanes");
   await showTab(page, "佇列");
   if (await page.evaluate(queueHas("later", "Weekly"))) throw new Error("a scheduled topic is not a card in 暫緩's lane");
-  await page.waitFor("暫緩's note on the scheduled topic", `document.querySelector('.queue[data-queue="later"] .sched-note')?.innerText === "另有 1 個有排程的議題，列在「排程」分頁"`);
+  await page.waitFor("暫緩's note on the scheduled topic", `document.querySelector('.queue[data-queue="later"] .sched-note')?.textContent === "另有 1 個有排程的議題，列在「排程」分頁"`);
   await page.click('.queue[data-queue="later"] .sched-note button', "排程");
   await page.waitFor("the 排程 tab from 暫緩's note", `document.querySelector(".tabs button.on")?.dataset.tab === "schedules"`);
   await showTab(page, "動態");
