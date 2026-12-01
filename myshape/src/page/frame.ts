@@ -1,6 +1,7 @@
 // The page around the content: header, the banners that say what is wrong, and
 // the choice between the home page and a topic page. The programs waiting for
-// the captain's confirmation go to the home page's 更多 tab.
+// the captain's confirmation go to the home page's 更多 tab; 用量 goes in the
+// home page's header, so every tab shows it.
 import { h } from "./dom.js";
 import type { Child } from "./dom.js";
 import { hasFilter } from "./filter.js";
@@ -9,6 +10,7 @@ import { currentTopic } from "./state.js";
 import type { Actions, Page, ProgramView, View } from "./state.js";
 import { FILTER_PANEL } from "./tags.js";
 import { topicPage } from "./topic.js";
+import { usageSpot } from "./usage.js";
 
 function staleBanner(view: View): Child {
   return view.homes
@@ -169,12 +171,18 @@ function onTheHomePage(page: Page, topic: string | null): boolean {
   return page.view !== null && topic === null;
 }
 
+/** 用量 on the home page: in the header beside 篩選 on a wide screen, above the tabs on a narrow one. */
+function homeUsage(page: Page, topic: string | null): Child {
+  return page.view === null || topic !== null ? null : usageSpot(page.view.metrics, Date.now());
+}
+
 function header(page: Page, actions: Actions, topic: string | null): Child {
   return h(
     "header",
     {},
     h("h1", {}, h("button", { class: "link", onclick: () => actions.open(null) }, "議題看板")),
     h("span", { class: "spacer" }),
+    homeUsage(page, topic),
     h("span", { class: "note poll-note" }, "每 5 秒自動更新"),
     onTheHomePage(page, topic) ? filterButton(page, actions) : null,
     h("button", { onclick: actions.refresh }, "立刻更新"),

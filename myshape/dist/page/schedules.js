@@ -1,3 +1,4 @@
+import { isShown } from "./filter.js";
 /**
  * The open occurrences, in the board's order, without any past its
  * closes_by: the view on screen may be a few seconds older than now.
@@ -8,6 +9,14 @@ export function liveNow(schedules, nowMs) {
 /** The topics that have a schedule, merges followed. */
 export function scheduledTopics(schedules) {
     return new Set(schedules.series.map((card) => card.topic));
+}
+/**
+ * The schedules the 排程 tab lists, in the board's order: those whose topic
+ * the filter shows (`shown`, null when nothing is filtered), none of an
+ * archived topic.
+ */
+export function listedSeries(schedules, topics, shown) {
+    return schedules.series.filter((card) => isShown(shown, card.topic) && topics[card.topic]?.status !== "archived");
 }
 /** The schedule on `topic`, if it has one. */
 export function scheduleOn(schedules, topic) {

@@ -46,17 +46,18 @@ describe("the home page's tabs", () => {
     vi.unstubAllGlobals();
   });
 
-  it("are 待辦, 佇列, 動態 and 更多, in that order, with 佇列 a tab like the others", () => {
+  it("are 待辦, 佇列, 排程, 動態 and 更多, in that order, with 佇列 and 排程 tabs like the others", () => {
     const buttons = elements(tabBar(page("priority"), board(), {} as Actions)).filter(
       (element) => element.tagName === "button",
     );
     expect(buttons.map((button) => [attr(button, "data-tab"), textOf(button)])).toEqual([
       ["wait", "待辦0"],
       ["queue", "佇列"],
+      ["schedules", "排程"],
       ["activity", "動態"],
       ["more", "更多"],
     ]);
-    expect(buttons.map((button) => button.className)).toEqual(["", "on", "", ""]);
+    expect(buttons.map((button) => button.className)).toEqual(["", "on", "", "", ""]);
   });
 
   it("mark 待辦's count red while something waits, and 更多 with a dot while a program waits for confirmation", () => {
@@ -84,6 +85,8 @@ describe("the home page's tabs", () => {
     expect(setTab).toHaveBeenCalledWith("wait");
     buttons[1]?.click();
     expect(setTab).toHaveBeenLastCalledWith("queue");
+    buttons[2]?.click();
+    expect(setTab).toHaveBeenLastCalledWith("schedules");
   });
 });
 

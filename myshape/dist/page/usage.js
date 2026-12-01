@@ -58,14 +58,15 @@ const GROUP_PILL = {
     stale: "舊的數字",
     unavailable: "讀不到",
 };
-/**
- * The class of a metric's row: a stale one is greyed, and only a current
- * one carries its severity.
- */
-export function itemClass(item) {
+export function itemMark(item) {
     if (item.stale !== null)
-        return "usage-item stale";
-    return item.severity === "normal" ? "usage-item" : `usage-item sev-${item.severity}`;
+        return "stale";
+    return item.severity === "normal" ? null : `sev-${item.severity}`;
+}
+/** The class of a metric's row in the panel. */
+export function itemClass(item) {
+    const mark = itemMark(item);
+    return mark === null ? "usage-item" : `usage-item ${mark}`;
 }
 export function usageRow(item, nowMs) {
     const notes = [resetText(item.resets_at, nowMs), ageText(item, nowMs)];
@@ -74,6 +75,7 @@ export function usageRow(item, nowMs) {
     return {
         id: item.id,
         class: itemClass(item),
+        mark: itemMark(item),
         label: item.label,
         value: valueText(item),
         meter: item.unit === "%" ? { min: 0, max: 100, value: item.value } : null,
@@ -125,7 +127,52 @@ function blockNode(block) {
         shown(block.dropped, (dropped) => h("p", { class: "note" }, dropped)),
     ];
 }
-/** The panel, or nothing when no home pushed metrics. */
-export function usagePanel(metrics, nowMs) {
-    return shown(nonEmpty(usageBlocks(metrics, nowMs)), (blocks) => h("div", { class: "usage", "data-key": "usage" }, h("h2", {}, "用量"), blocks.map(blockNode)));
+function rowGlance(row) {
+    const stale = row.mark === "stale" ? "（舊）" : "";
+    return {
+        text: `${row.label} ${row.value}${stale}`,
+        class: row.mark === null ? "glance" : `glance ${row.mark}`,
+        title: row.note,
+    };
+}
+function cardGlances(card) {
+    const pill = card.title?.pill ?? null;
+    const mark = pill === null
+        ? []
+        : [
+            {
+                text: `${card.title?.label ?? ""} ${pill}`.trim(),
+                class: "glance mark",
+                title: card.note,
+            },
+        ];
+    return [...mark, ...card.rows.map(rowGlance)];
+}
+function markGlance(text, title) {
+    return title === null ? [] : [{ text, class: "glance mark", title }];
+}
+/**
+ * The 用量 line: for every home in the panel, its name (but the main one's),
+ * then each group's mark and each metric's value, with the panel's marks:
+ * the severity, a stale value greyed and called 舊, a group not read or not
+ * current, a block the board did not use or left entries out of.
+ */
+export function usageGlance(blocks) {
+    return blocks.flatMap((block) => [
+        ...(block.home === null ? [] : [{ text: block.home, class: "glance home", title: null }]),
+        ...markGlance("沒有用這份資料", block.problem),
+        ...block.cards.flatMap(cardGlances),
+        ...markGlance("略過了一部分", block.dropped),
+    ]);
+}
+function glanceNode(glance) {
+    return h("span", { class: glance.class, title: glance.title }, glance.text);
+}
+/**
+ * 用量, drawn once in the header of the home page so every tab shows it: one
+ * line with each value, which opens the full panel. Nothing when no home
+ * pushed metrics.
+ */
+export function usageSpot(metrics, nowMs) {
+    return shown(nonEmpty(usageBlocks(metrics, nowMs)), (blocks) => h("details", { class: "usage-spot", "data-key": "usage" }, h("summary", {}, h("b", {}, "用量"), usageGlance(blocks).map(glanceNode)), h("div", { class: "usage" }, blocks.map(blockNode))));
 }

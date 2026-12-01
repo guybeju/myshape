@@ -94,8 +94,8 @@ export interface Page {
   filter: Filter;
   /** The home page's part on screen; kept in the URL fragment with the filter (filter.ts). */
   tab: Tab;
-  /** On a narrow screen, the one lane the 佇列 tab shows: a queue, or 排程. */
-  segment: Segment;
+  /** On a narrow screen, the one queue's lane the 佇列 tab shows. */
+  segment: Queue;
   /** The page's own card order, used when no saved view is chosen; kept in localStorage (sort.ts). */
   order: CardOrder;
   /** Whether the hashtag settings panel, or the list of the agent's recent hashtag changes, is open. */
@@ -105,9 +105,6 @@ export interface Page {
   /** Small in-page questions and forms that are open, by key, such as "close:<occurrence>". */
   open: Set<string>;
 }
-
-/** The lanes of the 佇列 tab on a narrow screen, one at a time. */
-export type Segment = Queue | "schedules";
 
 export interface Actions {
   open: (topic: string | null) => void;
@@ -133,7 +130,7 @@ export interface Actions {
   setFilter: (filter: Filter) => void;
   /** Shows another part of the home page and keeps it in the URL fragment. */
   setTab: (tab: Tab) => void;
-  setSegment: (segment: Segment) => void;
+  setSegment: (segment: Queue) => void;
   /** Lists the queues' cards in `order`, remembered in the chosen saved view or by the page. */
   setOrder: (order: CardOrder) => void;
   setTagPanel: (panel: Page["tagPanel"]) => void;

@@ -4,6 +4,7 @@
 // already orders the 現在 strip and gives every local time.
 import type { NowEntry, ScheduleCard, ScheduleView, StripCell } from "#board/schedule-view.js";
 import type { Weekday } from "#board/schedule-time.js";
+import { isShown } from "./filter.js";
 
 type Rt = NowEntry["rt"];
 
@@ -18,6 +19,21 @@ export function liveNow(schedules: Pick<ScheduleView, "now">, nowMs: number): No
 /** The topics that have a schedule, merges followed. */
 export function scheduledTopics(schedules: Pick<ScheduleView, "series">): Set<string> {
   return new Set(schedules.series.map((card) => card.topic));
+}
+
+/**
+ * The schedules the 排程 tab lists, in the board's order: those whose topic
+ * the filter shows (`shown`, null when nothing is filtered), none of an
+ * archived topic.
+ */
+export function listedSeries(
+  schedules: Pick<ScheduleView, "series">,
+  topics: Readonly<Record<string, { status: string }>>,
+  shown: Map<string, string[]> | null,
+): ScheduleCard[] {
+  return schedules.series.filter(
+    (card) => isShown(shown, card.topic) && topics[card.topic]?.status !== "archived",
+  );
 }
 
 /** The schedule on `topic`, if it has one. */

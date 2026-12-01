@@ -263,6 +263,13 @@ describe("the tab in the URL fragment", () => {
     expect(parseTab("#/f/tab=queue")).toBe("queue");
   });
 
+  it("names the 排程 tab schedules, beside the filter like the others", () => {
+    expect(filterHash(NO_FILTER, "schedules")).toBe("#/f/tab=schedules");
+    expect(filterHash(filter({ any: ["A"] }), "schedules")).toBe("#/f/any=A&tab=schedules");
+    expect(parseTab("#/f/tab=schedules")).toBe("schedules");
+    expect(parseTab("#/f/tab=schedule")).toBe("wait");
+  });
+
   it("falls back to 待辦 for a missing, unknown or misplaced tab", () => {
     for (const hash of [
       "",

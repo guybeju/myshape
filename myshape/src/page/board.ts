@@ -13,7 +13,7 @@ import { NO_FILTER, filterHash, parseFilterHash, parseTab, viewFilter } from "./
 import type { Filter, Tab } from "./filter.js";
 import { ORDER_KEY, parseOrder } from "./sort.js";
 import { QUEUES, agentName, currentTopic, setAgentLabel } from "./state.js";
-import type { Actions, Page, Segment, View } from "./state.js";
+import type { Actions, Page, View } from "./state.js";
 import { indexAt, listenForTouchDrag } from "./touch.js";
 import type { Band } from "./touch.js";
 
@@ -398,7 +398,7 @@ function targetAt(element: Element | null, card: HTMLElement): Target | null {
 
 function segmentAt(element: Element | null, card: HTMLElement): Target | null {
   const button = element?.closest<HTMLElement>(".segs button[data-segment]");
-  const segment = button?.dataset["segment"] as Segment | undefined;
+  const segment = button?.dataset["segment"] as Queue | undefined;
   return segment === undefined ? null : { kind: "segment", segment, last: lastIn(segment, card) };
 }
 

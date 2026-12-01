@@ -4,10 +4,9 @@ import { QUEUES, QUEUE_LABEL } from "./state.js";
 import { TABS, isShown, resolveFilter, shownTopics } from "./filter.js";
 import { ORDER_LABEL } from "./sort.js";
 import { FILTER_PANEL, filterPanel, hashtagBar, mergeTagNote, owedLine } from "./tags.js";
-import { scheduleBar } from "./schedule-parts.js";
+import { schedulesPart } from "./schedule-parts.js";
 import { lifecycleSettings, queueCards, undelivered, waitingCount } from "./cards.js";
 import { queuePart, queueTopics } from "./queues.js";
-import { usagePanel } from "./usage.js";
 import { waitLists } from "./wait.js";
 function shownOf(page, view) {
     return shownTopics(view, resolveFilter(page.filter, view.hashtags.hashtags));
@@ -131,17 +130,21 @@ export function activityPart(page, view, actions, shown) {
         shown === null ? unsorted(page, view, actions) : null,
     ];
 }
+/** The archived topics the filter shows, folded; each can be reopened into 一般. */
+function archivedBox(view, actions, shown) {
+    const archived = Object.entries(view.topics).filter(([id, topic]) => topic.status === "archived" && isShown(shown, id));
+    return h("details", { "data-key": "archived" }, h("summary", {}, `已封存 ${archived.length}`), archived.map(([id, topic]) => h("div", { class: "card" }, h("button", { class: "link", onclick: () => actions.open(id) }, topic.name), h("div", { class: "goal" }, topic.goal), h("div", { class: "btns" }, h("button", { onclick: () => actions.topic("reopen", { id }) }, "重開（放「一般」）")))));
+}
 /**
- * 更多: the programs waiting for the captain's confirmation first, then 用量
- * (shown here only on a narrow screen) and the settings.
+ * 更多: the programs waiting for the captain's confirmation first, then the
+ * settings and 已封存.
  */
-function morePart(page, view, actions, confirms) {
+function morePart(page, view, actions, confirms, shown) {
     return [
         confirms,
-        usagePanel(view.metrics, Date.now()),
         hashtagBar(page, view, actions),
-        scheduleBar(page, view, actions),
         lifecycleSettings(page, actions, view),
+        archivedBox(view, actions, shown),
     ];
 }
 function waitingPill(view) {
@@ -156,6 +159,7 @@ function confirmDot(view) {
 const TAB_LABEL = {
     wait: "待辦",
     queue: "佇列",
+    schedules: "排程",
     activity: "動態",
     more: "更多",
 };
@@ -167,6 +171,7 @@ export function tabBar(page, view, actions) {
     const marks = {
         wait: waitingPill(view),
         queue: null,
+        schedules: null,
         activity: null,
         more: confirmDot(view),
     };
@@ -184,6 +189,6 @@ export function home(page, view, actions, confirms) {
     const shown = shownOf(page, view);
     return [
         page.open.has(FILTER_PANEL) ? filterPanel(page, view, actions) : null,
-        h("div", { class: "home", "data-tab": page.tab }, tabBar(page, view, actions), owedLine(view, actions, shown), pane("wait", waitPart(page, view, actions, shown)), pane("queue", queuePart(page, view, actions, shown)), pane("activity", activityPart(page, view, actions, shown)), pane("more", morePart(page, view, actions, confirms))),
+        h("div", { class: "home", "data-tab": page.tab }, tabBar(page, view, actions), owedLine(view, actions, shown), pane("wait", waitPart(page, view, actions, shown)), pane("queue", queuePart(page, view, actions, shown)), pane("schedules", schedulesPart(page, view, actions, shown)), pane("activity", activityPart(page, view, actions, shown)), pane("more", morePart(page, view, actions, confirms, shown))),
     ];
 }
