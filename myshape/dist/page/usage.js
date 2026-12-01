@@ -135,17 +135,12 @@ function rowGlance(row) {
         title: row.note,
     };
 }
+/** A group's mark, when its numbers are not read or not current, then each metric's value. */
 function cardGlances(card) {
-    const pill = card.title?.pill ?? null;
-    const mark = pill === null
+    const title = card.title;
+    const mark = title === null || title.pill === null
         ? []
-        : [
-            {
-                text: `${card.title?.label ?? ""} ${pill}`.trim(),
-                class: "glance mark",
-                title: card.note,
-            },
-        ];
+        : [{ text: `${title.label} ${title.pill}`.trim(), class: "glance mark", title: card.note }];
     return [...mark, ...card.rows.map(rowGlance)];
 }
 function markGlance(text, title) {

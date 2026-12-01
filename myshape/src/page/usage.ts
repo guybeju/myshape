@@ -224,18 +224,13 @@ function rowGlance(row: UsageRow): UsageGlance {
   };
 }
 
+/** A group's mark, when its numbers are not read or not current, then each metric's value. */
 function cardGlances(card: UsageCard): UsageGlance[] {
-  const pill = card.title?.pill ?? null;
+  const title = card.title;
   const mark =
-    pill === null
+    title === null || title.pill === null
       ? []
-      : [
-          {
-            text: `${card.title?.label ?? ""} ${pill}`.trim(),
-            class: "glance mark",
-            title: card.note,
-          },
-        ];
+      : [{ text: `${title.label} ${title.pill}`.trim(), class: "glance mark", title: card.note }];
   return [...mark, ...card.rows.map(rowGlance)];
 }
 

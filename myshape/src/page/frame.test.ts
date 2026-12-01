@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_SETTINGS, MISSED_MODES, RANGES, RT_VALUES } from "#board/schedules.js";
 import { byClass, elements, stubDocument, textOf } from "./fake-dom.test-helper.js";
 import type { FakeElement } from "./fake-dom.test-helper.js";
 import { frame } from "./frame.js";
@@ -215,5 +216,123 @@ describe("the home page's frame", () => {
       ?.click();
     expect(topic).toHaveBeenCalledWith("reopen", { id: "old" });
     expect(named(paneOf(all, "queue"), "data-key", "archived")).toEqual([]);
+  });
+});
+
+describe("the 排程 tab's line and list", () => {
+  beforeEach(() => {
+    stubDocument();
+    vi.spyOn(Date, "now").mockReturnValue(NOW);
+    vi.stubGlobal("location", { hash: "", hostname: "127.0.0.1" });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  /** The 排程 pane of a board `change` adjusts, drawn with `actions`. */
+  function schedulesPane(change: (view: View, at: Page) => void, with_: Actions = actions) {
+    const at = page("schedules");
+    change(at.view!, at);
+    return paneOf(frame(at, with_), "schedules");
+  }
+
+  const buttons = (pane: FakeElement): FakeElement[] =>
+    elements(pane).filter((element) => element.tagName === "button");
+
+  it("says 沒有排程 only when no schedule is listed", () => {
+    const none = schedulesPane((view) => {
+      view.schedules.series = [];
+    });
+    expect(textOf(named(none, "data-column", "schedules")[0]!)).toContain("沒有排程。");
+    const one = schedulesPane(() => undefined);
+    expect(textOf(named(one, "data-column", "schedules")[0]!)).not.toContain("沒有排程。");
+  });
+
+  it("offers the agent's recent changes only when there are some, and opens or closes them", () => {
+    const setSchedulePanel = vi.fn();
+    const recent = (count: number) => (view: View) => {
+      view.schedules.recent = Array.from({ length: count }, () => ({})) as never;
+    };
+    const texts = (pane: FakeElement): string[] => buttons(pane).map(textOf);
+    expect(texts(schedulesPane(recent(0)))).not.toContain("aggregator 最近改了 0 筆排程");
+    const pane = schedulesPane(recent(2), { setSchedulePanel } as unknown as Actions);
+    buttons(pane)
+      .find((button) => textOf(button) === "aggregator 最近改了 2 筆排程")
+      ?.click();
+    expect(setSchedulePanel).toHaveBeenLastCalledWith("recent");
+    expect(textOf(pane)).not.toContain("最近的排程改動");
+  });
+
+  it("opens and closes 排程設定", () => {
+    const setSchedulePanel = vi.fn();
+    const click = (panel: Page["schedulePanel"]): void => {
+      const pane = schedulesPane(
+        (view, at) => {
+          view.schedules.settings = { ...DEFAULT_SETTINGS };
+          view.schedules.defaults = { ...DEFAULT_SETTINGS };
+          Object.assign(view.schedules, {
+            ranges: RANGES,
+            missed_modes: MISSED_MODES,
+            rt_values: RT_VALUES,
+          });
+          at.schedulePanel = panel;
+        },
+        { setSchedulePanel } as unknown as Actions,
+      );
+      buttons(pane)
+        .find((button) => textOf(button) === "排程設定")
+        ?.click();
+    };
+    click(null);
+    expect(setSchedulePanel).toHaveBeenLastCalledWith("settings");
+    click("settings");
+    expect(setSchedulePanel).toHaveBeenLastCalledWith(null);
+  });
+
+  it("pauses everything, or says it is paused and resumes", () => {
+    const send = vi.fn();
+    const pressed = (paused: boolean): string => {
+      const pane = schedulesPane(
+        (view) => {
+          view.schedules.settings.all_paused = paused;
+        },
+        { send } as unknown as Actions,
+      );
+      const button = buttons(pane).find((entry) =>
+        ["全部暫停", "全部恢復"].includes(textOf(entry)),
+      );
+      button?.click();
+      return `${textOf(button!)}|${textOf(pane).includes("所有排程暫停中")}`;
+    };
+    expect(pressed(false)).toBe("全部暫停|false");
+    expect(send).toHaveBeenLastCalledWith("schedules/pause-all", { paused: true });
+    expect(pressed(true)).toBe("全部恢復|true");
+    expect(send).toHaveBeenLastCalledWith("schedules/pause-all", { paused: false });
+  });
+});
+
+describe("the header's 篩選", () => {
+  beforeEach(() => {
+    stubDocument();
+    vi.spyOn(Date, "now").mockReturnValue(NOW);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("is on the home page only", () => {
+    const filters = (hash: string): number =>
+      elements(draw("wait", hash)).filter(
+        (element) => element.getAttribute("data-open") === "filter-panel",
+      ).length;
+    expect(filters("")).toBe(1);
+    expect(filters("#/topic/web")).toBe(0);
+    vi.stubGlobal("location", { hash: "", hostname: "127.0.0.1" });
+    const loading = elements(frame(page("wait", null), actions));
+    expect(
+      loading.filter((element) => element.getAttribute("data-open") === "filter-panel"),
+    ).toEqual([]);
   });
 });
