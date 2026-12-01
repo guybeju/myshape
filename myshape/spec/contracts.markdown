@@ -389,7 +389,7 @@ first mate 這一側怎麼產生這份回報（`fm-topic-board-read.sh` 讀 back
 
 ### 4.1 狀態數字（`metrics`）
 
-每個 home 的回報可以帶一個選用的 `metrics` 區塊：aggregator 自己選的一串數字，看板在首頁的「用量」面板照樣顯示，從不因為它們做任何事（設計與理由在 [status-metrics](status-metrics.markdown)）。`schema` 還是 1；沒有這個欄位（或是 `null`）就是沒有數字。
+每個 home 的回報可以帶一個選用的 `metrics` 區塊：aggregator 自己選的一串數字，看板在首頁頁首的「用量」照樣顯示，從不因為它們做任何事（設計與理由在 [status-metrics](status-metrics.markdown)）。`schema` 還是 1；沒有這個欄位（或是 `null`）就是沒有數字。
 
 - 區塊要是物件，`v` 是 1；不是物件或 `v` 不是 1 時整個區塊不用，頁面寫一行原因，回報的其他部分照常使用。
 - `stale_after_s`（選用）：一筆量了多久之後算過時，秒。不是數字就是看板的預設 900；超出 10 到 86400 就用最接近的邊界。
@@ -456,7 +456,7 @@ socket 上改議題的操作寫進議題更新的紀錄都註明「<aggregator �
 
 token 是 32 位元組亂數的十六進位，第一次啟動時產生，之後不變，直到 `reset-token`。`myshape.sh open` 印出 `http://127.0.0.1:<埠>/#t=<token>`（遠端名稱不印：手機用的網址是把前面換成 `https://<名稱>`，`#t=` 之後不變）；頁面讀到後存進 `sessionStorage`、把 fragment 從網址列拿掉，之後用 header 帶。已經開著的分頁只把 fragment 換成 `#t=<token>` 時（例如 `reset-token` 之後把新網址貼進同一個分頁），頁面重新載入，照第一次載入的方式讀它。
 
-頁面自己用的 fragment（都不帶 token）：`#/topic/<議題 id>` 是議題頁；首頁是空的 fragment，或 `#/f/<查詢字串>`，鍵是篩選的 `any`、`none`（hashtag 名稱，逗號分隔）、`untagged=1`、`text`、`view`（視圖 id），與首頁的分頁 `tab`（`queue`、`activity`、`more`；「待辦」不寫，不認得的值當成「待辦」）。只有 `tab` 的 fragment 不算選了篩選，頁面照樣套用預設視圖（[stage-5-browser](stage-5-browser.markdown) 的首頁）。
+頁面自己用的 fragment（都不帶 token）：`#/topic/<議題 id>` 是議題頁；首頁是空的 fragment，或 `#/f/<查詢字串>`，鍵是篩選的 `any`、`none`（hashtag 名稱，逗號分隔）、`untagged=1`、`text`、`view`（視圖 id），與首頁的分頁 `tab`（`queue`、`schedules`、`activity`、`more`；「待辦」不寫，不認得的值當成「待辦」）。只有 `tab` 的 fragment 不算選了篩選，頁面照樣套用預設視圖（[stage-5-browser](stage-5-browser.markdown) 的首頁）。
 
 API 的路徑與 body 由第五段定；這裡只定兩件事：
 

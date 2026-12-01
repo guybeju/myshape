@@ -111,6 +111,7 @@ trash "$H"                                        # 再把暫時的 home 丟進�
 | C66 | 完成：「要你動手」的卡片可以分步驟，每一步的說明後面接著它自己的指令；規則範本 v18 寫了 `--step`；同步進 `carry`、重跑 `install-rules` 與重新放上真的卡片在下一步 | 這一條進 `carry` 的 PR |
 | C67 | 完成：「佇列」是分頁、三欄並排不各自捲動、議題卡有目標的副標題、排列只在「待辦」最上面、分頁「等你」改名「待辦」、第三個佇列在頁面上叫「暫緩」；指令、通知與紀錄的文字見 C68，同步進 `carry` 在下一步 | 這一條進 `carry` 的 PR |
 | C68 | 完成：第三個佇列在指令輸出、通知、紀錄、hold 原因、規格與兩個 aggregator 的文字裡也叫「暫緩」；規則範本主 home v19、共用 v6；同步進 `carry`、重跑 `install-rules` 在下一步 | 這一條進 `carry` 的 PR |
+| C69 | 完成：「佇列」分頁只放三個佇列，新的「排程」分頁放現在、排程的卡與排程那一行，「用量」在頁首、每一個分頁都看得到，「已封存」在「更多」；同步進 `carry`（FORK-SETUP 描述「用量」位置的那一行）在下一步 | 這一條進 `carry` 的 PR |
 
 C19 在 2026-11-18 改定：作答時送 `done` 還是 `release`，照開 hold 時記下的處理方式，卡片只剩一個送出鈕（見 C19）。
 
@@ -178,7 +179,7 @@ C19 在 2026-11-18 改定：作答時送 `done` 還是 `release`，照開 hold �
 - `fm-board.sh deliver` 跑的四支框架指令（`fm-inbox.sh`、`fm-send.sh`、`fm-on.sh`、`fm-captain-hold.sh answers`）在測試裡是替身。框架改了它們的輸出或 exit code，測試不會失敗。細節與每一項對應的測試在 [adapter](../../fm-board/spec/adapter.markdown) 第 7 節。
 - 進入點 `board-server.ts`、`board-client.ts` 與 `src/page/` 沒有單元測試，由 Bash 與瀏覽器的整合測試覆蓋；CRAP 與 mutation 的關卡只管函式庫模組（C28）。
 - 窄視窗與深色的版面，`stage-7-page.sh` 只量東西有沒有超出 390 px 的視窗、深色的背景是不是深的、有沒有留著白底，看不出好不好看；觸控尺寸（`pointer: coarse`）沒有自動測試。
-- 底部分頁、分段鈕與「更多」只有 `stage-7-page` 在 390 px 下的兩輪（沒有接上、遠端名稱）走過。遠端名稱那一輪經 `test/kit/serve-stand-in.mjs` 這個替身打開頁面，不是真的 `tailscale serve`。
+- 底部分頁、分段鈕與「更多」只有 `stage-7-page` 在 390 px 下的兩輪（沒有接上、遠端名稱）走過；底部分頁上方的「用量」那一行由 `stage-7-layout.mjs` 在 390 px 量位置與寬度。遠端名稱那一輪經 `test/kit/serve-stand-in.mjs` 這個替身打開頁面，不是真的 `tailscale serve`。
 - 頁面在佇列裡有上百個項目時的速度沒有量過。
 - 遠端名稱（contracts 第 6.2 節）只用 `curl` 自己帶 header 測過，沒有經真的 `tailscale serve` 與手機跑過。tailscaled 會先刪掉用戶端自帶的 `Tailscale-User-Login`、`Tailscale-Funnel-Request`，Funnel 的請求帶 `Tailscale-Funnel-Request: ?1` 而不帶登入，每個轉送的請求都設 `X-Forwarded-Host`：這些讀自 tailscale 的原始碼 `ipn/ipnlocal/serve.go`（v1.104.7 的 `addTailscaleIdentityHeaders`、`addProxyForwardedHeaders`）與 Serve 的文件，Tailscale 改了這些行為，這裡的測試看不出來。Serve 有沒有原樣轉 `Origin` 也沒驗：沒轉的話手機上的改動會被 403 擋下（不會放寬）。
   這些只在 Serve 的 HTTP 轉送（`tailscale serve --bg <埠>`）成立：TCP 轉送（`--tcp`、`--tls-terminated-tcp`）不讀 HTTP，不刪也不加任何 header，用戶端可以自己帶 `Tailscale-User-Login` 或本機的 `Host`，看板分不出來。這個埠只能用 HTTP 的那一種。
@@ -189,7 +190,7 @@ C19 在 2026-11-18 改定：作答時送 `done` 還是 `release`，照開 hold �
 - `MYSHAPE_ROOT_OVERRIDE` 指向 `bin/myshape.sh` 自己的位置以外的目錄時，沒有程式不用確認（contracts 第 7 節）；它擋不住把指令本身放在別處啟動的人。
 - 手機經 `tailscale serve` 打開看板，要在 `config/myshape-remote.json` 寫遠端名稱與 Tailscale 登入，再 `bin/myshape.sh restart`（contracts 第 6.2 節）；服務只在啟動時讀它，`service.log` 記下讀到什麼。遠端名稱下不能確認程式（P-008 的確認只在 PC）。`open` 只印本機的網址，手機的網址要自己把前面換成 `https://<名稱>`。
 
-- aggregator 可以在每個 home 的回報裡帶狀態數字（例如 Claude 的用量與重置時間），首頁「佇列」分頁最上面的「用量」面板照樣顯示，看板不因為它們做任何事；設計、first mate 這一側推什麼與已知限制（經看板只看得到一個 Claude 帳號、遠端的 home 不推）在 [狀態數字](status-metrics.markdown)，格式在 contracts 第 4.1 節。
+- aggregator 可以在每個 home 的回報裡帶狀態數字（例如 Claude 的用量與重置時間），首頁頁首的「用量」那一行（每一個分頁都看得到，按一下打開面板）照樣顯示，看板不因為它們做任何事；設計、first mate 這一側推什麼與已知限制（經看板只看得到一個 Claude 帳號、遠端的 home 不推）在 [狀態數字](status-metrics.markdown)，格式在 contracts 第 4.1 節。
 - 「佇列」分頁與「待辦」的卡片可以照建立時間排列（[卡片排列](card-sort.markdown)），只改顯示，兩處是同一個選擇；這時拖曳只能換佇列，排在那裡的最後，「等你決定」哪幾張在前面也不變；按鈕只在「待辦」最上面。頁面自己記的排列在瀏覽器的 `localStorage`，換瀏覽器或換埠就回到照優先順序。
 - 頁面上只能用拖的改順序：沒有鍵盤可用的移法，原生拖放在 Chrome 上也還沒驗（第 3 節）；這兩種情況改用 `bin/myshape.sh move`（C55）。
 - 看板認一個 home 的依據是 `state/myshape/token`：全新的 home 要先 `open` 才能 `create`；`open` 在 secondmate 的 home 也不會被拒絕，那裡會開出另一個看板（沒有規則叫 second mate 跑它）。

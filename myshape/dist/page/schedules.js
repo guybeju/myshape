@@ -60,7 +60,7 @@ export function silentReason(card, allPaused) {
         return "所有排程暫停中";
     return card.awaiting_enable ? "等你按啟用" : "不會響";
 }
-/** The card's one line in the 排程 column: when the next occurrence is, and the rule. */
+/** The card's one line on the 排程 tab: when the next occurrence is, and the rule. */
 export function nextLine(card) {
     const next = card.next[0];
     return next === undefined ? card.rule_text : `下一場 ${next.local} · ${card.rule_text}`;
