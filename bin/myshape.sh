@@ -161,7 +161,7 @@
 # schedule keeps a topic coming up on a timetable, stored in
 # data/myshape/schedules.json. A schedule is a daily or weekly HH:MM rule in
 # an IANA time zone (--tz, else the captain's default, else this machine's),
-# on one topic in 待辦: add refuses any other (move it there first, or create
+# on one topic in 暫緩: add refuses any other (move it there first, or create
 # it with --queue later), and a topic has at most one schedule. --weekly takes
 # weekdays as mon,tue,wed,thu,fri,sat,sun, comma-separated. Each occurrence
 # has a key, <schedule-id>:<UTC time> such as weekly-sync:20261130T0200Z.
@@ -186,10 +186,10 @@
 # sent twice, and is not sent once it is too late to matter. A notice's text
 # names the topic, never the schedule's title, and ends with its rt.
 #
-# While a topic has a schedule it stays in 待辦: move refuses taking it out,
+# While a topic has a schedule it stays in 暫緩: move refuses taking it out,
 # reopen puts it back there, a merge of two scheduled topics is refused, and
 # a single schedule follows its topic into the one it was merged into, which
-# goes to 待辦. Archiving the topic pauses its schedule. Delete the schedule
+# goes to 暫緩. Archiving the topic pauses its schedule. Delete the schedule
 # to make it an ordinary topic again.
 #
 # The aggregator may change only schedules that are not locked (the

@@ -21,7 +21,7 @@
   已經結束、沒有有效標記的 agent 與它們的摘要摺在最後的「已結束、沒標議題 N」，仍可歸併（C53）。
 - **要你動手的項目**：要使用者親手做的事（sudo 指令、登入）。看板自己存在 `data/myshape/todos.json`（第 3.6 節）：要做什麼（一行）、可以沒有的說明（不是指令，沒有複製鈕）、零到多個指令，每個原樣保存（C54），與可以沒有的依序的步驟：每一步一行說明，後面接著它自己的零到多個指令（C66）。aggregator 用 `myshape.sh todo add` 放上看板，每個項目在一個議題底下。
   看板存項目之前，first mate 的項目是主 home 原因以 `動手：` 開頭的 captain hold；舊版的 first mate 那一側把它們搬上看板，現在這種 hold 和其他 captain hold 一樣是待決事項（[adapter](../../fm-board/spec/adapter.markdown) 第 3.3 節）。看板自己不讀 hold 的文字。
-- **排程**：掛在一個議題上的時間規則：每天或每週某幾天的 `HH:MM`，加一個 IANA 時區。一個議題最多一筆排程；有排程的議題存在「待辦」（第 3.1、3.9 節）。看板自己存在 `data/myshape/schedules.json`，aggregator 用 `myshape.sh schedule …` 建立與回報，使用者的設定、上鎖與撤回只在頁面上（第 6.1 節）。
+- **排程**：掛在一個議題上的時間規則：每天或每週某幾天的 `HH:MM`，加一個 IANA 時區。一個議題最多一筆排程；有排程的議題存在「暫緩」（第 3.1、3.9 節）。看板自己存在 `data/myshape/schedules.json`，aggregator 用 `myshape.sh schedule …` 建立與回報，使用者的設定、上鎖與撤回只在頁面上（第 6.1 節）。
 - **一場**：排程規則算出的一個時刻 T，鍵是排程 id 加 T 的 UTC 時刻，例如 `weekly-sync:20261130T0200Z`。看板的時鐘在 T 減提前分鐘數時開這一場、送「快到了」，在 T 送「到了」，開著的一場到 `closes_by` 一定結束（第 3.9 節）。
 - **待決事項**：等使用者回答的 captain hold。**worker 提問**是狀態行裡的 `needs-decision`，對象是 first mate，看板只列出、不能作答。
 - **燈號**：待你決定、卡住、進行中、完成、未知，共五種。
@@ -105,8 +105,8 @@ fork 裡看板新增的檔案、改到上游檔案的三處例外與 fork 的硬
 - `history` 是來歷紀錄，舊的在前，和議題的變動寫在同一次存檔裡。`kind` 是 `merged`、`renamed`、`split`、`archived`、`reopened`、`moved`、`goal`；`moved` 另記移到的 `queue` 與從 1 起算的 `position`，`goal` 另記新的 `goal`，這兩種 `find` 只在 `--all` 時印；`topic` 與 `name` 是變動之後留下來的議題，合併另記被併掉的 `from` 與 `from_name`，改名另記舊名字 `from_name`，拆分的 `topic` 是新議題、`from` 是它拆出來的來源。另有兩個可省略的欄位：`reason` 是原因（`merge`、`split` 帶的 `--reason`，或封存之前的關閉提議），`by` 是在哪裡做的，`page` 或 `command`（C50）。搬了哪些 task 不記在這裡，各 task 的標記檔本來就有每次標記的時間。沒有這個欄位的舊檔當成空的；讀不懂的項目略過。`myshape.sh find` 讀它。
 - `todos` 記要你動手的項目在「還沒做」之外的狀態，鍵是項目 id：`claimed`（使用者按了做完了，等 aggregator 驗證）、`rejected`（驗證沒過，附 `reason`）、`obsolete`（不再需要，附 `reason`，等使用者撤下）。項目本身在 `data/myshape/todos.json`（第 3.6 節）；看板每次改項目都在同一次把這一欄改寫成那裡每個不是「還沒做」的項目的狀態，加上還在等搬上看板的舊狀態，所以讀這個檔的程式（與退回之前的舊版看板）照樣讀得到。沒有這個欄位的舊檔當成空的；讀不懂的項目略過。
 - `outbox` 是最後一次經這個檔存的議題改動寫的系統紀錄（第 3.3 節），和改動在同一次改名裡存下；看板每次改動前與每次啟動時，把 `events.jsonl` 還沒有的補寫進去。要你動手的改動只改寫這個檔的 `todos`，`outbox` 照舊留著。沒有這個欄位的舊檔當成空的；舊版程式存檔時會丟掉它，已經寫進 `events.jsonl` 的紀錄不受影響。
-- `close_proposal` 沒有就省略；它只是 aggregator 的提議，看板自己從不寫它。使用者按「先不關」時一定帶選擇：到某天（`lifecycle.json` 的 `kept`，預設 14 天、最多 90 天）或移到待辦。
-- 有排程的議題（第 3.9 節）一直存在 `later`（待辦）：`move` 只拒絕把它移出待辦（「這個議題有排程，位置由時間決定；要移出「待辦」，先刪掉排程。」），在待辦裡移動照舊；`reopen` 一律把它放回待辦，不排「現在可派」；兩個都有排程的議題不能合併（「先刪掉其中一筆排程」），只有一邊有排程時，排程跟著到新的議題，新議題移到待辦最後，另記一筆 `schedule.merged`；封存它時排程暫停、開著的一場結束，各記一筆。要它變回一般議題，先刪掉排程。
+- `close_proposal` 沒有就省略；它只是 aggregator 的提議，看板自己從不寫它。使用者按「先不關」時一定帶選擇：到某天（`lifecycle.json` 的 `kept`，預設 14 天、最多 90 天）或移到暫緩。
+- 有排程的議題（第 3.9 節）一直存在 `later`（暫緩）：`move` 只拒絕把它移出暫緩（「這個議題有排程，位置由時間決定；要移出「暫緩」，先刪掉排程。」），在暫緩裡移動照舊；`reopen` 一律把它放回暫緩，不排「現在可派」；兩個都有排程的議題不能合併（「先刪掉其中一筆排程」），只有一邊有排程時，排程跟著到新的議題，新議題移到暫緩最後，另記一筆 `schedule.merged`；封存它時排程暫停、開著的一場結束，各記一筆。要它變回一般議題，先刪掉排程。
 - `next_seq` 是 `t<流水號>` 的下一個號碼，只增不減（採建議 C14）。
 - `data/topics-archive.json`：`{"v":1,"topics":{<id>:{…同上…,"archived_at":…}}}`。
 
@@ -561,7 +561,7 @@ deliver 的程式能執行之後，`waiting` 的寫入照稽核紀錄的順序�
 
 - `answer` 的 `mode` 照 hold 記下的處理方式（第 8 節），不是使用者選的；`question_sha256` 是問題全文的 SHA-256。
 - `tag` 的 `last_tag_line` 是看板送出時看到的那個 task 最後一行議題標記，沒有就是空字串。重試之前看板先重讀那個 home：標記已經是這個議題就算送達，已經被別人改成別的就算別處已處理。
-- `notice` 的 `event`：`topic.dispatchable`（議題離開「待辦」或重開，之後 30 秒沒再動）、`topic.merged`、`topic.archived`、`topic.kept`（先不關）、`topic.confirmed`（舊版留下的提議在啟動時確認）、`todo.claimed`（使用者按了做完了）、`todo.closed`（一個要你動手的項目離開看板）、`schedule.upcoming`（一場快到了）、`schedule.due`（一場的時間到了）、`schedule.missed`（看板沒在跑時一場整個過去了）、`schedule.closed`（使用者在頁面上結束或跳過一場已經送過通知的時段）、`stall.nudge`（看板提醒 aggregator：有卡過了提醒期限還沒有人接手，[lifecycle](lifecycle.markdown) 第 1 節）、`summary.missing`（一個 task 的 PR 就緒或合併之後，看板等了 15 分鐘還沒有收到它的摘要，見下面「缺摘要」）。`text` 寫的是發生了什麼，例如「議題「帳務」重開，排在「高」最後，現在可派」，不寫要跑什麼；只有 `summary.missing` 用平常的話說要寫哪一種摘要，仍然不放可以直接跑的指令。
+- `notice` 的 `event`：`topic.dispatchable`（議題離開「暫緩」或重開，之後 30 秒沒再動）、`topic.merged`、`topic.archived`、`topic.kept`（先不關）、`topic.confirmed`（舊版留下的提議在啟動時確認）、`todo.claimed`（使用者按了做完了）、`todo.closed`（一個要你動手的項目離開看板）、`schedule.upcoming`（一場快到了）、`schedule.due`（一場的時間到了）、`schedule.missed`（看板沒在跑時一場整個過去了）、`schedule.closed`（使用者在頁面上結束或跳過一場已經送過通知的時段）、`stall.nudge`（看板提醒 aggregator：有卡過了提醒期限還沒有人接手，[lifecycle](lifecycle.markdown) 第 1 節）、`summary.missing`（一個 task 的 PR 就緒或合併之後，看板等了 15 分鐘還沒有收到它的摘要，見下面「缺摘要」）。`text` 寫的是發生了什麼，例如「議題「帳務」重開，排在「高」最後，現在可派」，不寫要跑什麼；只有 `summary.missing` 用平常的話說要寫哪一種摘要，仍然不放可以直接跑的指令。
 - 排程的通知：`text` 是固定的句子，填議題現在的名稱與 id、當地時間、這一場的鍵與 rt 的固定詞，不放排程的標題，例如「排程「週會」11-30（一）10:00 開始，還有 15 分鐘（議題 weekly-sync，這一場 weekly-sync:20261130T0200Z）（hard-rt）」、「排程「週會」11-30（一）10:00 時間到了（議題 …，這一場 …）（晚了 7 分鐘）（hard-rt）」、「排程「看信」11-27（五）06:00 錯過了：看板當時沒在跑，這一場沒有通知（議題 …，這一場 …）（soft-rt）」、「排程「週會」11-30（一）10:00 那一場，使用者在看板上結束了，不用準備了（議題 …，這一場 …）」。rt 是 `none` 時不加詞。另帶 `topic {id, name}` 與 `occurrence`：`key`、`at`（UTC）、`local`（例如 `2026-11-30T10:00+08:00`）、`phase`（`pre`、`start`、`missed`、`closed`）、`rt`，時鐘送的另有 `expires_at`，`pre` 與 `start` 另有 `late_min`。first mate 那一側只把 `text` 轉成筆記。
 - 時鐘送的三種用固定的 `id` `w-s-<排程 id>-<T 的 UTC>-<pre|start|missed>`，同一個 id 不會交兩次。過期就不交出：`schedule.upcoming` 到 T、`schedule.due` 到那一場的 `closes_by`、`schedule.missed` 到同一個排程下一場的「快到了」（提前分鐘數是 0 時到下一場的 T）；每一次嘗試之前、從等待放行之前、重啟後接續之前與重送之前都檢查，過期的記成 `expired`。
 - 舊版看板送過 `decision.front`（排隊的一張卡輪到了）。看板不再送它；換上這一版之前已經在寫入紀錄裡、還沒送完的那一則，照它存下的樣子送，aggregator 照不認得的 `event` 處理。

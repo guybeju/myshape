@@ -43,7 +43,7 @@
 | `POST /api/topics/move` | `{id, queue, before?}`、`{id, queue, after}` 或 `{id, queue, first: true}` | 拖曳的落點；`before`、`after` 與 `first` 都省略就是尾端。`after` 是篩選中的落點：排在那個議題正後面，只有頁面能送，socket 的 `move` 不讀它（[篩選中拖曳](drag-under-filter.markdown)） |
 | `POST /api/topics/rename`、`/goal` | `{id, value}` | 改名、改目標 |
 | `POST /api/topics/archive`、`/reopen` | `{id, queue?}` | 封存、重開 |
-| `POST /api/topics/keep` | `{id, days?}` 或 `{id, later: true}` | 對提議關閉按「先不關」：清掉 `close_proposal`，到 `days` 天後（1 到 90，沒帶是 14）或移到待辦 |
+| `POST /api/topics/keep` | `{id, days?}` 或 `{id, later: true}` | 對提議關閉按「先不關」：清掉 `close_proposal`，到 `days` 天後（1 到 90，沒帶是 14）或移到暫緩 |
 | `POST /api/topics/merge` | `{from, into, confirm?}` | 議題併議題，兩步 |
 | `POST /api/agents/tag` | `{home, task, topic}` | 歸併 agent |
 | `POST /api/messages` | `{topic, text}` | 給主 first mate |
@@ -60,7 +60,7 @@
 | `POST /api/hashtags/revert` | `{rid}` | 撤回 aggregator 的一筆 hashtag 改動 |
 | `POST /api/hashtags/seen` | `{}` | 「看過了」：清掉「新」與最近改動的清單 |
 | `POST /api/views/save`、`/delete` | `{name, any, none, text, untagged, id?, order?}`、`{id}` | 存、刪命名視圖；同名的視圖存的是同一個。`order` 是這個視圖的卡片排列（`priority`、`newest`、`oldest`，沒帶是 `priority`，[卡片排列](card-sort.markdown)） |
-| `POST /api/schedules/add`、`/edit` | `{topic, daily: true}` 或 `{topic, weekly: "mon,thu"}`，加 `at`（`HH:MM`），可加 `tz`、`lead`、`duration`（分鐘），`add` 另可加 `rt` | 使用者建立、修改排程（[contracts](contracts.markdown) 第 3.9 節）；`add` 只收在「待辦」的議題；沒寫的 `lead`、`duration` 用設定的值 |
+| `POST /api/schedules/add`、`/edit` | `{topic, daily: true}` 或 `{topic, weekly: "mon,thu"}`，加 `at`（`HH:MM`），可加 `tz`、`lead`、`duration`（分鐘），`add` 另可加 `rt` | 使用者建立、修改排程（[contracts](contracts.markdown) 第 3.9 節）；`add` 只收在「暫緩」的議題；沒寫的 `lead`、`duration` 用設定的值 |
 | `POST /api/schedules/pause`、`/resume`、`/skip` | `{topic}` | 暫停、恢復、跳過下一場 |
 | `POST /api/schedules/rt` | `{topic, rt}` | 設 rt：`none`、`soft-rt`、`hard-rt` |
 | `POST /api/schedules/delete` | 第一步 `{topic}`；第二步再加 `{confirm}` | 刪掉排程，兩步：碼綁定議題與它現在的排程 id，議題沒有排程時第一步就拒絕 |
@@ -240,6 +240,6 @@
    另外確認：每個回應都有 CSP 與 `X-Frame-Options: DENY`；`ss -ltn` 顯示服務只聽 `127.0.0.1`；`index.html` 的原始碼裡沒有 token、沒有任何議題資料；每筆被拒的請求在 `audit.jsonl` 有一行，而且那一行沒有 token。
 3. 兩步確認：沒有確認碼直接送作答、確認碼用第二次、確認碼過期、兩步之間 hold 的問題或處理方式變了、服務重啟後用舊的確認碼，全部被拒；請求裡帶的 `mode` 不影響送出的處理方式。
 4. `reset-token` 之後，舊 token 的請求回 401。
-5. 手動走一遍（用假資料的暫存 `FM_HOME`，在 Chrome 與 Firefox 各一次），每項截圖貼進 PR：首頁五段、議題頁、拖曳跨佇列與 Esc 取消、從待辦拖出的倒數、改名、改目標、封存與重開、併入其他議題、歸併 agent、作答一個有選項的 hold、送一則訊息給 first mate、直送、一筆失敗的寫入按重送與忽略、停掉服務後的紅色橫幅、再啟動後頁面自己恢復。
+5. 手動走一遍（用假資料的暫存 `FM_HOME`，在 Chrome 與 Firefox 各一次），每項截圖貼進 PR：首頁五段、議題頁、拖曳跨佇列與 Esc 取消、從暫緩拖出的倒數、改名、改目標、封存與重開、併入其他議題、歸併 agent、作答一個有選項的 hold、送一則訊息給 first mate、直送、一筆失敗的寫入按重送與忽略、停掉服務後的紅色橫幅、再啟動後頁面自己恢復。
 6. 和 `myshape/test/prototype-variant-c.html` 並排比對版面；有出入的地方在 PR 裡列出原因。已知的出入：原型裡提議中的議題那一區不存在，議題一建立就在佇列裡（C52）；Host 不對回 403（不是 400）。
 7. 前四段的驗收再跑一次。

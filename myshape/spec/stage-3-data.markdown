@@ -68,7 +68,7 @@
 - **缺的摘要**：`task.pr_ready` 或 `task.merged` 之後 15 分鐘還沒有對應的摘要，那一列標成還沒有摘要（`no_summary`），也不會被每個議題 500 列的上限切掉；什麼算缺口、上線與撤回在 [contracts](contracts.markdown) 第 7.1 節「缺摘要」。
 - **燈號**：照 [contracts](contracts.markdown) 第 5 節。
   什麼算 agent 照 contracts 第 1 節：secondmate 自己不列為 agent，只列它派出的 worker，並標明所在的 home；home 已經沒有的 task 標成已結束（`finished`）。
-- **待決事項**：每個 hold 屬於哪個議題：先看被 hold 的 task 自己的標記，沒有就看 `origin` 那個 task 的標記，都沒有就是未分類。排序：`live` 在前，`aged` 與日期已到的 `dated` 也算在這一組（卡上標「已放超過 14 天」「延到 …，日期到了」），還沒到的 `dated`、`blocked` 與讀不懂的（合稱暫緩）在後；同一組裡依議題的佇列順序（高、一般、待辦，同佇列照陣列順序），同一議題內最舊的在前，未分類排最後。暫緩的寫出原因：「延到 YYYY-MM-DD」「等 <id> 完成」「讀不懂的分類：<讀到的字>」。等看板看不到的工作的 `blocked` 過了期限也進前一組（[lifecycle](lifecycle.markdown) D5）。
+- **待決事項**：每個 hold 屬於哪個議題：先看被 hold 的 task 自己的標記，沒有就看 `origin` 那個 task 的標記，都沒有就是未分類。排序：`live` 在前，`aged` 與日期已到的 `dated` 也算在這一組（卡上標「已放超過 14 天」「延到 …，日期到了」），還沒到的 `dated`、`blocked` 與讀不懂的（合稱暫緩）在後；同一組裡依議題的佇列順序（高、一般、暫緩，同佇列照陣列順序），同一議題內最舊的在前，未分類排最後。暫緩的寫出原因：「延到 YYYY-MM-DD」「等 <id> 完成」「讀不懂的分類：<讀到的字>」。等看板看不到的工作的 `blocked` 過了期限也進前一組（[lifecycle](lifecycle.markdown) D5）。
   這一組之後是 aggregator 的提議關閉、看板的「沒人處理的議題」與「沒人接」卡，合成一條佇列（[lifecycle](lifecycle.markdown) 第 4 節），每一張都顯示，跨所有 home。
 - **選項**：問題最後一行裡最後一個 `選項：`（全形冒號）之後的文字，以 ` | ` 分隔，至少兩個、每個都不是空的，才解析成按鈕；否則沒有按鈕。文字框一律有。不要求 `選項：` 在行首：上游把 hold reason 存在 backlog 項目的標題行，寫成多行的 reason 到看板時可能已經是一行。
 - **worker 提問**：`status_decisions[]`（彙整腳本只收 `needs-decision`，不收 `blocked`）依 task 的議題歸位，標「first mate 處理中」，不能作答。
