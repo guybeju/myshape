@@ -247,16 +247,19 @@ async function connected(page) {
     await showTab(page, label);
     if (!(await page.evaluate(visible("header .usage-spot > summary")))) throw new Error(`the 用量 line must be on screen on ${label}`);
   }
+  // The content of a closed <details> still has boxes, so whether it is open is read from `open`.
+  const opened = `document.querySelector(".usage-spot").open`;
   const usage = `(document.querySelector(".usage-spot .usage")?.innerText ?? "")`;
+  if (await page.evaluate(opened)) throw new Error("the 用量 panel starts closed");
   await page.click(".usage-spot > summary", "用量");
-  await page.waitFor("the 用量 panel", `${visible(".usage-spot .usage")} && ${usage}.includes("42%")`);
+  await page.waitFor("the 用量 panel", `${opened} && ${usage}.includes("42%")`);
   for (const text of ["帳號 A", "五小時", "後重置", "量的", "帳號 B", "讀不到", "這個帳號讀不到", "今天的花費", "3.25 USD", "看板略過了 1 筆"]) {
     if (!(await page.evaluate(`${usage}.includes(${JSON.stringify(text)})`))) throw new Error(`the 用量 panel must show ${text}`);
   }
   const marks = await page.evaluate(`['.usage-spot .usage-item.sev-warn', '.usage-spot .usage-item.stale', '.usage-spot .usage meter'].map((css) => document.querySelectorAll(css).length).join(",")`);
   if (marks !== "1,0,1") throw new Error(`one current warn metric, none stale, one meter for the one percentage: ${marks}`);
   await page.click(".usage-spot > summary", "用量");
-  await page.waitFor("the 用量 panel closed", `!${visible(".usage-spot .usage")}`);
+  await page.waitFor("the 用量 panel closed", `!${opened}`);
   // The drag below is done on the 佇列 tab.
   await showTab(page, "佇列");
 
