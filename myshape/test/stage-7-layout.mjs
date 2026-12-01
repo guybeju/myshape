@@ -1,9 +1,11 @@
 // The page at a phone's width and in each colour scheme, run by browser.mjs in
 // a headless Firefox for stage-7-page.sh: at 390 px nothing reaches past the
-// window's edge on any of the home page's tabs, with the deadline, hashtag and
-// schedule settings open under 更多, and on the topic page, and the 佇列 tab
-// shows one lane as wide as the page; at 1300 px it shows its three lanes side
-// by side, none scrolling on its own. 佇列 is a tab of its own at both widths.
+// window's edge on any of the home page's tabs, with the schedule settings
+// open under 排程 and the deadline and hashtag settings under 更多, and on the
+// topic page, and the 佇列 tab shows one lane as wide as the page; at 1300 px
+// it shows its three lanes side by side, none scrolling on its own. 佇列 is a
+// tab of its own at both widths. The 用量 line is on screen on every tab: in
+// the header at 1300 px, just above the tabs, two lines at most, at 390 px.
 // With TB_COLOR_SCHEME=dark the page must be dark at both widths and keep no
 // white background. With TB_SHOTS set to a directory, each width is saved
 // there as <scheme>-<width>-<page>.png for a person to look at.
@@ -80,15 +82,49 @@ async function checkScheme(page, where) {
   }
 }
 
-/** Opens the deadline settings and the hashtag and schedule settings panels, under 更多. */
+/**
+ * Opens the schedule settings panel under 排程 and checks that tab fits, then
+ * the deadline settings and the hashtag settings panel under 更多. Ends on 更多.
+ */
 async function openTheSettings(page) {
+  await showTab(page, "排程");
+  await page.click('.pane[data-pane="schedules"] button.link', "排程設定");
+  await page.waitFor("the schedule settings table", `document.querySelectorAll('.pane[data-pane="schedules"] table.settings').length === 1`);
+  await fitsTheWidth(page, "the 排程 tab with its settings open");
+  await checkScheme(page, "the 排程 tab with its settings open at 390 px");
   await showTab(page, "更多");
   await page.evaluate(`document.querySelector('details[data-key="lifecycle-settings"]').open = true`);
-  await page.click("button.link", "hashtag 設定");
-  await page.click("button.link", "排程設定");
+  await page.click('.pane[data-pane="more"] button.link', "hashtag 設定");
   await page.waitFor("the settings tables", `document.querySelectorAll("table.settings").length === 2`);
   const rows = await page.evaluate(`document.querySelectorAll('details[data-key="lifecycle-settings"] .row input.days').length`);
   if (rows === 0) throw new Error("the deadline settings must show their inputs");
+}
+
+/**
+ * Where the 用量 line is: "header" when on screen in the header's row, "above
+ * the tabs" when on screen, at most two lines high, with its bottom on the top
+ * of the tabs at the foot of the window, or what is wrong.
+ */
+const usagePlace = `(() => {
+  const line = document.querySelector(".usage-spot > summary");
+  if (line === null || line.getClientRects().length === 0) return "not on screen";
+  const box = document.querySelector(".usage-spot").getBoundingClientRect();
+  const header = document.querySelector("header").getBoundingClientRect();
+  if (box.top >= header.top && box.bottom <= header.bottom) return "header";
+  const tabs = document.querySelector(".tabs").getBoundingClientRect();
+  const lines = Math.round(document.querySelector(".usage-spot .line").getBoundingClientRect().height / parseFloat(getComputedStyle(line).lineHeight));
+  if (Math.abs(box.bottom - tabs.top) > 2) return \`\${box.bottom} px is not the tabs' top \${tabs.top}\`;
+  return lines <= 2 ? "above the tabs" : \`\${lines} lines\`;
+})()`;
+
+/** The 用量 line is at `place` on every tab of the home page. Ends on 待辦. */
+async function usageOnEveryTab(page, place, width) {
+  for (const label of ["待辦", "佇列", "排程", "動態", "更多"]) {
+    await showTab(page, label);
+    const found = await page.evaluate(usagePlace);
+    if (found !== place) throw new Error(`at ${width} px on ${label} the 用量 line must be ${place}, got ${found}`);
+  }
+  await showTab(page, "待辦");
 }
 
 /** Every set of order buttons: the tab it is in, and whether it is on screen. */
@@ -96,6 +132,8 @@ const orderSeen = `JSON.stringify([...document.querySelectorAll(".order")].map((
 
 export default async (page) => {
   await page.waitFor("the board", has("優先順序"));
+  await page.waitFor("the 用量 line", `document.querySelector(".usage-spot") !== null`, 15000);
+  await usageOnEveryTab(page, "header", 1300);
   await checkScheme(page, "the home page at 1300 px");
   await shot(page, "1300-home");
   // One set of order buttons, at the top of 待辦, at every width (spec/card-sort.markdown decision 12).
@@ -113,7 +151,8 @@ export default async (page) => {
 
   await resize(page, NARROW);
   if ((await page.evaluate(lanePlace)) !== "hidden") throw new Error("at 390 px 佇列 is a tab of its own, not under 待辦");
-  for (const label of ["待辦", "佇列", "動態"]) {
+  await usageOnEveryTab(page, "above the tabs", 390);
+  for (const label of ["待辦", "佇列", "排程", "動態"]) {
     await showTab(page, label);
     await fitsTheWidth(page, `the ${label} tab`);
     await checkScheme(page, `the ${label} tab at 390 px`);

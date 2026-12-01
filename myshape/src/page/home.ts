@@ -1,6 +1,7 @@
-// The home page in four parts, 待辦, 佇列, 動態 and 更多: tabs above the page
-// on a wide screen and at the bottom of a narrow one. Every part is drawn and
-// board.css shows the one the tab calls for.
+// The home page in five parts, 待辦, 佇列, 排程, 動態 and 更多: tabs above the
+// page on a wide screen and at the bottom of a narrow one. Every part is drawn
+// and board.css shows the one the tab calls for. 用量 is in the header, which
+// every tab shows (frame.ts).
 import type { CardOrder } from "#board/hashtags.js";
 import type { AgentView, SummaryView } from "#board/view.js";
 import { h } from "./dom.js";
@@ -25,11 +26,10 @@ import { TABS, isShown, resolveFilter, shownTopics } from "./filter.js";
 import type { Tab } from "./filter.js";
 import { ORDER_LABEL } from "./sort.js";
 import { FILTER_PANEL, filterPanel, hashtagBar, mergeTagNote, owedLine } from "./tags.js";
-import { scheduleBar } from "./schedule-parts.js";
+import { schedulesPart } from "./schedule-parts.js";
 import { lifecycleSettings, queueCards, undelivered, waitingCount } from "./cards.js";
 import { queuePart, queueTopics } from "./queues.js";
 import type { Shown } from "./queues.js";
-import { usagePanel } from "./usage.js";
 import { waitLists } from "./wait.js";
 
 function shownOf(page: Page, view: View): Shown {
@@ -264,17 +264,41 @@ export function activityPart(page: Page, view: View, actions: Actions, shown: Sh
   ];
 }
 
+/** The archived topics the filter shows, folded; each can be reopened into 一般. */
+function archivedBox(view: View, actions: Actions, shown: Shown): Child {
+  const archived = Object.entries(view.topics).filter(
+    ([id, topic]) => topic.status === "archived" && isShown(shown, id),
+  );
+  return h(
+    "details",
+    { "data-key": "archived" },
+    h("summary", {}, `已封存 ${archived.length}`),
+    archived.map(([id, topic]) =>
+      h(
+        "div",
+        { class: "card" },
+        h("button", { class: "link", onclick: () => actions.open(id) }, topic.name),
+        h("div", { class: "goal" }, topic.goal),
+        h(
+          "div",
+          { class: "btns" },
+          h("button", { onclick: () => actions.topic("reopen", { id }) }, "重開（放「一般」）"),
+        ),
+      ),
+    ),
+  );
+}
+
 /**
- * 更多: the programs waiting for the captain's confirmation first, then 用量
- * (shown here only on a narrow screen) and the settings.
+ * 更多: the programs waiting for the captain's confirmation first, then the
+ * settings and 已封存.
  */
-function morePart(page: Page, view: View, actions: Actions, confirms: Child): Child {
+function morePart(page: Page, view: View, actions: Actions, confirms: Child, shown: Shown): Child {
   return [
     confirms,
-    usagePanel(view.metrics, Date.now()),
     hashtagBar(page, view, actions),
-    scheduleBar(page, view, actions),
     lifecycleSettings(page, actions, view),
+    archivedBox(view, actions, shown),
   ];
 }
 
@@ -292,6 +316,7 @@ function confirmDot(view: View): Child {
 const TAB_LABEL: Record<Tab, string> = {
   wait: "待辦",
   queue: "佇列",
+  schedules: "排程",
   activity: "動態",
   more: "更多",
 };
@@ -304,6 +329,7 @@ export function tabBar(page: Page, view: View, actions: Actions): Child {
   const marks: Record<Tab, Child> = {
     wait: waitingPill(view),
     queue: null,
+    schedules: null,
     activity: null,
     more: confirmDot(view),
   };
@@ -341,8 +367,9 @@ export function home(page: Page, view: View, actions: Actions, confirms: Child):
       owedLine(view, actions, shown),
       pane("wait", waitPart(page, view, actions, shown)),
       pane("queue", queuePart(page, view, actions, shown)),
+      pane("schedules", schedulesPart(page, view, actions, shown)),
       pane("activity", activityPart(page, view, actions, shown)),
-      pane("more", morePart(page, view, actions, confirms)),
+      pane("more", morePart(page, view, actions, confirms, shown)),
     ),
   ];
 }

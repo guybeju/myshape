@@ -13,12 +13,12 @@ import { NO_FILTER, filterHash, parseFilterHash, parseTab, viewFilter } from "./
 import type { Filter, Tab } from "./filter.js";
 import { ORDER_KEY, parseOrder } from "./sort.js";
 import { QUEUES, agentName, currentTopic, setAgentLabel } from "./state.js";
-import type { Actions, Page, Segment, View } from "./state.js";
+import type { Actions, Page, View } from "./state.js";
 import { indexAt, listenForTouchDrag } from "./touch.js";
 import type { Band } from "./touch.js";
 
 const POLL_MS = 5000;
-/** How often the 用量 panel is redrawn so its times stay current. */
+/** How often 用量 is redrawn so its times stay current. */
 const USAGE_REDRAW_MS = 30_000;
 const TOAST_MS = 6000;
 const NOTIFY_SECONDS = 30;
@@ -398,7 +398,7 @@ function targetAt(element: Element | null, card: HTMLElement): Target | null {
 
 function segmentAt(element: Element | null, card: HTMLElement): Target | null {
   const button = element?.closest<HTMLElement>(".segs button[data-segment]");
-  const segment = button?.dataset["segment"] as Segment | undefined;
+  const segment = button?.dataset["segment"] as Queue | undefined;
   return segment === undefined ? null : { kind: "segment", segment, last: lastIn(segment, card) };
 }
 
@@ -506,11 +506,15 @@ function markDrop(card: HTMLElement, element: Element | null, start: Slot): void
   element?.closest(".segs button")?.classList.add("drop");
 }
 
-/** The top of the tab bar where it is fixed at the window's bottom (a phone); else the window's bottom. */
+/**
+ * The top of what is fixed at the window's bottom on a phone: the tab bar,
+ * and the 用量 line resting on it; else the window's bottom.
+ */
 function bottomBar(): number {
   const tabs = app.querySelector(".tabs")?.getBoundingClientRect();
-  const fixed = tabs !== undefined && tabs.bottom >= window.innerHeight - 1;
-  return fixed ? tabs.top : window.innerHeight;
+  if (tabs === undefined || tabs.bottom < window.innerHeight - 1) return window.innerHeight;
+  const usage = app.querySelector(".usage-spot")?.getBoundingClientRect();
+  return usage !== undefined && usage.bottom >= tabs.top - 1 ? usage.top : tabs.top;
 }
 
 /** The part of the window between the sticky header and, on a phone, the tab bar at the bottom. */
@@ -573,7 +577,7 @@ window.addEventListener("hashchange", () => {
 document.addEventListener("visibilitychange", () => void poll());
 window.setInterval(() => void poll(), POLL_MS);
 window.setInterval(() => {
-  // The 用量 panel writes its times relative to now; nothing the board sends changes them.
+  // 用量 writes its times relative to now; nothing the board sends changes them.
   if (document.hidden || currentTopic() !== null || (page.view?.metrics.length ?? 0) === 0) return;
   render();
 }, USAGE_REDRAW_MS);

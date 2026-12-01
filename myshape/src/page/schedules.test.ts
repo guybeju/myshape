@@ -10,6 +10,7 @@ import {
   lastMissed,
   lockLabel,
   liveNow,
+  listedSeries,
   nextLine,
   outcomeLabel,
   rtHint,
@@ -80,6 +81,33 @@ describe("the schedules by topic", () => {
     expect([...scheduledTopics({ series })]).toEqual(["sync", "mail-check"]);
     expect(scheduleOn({ series }, "mail-check")?.id).toBe("mail");
     expect(scheduleOn({ series }, "other")).toBeUndefined();
+  });
+
+  it("lists the schedules the filter shows, in the board's order, none of an archived topic", () => {
+    const series = [
+      card({ id: "a", topic: "live" }),
+      card({ id: "b", topic: "old" }),
+      card({ id: "c", topic: "gone" }),
+      card({ id: "d", topic: "hidden" }),
+    ];
+    const topics = {
+      live: { status: "confirmed" },
+      old: { status: "archived" },
+      hidden: { status: "confirmed" },
+    };
+    const ids = (shown: Map<string, string[]> | null): string[] =>
+      listedSeries({ series }, topics, shown).map((listed) => listed.id);
+    expect(ids(null)).toEqual(["a", "c", "d"]);
+    expect(
+      ids(
+        new Map([
+          ["live", []],
+          ["old", []],
+          ["gone", []],
+        ]),
+      ),
+    ).toEqual(["a", "c"]);
+    expect(ids(new Map())).toEqual([]);
   });
 });
 

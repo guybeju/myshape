@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HomeMetricsView, MetricGroupView, MetricView } from "#board/metrics.js";
+import { byClass, elements, stubDocument, textOf } from "./fake-dom.test-helper.js";
 import { when } from "./parts.js";
 import {
   ageText,
@@ -10,7 +11,9 @@ import {
   spanText,
   usageBlocks,
   usageCard,
+  usageGlance,
   usageRow,
+  usageSpot,
   valueText,
 } from "./usage.js";
 
@@ -133,6 +136,7 @@ describe("usageRow", () => {
     expect(usageRow(item({ resets_at: iso(HOUR), severity: "warn" }), NOW)).toEqual({
       id: "m",
       class: "usage-item sev-warn",
+      mark: "sev-warn",
       label: "M",
       value: "37%",
       meter: { min: 0, max: 100, value: 37 },
@@ -143,6 +147,7 @@ describe("usageRow", () => {
   it("says why a stale metric is not current, and draws no meter for a value that is not a percentage", () => {
     expect(usageRow(item({ unit: "USD", value: 2, stale: "old" }), NOW)).toMatchObject({
       class: "usage-item stale",
+      mark: "stale",
       value: "2 USD",
       meter: null,
       note: "5 分前量的 · 已經過時",
@@ -197,16 +202,16 @@ describe("usageCard", () => {
   });
 });
 
-describe("usageBlocks", () => {
-  const home = (change: Partial<HomeMetricsView> = {}): HomeMetricsView => ({
-    home: "main",
-    problem: null,
-    dropped: 0,
-    first_drop: null,
-    groups: [group()],
-    ...change,
-  });
+const home = (change: Partial<HomeMetricsView> = {}): HomeMetricsView => ({
+  home: "main",
+  problem: null,
+  dropped: 0,
+  first_drop: null,
+  groups: [group()],
+  ...change,
+});
 
+describe("usageBlocks", () => {
   it("names every home but the main one, in the board's order", () => {
     const blocks = usageBlocks([home(), home({ home: "sm1" })], NOW);
     expect(blocks.map((block) => block.home)).toEqual([null, "home sm1"]);
@@ -224,6 +229,108 @@ describe("usageBlocks", () => {
     expect(
       usageBlocks([home({ dropped: 2, first_drop: "items[1]：不是物件" })], NOW)[0]?.dropped,
     ).toBe("看板略過了 2 筆不合格式的用量資料（第一筆：items[1]：不是物件）");
+  });
+});
+
+describe("usageGlance", () => {
+  it("writes each metric's name and value, marked by its severity, or greyed and called 舊 when stale", () => {
+    const metrics = [
+      item({ id: "a", label: "5 小時", value: 37 }),
+      item({ id: "b", label: "7 天", value: 81.5, severity: "warn" }),
+      item({ id: "c", label: "Opus", value: 90, severity: "critical" }),
+      item({
+        id: "d",
+        label: "花費",
+        value: 3.25,
+        unit: "USD",
+        severity: "critical",
+        stale: "old",
+      }),
+    ];
+    const blocks = usageBlocks([home({ groups: [group({ items: metrics })] })], NOW);
+    expect(usageGlance(blocks)).toEqual([
+      { text: "5 小時 37%", class: "glance", title: "5 分前量的" },
+      { text: "7 天 81.5%", class: "glance sev-warn", title: "5 分前量的" },
+      { text: "Opus 90%", class: "glance sev-critical", title: "5 分前量的" },
+      { text: "花費 3.25 USD（舊）", class: "glance stale", title: "5 分前量的 · 已經過時" },
+    ]);
+  });
+
+  it("marks a group whose numbers are not current or not read, with what the panel says of it", () => {
+    const blocks = usageBlocks(
+      [
+        home({
+          groups: [
+            group({
+              id: "b",
+              label: "帳號 B",
+              state: "unavailable",
+              note: "讀不到帳號",
+              items: [],
+            }),
+            group({ id: "c", label: "", state: "stale", items: [] }),
+            group({ id: null, label: "", items: [] }),
+          ],
+        }),
+      ],
+      NOW,
+    );
+    expect(usageGlance(blocks)).toEqual([
+      { text: "帳號 B 讀不到", class: "glance mark", title: "讀不到帳號" },
+      { text: "舊的數字", class: "glance mark", title: null },
+    ]);
+  });
+
+  it("names every home but the main one, and marks a block not used or with entries left out", () => {
+    const blocks = usageBlocks(
+      [
+        home({ groups: [], problem: "格式版本是 2" }),
+        home({ home: "sm1", dropped: 1, first_drop: "items[0]：不是物件" }),
+      ],
+      NOW,
+    );
+    expect(usageGlance(blocks)).toEqual([
+      {
+        text: "沒有用這份資料",
+        class: "glance mark",
+        title: "看板沒有用這份用量資料：格式版本是 2",
+      },
+      { text: "home sm1", class: "glance home", title: null },
+      { text: "M 37%", class: "glance", title: "5 分前量的" },
+      {
+        text: "略過了一部分",
+        class: "glance mark",
+        title: "看板略過了 1 筆不合格式的用量資料（第一筆：items[0]：不是物件）",
+      },
+    ]);
+  });
+});
+
+describe("usageSpot", () => {
+  beforeEach(stubDocument);
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("is nothing when no home pushed metrics", () => {
+    expect(usageSpot([], NOW)).toBeNull();
+  });
+
+  it("folds the whole panel under one line that says 用量 and each value", () => {
+    const spot = usageSpot(
+      [home({ groups: [group({ items: [item({ label: "5 小時" })] })] })],
+      NOW,
+    );
+    const [details] = elements(spot);
+    expect(details?.tagName).toBe("details");
+    expect(details?.className).toBe("usage-spot");
+    expect(details?.getAttribute("data-key")).toBe("usage");
+    const [summary, panel] = details!.childNodes;
+    expect(textOf(summary!)).toBe("用量5 小時 37%");
+    expect(byClass(summary, "usage-item")).toEqual([]);
+    expect(byClass(panel, "usage").length).toBe(1);
+    expect(byClass(panel, "usage-item").map(textOf)).toEqual(["5 小時37%5 分前量的"]);
+    expect(elements(panel).filter((element) => element.tagName === "meter").length).toBe(1);
   });
 });
 

@@ -133,7 +133,7 @@ describe("where a released card lands, in a list or on a segment button", () => 
   const FILTERED: Listing = { filtered: true, byTime: false };
   const BY_TIME: Listing = { filtered: false, byTime: true };
   const start = slot("normal", "a", "c");
-  const segment = (queue: "high" | "normal" | "later" | "schedules", last: string | null) =>
+  const segment = (queue: "high" | "normal" | "later", last: string | null) =>
     ({ kind: "segment", segment: queue, last }) as const;
 
   it("reorders within the list the way the mouse's drop does", () => {
@@ -196,11 +196,6 @@ describe("where a released card lands, in a list or on a segment button", () => 
       queue: "later",
       anchor: { last: true },
     });
-  });
-
-  it("refuses the 排程 button, whatever the listing", () => {
-    for (const listing of [BY_PRIORITY, FILTERED, BY_TIME])
-      expect(dropPlace(start, segment("schedules", null), listing)).toBeNull();
   });
 });
 

@@ -7,7 +7,7 @@ import { ORDER_KEY, parseOrder } from "./sort.js";
 import { QUEUES, agentName, currentTopic, setAgentLabel } from "./state.js";
 import { indexAt, listenForTouchDrag } from "./touch.js";
 const POLL_MS = 5000;
-/** How often the 用量 panel is redrawn so its times stay current. */
+/** How often 用量 is redrawn so its times stay current. */
 const USAGE_REDRAW_MS = 30_000;
 const TOAST_MS = 6000;
 const NOTIFY_SECONDS = 30;
@@ -474,11 +474,16 @@ function markDrop(card, element, start) {
         return;
     element?.closest(".segs button")?.classList.add("drop");
 }
-/** The top of the tab bar where it is fixed at the window's bottom (a phone); else the window's bottom. */
+/**
+ * The top of what is fixed at the window's bottom on a phone: the tab bar,
+ * and the 用量 line resting on it; else the window's bottom.
+ */
 function bottomBar() {
     const tabs = app.querySelector(".tabs")?.getBoundingClientRect();
-    const fixed = tabs !== undefined && tabs.bottom >= window.innerHeight - 1;
-    return fixed ? tabs.top : window.innerHeight;
+    if (tabs === undefined || tabs.bottom < window.innerHeight - 1)
+        return window.innerHeight;
+    const usage = app.querySelector(".usage-spot")?.getBoundingClientRect();
+    return usage !== undefined && usage.bottom >= tabs.top - 1 ? usage.top : tabs.top;
 }
 /** The part of the window between the sticky header and, on a phone, the tab bar at the bottom. */
 function band() {
@@ -533,7 +538,7 @@ window.addEventListener("hashchange", () => {
 document.addEventListener("visibilitychange", () => void poll());
 window.setInterval(() => void poll(), POLL_MS);
 window.setInterval(() => {
-    // The 用量 panel writes its times relative to now; nothing the board sends changes them.
+    // 用量 writes its times relative to now; nothing the board sends changes them.
     if (document.hidden || currentTopic() !== null || (page.view?.metrics.length ?? 0) === 0)
         return;
     render();

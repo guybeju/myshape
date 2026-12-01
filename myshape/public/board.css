@@ -131,6 +131,18 @@ table.settings input[type=text]{width:7em}
 .usage-item.stale{opacity:.6}
 .usage-item.sev-warn b{color:var(--amber)}
 .usage-item.sev-critical b{color:var(--red-ink)}
+/* 用量: one line in the home page's header, so every tab shows it; it opens the full panel (usage.ts). */
+.usage-spot{position:relative;min-width:0;flex:0 1 auto}
+.usage-spot>summary{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px;color:var(--ink)}
+.usage-spot .line::before{content:"▸ ";color:var(--mute)}
+.usage-spot[open] .line::before{content:"▾ "}
+.glance{margin-left:8px}
+.glance.stale{opacity:.6}
+.glance.sev-warn{color:var(--amber);font-weight:600}
+.glance.sev-critical{color:var(--red-ink);font-weight:600}
+.glance.mark{background:var(--warn);border:1px solid var(--warn-line);border-radius:10px;padding:0 6px;font-size:12px}
+.glance.home{color:var(--mute);font-weight:600}
+.usage-spot>.usage{position:absolute;right:0;top:calc(100% + 8px);width:min(420px,calc(100vw - 32px));max-height:70vh;overflow-y:auto;z-index:8;margin:0;box-shadow:0 2px 12px var(--shadow)}
 @media (pointer:coarse){
 button{min-height:44px;min-width:44px;padding:8px 12px}
 button.link{padding:10px 6px}
@@ -154,26 +166,24 @@ table.settings tr{padding:6px 0;border-bottom:1px solid var(--line)}
 table.settings td{border:0;padding:2px 0}
 table.settings td[data-label]::before{content:attr(data-label) "：";color:var(--mute)}
 }
-/* The home page's four tabs: above the page on a wide screen, at the bottom of a narrow one. */
+/* The home page's five tabs: above the page on a wide screen, at the bottom of a narrow one. */
 .tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:12px}
-.tabs button{border:0;border-bottom:3px solid transparent;border-radius:0;background:none;padding:6px 14px;color:var(--mute)}
+.tabs button{border:0;border-bottom:3px solid transparent;border-radius:0;background:none;padding:6px 14px;color:var(--mute);white-space:nowrap}
 .tabs button.on{color:var(--ink);border-bottom-color:var(--accent);font-weight:600}
 .tabs .count{margin-left:6px;border-radius:10px;padding:0 7px;font-size:12px;border:1px solid var(--line)}
 .tabs .count.red{background:var(--red);color:var(--on-color);border-color:var(--red)}
 .dot-new{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--red);margin-left:5px;vertical-align:middle}
 .pane{display:none}
-.home[data-tab="wait"] .pane[data-pane="wait"],.home[data-tab="queue"] .pane[data-pane="queue"],.home[data-tab="activity"] .pane[data-pane="activity"],.home[data-tab="more"] .pane[data-pane="more"]{display:block}
-.pane[data-pane="more"]>.usage{display:none}
+.home[data-tab="wait"] .pane[data-pane="wait"],.home[data-tab="queue"] .pane[data-pane="queue"],.home[data-tab="schedules"] .pane[data-pane="schedules"],.home[data-tab="activity"] .pane[data-pane="activity"],.home[data-tab="more"] .pane[data-pane="more"]{display:block}
 .order{margin-bottom:12px}
 .segs{display:none}
 /* 佇列: the three queues as lanes side by side, each as tall as the tallest so an empty one is still a place to drop. */
 .lanes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .lane{min-width:0;display:flex;flex-direction:column}
 .lane>.queue{flex:1}
+.queue .sched-note{margin:0 0 6px}
 .filterpanel{margin-bottom:12px}
 @media (max-width:640px){
-.pane[data-pane="queue"]>.usage{display:none}
-.pane[data-pane="more"]>.usage{display:block}
 .tabs{position:fixed;left:0;right:0;bottom:0;z-index:6;margin:0;gap:0;background:var(--card);border-top:1px solid var(--line);border-bottom:0;padding:0 0 env(safe-area-inset-bottom)}
 .tabs button{flex:1;min-height:52px;padding:4px 2px;border-bottom:0;border-top:3px solid transparent}
 .tabs button.on{border-top-color:var(--accent)}
@@ -183,9 +193,18 @@ table.settings td[data-label]::before{content:attr(data-label) "：";color:var(-
 .segs button.drop{outline:3px dashed var(--accent);outline-offset:-3px;background:var(--drag);color:var(--ink)}
 .segs .count{margin-left:4px;font-size:12px}
 .lanes{grid-template-columns:minmax(0,1fr)}
-.lanes[data-segment="high"] .lane:not([data-lane="high"]),.lanes[data-segment="normal"] .lane:not([data-lane="normal"]),.lanes[data-segment="later"] .lane:not([data-lane="later"]),.lanes[data-segment="schedules"] .lane:not([data-lane="later"]),.lanes[data-segment="schedules"] .queue{display:none}
-.lanes:not([data-segment="schedules"]) [data-column="schedules"]{display:none}
+.lanes[data-segment="high"] .lane:not([data-lane="high"]),.lanes[data-segment="normal"] .lane:not([data-lane="normal"]),.lanes[data-segment="later"] .lane:not([data-lane="later"]){display:none}
 .poll-note{display:none}
 .filterpanel{position:fixed;left:0;right:0;bottom:calc(55px + env(safe-area-inset-bottom));max-height:70vh;overflow-y:auto;z-index:7;margin:0;border-radius:10px 10px 0 0;box-shadow:0 -2px 12px var(--shadow)}
 body:has(.tabs) #toast{left:8px;right:8px;max-width:none;bottom:calc(64px + env(safe-area-inset-bottom))}
+/* 用量 is a line (two at most) just above the tabs; its panel opens upward over the page. */
+.usage-spot{position:fixed;left:0;right:0;bottom:calc(53px + env(safe-area-inset-bottom));z-index:6;background:var(--card);border-top:1px solid var(--line);padding:0 12px}
+.usage-spot>summary{padding:6px 0;white-space:normal}
+.usage-spot .line{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
+.usage-spot>.usage{top:auto;bottom:100%;left:0;right:0;width:auto;max-height:60vh;border-radius:10px 10px 0 0}
+body:has(.usage-spot){padding-bottom:calc(130px + env(safe-area-inset-bottom))}
+body:has(.usage-spot) #toast{bottom:calc(110px + env(safe-area-inset-bottom))}
+}
+@media (max-width:640px) and (pointer:coarse){
+.usage-spot>summary{padding:11px 0}
 }

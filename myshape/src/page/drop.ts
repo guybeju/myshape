@@ -4,7 +4,6 @@
 // The reasons are in spec/drag-under-filter.markdown, and for cards listed by
 // creation time in spec/card-sort.markdown.
 import type { Queue } from "#board/topics.js";
-import type { Segment } from "./state.js";
 
 /** A place in a queue's list as the page shows it: the cards right above and right below. */
 export interface Slot {
@@ -47,12 +46,12 @@ export function timeDropAnchor(from: Queue, to: Queue): Anchor | null {
 
 /**
  * Where a dragged card is let go: in a queue's list, at `slot` as the page
- * shows it, or on a segment button (高／一般／暫緩／排程) with the last card
+ * shows it, or on a segment button (高／一般／暫緩) with the last card
  * that queue lists other than the dragged one.
  */
 export type Target =
   | { kind: "list"; slot: Slot }
-  | { kind: "segment"; segment: Segment; last: string | null };
+  | { kind: "segment"; segment: Queue; last: string | null };
 
 /** How the queues list their cards: under a filter, and by creation time instead of priority. */
 export interface Listing {
@@ -66,21 +65,19 @@ export interface Place {
   anchor: Anchor;
 }
 
-/** The place in a list a target stands for: a segment button is its queue's end; 排程 is none. */
-function targetSlot(target: Target): Slot | null {
+/** The place in a list a target stands for: a segment button is its queue's end. */
+function targetSlot(target: Target): Slot {
   if (target.kind === "list") return target.slot;
-  if (target.segment === "schedules") return null;
   return { queue: target.segment, above: target.last, below: null };
 }
 
 /**
  * The move a card that started at `start` asks for when let go on `target`;
  * null when it sends nothing. A segment button is the end of its queue's
- * list, so it follows the same rules as a drop there; 排程 takes no drop.
+ * list, so it follows the same rules as a drop there.
  */
 export function dropPlace(start: Slot, target: Target, listing: Listing): Place | null {
   const slot = targetSlot(target);
-  if (slot === null) return null;
   const anchor = listing.byTime
     ? timeDropAnchor(start.queue, slot.queue)
     : dropAnchor(start, slot, listing.filtered);
