@@ -676,9 +676,9 @@ test_dispatchable_notice() {
   t move parked2 high >/dev/null
   sleep 2.5
   assert_equals $((before + 2)) "$(calls fm-inbox.sh)" "each topic that becomes dispatchable must get its own notice"
-  assert_contains "$(stand_in_calls fm-inbox.sh | tail -n 2)" "stdin=議題「Parked」離開「待辦」，排在「一般」最後，現在可派" \
+  assert_contains "$(stand_in_calls fm-inbox.sh | tail -n 2)" "stdin=議題「Parked」離開「暫緩」，排在「一般」最後，現在可派" \
     "the notice must say where the topic now stands"
-  assert_contains "$(stand_in_calls fm-inbox.sh | tail -n 2)" "stdin=議題「Parked two」離開「待辦」，排在「高」最後，現在可派" \
+  assert_contains "$(stand_in_calls fm-inbox.sh | tail -n 2)" "stdin=議題「Parked two」離開「暫緩」，排在「高」最後，現在可派" \
     "the notice must say where the topic now stands"
   assert_not_contains "$(stand_in_calls fm-inbox.sh | tail -n 2)" "order" "the notice must not tell firstmate what to run"
   t archive parked >/dev/null

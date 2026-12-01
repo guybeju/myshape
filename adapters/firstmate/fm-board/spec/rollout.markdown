@@ -44,7 +44,7 @@
 | R-5 | 第一次開 PR 時 `gh pr create --repo guybeju/firstmate --base carry --dry-run` 的目標是 fork 的 `carry` | 第一段的 PR 開之前跑一次 | 目標不對就不開，先查 clone 的 remote |
 
 | R-6 | 遠端 home 的 `origin` 實際是 code root 的路徑（研究時依 `git clone` 的行為推論） | 在遠端 home 跑 `git remote get-url origin` | 不是的話，第 4 步「遠端 home 對齊到 code root」可能抓不到 `carry` 的 commit，表現和 R-1 失敗相同，照 R-1 處理 |
-| R-7 | 設了 `config/project-capacity` 之後，容量滿時項目留在排隊中，下一輪照 `order` 的順序讓高優先的先拿到空位 | 設容量為 1、排兩個不同佇列的項目，看哪一個先被派 | 不成立的話「高優先先派」在容量滿時沒有效果，只剩「待辦不派」有效。這是 first mate 的行為，看板不用改 |
+| R-7 | 設了 `config/project-capacity` 之後，容量滿時項目留在排隊中，下一輪照 `order` 的順序讓高優先的先拿到空位 | 設容量為 1、排兩個不同佇列的項目，看哪一個先被派 | 不成立的話「高優先先派」在容量滿時沒有效果，只剩「暫緩不派」有效。這是 first mate 的行為，看板不用改 |
 
 結果（主 first mate 回報，這份 spec 的作者沒有自己重跑）：
 
@@ -54,7 +54,7 @@
 - R-4 作廢：這一列假設「合併有衝突代表 fork 改到了上游的檔案」。fleet 之後在 `carry` 上改了上游的檔案（fork 的 PR 20 到 24、26），衝突不再代表看板違反只新增。上游合併改由 fleet 負責，見下一節。
 - R-5 通過：每個 PR 的 base 都是 fork 的 `carry`。
 - R-6 通過：Mac 的 home 的 `origin` 是它的 code root 的路徑。
-- R-7 驗了一半：暫時的 home 裡 `order` 照佇列的順序列出可派的項目，待辦的列為該 hold；真的派到容量滿的那一半沒有驗，見 [handover](../../myshape/spec/handover.markdown) 第 3 節。
+- R-7 驗了一半：暫時的 home 裡 `order` 照佇列的順序列出可派的項目，暫緩的列為該 hold；真的派到容量滿的那一半沒有驗，見 [handover](../../myshape/spec/handover.markdown) 第 3 節。
 
 ## 之後怎麼更新
 
@@ -88,5 +88,5 @@
 - 上游的 CI 只在 `main` 的 push 與 base 是 `main` 的 PR 上跑（`.github/workflows/ci.yml:3-10`、`no-mistakes-required.yml:4-8`）。
   `carry` 有 fork 自己的 lint 檢查 `.github/workflows/carry-lint.yml`（推到 `carry` 與 base 是 `carry` 的 PR 時跑 `bin/fm-lint.sh` 完整的兩個 partition），它的 `Lint 1`、`Lint 2` 是規則集要求的檢查，見上一節；改到看板的 PR 另有只供參考的看板測試，在 [FORK-SETUP](../../FORK-SETUP.markdown) 第 7 節。
   上游的測試套件不在 `carry` 上自動跑，看板以外的部分仍靠各段驗收裡列的本機指令。
-- 轉交給 secondmate 之後才改順序、拖進待辦或封存：同機的 secondmate 下一次跑 `order` 就照新的排；遠端的要等主 home 把佇列副本送到，只有主 home 有 session 時才送，最多約 5 分鐘（[dispatch-plan](../../dispatch-plan/spec/dispatch-plan.markdown) 第 4、5 節）。
-- 議題進出待辦之後，要等 first mate 下一次跑 `order` 才會同步 hold；中間這段，新移進待辦的議題底下還沒 hold 的項目可能被派出去。
+- 轉交給 secondmate 之後才改順序、拖進暫緩或封存：同機的 secondmate 下一次跑 `order` 就照新的排；遠端的要等主 home 把佇列副本送到，只有主 home 有 session 時才送，最多約 5 分鐘（[dispatch-plan](../../dispatch-plan/spec/dispatch-plan.markdown) 第 4、5 節）。
+- 議題進出暫緩之後，要等 first mate 下一次跑 `order` 才會同步 hold；中間這段，新移進暫緩的議題底下還沒 hold 的項目可能被派出去。

@@ -32,7 +32,7 @@ write_mate_backlog() {
 - [ ] m1 - Merged alias (repo: sample) (kind: ship)
 - [ ] l1 - Later (repo: sample) (kind: ship)
 - [ ] a1 - Archived (repo: sample) (kind: ship)
-- [ ] p1 - Held by the board (repo: sample) (kind: ship) (hold: 看板佇列：議題 t2 在待辦)
+- [ ] p1 - Held by the board (repo: sample) (kind: ship) (hold: 看板佇列：議題 t2 在暫緩)
 
 ## Done
 EOF

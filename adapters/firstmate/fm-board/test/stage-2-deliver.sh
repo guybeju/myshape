@@ -194,9 +194,9 @@ test_message_and_notice_become_notes() {
   raw_is fm-inbox.sh $'［議題：帳務重構（billing）］\n先別合併' "a message's note body must be the board's exact text"
   fresh
   assert_equals "$DELIVERED" "$(deliver "$(record notice)")" "a notice must be delivered"
-  assert_equals "$(line fm-inbox.sh 'note|--request-id|tb-w-mfz3k5-a1b2c3|-|' "$MAIN" '議題「帳務重構」離開「待辦」，排在「一般」第 3')" \
+  assert_equals "$(line fm-inbox.sh 'note|--request-id|tb-w-mfz3k5-a1b2c3|-|' "$MAIN" '議題「帳務重構」離開「暫緩」，排在「一般」第 3')" \
     "$(cat "$TB_LOG")" "a notice must run fm-inbox.sh note with its text as the body"
-  raw_is fm-inbox.sh '議題「帳務重構」離開「待辦」，排在「一般」第 3' "a notice's note body must be its exact text"
+  raw_is fm-inbox.sh '議題「帳務重構」離開「暫緩」，排在「一般」第 3' "a notice's note body must be its exact text"
   fresh
   deliver "$(record message '. + {legacy_request_id: "tb-0123456789abcdef"}')" >/dev/null
   assert_contains "$(cat "$TB_LOG")" 'argv=note|--request-id|tb-w-mfz3k1-a1b2c3|-|' \

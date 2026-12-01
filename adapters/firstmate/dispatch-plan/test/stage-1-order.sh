@@ -34,7 +34,7 @@ write_backlog() {
 - [ ] u1 - Untagged (repo: sample) (kind: ship)
 - [ ] p1 - Proposed topic item (repo: sample) (kind: ship)
 - [ ] l1 - Later not held (repo: sample) (kind: ship)
-- [ ] l2 - Later held (repo: sample) (kind: ship) (hold: 看板佇列：議題 parked 在待辦)
+- [ ] l2 - Later held (repo: sample) (kind: ship) (hold: 看板佇列：議題 parked 在暫緩)
 - [ ] r1 - Release me (repo: sample) (kind: ship) (hold: 看板佇列：議題 billing 在待辦)
 - [ ] a1 - Archived not held (repo: sample) (kind: ship)
 - [ ] o1 - Other hold (repo: sample) (kind: ship) (hold: waiting for a vendor)
@@ -71,7 +71,7 @@ test_sections() {
   assert_equals "l1 a1 " "$(section "$out" "該 hold：")" "items of parked or archived topics must be listed to hold"
   assert_equals "r1 " "$(section "$out" "該解除：")" "a board hold on a non-parked topic must be listed to release"
   assert_equals "l2 " "$(section "$out" "停著：")" "a board hold on a parked topic must be listed as parked"
-  assert_contains "$out" 'bin/fm-tasks-axi.sh hold l1 --reason "看板佇列：議題 parked 在待辦"' \
+  assert_contains "$out" 'bin/fm-tasks-axi.sh hold l1 --reason "看板佇列：議題 parked 在暫緩"' \
     "the hold line must carry the command to run"
   assert_contains "$out" 'bin/fm-tasks-axi.sh hold a1 --reason "看板佇列：議題 gone 在封存"' \
     "an archived topic must say so in the hold reason"

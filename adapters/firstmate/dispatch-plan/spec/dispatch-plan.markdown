@@ -91,7 +91,7 @@ build 2 已經有的：
 - 「這台機器最上層的 home」由上游的 `fm_firstmate_root_home`（`bin/fm-wake-lib.sh`）沿著同機的 `.fm-secondmate-parent` 往上找；遇到遠端的上層就停在自己。
   `order` 在 subshell 裡載入那個函式庫，所以它的變數不會影響 `order` 本身。
 - 選哪個來源、副本能不能用、幾分鐘算舊，寫在 `bin/fm-queue-source-lib.sh`；second mate 的 `fm-board.sh tag` 用同一份，所以 `tag` 檢查議題 id 的清單就是 `order` 排的那一份（[adapter](../../fm-board/spec/adapter.markdown) 第 3.4 節）。
-- 同機的 second mate 每次都現讀主 home 的檔，所以議題在轉交之後才換佇列、拖進待辦或封存，下一次 `order` 就照新的排，不需要服務在跑。
+- 同機的 second mate 每次都現讀主 home 的檔，所以議題在轉交之後才換佇列、拖進暫緩或封存，下一次 `order` 就照新的排，不需要服務在跑。
 - 遠端的 second mate 照最後收到的副本排；副本的時間與年紀的意思在第 4 節。
 - 排隊中的項目沒有議題標記時，用它內文裡單獨一行的 `topic: <議題 id>`（first mate 轉交時寫的那一行），和看板認那一行的規則相同；有標記時標記優先。
 - 合併過的 id 跟著 `merged` 走到現在的議題，封存的議題列為該 hold，副本也帶著這兩樣。
@@ -137,7 +137,7 @@ build 2 已經有的：
 - 所以主 home 一直有在送時，年紀不會超過大約 35 分鐘（30 分鐘加上一輪檢查的 5 分鐘）。
 - 年紀到 60 分鐘以上，第一行後面加「副本超過一小時沒更新：主 home 可能沒有 first mate 在跑，或連不到這台；仍照副本排。」。
   這表示主 home 有一個小時以上沒送到這台：主 home 沒有 session（watcher 沒在跑），或連不到這台。
-  仍照副本排，因為議題在這段時間裡通常沒有變；代價是這段時間裡被移到待辦的議題，遠端可能還會派它的項目。
+  仍照副本排，因為議題在這段時間裡通常沒有變；代價是這段時間裡被移到暫緩的議題，遠端可能還會派它的項目。
 - 主 home 的 `queues-push --check` 在同一種情況下發一則通知（第 5 節），所以兩邊說的是同一件事。
 
 ## 5. `queues-push` 與主 home 的固定檢查

@@ -393,7 +393,7 @@ ORDER_JQ='
                  | select($at != null) | {queue: $q, at: $at, name: $doc.topics[$topic].name} ][0]
                // {queue: "none"} )
         end;
-      def queue_name: {high: "高", normal: "一般", later: "待辦", archived: "已封存", none: "-"}[.];
+      def queue_name: {high: "高", normal: "一般", later: "暫緩", archived: "已封存", none: "-"}[.];
       def needs_of($lines): [ $lines[] | strings | select(startswith("needs:")) | needs_line ];
       [ .backlog.records | to_entries[]
         | select(.value.structured == true and .value.state == "queued")
@@ -455,7 +455,7 @@ ORDER_JQ='
         + (if .decision then "\t← 決定事項，使用者已經回答；沒有工作要派，照回答處理後關掉" else "" end)),
       (if $machine == "wait" then "等機器：", ($waiting[] | line + held_mark) else empty end),
       "該 hold：",
-      ($to_hold[] | line + "\t→ bin/fm-tasks-axi.sh hold \(.id) --reason \"\($own)議題 \(.topic) 在\(if .queue == "archived" then "封存" else "待辦" end)\""),
+      ($to_hold[] | line + "\t→ bin/fm-tasks-axi.sh hold \(.id) --reason \"\($own)議題 \(.topic) 在\(if .queue == "archived" then "封存" else "暫緩" end)\""),
       "該解除：",
       ($to_release[] | line + "\t→ bin/fm-tasks-axi.sh unhold \(.id)"),
       "停著：",
@@ -867,7 +867,7 @@ machine_record() {
 # they are now: nothing is remembered between runs.
 # shellcheck disable=SC2016 # jq, not the shell, expands these $names.
 MACHINES_VIEW_JQ='
-  def qname: {high: "高", normal: "一般", later: "待辦", archived: "已封存", none: "未分類"}[.] // .;
+  def qname: {high: "高", normal: "一般", later: "暫緩", archived: "已封存", none: "未分類"}[.] // .;
   def qrank: {high: 0, normal: 1}[.] // 2;
   def shown: if type == "number" then ((. * 100 | round) / 100 | tostring) else "不知道" end;
   def word: {room: "可以加", wait: "先等", unknown: "不知道"}[.];
