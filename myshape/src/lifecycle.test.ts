@@ -402,7 +402,7 @@ describe("the state of every card", () => {
     expect(stateOf(stale, "agent\tmain\tw\tNT")).toBeUndefined();
   });
 
-  it("classifies topics: work, none, 待辦, kept, and unclear when a home with its work cannot be read", () => {
+  it("classifies topics: work, none, 暫緩, kept, and unclear when a home with its work cannot be read", () => {
     const store = emptyLifecycle();
     const busy = look([home("main", { report: report({ queued: [queued("q")] }) })], store);
     expect(stateOf(busy.evaluation.cards, "topic\thi")).toBe("T1");

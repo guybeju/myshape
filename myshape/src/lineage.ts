@@ -3,12 +3,11 @@
 // read by firstmate without filling its context. Asked for everything, it
 // drops the bounds and prints exact times, for working out what went wrong.
 import type { Frozen } from "./records.js";
-import { QUEUES, resolveTopicId } from "./topics.js";
+import { QUEUES, QUEUE_LABEL, resolveTopicId } from "./topics.js";
 import type { HistoryEntry, TopicState } from "./topics.js";
 
 const MAX_TOPICS = 5;
 const MAX_HISTORY = 8;
-const QUEUE_LABEL = { high: "高", normal: "一般", later: "待辦" } as const;
 
 /** The tag file of one task: every topic it was tagged with, oldest first. */
 export interface TaskTags {

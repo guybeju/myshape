@@ -573,7 +573,7 @@ function laterTopic(env, raw) {
             ? `沒有 ${raw} 這個議題。用 list --all 看有哪些。`
             : `議題 ${id} 已封存，要先 reopen。`;
     if (!env.topics.doc.queues.later.includes(id))
-        return `議題 ${id} 不在「${QUEUE_LABEL.later}」：先把議題移到待辦（新議題可以用 create --queue later），排程議題平常存在待辦`;
+        return `議題 ${id} 不在「${QUEUE_LABEL.later}」：先把議題移到${QUEUE_LABEL.later}（新議題可以用 create --queue later），排程議題平常存在${QUEUE_LABEL.later}`;
     return { id, name: topic.name };
 }
 // ---------------------------------------------------------------- operations
@@ -600,7 +600,7 @@ function sameSchedule(series, rule, input) {
         (input.rt === undefined || series.rt === input.rt));
 }
 /**
- * Puts a schedule on a topic in 待辦. A topic has at most one schedule; the
+ * Puts a schedule on a topic in 暫緩. A topic has at most one schedule; the
  * same schedule again changes nothing. The captain's schedules are locked by
  * default, the aggregator's are not and wait to be seen (新).
  */
@@ -853,7 +853,7 @@ function forgetOldRemoved(store, nowMs) {
     }
 }
 /**
- * Deletes a schedule; the topic becomes an ordinary topic in 待辦. The schedule
+ * Deletes a schedule; the topic becomes an ordinary topic in 暫緩. The schedule
  * is kept for thirty days so the page can undo it. The aggregator may delete
  * only schedules it made and that are not locked.
  */

@@ -130,7 +130,7 @@ export type TopicResult =
 export const NAME_MAX = 80;
 export const GOAL_MAX = 200;
 const ID_MAX = 64;
-export const QUEUE_LABEL: Record<Queue, string> = { high: "高", normal: "一般", later: "待辦" };
+export const QUEUE_LABEL: Record<Queue, string> = { high: "高", normal: "一般", later: "暫緩" };
 
 export function emptyState(): TopicState {
   return {

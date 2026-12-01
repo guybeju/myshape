@@ -1145,13 +1145,13 @@ describe("api", () => {
   it("answers a schedule operation's refusal as 409 and a malformed request as 400", async () => {
     const h = harness();
     const refusing = api(h, {
-      topicOp: () => ({ ok: false, code: "refused", line: "先把議題移到待辦" }),
+      topicOp: () => ({ ok: false, code: "refused", line: "先把議題移到暫緩" }),
     });
     expect(
       await refusing.call("POST schedules/add", { topic: "a", daily: true, at: "06:00" }),
     ).toEqual({
       status: 409,
-      body: { error: "refused", message: "先把議題移到待辦" },
+      body: { error: "refused", message: "先把議題移到暫緩" },
     });
     const malformed = api(h, {
       topicOp: () => ({ ok: false, code: "usage", line: "--at 要是 HH:MM，例如 06:00" }),

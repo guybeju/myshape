@@ -45,13 +45,13 @@ describe("findLines", () => {
     const state = fixture();
     expect(findLines(state, "BILL", [])).toEqual(["billing　帳務重構（高）"]);
     expect(findLines(state, "登", [])).toEqual(["login　登入（一般）"]);
-    expect(findLines(state, "點子的目標", [])).toEqual(["idea　點子（待辦）"]);
+    expect(findLines(state, "點子的目標", [])).toEqual(["idea　點子（暫緩）"]);
   });
 
   it("follows an old name through a rename and two merges to where it is now", () => {
     const lines = findLines(chained(), "報表", []);
     expect(lines).toEqual([
-      "finance　財務（待辦）",
+      "finance　財務（暫緩）",
       "  2026-11-18 「報表」改名為「帳務報表」",
       "  2026-11-20 「帳務報表」（reports）併入「帳務重構」",
       "  2026-12-02 「帳務重構」（billing）併入「財務」",

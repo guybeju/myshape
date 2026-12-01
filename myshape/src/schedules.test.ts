@@ -107,7 +107,7 @@ function withOpen(store: ScheduleStore, at: number, closesBy: number): ScheduleS
 }
 
 describe("schedule add", () => {
-  it("puts a captain's schedule on a topic in 待辦, locked, with the earliest occurrence", () => {
+  it("puts a captain's schedule on a topic in 暫緩, locked, with the earliest occurrence", () => {
     const result = addSchedule(emptySchedules(), env("captain"), WEEKLY);
     expect(lineOf(result)).toBe(
       "ok sync 已排程：每週一 10:00（Asia/Taipei），最快的一場是 11-30（一）10:00",
@@ -137,9 +137,9 @@ describe("schedule add", () => {
     expect(isNew(series)).toBe(true);
   });
 
-  it("refuses a topic outside 待辦, an archived one and a missing one", () => {
+  it("refuses a topic outside 暫緩, an archived one and a missing one", () => {
     expect(lineOf(addSchedule(emptySchedules(), env(), { ...WEEKLY, topic: "hot" }))).toContain(
-      "先把議題移到待辦",
+      "先把議題移到暫緩",
     );
     expect(lineOf(addSchedule(emptySchedules(), env(), { ...WEEKLY, topic: "old" }))).toContain(
       "已封存",
@@ -797,12 +797,12 @@ describe("undoing a change from its record", () => {
     expect(lineOf(undo(storeOf(own), [blank], "r-5"))).toContain("改前改後讀不懂");
   });
 
-  it("does not put a deleted schedule back on a topic that left 待辦", () => {
+  it("does not put a deleted schedule back on a topic that left 暫緩", () => {
     const removal = deleteSchedule(added("aggregator"), env(), "sync");
     const topics = topicsFixture();
     topics.doc.queues = { high: ["hot", "sync"], normal: [], later: ["mail"] };
     expect(lineOf(undo(storeOf(removal), [logged(removal, "r-d")], "r-d", { topics }))).toContain(
-      "先把議題移到待辦",
+      "先把議題移到暫緩",
     );
   });
 });
