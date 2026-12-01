@@ -3,7 +3,7 @@
 // order, whatever order the files list their keys in.
 //
 // 1. Open schedule occurrences, hard-rt then soft-rt then none, then by T,
-//    then by key. One past its closes_by has ended. A topic in later (待辦)
+//    then by key. One past its closes_by has ended. A topic in later (暫緩)
 //    with an open occurrence is dispatched here.
 // 2. queues.high, then queues.normal, in their array order.
 // 3. Topics in no queue, by created_at, then id.
@@ -212,7 +212,7 @@ class Planner {
       return place.queue === "later" && !this.taken.has(topic);
     });
     for (const [topic] of later.toSorted(([, a], [, b]) => a.position - b.position)) {
-      this.skip(topic, null, "in later (待辦) with no open occurrence");
+      this.skip(topic, null, "in later (暫緩) with no open occurrence");
     }
   }
 
@@ -264,7 +264,7 @@ export function dispatchOrder(board: Board, nowMs: number): DispatchOrder {
 
 /**
  * The order entry of one live topic outside the order (a scheduled topic in
- * 待辦 whose make-up or held schedule work goes on), or undefined when the
+ * 暫緩 whose make-up or held schedule work goes on), or undefined when the
  * topic is archived or not on the board.
  */
 export function topicEntry(board: Board, topic: string, reason: string): OrderEntry | undefined {

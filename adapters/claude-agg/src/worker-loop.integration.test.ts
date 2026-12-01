@@ -6,7 +6,7 @@
 // ended worker refused, the close proposal, and the guarded hashtag
 // operation with the captain's settings. Step 7 on the same board: a
 // schedule the captain makes on the page is taken on its coming-up notice,
-// its work starts at its time though its topic is in 待辦, and it is closed
+// its work starts at its time though its topic is in 暫緩, and it is closed
 // done when the worker ends (that test waits about three real minutes for the
 // board's clock), and a missed hard-rt occurrence landed through deliver gets
 // its report summary under the topic. The board is
@@ -621,7 +621,7 @@ describe.skipIf(!IN_CI)(
         await waitFor("the take", () => occurrenceOf(key)?.["state"] === "taken", 15_000);
         expect(Date.now() - noticed).toBeLessThan(60_000);
 
-        // Nothing starts before T; the work starts at T though the topic is in 待辦.
+        // Nothing starts before T; the work starts at T though the topic is in 暫緩.
         await waitFor(
           "the occurrence's worker",
           () => {

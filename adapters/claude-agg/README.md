@@ -30,7 +30,7 @@ order new work is handed out in (`dispatch-order.ts`), and then:
   on the topic or take them off (see below);
 - **dispatches** at most 2 sessions in all and 1 per topic (`scheduler.ts`);
   the rest wait in `queued.json` with the reason as `hold`. Nothing new starts
-  for a topic in 待辦 or archived, and a running worker is never stopped;
+  for a topic in 暫緩 or archived, and a running worker is never stopped;
 - **claims** a task in `tasks.json` and its `tags/<task-id>` first, then takes
   it out of `queued.json`, then runs `git worktree add <root>/<task-id> -b
   agg/<task-id> <base>` in the repository's main checkout, with the worktree
@@ -137,7 +137,7 @@ order new work is handed out in (`dispatch-order.ts`), and then:
     stopped;
   - at the occurrence's time (its `at` in the file, since a taken occurrence
     gets no `schedule.due`) the planner plans from the topic's goal, and its
-    tasks are dispatched though the topic stays in 待辦. Nothing starts for an
+    tasks are dispatched though the topic stays in 暫緩. Nothing starts for an
     occurrence before its time, nor for one whose schedule does not ring
     (paused, all paused, or waiting for the captain's enable);
   - once every task of the occurrence has ended it runs `schedule close <key>
@@ -194,7 +194,7 @@ The board records each change `by: aggregator` and lists it on the page,
 where the captain can take it back. A change that is dropped or refused is
 logged, never retried or spelled another way, and every name and board reply
 in a log line is written as a JSON string with control and direction
-characters escaped. A topic in 待辦 with no schedule is not planned, so its
+characters escaped. A topic in 暫緩 with no schedule is not planned, so its
 hashtags are not changed.
 
 The agent creates no topic, and creates, edits, pauses, resumes, skips or

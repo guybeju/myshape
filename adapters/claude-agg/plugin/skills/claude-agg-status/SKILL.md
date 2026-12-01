@@ -95,5 +95,5 @@ supervisor:
   `pnpm --dir adapters/claude-agg run supervisor <settings file>`.
 
 To stop one topic from getting new work without stopping the supervisor,
-move the topic to 待辦 (to do) or archive it on the board: no new task starts
+move the topic to 暫緩 (on hold) or archive it on the board: no new task starts
 for it, and a worker already running on it is not stopped.

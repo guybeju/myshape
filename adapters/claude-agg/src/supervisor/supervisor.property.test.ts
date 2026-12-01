@@ -1,6 +1,6 @@
 // Property test of the supervisor over random runs (a seeded generator, no
 // dependency): sessions end in random ways (questions and todos included),
-// topics move to 待辦 and back, the clock jumps past quota stops, the captain
+// topics move to 暫緩 and back, the clock jumps past quota stops, the captain
 // answers holds, sends directs and messages and claims todos, and the
 // supervisor restarts while sessions still hang. After every step: never more
 // than 2 sessions run, never 2 on one topic or one task, no task is in both
