@@ -134,8 +134,8 @@ table.settings input[type=text]{width:7em}
 /* 用量: one line in the home page's header, so every tab shows it; it opens the full panel (usage.ts). */
 .usage-spot{position:relative;min-width:0;flex:0 1 auto}
 .usage-spot>summary{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px;color:var(--ink)}
-.usage-spot>summary::before{content:"▸ ";color:var(--mute)}
-.usage-spot[open]>summary::before{content:"▾ "}
+.usage-spot .line::before{content:"▸ ";color:var(--mute)}
+.usage-spot[open] .line::before{content:"▾ "}
 .glance{margin-left:8px}
 .glance.stale{opacity:.6}
 .glance.sev-warn{color:var(--amber);font-weight:600}
@@ -197,9 +197,10 @@ table.settings td[data-label]::before{content:attr(data-label) "：";color:var(-
 .poll-note{display:none}
 .filterpanel{position:fixed;left:0;right:0;bottom:calc(55px + env(safe-area-inset-bottom));max-height:70vh;overflow-y:auto;z-index:7;margin:0;border-radius:10px 10px 0 0;box-shadow:0 -2px 12px var(--shadow)}
 body:has(.tabs) #toast{left:8px;right:8px;max-width:none;bottom:calc(64px + env(safe-area-inset-bottom))}
-/* 用量 is a line just above the tabs; its panel opens upward over the page. */
+/* 用量 is a line (two at most) just above the tabs; its panel opens upward over the page. */
 .usage-spot{position:fixed;left:0;right:0;bottom:calc(53px + env(safe-area-inset-bottom));z-index:6;background:var(--card);border-top:1px solid var(--line);padding:0 12px}
-.usage-spot>summary{padding:6px 0}
+.usage-spot>summary{padding:6px 0;white-space:normal}
+.usage-spot .line{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
 .usage-spot>.usage{top:auto;bottom:100%;left:0;right:0;width:auto;max-height:60vh;border-radius:10px 10px 0 0}
 body:has(.usage-spot){padding-bottom:calc(130px + env(safe-area-inset-bottom))}
 body:has(.usage-spot) #toast{bottom:calc(110px + env(safe-area-inset-bottom))}

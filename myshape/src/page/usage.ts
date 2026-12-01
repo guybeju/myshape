@@ -272,7 +272,11 @@ export function usageSpot(metrics: HomeMetricsView[], nowMs: number): Child {
     h(
       "details",
       { class: "usage-spot", "data-key": "usage" },
-      h("summary", {}, h("b", {}, "用量"), usageGlance(blocks).map(glanceNode)),
+      h(
+        "summary",
+        {},
+        h("span", { class: "line" }, h("b", {}, "用量"), usageGlance(blocks).map(glanceNode)),
+      ),
       h("div", { class: "usage" }, blocks.map(blockNode)),
     ),
   );

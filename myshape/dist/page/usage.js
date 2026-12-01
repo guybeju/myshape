@@ -174,5 +174,5 @@ function glanceNode(glance) {
  * pushed metrics.
  */
 export function usageSpot(metrics, nowMs) {
-    return shown(nonEmpty(usageBlocks(metrics, nowMs)), (blocks) => h("details", { class: "usage-spot", "data-key": "usage" }, h("summary", {}, h("b", {}, "用量"), usageGlance(blocks).map(glanceNode)), h("div", { class: "usage" }, blocks.map(blockNode))));
+    return shown(nonEmpty(usageBlocks(metrics, nowMs)), (blocks) => h("details", { class: "usage-spot", "data-key": "usage" }, h("summary", {}, h("span", { class: "line" }, h("b", {}, "用量"), usageGlance(blocks).map(glanceNode))), h("div", { class: "usage" }, blocks.map(blockNode))));
 }
