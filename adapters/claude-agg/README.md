@@ -710,25 +710,31 @@ the right shape), and refuses a task or topic id outside the board's grammar.
 files, so each holds the lock file `agg/.agg-state.lock` (made with `wx`,
 holding `<pid> <host>/<platform> <nonce>`) while it does and removes it after:
 runs started together, as an agent session's parallel tool calls are, take
-turns instead of losing each other's writes. A run that finds the lock taken
-tries again for up to 5 seconds, then exits 2; run the command again. A lock
-whose pid no longer runs on this host and platform (its run was killed) or
-that is older than 60 seconds is stale; the platform keeps a WSL run, which
-shares the Windows host name, from judging a Windows run's pid. One run at a
-time takes a stale lock over, holding `agg/.agg-state.lock.break` (made with
-`wx`) while it checks the lock is still the stale one and removes it, so two
-runs never both take it over; a guard a killed run left is removed once it
-is older than 60 seconds. `tag` and `ledger` append one line in one write
-and take no lock; `show` only reads. Readers skip both files, as they skip
-every name that starts with `.`.
+turns instead of losing each other's writes. A run waits for the lock at most
+5 seconds (plus one retry), whatever it finds: then it exits 2 when another
+run holds the lock (run the command again), or 1 when the lock cannot be made
+and nothing holds it (check `agg/`'s permissions). A lock is stale when its
+pid no longer runs on this host and platform (its run was killed), or when
+its time is more than 60 seconds from now, before or after (a clock step).
+The platform keeps a WSL run, which shares the Windows host name, from
+judging a Windows run's pid; two WSL distros share both, so do not use one
+board home from two distros. A run takes a stale lock over while it holds
+`agg/.agg-state.lock.break`, made and judged stale the same way: it checks
+that the lock still is the one it judged stale (same text and time) and
+removes it. That keeps two runs from both taking one stale lock over, except
+in one case: when the guard is stale too (a run was killed while it held
+it), two runs can both remove it and both get in, if one of them pauses
+between its check and its removal while the other removes and makes it.
+`tag` and `ledger` append one line in one write and take no lock; `show`
+only reads. Readers skip both files, as they skip every name that starts
+with `.`.
 
 Its exit codes match `agg-board.mjs`'s: 0 done; 1 a state file could not be
 read or written, or is not the spec's format (stderr names the file), or the
-lock could not be made though no run holds it (check `agg/`'s permissions);
-2 a bad argument (too many or too few included), an unknown command or id, a
-step the state does not allow yet (stderr says what to run first), the lock
-still held by another run after 5 seconds, or no absolute `MYSHAPE_HOME`.
-Nothing is written on 2.
+lock could not be made though nothing holds it; 2 a bad argument (too many
+or too few included), an unknown command or id, a step the state does not
+allow yet (stderr says what to run first), the lock still held by another
+run after 5 seconds, or no absolute `MYSHAPE_HOME`. Nothing is written on 2.
 The watcher exits 2 on a bad argument.
 
 Whoever plays the supervisor reads each file the watcher prints, acts on it,

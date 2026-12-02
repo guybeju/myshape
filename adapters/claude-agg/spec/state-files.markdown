@@ -20,7 +20,9 @@ that person moves files into `inbox/handled/`. Neither runs while the
 supervisor does (README, "Running without the supervisor"). Each
 `agg-state.mjs` run that rewrites a whole file holds `agg/.agg-state.lock`
 (made with `wx`) while it reads and writes, so runs started together take
-turns; the name starts with `.`, so readers skip it. The TypeScript
+turns, and takes a stale lock over while it holds
+`agg/.agg-state.lock.break`; both names start with `.`, so readers skip
+them. The TypeScript
 types for every format below are in `src/state-files.ts`.
 
 ## Layout and permissions

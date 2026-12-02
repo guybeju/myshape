@@ -9,13 +9,13 @@
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
-  chmodSync,
   statSync,
   utimesSync,
   writeFileSync,
@@ -606,9 +606,27 @@ describe("agg-state.mjs hold and close-hold", SPAWNS, () => {
 
 describe("agg-state.mjs: the lock", SPAWNS, () => {
   const lock = (): string => agg(".agg-state.lock");
+  const guard = (): string => `${lock()}.break`;
   const HOST = `${hostname()}/${process.platform}`;
   const LOCKED = `${process.pid} ${HOST} 0123456789abcdef\n`;
+  const GUARDED = `${process.pid} ${HOST} fedcba9876543210\n`;
   const deadPid = (): number | undefined => spawnSync(process.execPath, ["-e", ""]).pid;
+  const deadLock = (): string => `${deadPid()} ${HOST} 0123456789abcdef\n`;
+  /** A bound well under LOCK_STALE_MS: a run that waits for a 60 s stale rule fails it. */
+  const BOUNDED = { timeout: 20_000 };
+  /** LOCK_WAIT_MS plus room for node to start and one retry on a loaded machine. */
+  const WAIT_BOUND_MS = 12_000;
+  const dotFiles = (): string[] => readdirSync(agg()).filter((name) => name.startsWith("."));
+  const setTime = (path: string, offsetMs: number): void => {
+    const time = new Date(Date.now() + offsetMs);
+    utimesSync(path, time, time);
+  };
+  /** Runs `args`, expects exit `status`, and returns its stderr and how long it took. */
+  const timed = (args: string[], status: number): { stderr: string; ms: number } => {
+    const started = Date.now();
+    const stderr = status === 0 ? (ok(args), "") : fails(args, status);
+    return { stderr, ms: Date.now() - started };
+  };
 
   beforeEach(() => {
     ok(["init"]);
@@ -616,9 +634,7 @@ describe("agg-state.mjs: the lock", SPAWNS, () => {
 
   it(
     "lets runs started together take turns, so none loses another's write",
-    {
-      timeout: 120_000,
-    },
+    { timeout: 120_000 },
     async () => {
       const ids = Array.from({ length: 16 }, (_, index) => `p${index}`);
       const tasks = await Promise.all(
@@ -638,12 +654,10 @@ describe("agg-state.mjs: the lock", SPAWNS, () => {
   );
 
   it(
-    "takes over a killed run's lock once when several runs find it at the same time",
-    {
-      timeout: 120_000,
-    },
+    "lets several runs that find a killed run's lock together all finish without losing a write (smoke test: the takeover race itself is not forced)",
+    { timeout: 120_000 },
     async () => {
-      writeFileSync(lock(), `${deadPid()} ${HOST} 0123456789abcdef\n`);
+      writeFileSync(lock(), deadLock());
       const ids = Array.from({ length: 8 }, (_, index) => `s${index}`);
       const results = await Promise.all(
         ids.map((id) => runAsync(["task", id, "kind=ship", "state=working"])),
@@ -653,7 +667,7 @@ describe("agg-state.mjs: the lock", SPAWNS, () => {
         expect(result.status).toBe(0);
       }
       expect(Object.keys(tasksOf()).toSorted()).toEqual(ids.toSorted());
-      expect(readdirSync(agg()).filter((name) => name.startsWith("."))).toEqual([]);
+      expect(dotFiles()).toEqual([]);
     },
   );
 
@@ -683,23 +697,28 @@ describe("agg-state.mjs: the lock", SPAWNS, () => {
     expect(Object.keys(tasksOf())).toEqual(["t1"]);
   });
 
-  it("exits 2 with a retry hint and writes nothing when the lock stays taken", () => {
-    writeFileSync(lock(), LOCKED);
-    const before = readFileSync(agg("tasks.json"), "utf8");
-    const started = Date.now();
-    expect(fails(["task", "t1", "kind=ship", "state=working"], 2)).toMatch(
-      new RegExp(
-        `is held by another agg-state run \\(pid ${process.pid}\\); nothing was written: run the command again`,
-      ),
-    );
-    expect(Date.now() - started).toBeGreaterThanOrEqual(4000);
-    expect(readFileSync(agg("tasks.json"), "utf8")).toBe(before);
-    expect(readFileSync(lock(), "utf8")).toBe(LOCKED);
-    ok(["ledger", "task.dispatched", "t1"]);
-    ok(["tag", "t1", "topic-a"]);
-  });
+  it(
+    "exits 2 after about 5 s with a retry hint, and writes nothing, while the lock stays held",
+    BOUNDED,
+    () => {
+      writeFileSync(lock(), LOCKED);
+      const before = readFileSync(agg("tasks.json"), "utf8");
+      const { stderr, ms } = timed(["task", "t1", "kind=ship", "state=working"], 2);
+      expect(stderr).toMatch(
+        new RegExp(
+          `is held by another agg-state run \\(pid ${process.pid}\\); nothing was written: run the command again`,
+        ),
+      );
+      expect(ms).toBeGreaterThanOrEqual(4000);
+      expect(ms).toBeLessThan(WAIT_BOUND_MS);
+      expect(readFileSync(agg("tasks.json"), "utf8")).toBe(before);
+      expect(readFileSync(lock(), "utf8")).toBe(LOCKED);
+      ok(["ledger", "task.dispatched", "t1"]);
+      ok(["tag", "t1", "topic-a"]);
+    },
+  );
 
-  it("does not take over a fresh lock from another host or platform", () => {
+  it("does not take over a fresh lock from another host or platform", { timeout: 40_000 }, () => {
     for (const host of ["other-host/linux", `${hostname()}/other-platform`]) {
       const text = `${deadPid()} ${host} 0123456789abcdef\n`;
       writeFileSync(lock(), text);
@@ -710,41 +729,117 @@ describe("agg-state.mjs: the lock", SPAWNS, () => {
   });
 
   it("takes over a lock whose run was killed", () => {
-    writeFileSync(lock(), `${deadPid()} ${HOST} 0123456789abcdef\n`);
+    writeFileSync(lock(), deadLock());
     ok(["task", "t1", "kind=ship", "state=working"]);
     expect(Object.keys(tasksOf())).toEqual(["t1"]);
     expect(existsSync(lock())).toBe(false);
   });
 
-  it("takes over a lock older than 60 seconds, even when its pid runs", () => {
-    writeFileSync(lock(), LOCKED);
-    const old = new Date(Date.now() - 120_000);
-    utimesSync(lock(), old, old);
-    ok(["task", "t1", "kind=ship", "state=working"]);
-    expect(Object.keys(tasksOf())).toEqual(["t1"]);
-    expect(existsSync(lock())).toBe(false);
+  it("takes over a lock more than 60 s old or ahead, even when its pid runs", () => {
+    for (const [id, offset] of [
+      ["t1", -120_000],
+      ["t2", 3_600_000],
+    ] as const) {
+      writeFileSync(lock(), LOCKED);
+      setTime(lock(), offset);
+      ok(["task", id, "kind=ship", "state=working"]);
+      expect(existsSync(lock())).toBe(false);
+    }
+    expect(Object.keys(tasksOf())).toEqual(["t1", "t2"]);
   });
 
-  it("removes a takeover guard a killed run left once it is older than 60 seconds", () => {
-    writeFileSync(lock(), `${deadPid()} ${HOST} 0123456789abcdef\n`);
-    writeFileSync(`${lock()}.break`, `${deadPid()} ${HOST} fedcba9876543210\n`);
-    const old = new Date(Date.now() - 120_000);
-    utimesSync(`${lock()}.break`, old, old);
-    ok(["task", "t1", "kind=ship", "state=working"]);
-    expect(Object.keys(tasksOf())).toEqual(["t1"]);
-    expect(readdirSync(agg()).filter((name) => name.startsWith("."))).toEqual([]);
+  it(
+    "takes a killed run's lock over at once when a killed run's fresh guard is left",
+    BOUNDED,
+    () => {
+      writeFileSync(lock(), deadLock());
+      writeFileSync(guard(), `${deadPid()} ${HOST} fedcba9876543210\n`);
+      expect(timed(["task", "t1", "kind=ship", "state=working"], 0).ms).toBeLessThan(4000);
+      expect(Object.keys(tasksOf())).toEqual(["t1"]);
+      expect(dotFiles()).toEqual([]);
+    },
+  );
+
+  it("takes over a guard more than 60 s old or ahead, even when its pid runs", BOUNDED, () => {
+    for (const [id, offset] of [
+      ["t1", -120_000],
+      ["t2", 3_600_000],
+    ] as const) {
+      writeFileSync(lock(), deadLock());
+      writeFileSync(guard(), GUARDED);
+      setTime(guard(), offset);
+      expect(timed(["task", id, "kind=ship", "state=working"], 0).ms).toBeLessThan(4000);
+      expect(dotFiles()).toEqual([]);
+    }
+    expect(Object.keys(tasksOf())).toEqual(["t1", "t2"]);
+  });
+
+  it("exits 2 after about 5 s while a running process holds a stale lock's guard", BOUNDED, () => {
+    const stale = deadLock();
+    writeFileSync(lock(), stale);
+    writeFileSync(guard(), GUARDED);
+    const { stderr, ms } = timed(["task", "t1", "kind=ship", "state=working"], 2);
+    expect(stderr).toMatch(
+      /is held by another agg-state run .*remove it and \.agg-state\.lock\.break/,
+    );
+    expect(ms).toBeGreaterThanOrEqual(4000);
+    expect(ms).toBeLessThan(WAIT_BOUND_MS);
+    expect(readFileSync(lock(), "utf8")).toBe(stale);
+    expect(readFileSync(guard(), "utf8")).toBe(GUARDED);
+    expect(tasksOf()).toEqual({});
   });
 
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
-    "exits 1 naming the lock when agg/ does not let it be made",
+    "exits 1 at once naming what it cannot make when agg/ does not let files be made",
+    BOUNDED,
     () => {
       chmodSync(agg(), 0o500);
       try {
         expect(fails(["task", "t1", "kind=ship", "state=working"], 1)).toMatch(
-          /cannot make .*\.agg-state\.lock/,
+          /cannot make .*\.agg-state\.lock: /,
         );
       } finally {
         chmodSync(agg(), 0o700);
+      }
+      writeFileSync(lock(), deadLock());
+      chmodSync(agg(), 0o500);
+      try {
+        const { stderr, ms } = timed(["task", "t1", "kind=ship", "state=working"], 1);
+        expect(stderr).toMatch(/cannot make .*\.agg-state\.lock\.break: /);
+        expect(ms).toBeLessThan(4000);
+      } finally {
+        chmodSync(agg(), 0o700);
+      }
+      expect(tasksOf()).toEqual({});
+    },
+  );
+
+  it.runIf(process.platform === "win32")(
+    "exits 1 after about 5 s with a permission hint when Windows denies making files in agg/",
+    { timeout: 40_000 },
+    () => {
+      const user = process.env["USERNAME"] ?? "";
+      const icacls = (...args: string[]): void => {
+        const result = spawnSync("icacls", [agg(), ...args], {
+          encoding: "utf8",
+          windowsHide: true,
+        });
+        expect(result.status, result.stdout + result.stderr).toBe(0);
+      };
+      for (const [stale, name] of [
+        [false, /cannot make .*\.agg-state\.lock: /],
+        [true, /cannot make .*\.agg-state\.lock\.break: /],
+      ] as const) {
+        if (stale) writeFileSync(lock(), deadLock());
+        icacls("/deny", `${user}:(WD)`);
+        try {
+          const { stderr, ms } = timed(["task", "t1", "kind=ship", "state=working"], 1);
+          expect(stderr).toMatch(name);
+          expect(stderr).toMatch(/nothing holds it \(check the permissions of /);
+          expect(ms).toBeLessThan(WAIT_BOUND_MS);
+        } finally {
+          icacls("/remove:d", user);
+        }
       }
       expect(tasksOf()).toEqual({});
     },
