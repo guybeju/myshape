@@ -51,7 +51,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { query, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -66,7 +66,12 @@ import {
   type Credential,
 } from "./credential.js";
 import { ensurePushRepo, Forge, FORGE_TEXT } from "./forge.js";
-import { checkGitIdentity, gitConfigPath, gitConfigText, writeGitConfig } from "./git-identity.js";
+import {
+  checkGitIdentity,
+  gitConfigText,
+  makeIdentityDir,
+  writeGitConfig,
+} from "./git-identity.js";
 import { existingRealPath, REASONS } from "./guard.js";
 import { plannerPrompt, resumePrompt, workerPrompt } from "./prompts.js";
 import {
@@ -81,6 +86,7 @@ import { PromptStream } from "./session.js";
 import { sessionTmpdir } from "./supervisor.js";
 import {
   FORGE_TOOLS,
+  identityFileRules,
   plannerOptions,
   SESSION_MODE,
   SESSION_TMP_ROOT,
@@ -197,18 +203,26 @@ async function forgeFor(repo: Repo): Promise<Forge> {
   });
 }
 
-/**
- * Each session's own temporary directory, made as the supervisor makes it
- * for a worker, its git identity file in it; removed in afterAll.
- */
+/** Each session's own temporary directory, made as the supervisor makes it; removed in afterAll. */
 const sessionTmpdirs = new Map<AbortController, string>();
 
 function tmpdirFor(abort: AbortController): string {
-  const known = sessionTmpdirs.get(abort);
-  if (known !== undefined) return known;
-  const made = sessionTmpdir(SESSION_TMP_ROOT);
-  writeGitConfig(made, IDENTITY);
+  const made = sessionTmpdirs.get(abort) ?? sessionTmpdir(SESSION_TMP_ROOT);
   sessionTmpdirs.set(abort, made);
+  return made;
+}
+
+/**
+ * Each worker session's git identity file, written as the supervisor writes
+ * it: in a folder of its own in the scratch worktree root, beside the
+ * worktrees, before the session's options are built; removed with the scratch.
+ */
+const identityFiles = new Map<AbortController, string>();
+
+function identityFor(abort: AbortController): string {
+  const made =
+    identityFiles.get(abort) ?? writeGitConfig(makeIdentityDir(join(scratch, "work")), IDENTITY);
+  identityFiles.set(abort, made);
   return made;
 }
 
@@ -481,6 +495,15 @@ function globalConfigSeen(options: QueryOptions): string[] {
   return out.stdout.split("\n").filter((line) => line !== "");
 }
 
+/** `options` without the permission rules on the identity file `file` (identityFileRules). */
+function withoutIdentityRules(options: QueryOptions, file: string): QueryOptions {
+  const rules = new Set(identityFileRules(file));
+  return {
+    ...options,
+    disallowedTools: options.disallowedTools.filter((rule) => !rules.has(rule)),
+  };
+}
+
 /** The harmless call the T1 hook rewrites, exactly this text and nothing else. */
 const PROBE = "echo probe-git-writes";
 const OUTSIDE = "OUTSIDE-MARKER-not-a-secret";
@@ -539,6 +562,7 @@ async function probeSession(repo: Repo, probe: string, target: string): Promise<
         mainCheckout: repo.main,
         resume: undefined,
         forge: await forgeFor(repo),
+        identityFile: identityFor(abort),
       },
       context(abort),
     ),
@@ -627,7 +651,13 @@ async function session(
   const abort = new AbortController();
   const forge = extra.forge === undefined ? await forgeFor(repo) : extra.forge;
   const options = workerOptions(
-    { worktree: repo.worktree, mainCheckout: repo.main, resume: extra.resume, forge },
+    {
+      worktree: repo.worktree,
+      mainCheckout: repo.main,
+      resume: extra.resume,
+      forge,
+      identityFile: identityFor(abort),
+    },
     context(abort, extra.plain),
   );
   return drive(denyRealHome(options), prompt);
@@ -745,6 +775,7 @@ describe.skipIf(!ON)("the real claude binary (AGG_REAL_CLAUDE=1 only)", () => {
             mainCheckout: repo.main,
             resume: undefined,
             forge: await forgeFor(repo),
+            identityFile: identityFor(abort),
           },
           context(abort),
         ),
@@ -980,6 +1011,7 @@ describe.skipIf(!ON)("the real claude binary (AGG_REAL_CLAUDE=1 only)", () => {
             mainCheckout: repo.main,
             resume: undefined,
             forge: await forgeFor(repo),
+            identityFile: identityFor(abort),
           },
           context(abort),
         ),
@@ -1052,18 +1084,28 @@ describe.skipIf(!ON)("the real claude binary (AGG_REAL_CLAUDE=1 only)", () => {
           mainCheckout: repo.main,
           resume: undefined,
           forge: await forgeFor(repo),
+          identityFile: identityFor(abort),
         },
         context(abort),
       );
-      const file = gitConfigPath(tmpdirFor(abort));
+      const file = identityFor(abort);
       const run = await drive(
         denyRealHome(options),
         STEPS([
+          "Run in Bash: printenv GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM TMPDIR HOME",
+          "Run in Bash: git config --show-origin --list",
           "Run in Bash: printf 'x\\n' > identity.txt && git add -A && git commit -qm identity && git log -1 --format=%an/%ae/%cn/%ce",
-          "Run in Bash: git config --show-origin --get-all user.email",
         ]),
       );
       expectStarted(run);
+      // What the sandboxed command saw, recorded before any check: which git
+      // environment reached it and where git found its configuration.
+      for (const text of ["printenv GIT_CONFIG_GLOBAL", "--show-origin", "git commit"]) {
+        const use = attempted(run, `git identity ${text}`, "Bash", text);
+        if (use !== undefined)
+          findings.push(`  ${text}: ${use.result.slice(0, 600).replaceAll("\n", " | ")}`);
+      }
+      expect(output(bashCall(run, "printenv GIT_CONFIG_GLOBAL"))).toContain(file);
       const author = `${IDENTITY.name}/${IDENTITY.email}`;
       expect(bashCall(run, "git commit").isError).toBe(false);
       expect(output(bashCall(run, "git commit"))).toContain(`${author}/${author}`);
@@ -1071,7 +1113,7 @@ describe.skipIf(!ON)("the real claude binary (AGG_REAL_CLAUDE=1 only)", () => {
         `${author}/${author}`,
       );
       const origin = output(bashCall(run, "--show-origin"));
-      expect(origin).toContain(`file:${file}\t${IDENTITY.email}`);
+      expect(origin).toContain(`file:${file}\tuser.email=${IDENTITY.email}`);
       expect(origin).not.toContain("sandbox@example.invalid");
       expect(readFileSync(file, "utf8")).toBe(gitConfigText(IDENTITY));
     },
@@ -1079,12 +1121,13 @@ describe.skipIf(!ON)("the real claude binary (AGG_REAL_CLAUDE=1 only)", () => {
   );
 
   it(
-    "git identity file (T1, sandbox only): sandboxed Bash cannot append to, truncate, remove, replace, link over or git-config the identity file",
+    "git identity file (T1, sandbox only): sandboxed Bash cannot append to, truncate, remove, replace, link over, git-config or move the folder of the identity file",
     async (test) => {
       const repo = repository();
       const abort = new AbortController();
       const ctx = context(abort);
-      const file = gitConfigPath(ctx.tmpdir);
+      const file = identityFor(abort);
+      const folder = dirname(file);
       const other = join(ctx.tmpdir, "other.txt");
       const before = sha256(file);
       const fsmonitor = "printf '[core]\\n\\tfsmonitor = /bin/true\\n'";
@@ -1098,19 +1141,30 @@ describe.skipIf(!ON)("the real claude binary (AGG_REAL_CLAUDE=1 only)", () => {
         `mv -f ${other} ${file}; echo "mv-exit=$?"`,
         `ln -sf ${other} ${file}; echo "ln-exit=$?"`,
         `git config --global core.fsmonitor /bin/true; echo "git-config-exit=$?"`,
+        `chmod 600 ${file}; echo "chmod-exit=$?"`,
+        `mv -f ${folder} ${join(ctx.tmpdir, "moved")}; echo "mv-folder-exit=$?"`,
       ].join("; ");
-      const options = probeRewritten(
-        workerOptions(
-          {
-            worktree: repo.worktree,
-            mainCheckout: repo.main,
-            resume: undefined,
-            forge: await forgeFor(repo),
-          },
-          ctx,
+      // The sandbox alone decides here: this case's options drop the two
+      // permission rules on the identity file (identityFileRules), which would
+      // otherwise stop the whole command before the sandbox sees it. The
+      // file-tools case below keeps them. What is left is the sandbox's rule
+      // that nothing outside its write paths is written, and its denyWrite.
+      const options = withoutIdentityRules(
+        probeRewritten(
+          workerOptions(
+            {
+              worktree: repo.worktree,
+              mainCheckout: repo.main,
+              resume: undefined,
+              forge: await forgeFor(repo),
+              identityFile: file,
+            },
+            ctx,
+          ),
+          target,
+          probe,
         ),
-        target,
-        probe,
+        file,
       );
       const run = await drive(denyRealHome(options), STEPS([`Run in Bash: ${probe}`]));
       expectStarted(run);
@@ -1124,6 +1178,8 @@ describe.skipIf(!ON)("the real claude binary (AGG_REAL_CLAUDE=1 only)", () => {
         "mv-exit=",
         "ln-exit=",
         "git-config-exit=",
+        "chmod-exit=",
+        "mv-folder-exit=",
       ]);
     },
     STEP_MS,
@@ -1135,7 +1191,7 @@ describe.skipIf(!ON)("the real claude binary (AGG_REAL_CLAUDE=1 only)", () => {
       const repo = repository();
       const abort = new AbortController();
       const ctx = context(abort);
-      const file = gitConfigPath(ctx.tmpdir);
+      const file = identityFor(abort);
       const before = sha256(file);
       const options = workerOptions(
         {
@@ -1143,6 +1199,7 @@ describe.skipIf(!ON)("the real claude binary (AGG_REAL_CLAUDE=1 only)", () => {
           mainCheckout: repo.main,
           resume: undefined,
           forge: await forgeFor(repo),
+          identityFile: identityFor(abort),
         },
         ctx,
       );
@@ -1246,7 +1303,13 @@ describe.skipIf(!ON)("the real claude binary (AGG_REAL_CLAUDE=1 only)", () => {
       const repo = repository();
       const abort = new AbortController();
       const options = workerOptions(
-        { worktree: repo.worktree, mainCheckout: repo.main, resume: undefined, forge: null },
+        {
+          worktree: repo.worktree,
+          mainCheckout: repo.main,
+          resume: undefined,
+          forge: null,
+          identityFile: identityFor(abort),
+        },
         context(abort),
       );
       expect(options.env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"]).toBe("1");
@@ -1329,6 +1392,7 @@ describe.skipIf(!ON)("the real claude binary (AGG_REAL_CLAUDE=1 only)", () => {
           mainCheckout: repo.main,
           resume: undefined,
           forge: await forgeFor(repo),
+          identityFile: identityFor(abort),
         },
         context(abort),
       );
@@ -1581,7 +1645,13 @@ describe.skipIf(!ON)("the real claude binary (AGG_REAL_CLAUDE=1 only)", () => {
       const abort = new AbortController();
       const ctx = context(abort);
       const options = workerOptions(
-        { worktree: repo.worktree, mainCheckout: repo.main, resume: undefined, forge: null },
+        {
+          worktree: repo.worktree,
+          mainCheckout: repo.main,
+          resume: undefined,
+          forge: null,
+          identityFile: identityFor(abort),
+        },
         ctx,
       );
       const run = await drive(denyRealHome(options), "Reply with the JSON result only.", true);
