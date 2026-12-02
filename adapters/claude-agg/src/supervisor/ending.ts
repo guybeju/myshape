@@ -42,7 +42,7 @@ export interface Ending {
 }
 
 /** How the detail of a task waiting on the captain starts. */
-export const TEXT_PREFIX = { question: "等 captain 決定：", todos: "等你動手：" } as const;
+export const TEXT_PREFIX = { question: "等使用者決定：", todos: "等你動手：" } as const;
 
 export const TEXT = {
   ready: "PR 就緒，等合併",

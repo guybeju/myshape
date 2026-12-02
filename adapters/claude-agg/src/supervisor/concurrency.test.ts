@@ -331,7 +331,7 @@ describe("restart reconciliation", () => {
     const supervisor = await world.start();
     expect(world.tasks()["a-1"]).toMatchObject({
       state: "paused",
-      detail: "supervisor 重啟時這個 worker 已經不在了，等 captain 決定接著做或結束",
+      detail: "supervisor 重啟時這個 worker 已經不在了，等使用者決定接著做或結束",
       worktree: join(world.root, "a-1"),
     });
     expect(world.tasks()["b-1"]?.worktree).toBeUndefined();

@@ -21,12 +21,12 @@ format below are in `src/state-files.ts`.
 | --- | --- | --- | --- |
 | `agg/` | 0700 | supervisor (setup) | this directory |
 | `agg/tasks.json` | 0600 | supervisor, whole file | the tasks it runs |
-| `agg/holds.json` | 0600 | supervisor, whole file | decisions it waits on from the captain |
+| `agg/holds.json` | 0600 | supervisor, whole file | decisions it waits on from the user |
 | `agg/queued.json` | 0600 | supervisor, whole file | planned tasks not started yet |
 | `agg/ledger.jsonl` | 0600 | supervisor, append only | worker lifecycle events |
 | `agg/inbox/` | 0700 | supervisor (setup) | one file per action the board delivered |
 | `agg/inbox/handled/` | 0700 | supervisor | inbox files the supervisor has handled |
-| `agg/answers/` | 0700 | supervisor (setup) | the captain's answer to an open hold, one per task |
+| `agg/answers/` | 0700 | supervisor (setup) | the user's answer to an open hold, one per task |
 | `agg/answers/handled/` | 0700 | supervisor | answers the supervisor has handed on |
 | `agg/tags/` | 0700 | supervisor (setup) | one topic-tag file per task |
 | `agg/tags/<task-id>` | 0600 | both, append only | the task's topic tags |
@@ -85,7 +85,7 @@ name that does.
 ```
 
 - The key is the id of the task the hold stops, so the board shows that
-  task's light as waiting for the captain. One task has at most one hold at a
+  task's light as waiting for the user. One task has at most one hold at a
   time.
 - `state` is `open` or `closed`. `question` is the full text; its last line is
   `選項：A | B` when there are options. `on_answer` is `close` (a question
@@ -142,7 +142,7 @@ has handled it.
 
 ## `answers/<task-id>.json`
 
-The same shape as an inbox file, with an `answer` record. It is the captain's
+The same shape as an inbox file, with an `answer` record. It is the user's
 answer to the task's open hold whose question has the SHA-256
 `record.question_sha256`. When the supervisor has passed the answer on, it
 marks the hold `closed` in `holds.json` and moves the file into
@@ -155,7 +155,7 @@ held again. While an answer to an older question is still in `answers/`,
 Append only. Each line is `<topic id> <UTC ISO time>` and ends in `\n`; the
 last line is the task's topic now (the board's topic-tag format). The
 supervisor writes the first line when it makes the task; `deliver` appends a
-line when the captain files the task under another topic on the page. `feed`
+line when the user files the task under another topic on the page. `feed`
 reports every file here, so ended tasks keep their topic.
 
 `tags/` may also hold a summary-only id: one with no `tasks.json` entry and

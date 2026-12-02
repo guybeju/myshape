@@ -58,7 +58,7 @@ export const REASONS = {
   unreadable: "看不懂這個工具呼叫的參數，不執行。",
   board: "只有 supervisor 會寫看板：worker 不跑 myshape.sh。",
   home: "worker 不碰看板的 home（包括 state/myshape/ 與 agg/）。",
-  merge: "worker 不合併 PR：推分支、開 PR，合併由 captain 決定。",
+  merge: "worker 不合併 PR：推分支、開 PR，合併由使用者決定。",
   pushDefault: "worker 不推預設分支：用 push_branch 工具推自己的 agg/<task> 分支。",
   pushUnnamed: "worker 不自己推送：用 push_branch 工具推自己的 agg/<task> 分支。",
   port: "worker 不連看板的埠。",
