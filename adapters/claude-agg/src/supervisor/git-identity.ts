@@ -1,0 +1,138 @@
+// The author a worker's commits carry. The supervisor finds it once, at
+// start, outside any sandbox: the settings' gitIdentity, else its own
+// `git config --global` (user.name and user.email, nothing else). Each worker
+// session gets a git config file holding only that identity, in the
+// session's own temporary directory, named by GIT_CONFIG_GLOBAL in the
+// session's environment (session-options.ts). Workers so need no read of the
+// user's ~/.gitconfig, and nothing else of it reaches them.
+
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import type { PlainEnv, RunCommand } from "./commands.js";
+import { SettingsError } from "./settings.js";
+
+export interface GitIdentity {
+  readonly name: string;
+  readonly email: string;
+}
+
+declare const checked: unique symbol;
+
+/** An identity checkGitIdentity accepted: the only kind written to a session's file. */
+export type CheckedIdentity = GitIdentity & { readonly [checked]: true };
+
+/** The longest name and email taken, in code points. */
+export const NAME_MAX = 128;
+export const EMAIL_MAX = 254;
+
+/**
+ * The file's name in the session's temporary directory. The sandbox keeps
+ * every file of this name out of the worker's writes.
+ */
+export const GIT_CONFIG_NAME = ".gitconfig";
+
+/** Control characters (C0, DEL, C1) and the Unicode line and paragraph separators. */
+const CONTROL = /[\p{Cc}\u2028\u2029]/u;
+const EMAIL = /^[^\s@<>"\\]+@[^\s@<>"\\.]+(?:\.[^\s@<>"\\.]+)+$/u;
+
+/** What is wrong with `value` as `key`, or undefined when nothing is. */
+function problem(key: "name" | "email", value: string): string | undefined {
+  if (value.trim() === "") return "is not set";
+  if (/[\n\r]/u.test(value)) return "has more than one line";
+  if (CONTROL.test(value)) return "holds a control character";
+  const max = key === "name" ? NAME_MAX : EMAIL_MAX;
+  if ([...value].length > max) return `is longer than ${max} characters`;
+  if (key === "name" && /[<>]/u.test(value)) return "holds < or >";
+  if (key === "email" && !EMAIL.test(value)) return "is not an address like you@example.com";
+  return undefined;
+}
+
+/** The one-line refusal for `key`, naming the two ways to set it; never the value itself. */
+function refusal(key: "name" | "email", found: string, where: string): SettingsError {
+  const example = key === "name" ? '"Your Name"' : "you@example.com";
+  return new SettingsError(
+    `git user.${key} ${found} (${where}), and workers' commits need it: set ` +
+      `"gitIdentity": {"name": "Your Name", "email": "you@example.com"} in the settings ` +
+      `file, or run git config --global user.${key} ${example}`,
+  );
+}
+
+/**
+ * `identity` as a CheckedIdentity: each value one line, not blank, no control
+ * character, within its length; the name without `<` or `>` (git drops
+ * them), the email shaped like `local@domain.tld`.
+ *
+ * Raises:
+ *   SettingsError: one line naming the first bad value, where it came from,
+ *     and the two ways to set it.
+ */
+export function checkGitIdentity(identity: GitIdentity, where: string): CheckedIdentity {
+  for (const key of ["name", "email"] as const) {
+    const found = problem(key, identity[key]);
+    if (found !== undefined) throw refusal(key, found, where);
+  }
+  return { name: identity.name, email: identity.email } as CheckedIdentity;
+}
+
+export const GLOBAL_SOURCE = "git config --global";
+
+/** user.`key` from the global git config of `env`'s HOME; "" when it is not set. */
+async function globalValue(run: RunCommand, env: PlainEnv, key: "name" | "email") {
+  const args = ["config", "--global", "--no-includes", "--get", `user.${key}`];
+  const result = await run({ file: "git", args, env: { ...env } });
+  if (result.status === 0) return result.stdout.replace(/\n$/u, "");
+  if (result.status === 1) return "";
+  const said = result.stderr.trim().split("\n")[0] ?? "";
+  throw new SettingsError(
+    `git ${args.join(" ")} failed (status ${String(result.status)}): ${said}`,
+  );
+}
+
+/**
+ * The identity workers' commits carry: `fromSettings` when the settings hold
+ * one, else user.name and user.email of the global git config, read with
+ * `run` in the supervisor's own environment `env` (no repository's config,
+ * no include).
+ *
+ * Raises:
+ *   SettingsError: git failed, or a value is missing or not usable.
+ */
+export async function resolveGitIdentity(
+  fromSettings: CheckedIdentity | undefined,
+  run: RunCommand,
+  env: PlainEnv,
+): Promise<CheckedIdentity> {
+  if (fromSettings !== undefined) return fromSettings;
+  const name = await globalValue(run, env, "name");
+  const email = await globalValue(run, env, "email");
+  return checkGitIdentity({ name, email }, GLOBAL_SOURCE);
+}
+
+/** `value` as a double-quoted git config value. */
+function quoted(value: string): string {
+  return `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+}
+
+/** The whole file: a `[user]` section with the name and the email, and nothing else. */
+export function gitConfigText(identity: CheckedIdentity): string {
+  return `[user]\n\tname = ${quoted(identity.name)}\n\temail = ${quoted(identity.email)}\n`;
+}
+
+/** The identity file's path in the session's temporary directory `dir`. */
+export function gitConfigPath(dir: string): string {
+  return join(dir, GIT_CONFIG_NAME);
+}
+
+/**
+ * Writes the identity file in the session's temporary directory `dir`, mode
+ * 0600, refusing one already there; it goes when the directory does.
+ *
+ * Returns:
+ *   The file's path.
+ */
+export function writeGitConfig(dir: string, identity: CheckedIdentity): string {
+  const path = gitConfigPath(dir);
+  writeFileSync(path, gitConfigText(identity), { mode: 0o600, flag: "wx" });
+  return path;
+}
