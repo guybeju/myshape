@@ -1,10 +1,12 @@
 // The captain's 延後 on 待辦's cards: a card put out of the way for exactly
-// 24 or 72 hours, after which it is back where it was, by itself. It is the
-// captain's alone. The board keeps it in data/myshape/snoozes.json, which
-// only this module writes, on a press of the page's one route (api.ts
-// cards/snooze). A 延後 is no record, outbox entry, notice or write: nothing
-// the aggregator reads changes, and the lifecycle's clocks and reminders run
-// as if the card had not been put off (spec/lifecycle.markdown 4).
+// 24 or 72 hours, after which it is back where it was, by itself. The board
+// keeps it in data/myshape/snoozes.json, which only this module writes, on a
+// press of the page's one route (api.ts cards/snooze), and sends the cards
+// still put off to the page in GET /api/state (pageSnoozes). It is never sent
+// to the aggregator: a 延後 is no record, outbox entry, notice or write, in no
+// feed or deliver data, so nothing the aggregator reads changes, and the
+// lifecycle's clocks and reminders run as if the card had not been put off
+// (spec/lifecycle.markdown 4).
 import { createHash } from "node:crypto";
 import { isRecord, readJsonFile, writeFileAtomic } from "./files.js";
 import type { HoldView, TodoView, TurnView } from "./view.js";
@@ -21,7 +23,7 @@ const DAYS = [0, 1, 3];
 const DAY_MS = 86_400_000;
 /** The longest card key a request may name; a card the board has is always shorter. */
 const KEY_MAX = 512;
-/** Read and written by the service's account only: nothing else reads it. */
+/** Read and written by the service's account only: no other account reads the file. */
 const FILE_MODE = 0o600;
 
 interface Snooze {
@@ -156,11 +158,16 @@ function parseEntry(raw: unknown): Snooze | null {
   return Number.isNaN(Date.parse(until)) || Number.isNaN(Date.parse(at)) ? null : { until, at };
 }
 
-/** The entries of a snoozes.json it can read; anything else is no 延後. */
+/**
+ * The entries of a snoozes.json it can read; anything else is no 延後. The
+ * result has no prototype, and a `__proto__` key is no card's identity, so a
+ * file cannot reach Object.prototype or make an inherited name look put off.
+ */
 export function parseSnoozes(raw: unknown): Snoozes {
   if (!isRecord(raw) || raw["v"] !== 1 || !isRecord(raw["snoozes"])) return {};
-  const snoozes: Record<string, Snooze> = {};
+  const snoozes: Record<string, Snooze> = Object.create(null);
   for (const [identity, value] of Object.entries(raw["snoozes"])) {
+    if (identity === "__proto__") continue;
     const entry = parseEntry(value);
     if (entry !== null) snoozes[identity] = entry;
   }

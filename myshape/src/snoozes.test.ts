@@ -250,6 +250,23 @@ describe("snoozes.json", () => {
       expect(parseSnoozes(raw)).toEqual({});
   });
 
+  it("skips a __proto__ key and leaves Object.prototype as it was", () => {
+    const until = new Date(NOW + HOUR).toISOString();
+    const entry = JSON.stringify({ until, at: until });
+    fs.writeFileSync(
+      file,
+      `{"v": 1, "snoozes": {"__proto__": ${entry}, "todo\\tk1": ${entry}, "constructor": ${entry}}}`,
+    );
+    const read = readSnoozes(file);
+    expect(read.problem).toBeNull();
+    expect(Object.hasOwn(read.snoozes, "__proto__")).toBe(false);
+    expect(Object.keys(read.snoozes)).toEqual(["todo\tk1", "constructor"]);
+    expect(read.snoozes["todo\tk1"]).toEqual({ until, at: until });
+    expect(Object.getPrototypeOf(read.snoozes)).toBeNull();
+    expect(Object.getPrototypeOf({})).toBe(Object.prototype);
+    expect("until" in {}).toBe(false);
+  });
+
   it("is written by a press and read back the same, with only the owner able to read it", () => {
     const pressed = pressSnooze(file, {}, { kind: "todo", key: "k1", days: 3 }, board(), NOW);
     expect(pressed).toMatchObject({ ok: true, changed: true });

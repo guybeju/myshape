@@ -66,7 +66,7 @@ export interface BoardPaths {
   lifecycle: string;
   /** When the board started looking for missing summaries (summary-gaps.ts go-live). */
   summaryGaps: string;
-  /** The captain's own 延後 on 待辦's cards, which only the page writes and only the page reads (snoozes.ts). */
+  /** The captain's 延後 on 待辦's cards: only the page writes it, and it is never sent to the aggregator (snoozes.ts). */
   snoozes: string;
 }
 

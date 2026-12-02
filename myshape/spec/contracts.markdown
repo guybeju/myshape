@@ -54,7 +54,7 @@ fork 裡看板新增的檔案、改到上游檔案的三處例外與 fork 的硬
 | `data/myshape/summary-gaps.json` | 0644 | 看板開始找缺的摘要的那一刻，`{"v":1,"since":"<UTC>"}`（第 7.1 節「缺摘要」） | 只有看板服務，只在第一次用這一版啟動時 |
 | `data/myshape/lifecycle.json` | 0644 | 期限設定、先不關的日期，與看板記下的每張計時中的卡何時進入那個狀態、兩種看板的卡（[lifecycle](lifecycle.markdown) 第 6 節） | 只有看板服務 |
 | `data/myshape/confirmations.json` | 0644 | 使用者在頁面上確認過的程式：每支程式一筆，完整路徑、程式內容與設定檔內容的 SHA-256、時間，加上一次改動的 `outbox`（第 7 節） | 只有看板服務，只在頁面上的確認動作 |
-| `data/myshape/snoozes.json` | 0600 | 使用者在「待辦」延後的卡與回來的時間（第 3.10 節）；只有看板自己的頁面讀 | 只有看板服務，只在頁面上的延後與取消延後 |
+| `data/myshape/snoozes.json` | 0600 | 使用者在「待辦」延後的卡與回來的時間（第 3.10 節）；看板讀，還沒回來的放進頁面的 `GET /api/state`，從不交給 aggregator | 只有看板服務，只在頁面上的延後與取消延後 |
 | `data/<task-id>/topic` | 0644 | 議題標記，每個 home 各自一份 | `fm-board.sh tag`（first mate 這一側；看板經 feed 讀） |
 | `state/myshape/` | 0700 | 下面這些檔的目錄 | 服務 |
 | `state/myshape/board.sock` | 0600 | Unix socket | 服務 |
@@ -315,7 +315,7 @@ fork 裡看板新增的檔案、改到上游檔案的三處例外與 fork 的硬
 ```
 
 - 使用者在「待辦」按「延後 1 天」「延後 3 天」的卡（[stage-5-browser](stage-5-browser.markdown) 的首頁）。鍵是卡的身分：要你動手的項目是 `todo\t<id>`；等你決定的決定是 `hold\t<home>\t<task>\t<問題的 SHA-256 前 16 個十六進位字>`；提議關閉、沒人處理的議題、沒人接的卡是 `close`、`idle`、`stall` 加 tab 加它在「待辦」的 key（議題 id；沒有議題的「沒人接」是 lifecycle 固定的那個 key）。`at` 是按的時間，`until` 正好是 `at` 加 24 或 72 小時。
-- 只有 `myshape/src/snoozes.ts` 寫它，只在頁面的 `POST /api/cards/snooze`（第 6.2 節）改了什麼的時候；不寫系統紀錄、不進 `outbox`、不交給 aggregator，也不在任何讀取（feed）或寫入（deliver）的資料裡。aggregator 讀的檔沒有一個因此改變。
+- 只有 `myshape/src/snoozes.ts` 寫它，只在頁面的 `POST /api/cards/snooze`（第 6.2 節）改了什麼的時候；不寫系統紀錄（`events.jsonl`）、不進 `outbox`、從不交給 aggregator，也不在任何讀取（feed）或寫入（deliver）的資料裡。aggregator 讀的檔沒有一個因此改變。還沒回來的卡是頁面 `GET /api/state`（第 6.2 節）看板狀態的一部分（每張的種類、key 與回來的時間）。
 - 每次寫之前先丟掉已經到期的、卡已經不在「待辦」的，和身分變了的（例如同一個 task 換了問題）；只在寫的時候丟，所以一張卡離開「待辦」、在下一次寫之前又以同一個身分回來，延後照舊。沒有這個檔、讀不懂或欄位不合格時當成沒有延後的卡，讀不懂的原因寫進 `service.log`，不當成錯誤；第一次延後時才建立。
 - 延後不改生命週期：計時、提醒與看板自己的狀態照沒延後的算（[lifecycle](lifecycle.markdown)）。
 
