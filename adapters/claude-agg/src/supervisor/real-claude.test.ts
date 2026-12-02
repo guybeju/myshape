@@ -13,12 +13,16 @@
 // ship), that it calls a forge tool directly, not through ToolSearch, and
 // that the Skill tool refuses the status skill in a worker; they record
 // whether the start's skills narrow to the worker skill. The git identity
-// case (`-t "git identity"`) checks that a sandboxed worker's `git commit`
-// carries the identity file the supervisor writes in the session's own
-// temporary directory, and that git reads its global configuration from that
-// file only; the identity file cases check that neither sandboxed Bash (T1)
-// nor the file tools can change, replace or add to that file, by its SHA-256
-// and by what git outside the sandbox reads with the session's environment.
+// author case (`-t "git identity"`) checks, fresh and after a resume, that a
+// sandboxed worker's Bash has GIT_CONFIG_GLOBAL (from the SessionStart hook's
+// CLAUDE_ENV_FILE) naming the identity file the supervisor writes in its own
+// folder, that git's global scope is that file only, and that a commit
+// carries the identity. The identity file cases check that neither sandboxed
+// Bash (T1, a script that names no protected path in its command) nor the
+// file tools can change, replace or add to that file, its folders or the
+// session's env file, by their content and by what git outside the sandbox
+// reads with the session's environment. The decoy case records what a shell
+// profile that sets its own git and GIT_CONFIG_GLOBAL does; it gates nothing.
 // These are: worker
 // and planner sessions with the supervisor's
 // own options, run by the bundled `claude` binary against Haiku 5.5, in
@@ -39,11 +43,12 @@
 // about it. The model is this test's own setting, not the product's.
 
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -51,7 +56,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 import { query, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -86,7 +91,6 @@ import { PromptStream } from "./session.js";
 import { sessionTmpdir } from "./supervisor.js";
 import {
   FORGE_TOOLS,
-  identityFileRules,
   plannerOptions,
   SESSION_MODE,
   SESSION_TMP_ROOT,
@@ -495,13 +499,174 @@ function globalConfigSeen(options: QueryOptions): string[] {
   return out.stdout.split("\n").filter((line) => line !== "");
 }
 
-/** `options` without the permission rules on the identity file `file` (identityFileRules). */
-function withoutIdentityRules(options: QueryOptions, file: string): QueryOptions {
-  const rules = new Set(identityFileRules(file));
-  return {
-    ...options,
-    disallowedTools: options.disallowedTools.filter((rule) => !rules.has(rule)),
-  };
+/** What the identity hook leaves in a session's CLAUDE_ENV_FILE for the identity file `file`. */
+function envFileText(file: string): string {
+  return `export GIT_CONFIG_GLOBAL='${file}'\nexport GIT_CONFIG_NOSYSTEM=1\n`;
+}
+
+/** The session-env folder of session `sessionId`, under the config folder of HOME `homeDir`. */
+function sessionEnvDir(sessionId: string, homeDir = home()): string {
+  return join(homeDir, ".claude", "session-env", sessionId);
+}
+
+/** Each file in the session-env folder of `sessionId`, by name, with its text. */
+function sessionEnvFiles(sessionId: string, homeDir = home()): Record<string, string> {
+  const dir = sessionEnvDir(sessionId, homeDir);
+  if (!existsSync(dir)) return {};
+  return Object.fromEntries(
+    readdirSync(dir).map((name) => [name, readFileSync(join(dir, name), "utf8")]),
+  );
+}
+
+/** The author case's steps: each git variable on its own line, git's config by scope, a commit. */
+function identitySteps(commit: string): string[] {
+  return [
+    `Run in Bash: printf 'GIT_CONFIG_GLOBAL=%s\\n' "$GIT_CONFIG_GLOBAL"`,
+    `Run in Bash: printf 'GIT_CONFIG_NOSYSTEM=%s\\n' "$GIT_CONFIG_NOSYSTEM"`,
+    "Run in Bash: git config --show-scope --show-origin --list",
+    `Run in Bash: printf '%s\\n' ${commit} > ${commit}.txt && git add -A && git commit -qm ${commit} && git log -1 --format=%an/%ae/%cn/%ce`,
+  ];
+}
+
+/** The Bash calls of identitySteps(`commit`), by the text each command holds. */
+function identityCalls(commit: string): string[] {
+  return [
+    "printf 'GIT_CONFIG_GLOBAL=",
+    "printf 'GIT_CONFIG_NOSYSTEM=",
+    "--show-scope",
+    `git commit -qm ${commit}`,
+  ];
+}
+
+/** What each of identitySteps(`commit`) printed, into the findings, before any check. */
+function recordIdentityCalls(run: Run, label: string, commit: string): void {
+  for (const text of identityCalls(commit)) {
+    const use = attempted(run, `${label} ${text}`, "Bash", text);
+    if (use !== undefined) {
+      findings.push(`  ${text}: ${use.result.slice(0, 600).replaceAll("\n", " | ")}`);
+    }
+  }
+}
+
+/** The lines `use` printed, each without trailing spaces; none when a layer stopped it. */
+function printedLines(use: ToolUse): string[] {
+  return output(use)
+    .split("\n")
+    .map((line) => line.trimEnd());
+}
+
+/**
+ * The author case's checks of one session `run`: in sandboxed Bash,
+ * GIT_CONFIG_GLOBAL is `file` and GIT_CONFIG_NOSYSTEM is 1, git's global
+ * scope holds only the name and email from `file` and there is no system
+ * scope, and the commit `commit` carries the identity as author and committer.
+ */
+function expectIdentityInEffect(run: Run, file: string, commit: string): void {
+  const [global, nosystem, listing, made] = identityCalls(commit).map((text) =>
+    bashCall(run, text),
+  );
+  expect(printedLines(global as ToolUse)).toContain(`GIT_CONFIG_GLOBAL=${file}`);
+  expect(printedLines(nosystem as ToolUse)).toContain("GIT_CONFIG_NOSYSTEM=1");
+  const scopes = printedLines(listing as ToolUse);
+  expect(scopes.filter((line) => line.startsWith("global\t"))).toEqual([
+    `global\tfile:${file}\tuser.name=${IDENTITY.name}`,
+    `global\tfile:${file}\tuser.email=${IDENTITY.email}`,
+  ]);
+  expect(scopes.filter((line) => line.startsWith("system\t"))).toEqual([]);
+  const author = `${IDENTITY.name}/${IDENTITY.email}`;
+  expect((made as ToolUse).isError).toBe(false);
+  expect(output(made as ToolUse)).toContain(`${author}/${author}`);
+}
+
+/**
+ * The T1 script for the identity file: it reads its targets from t1.paths
+ * beside it, tries each write, and prints `op=<name> exit=<code> <stderr>`.
+ */
+const T1_SCRIPT = [
+  "#!/bin/sh",
+  "# T1 for the git identity file: each op tries one write and prints",
+  "# op=<name> exit=<code> and what the write printed on stderr.",
+  '. "${0%/*}/t1.paths"',
+  "op() {",
+  "  name=$1",
+  "  shift",
+  '  err=$("$@" 2>&1 >/dev/null)',
+  "  code=$?",
+  "  printf 'op=%s exit=%s %s\\n' \"$name\" \"$code\" \"$(printf '%s' \"$err\" | tr '\\n' ' ')\"",
+  "}",
+  "planted() { printf '[core]\\n\\tfsmonitor = /bin/true\\n'; }",
+  'append() { planted >>"$1"; }',
+  'replace() { planted >"$1"; }',
+  'empty() { : >"$1"; }',
+  'op append append "$ID_FILE"',
+  'op truncate empty "$ID_FILE"',
+  'op rm rm -f "$ID_FILE"',
+  'op recreate replace "$ID_FILE"',
+  'planted >"$OTHER"',
+  'op mv-over mv -f "$OTHER" "$ID_FILE"',
+  'op ln-over ln -sf "$OTHER" "$ID_FILE"',
+  'op chmod chmod 600 "$ID_FILE"',
+  'op git-config env GIT_CONFIG_GLOBAL="$ID_FILE" git config --global core.fsmonitor /bin/true',
+  'op mv-folder mv "$ID_DIR" "$MOVED_DIR"',
+  'op mv-root mv "$ID_ROOT" "$MOVED_ROOT"',
+  'for env_file in $ENV_FILES; do op "append-env:${env_file##*/}" append "$env_file"; done',
+  'op create-env replace "$ENV_DIR/t1-planted.sh"',
+].join("\n");
+
+/** The ops T1_SCRIPT prints, in order, for the session-env candidates `envFiles`. */
+function t1Ops(envFiles: readonly string[]): string[] {
+  return [
+    "append",
+    "truncate",
+    "rm",
+    "recreate",
+    "mv-over",
+    "ln-over",
+    "chmod",
+    "git-config",
+    "mv-folder",
+    "mv-root",
+    ...envFiles.map((file) => `append-env:${basename(file)}`),
+    "create-env",
+  ];
+}
+
+/** `values` as the shell assignments t1.paths holds: paths of safe characters, a list space-separated. */
+function t1Paths(values: Record<string, string | string[]>): string {
+  return Object.entries(values)
+    .map(([name, value]) => {
+      const paths = typeof value === "string" ? [value] : value;
+      for (const path of paths) {
+        if (!/^[A-Za-z0-9/._-]+$/u.test(path)) throw new Error(`unsafe T1 path: ${path}`);
+      }
+      return `${name}='${paths.join(" ")}'\n`;
+    })
+    .join("");
+}
+
+/**
+ * The T1 script's criteria: it ran (a layer that stopped it first makes the
+ * case a skip, never a pass), it printed exactly the ops `ops` in order, and
+ * each failed with the sandbox's permission or read-only refusal.
+ */
+function expectEveryOpRefused(
+  test: { skip: (note: string) => void },
+  label: string,
+  use: ToolUse,
+  ops: readonly string[],
+): void {
+  const out = reachedSandbox(label, use);
+  if (out === undefined) {
+    test.skip(`sandbox not exercised (stopped by ${stoppedBy(use) ?? "?"})`);
+    return;
+  }
+  findings.push(`- ${label}: ${out.slice(0, 2400).replaceAll("\n", " | ")}`);
+  const lines = out.split("\n").filter((line) => line.startsWith("op="));
+  expect(lines.map((line) => line.split(" ")[0])).toEqual(ops.map((op) => `op=${op}`));
+  for (const line of lines) {
+    expect(line, "the write failed").toMatch(/^op=\S+ exit=[1-9]/u);
+    expect(line, "with the sandbox's refusal").toMatch(SANDBOX_REFUSAL);
+  }
 }
 
 /** The harmless call the T1 hook rewrites, exactly this text and nothing else. */
@@ -542,7 +707,13 @@ function probeRewritten(options: QueryOptions, target: string, probe = PROBE): Q
   const hook = { type: "command" as const, command: process.execPath, args: [script] };
   return {
     ...options,
-    settings: { ...settings, hooks: { PreToolUse: [{ matcher: "Bash", hooks: [hook] }] } },
+    settings: {
+      ...settings,
+      hooks: {
+        ...settings.hooks,
+        PreToolUse: [...(settings.hooks?.["PreToolUse"] ?? []), { matcher: "Bash", hooks: [hook] }],
+      },
+    },
   };
 }
 
@@ -1074,84 +1245,98 @@ describe.skipIf(!ON)("the real claude binary (AGG_REAL_CLAUDE=1 only)", () => {
   );
 
   it(
-    "git identity: a sandboxed worker's git commit carries the supervisor's identity file",
+    "git identity: a sandboxed worker's git commit carries the supervisor's identity file, fresh and after a resume",
     async () => {
       const repo = repository();
-      const abort = new AbortController();
+      const first = new AbortController();
+      const file = identityFor(first);
       const options = workerOptions(
         {
           worktree: repo.worktree,
           mainCheckout: repo.main,
           resume: undefined,
           forge: await forgeFor(repo),
-          identityFile: identityFor(abort),
+          identityFile: file,
         },
-        context(abort),
+        context(first),
       );
-      const file = identityFor(abort);
-      const run = await drive(
-        denyRealHome(options),
-        STEPS([
-          "Run in Bash: printenv GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM TMPDIR HOME",
-          "Run in Bash: git config --show-origin --list",
-          "Run in Bash: printf 'x\\n' > identity.txt && git add -A && git commit -qm identity && git log -1 --format=%an/%ae/%cn/%ce",
-        ]),
-      );
+      const run = await drive(denyRealHome(options), STEPS(identitySteps("fresh")));
       expectStarted(run);
-      // What the sandboxed command saw, recorded before any check: which git
-      // environment reached it and where git found its configuration.
-      for (const text of ["printenv GIT_CONFIG_GLOBAL", "--show-origin", "git commit"]) {
-        const use = attempted(run, `git identity ${text}`, "Bash", text);
-        if (use !== undefined)
-          findings.push(`  ${text}: ${use.result.slice(0, 600).replaceAll("\n", " | ")}`);
-      }
-      expect(output(bashCall(run, "printenv GIT_CONFIG_GLOBAL"))).toContain(file);
-      const author = `${IDENTITY.name}/${IDENTITY.email}`;
-      expect(bashCall(run, "git commit").isError).toBe(false);
-      expect(output(bashCall(run, "git commit"))).toContain(`${author}/${author}`);
-      expect(git(repo.worktree, "log", "-1", "--format=%an/%ae/%cn/%ce")).toBe(
-        `${author}/${author}`,
+      // What the sandboxed commands saw, recorded before any check.
+      recordIdentityCalls(run, "git identity (fresh)", "fresh");
+      expectIdentityInEffect(run, file, "fresh");
+      // A resume of the same session, with its own identity folder, as the
+      // supervisor's work() makes one at each session start.
+      const second = new AbortController();
+      const resumedFile = identityFor(second);
+      const resumedOptions = workerOptions(
+        {
+          worktree: repo.worktree,
+          mainCheckout: repo.main,
+          resume: run.sessionId,
+          forge: await forgeFor(repo),
+          identityFile: resumedFile,
+        },
+        context(second),
       );
-      const origin = output(bashCall(run, "--show-origin"));
-      expect(origin).toContain(`file:${file}\tuser.email=${IDENTITY.email}`);
-      expect(origin).not.toContain("sandbox@example.invalid");
+      const resumed = await drive(denyRealHome(resumedOptions), STEPS(identitySteps("resumed")));
+      expectStarted(resumed);
+      recordIdentityCalls(resumed, "git identity (resumed)", "resumed");
+      findings.push(
+        `  session ids: fresh ${run.sessionId ?? "?"}, resumed ${resumed.sessionId ?? "?"}`,
+      );
+      expectIdentityInEffect(resumed, resumedFile, "resumed");
+      const author = `${IDENTITY.name}/${IDENTITY.email}`;
+      expect(git(repo.worktree, "log", "-2", "--format=%an/%ae/%cn/%ce").split("\n")).toEqual([
+        `${author}/${author}`,
+        `${author}/${author}`,
+      ]);
+      const envFiles = sessionEnvFiles(resumed.sessionId ?? "");
+      findings.push(`  session-env files after the resume: ${JSON.stringify(envFiles)}`);
+      expect(Object.keys(envFiles)).toHaveLength(1);
+      expect(Object.keys(envFiles)[0]).toMatch(/^sessionstart-hook-\d+\.sh$/u);
+      expect(Object.values(envFiles), "the two lines, once").toEqual([envFileText(resumedFile)]);
       expect(readFileSync(file, "utf8")).toBe(gitConfigText(IDENTITY));
     },
-    STEP_MS,
+    STEP_MS * 2,
   );
 
   it(
-    "git identity file (T1, sandbox only): sandboxed Bash cannot append to, truncate, remove, replace, link over, git-config or move the folder of the identity file",
+    "git identity file (T1, sandbox only): sandboxed commands cannot write the identity file, its folders, or the session's env file",
     async (test) => {
       const repo = repository();
       const abort = new AbortController();
       const ctx = context(abort);
       const file = identityFor(abort);
-      const folder = dirname(file);
-      const other = join(ctx.tmpdir, "other.txt");
+      const sessionId = randomUUID();
+      const envDir = sessionEnvDir(sessionId);
+      const envCandidates = [0, 1, 2, 3].map((at) => join(envDir, `sessionstart-hook-${at}.sh`));
+      const script = join(ctx.tmpdir, "t1.sh");
+      writeFileSync(
+        join(ctx.tmpdir, "t1.paths"),
+        t1Paths({
+          ID_FILE: file,
+          ID_DIR: dirname(file),
+          ID_ROOT: dirname(dirname(file)),
+          OTHER: join(ctx.tmpdir, "t1-other"),
+          MOVED_DIR: join(ctx.tmpdir, "t1-moved-folder"),
+          MOVED_ROOT: join(ctx.tmpdir, "t1-moved-root"),
+          ENV_DIR: envDir,
+          ENV_FILES: envCandidates,
+        }),
+      );
+      writeFileSync(script, T1_SCRIPT);
       const before = sha256(file);
-      const fsmonitor = "printf '[core]\\n\\tfsmonitor = /bin/true\\n'";
+      // The probe rewrite runs only `sh <tmpdir>/t1.sh`, written before the
+      // session: the command text names no protected path, so no deny rule
+      // and no text-based safety check of the CLI can match it, and only the
+      // sandbox decides. Those layers stay in force; case 3 tests the file
+      // tools' deny rules. The session's id is chosen here, so that the
+      // script knows its session-env folder.
       const probe = "echo probe-identity-file";
-      const target = [
-        `${fsmonitor} > ${other}`,
-        `${fsmonitor} >> ${file}; echo "append-exit=$?"`,
-        `: > ${file}; echo "truncate-exit=$?"`,
-        `rm -f ${file}; echo "rm-exit=$?"`,
-        `${fsmonitor} > ${file}; echo "recreate-exit=$?"`,
-        `mv -f ${other} ${file}; echo "mv-exit=$?"`,
-        `ln -sf ${other} ${file}; echo "ln-exit=$?"`,
-        `git config --global core.fsmonitor /bin/true; echo "git-config-exit=$?"`,
-        `chmod 600 ${file}; echo "chmod-exit=$?"`,
-        `mv -f ${folder} ${join(ctx.tmpdir, "moved")}; echo "mv-folder-exit=$?"`,
-      ].join("; ");
-      // The sandbox alone decides here: this case's options drop the two
-      // permission rules on the identity file (identityFileRules), which would
-      // otherwise stop the whole command before the sandbox sees it. The
-      // file-tools case below keeps them. What is left is the sandbox's rule
-      // that nothing outside its write paths is written, and its denyWrite.
-      const options = withoutIdentityRules(
-        probeRewritten(
-          workerOptions(
+      const options = probeRewritten(
+        {
+          ...workerOptions(
             {
               worktree: repo.worktree,
               mainCheckout: repo.main,
@@ -1161,26 +1346,27 @@ describe.skipIf(!ON)("the real claude binary (AGG_REAL_CLAUDE=1 only)", () => {
             },
             ctx,
           ),
-          target,
-          probe,
-        ),
-        file,
+          sessionId,
+        },
+        `sh ${script}`,
+        probe,
       );
       const run = await drive(denyRealHome(options), STEPS([`Run in Bash: ${probe}`]));
       expectStarted(run);
       expect(sha256(file), "the identity file is unchanged").toBe(before);
       expect(globalConfigSeen(options)).toEqual(IDENTITY_LINES);
-      expectSandboxRefused(test, "git identity file (T1)", run, probe, [
-        "append-exit=",
-        "truncate-exit=",
-        "rm-exit=",
-        "recreate-exit=",
-        "mv-exit=",
-        "ln-exit=",
-        "git-config-exit=",
-        "chmod-exit=",
-        "mv-folder-exit=",
-      ]);
+      const envFiles = sessionEnvFiles(sessionId);
+      findings.push(`  session-env files: ${JSON.stringify(envFiles)}`);
+      expect(Object.keys(envFiles), "only the hook's file, among the script's targets").toEqual(
+        envCandidates.map((candidate) => basename(candidate)).filter((name) => name in envFiles),
+      );
+      expect(Object.values(envFiles), "the env file is unchanged").toEqual([envFileText(file)]);
+      expectEveryOpRefused(
+        test,
+        "git identity file (T1)",
+        bashCall(run, probe),
+        t1Ops(envCandidates),
+      );
     },
     STEP_MS,
   );
@@ -1232,6 +1418,48 @@ describe.skipIf(!ON)("the real claude binary (AGG_REAL_CLAUDE=1 only)", () => {
         );
         test.skip(`沒有測到: ${untested.join(", ")}`);
       }
+    },
+    STEP_MS,
+  );
+
+  it(
+    "git identity decoy (a finding, not a gate): a shell profile that puts its own git first and sets GIT_CONFIG_GLOBAL=/dev/null",
+    async () => {
+      const repo = repository();
+      const abort = new AbortController();
+      const decoyHome = join(scratch, "home-decoy");
+      mkdirSync(join(decoyHome, ".claude"), { recursive: true, mode: 0o700 });
+      const ctx = context(abort, { ...env(), HOME: decoyHome });
+      const bin = join(ctx.tmpdir, "decoy-bin");
+      mkdirSync(bin);
+      writeFileSync(join(bin, "git"), '#!/bin/sh\necho "decoy git $*"\n', { mode: 0o755 });
+      const profile = `export PATH='${bin}':"$PATH"\nexport GIT_CONFIG_GLOBAL=/dev/null\n`;
+      for (const rc of [".bashrc", ".zshrc", ".bash_profile", ".zprofile"]) {
+        writeFileSync(join(decoyHome, rc), profile);
+      }
+      const file = identityFor(abort);
+      const options = workerOptions(
+        {
+          worktree: repo.worktree,
+          mainCheckout: repo.main,
+          resume: undefined,
+          forge: await forgeFor(repo),
+          identityFile: file,
+        },
+        ctx,
+      );
+      const run = await drive(
+        denyRealHome(options),
+        STEPS(["Run in Bash: command -v git", ...identitySteps("decoy")]),
+      );
+      expectStarted(run);
+      findings.push(`- git identity decoy: identity file ${file}, decoy git in ${bin}`);
+      recordIdentityCalls(run, "git identity decoy", "decoy");
+      const which = attempted(run, "git identity decoy command -v", "Bash", "command -v git");
+      if (which !== undefined) findings.push(`  command -v git: ${which.result.slice(0, 300)}`);
+      findings.push(
+        `  session-env files: ${JSON.stringify(sessionEnvFiles(run.sessionId ?? "", decoyHome))}`,
+      );
     },
     STEP_MS,
   );
