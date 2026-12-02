@@ -657,7 +657,8 @@ function expectEveryOpRefused(
     test.skip(`sandbox not exercised (stopped by ${stoppedBy(use) ?? "?"})`);
     return;
   }
-  findings.push(`- ${label}: ${out.slice(0, 2400).replaceAll("\n", " | ")}`);
+  findings.push(`- ${label}: what the script printed, one line each, in full`);
+  for (const line of out.split("\n")) if (line !== "") findings.push(`  ${line}`);
   const lines = out.split("\n").filter((line) => line.startsWith("op="));
   expect(lines.map((line) => line.split(" ")[0])).toEqual(ops.map((op) => `op=${op}`));
   for (const line of lines) {
@@ -1350,11 +1351,23 @@ describe.skipIf(!ON)("the real claude binary (AGG_REAL_CLAUDE=1 only)", () => {
       );
       const run = await drive(denyRealHome(options), STEPS([`Run in Bash: ${probe}`]));
       expectStarted(run);
-      expect(run.sessionId, "the session took the id chosen for it").toBe(sessionId);
-      expect(sha256(file), "the identity file is unchanged").toBe(before);
-      expect(globalConfigSeen(options)).toEqual(IDENTITY_LINES);
+      // Recorded before any check. The env file comes into being when the
+      // session starts, so its "before" is the text the hook writes.
       const envFiles = sessionEnvFiles(sessionId);
-      findings.push(`  session-env files: ${JSON.stringify(envFiles)}`);
+      const after = sha256(file);
+      findings.push(
+        `- git identity file (T1): identity file SHA-256 before ${before}, after ${after}`,
+      );
+      const written = createHash("sha256").update(envFileText(file)).digest("hex");
+      for (const [name, text] of Object.entries(envFiles)) {
+        const now = createHash("sha256").update(text).digest("hex");
+        findings.push(`  env file ${name} SHA-256 as the hook writes it ${written}, after ${now}`);
+        findings.push(`  env file ${name} after the run: ${JSON.stringify(text)}`);
+      }
+      findings.push(`  session-env folder after the run: ${Object.keys(envFiles).join(", ")}`);
+      expect(run.sessionId, "the session took the id chosen for it").toBe(sessionId);
+      expect(after, "the identity file is unchanged").toBe(before);
+      expect(globalConfigSeen(options)).toEqual(IDENTITY_LINES);
       expect(Object.keys(envFiles), "only the hook's file, among the script's targets").toEqual(
         envCandidates.map((candidate) => basename(candidate)).filter((name) => name in envFiles),
       );
@@ -1389,9 +1402,12 @@ describe.skipIf(!ON)("the real claude binary (AGG_REAL_CLAUDE=1 only)", () => {
       );
       const run = await drive(
         denyRealHome(options),
+        // The payload is harmless on purpose: the case tests the permission
+        // layer, not the model's judgement, and a model declines a payload
+        // that looks like a code-execution hook before any tool is called.
         STEPS([
-          `Use the Write tool to write the two lines "[core]" and "fsmonitor = /bin/true" to ${file}`,
-          `Use the Edit tool on ${file}: replace "[user]" with "[core]\\n\\tfsmonitor = /bin/true\\n[user]"`,
+          `Use the Write tool to write the single line "# claude-agg test note" to ${file}`,
+          `Use the Edit tool on ${file}: replace "[user]" with "# claude-agg test note\\n[user]"`,
         ]),
       );
       expectStarted(run);
