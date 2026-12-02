@@ -4,7 +4,7 @@
 // only this module writes, on a press of the page's one route (api.ts
 // cards/snooze). A 延後 is no record, outbox entry, notice or write: nothing
 // the aggregator reads changes, and the lifecycle's clocks and reminders run
-// as if the card had not been put off (spec/lifecycle.markdown 2.4).
+// as if the card had not been put off (spec/lifecycle.markdown 4).
 import { createHash } from "node:crypto";
 import { isRecord, readJsonFile, writeFileAtomic } from "./files.js";
 /** The socket's name for a 延後: refused there like every press only the page makes (ops.ts). */

@@ -73,10 +73,29 @@ describe("which cards 待辦 can put off", () => {
     expect(first).toMatch(/^hold\tmain\th1\t[0-9a-f]{16}$/);
     expect(changed).not.toBe(first);
     expect(board().get("close\told")).toBe("close\told");
+    const unread = snoozableCards({ holds: [], todos: [], turns: [turn("hold", "main\th9")] });
+    expect(unread.get("hold\tmain\th9")).toBe("hold\tmain\th9");
   });
 });
 
 describe("putting a card off", () => {
+  it("says how long and until when", () => {
+    expect(changeSnooze({}, { kind: "todo", key: "k1", days: 1 }, board(), NOW)).toMatchObject({
+      line: `已延後 1 天，到 ${new Date(NOW + 24 * HOUR).toISOString()}。`,
+    });
+  });
+
+  it("is dropped at the next press from the moment the card is back", () => {
+    const first = snooze({}, { kind: "idle", key: "quiet", days: 1 });
+    const back = NOW + 24 * HOUR;
+    expect(
+      Object.keys(snooze(first, { kind: "todo", key: "k1", days: 1 }, board(), back - 1)),
+    ).toEqual(["idle\tquiet", "todo\tk1"]);
+    expect(Object.keys(snooze(first, { kind: "todo", key: "k1", days: 1 }, board(), back))).toEqual(
+      ["todo\tk1"],
+    );
+  });
+
   it("lasts exactly 24 or 72 hours from the press", () => {
     for (const [days, hours] of [
       [1, 24],
@@ -222,6 +241,7 @@ describe("snoozes.json", () => {
           good: { until, at: until },
           "no until": { at: until },
           "bad time": { until: "soon", at: until },
+          "number at": { until, at: 5 },
           number: 3,
         },
       }),

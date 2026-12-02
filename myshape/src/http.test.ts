@@ -378,6 +378,10 @@ describe("the API", () => {
     ).toBe(413);
     expect(rejected.at(-1)?.reason).toBe("body too large");
     expect(apiCalls).toHaveLength(1);
+    const snooze = JSON.stringify({ kind: "todo", key: "x".repeat(64 * 1024), days: 1 });
+    expect((await post("/api/cards/snooze", snooze)).status).toBe(413);
+    expect(rejected.at(-1)?.reason).toBe("body too large");
+    expect(apiCalls).toHaveLength(1);
   });
 
   it("answers 500 without details when the handler throws, and keeps serving", async () => {

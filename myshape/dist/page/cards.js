@@ -146,7 +146,7 @@ export function waitingCount(view, snoozed) {
 const SNOOZE_DAYS = [1, 3];
 /** `card` with `foot` as its last line. */
 function withFoot(card, foot) {
-    if (card instanceof Node && foot instanceof Node)
+    if (card instanceof Node)
         card.appendChild(foot);
     return card;
 }

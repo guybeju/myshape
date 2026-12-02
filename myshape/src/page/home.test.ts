@@ -13,6 +13,7 @@ import {
   waitPart,
 } from "./home.js";
 import type { Actions, Page, View } from "./state.js";
+import { owedLine } from "./tags.js";
 
 /** A board with nothing waiting on the captain, and the saved view `w`. */
 function board(): View {
@@ -354,7 +355,12 @@ describe("延後 on 待辦's cards", () => {
     return {
       ...busy(),
       topics: {
-        ...busy().topics,
+        ...Object.fromEntries(
+          Object.entries(busy().topics).map(([id, topic]) => [
+            id,
+            { ...topic, close_reason: null },
+          ]),
+        ),
         old: { name: "Old", goal: "g", status: "confirmed", close_reason: "做完了" },
       },
       todos: [
@@ -386,6 +392,20 @@ describe("延後 on 待辦's cards", () => {
         { kind: "hold", key: "main\th1", topic: "web" },
         { kind: "hold", key: "main\th2", topic: "web" },
         { kind: "close", key: "old", topic: "old" },
+        { kind: "idle", key: "web", topic: "web" },
+        { kind: "stall", key: "parked", topic: "parked" },
+      ],
+      idle: [{ topic: "web", text: "沒有人處理這個議題", since: "2026-11-01T00:00:00Z" }],
+      stalls: [
+        {
+          key: "parked",
+          topic: "parked",
+          state: "N2",
+          since: "2026-11-01T00:00:00Z",
+          deferred_until: null,
+          asked_at: null,
+          members: [],
+        },
       ],
       writes: [{ id: "w1", state: "failed", text: "沒送到的那筆", error: null, created_at: 1 }],
       snoozes,
@@ -409,11 +429,13 @@ describe("延後 on 待辦's cards", () => {
         .filter((e) => e.tagName === "button")
         .map(textOf),
     );
-  /** Each card's title; a close proposal has none, so its topic id stands in. */
+  /** Each card's title; the lifecycle's cards have none, so their kind and key stand in. */
   const cardTitles = (root: FakeElement): string[] =>
     byClass(root, "card").map((card) => {
       const title = elements(card).find((e) => e.tagName === "b");
-      return title === undefined ? `close:${attr(card, "data-close")}` : textOf(title);
+      if (title !== undefined) return textOf(title);
+      const kind = ["close", "idle", "stall"].find((name) => attr(card, `data-${name}`) !== null);
+      return `${kind}:${attr(card, `data-${kind}`)}`;
     });
 
   it("are two quiet buttons under every card that waits on the captain, and none on a claimed item", () => {
@@ -425,11 +447,16 @@ describe("延後 on 待辦's cards", () => {
       ["延後 1 天", "延後 3 天"],
       [],
     ]);
-    expect(byClass(decide, "card").map((card) => buttonTexts(card))).toEqual([
-      ["延後 1 天", "延後 3 天"],
-      ["延後 1 天", "延後 3 天"],
-      ["延後 1 天", "延後 3 天"],
+    expect(cardTitles(decide)).toEqual([
+      "選區域",
+      "要合併嗎",
+      "close:old",
+      "idle:web",
+      "stall:parked",
     ]);
+    expect(byClass(decide, "card").map((card) => buttonTexts(card))).toEqual(
+      Array.from({ length: 5 }, () => ["延後 1 天", "延後 3 天"]),
+    );
     expect(byClass(part, "snooze", "btns").every((row) => byClass(row, "quiet").length === 2)).toBe(
       true,
     );
@@ -458,6 +485,10 @@ describe("延後 on 待辦's cards", () => {
       ["cards/snooze", { kind: "hold", key: "main\th2", days: 3 }],
       ["cards/snooze", { kind: "close", key: "old", days: 1 }],
       ["cards/snooze", { kind: "close", key: "old", days: 3 }],
+      ["cards/snooze", { kind: "idle", key: "web", days: 1 }],
+      ["cards/snooze", { kind: "idle", key: "web", days: 3 }],
+      ["cards/snooze", { kind: "stall", key: "parked", days: 1 }],
+      ["cards/snooze", { kind: "stall", key: "parked", days: 3 }],
     ]);
   });
 
@@ -481,7 +512,12 @@ describe("延後 on 待辦's cards", () => {
     expect(box.tagName).toBe("details");
     expect(attr(box, "open")).toBeNull();
     expect(cardTitles(box)).toEqual(["登入 VPN", "要合併嗎"]);
-    expect(cardTitles(sectionOf(part, "等你決定"))).toEqual(["選區域", "close:old"]);
+    expect(cardTitles(sectionOf(part, "等你決定"))).toEqual([
+      "選區域",
+      "close:old",
+      "idle:web",
+      "stall:parked",
+    ]);
     expect(cardTitles(sectionOf(part, "要你動手"))).toEqual(["已按"]);
   });
 
@@ -526,7 +562,13 @@ describe("延後 on 待辦's cards", () => {
     const view = cards([{ kind: "hold", key: "main\th2", until: PAST }]);
     const part = waitPart(pageOf(view), view, {} as Actions, null);
     expect(fold(part)).toBeUndefined();
-    expect(cardTitles(sectionOf(part, "等你決定"))).toEqual(["選區域", "要合併嗎", "close:old"]);
+    expect(cardTitles(sectionOf(part, "等你決定"))).toEqual([
+      "選區域",
+      "要合併嗎",
+      "close:old",
+      "idle:web",
+      "stall:parked",
+    ]);
   });
 
   it("under a filter lists only the filter's", () => {
@@ -543,9 +585,42 @@ describe("延後 on 待辦's cards", () => {
       elements(tabBar(page("priority"), view, {} as Actions))
         .filter((element) => element.className.startsWith("count"))
         .map(textOf);
-    expect(count(cards())).toEqual(["5"]);
-    expect(count(putOff())).toEqual(["3"]);
-    expect(count(cards([{ kind: "hold", key: "main\th2", until: PAST }]))).toEqual(["5"]);
+    expect(count(cards())).toEqual(["7"]);
+    expect(count(putOff())).toEqual(["5"]);
+    expect(count(cards([{ kind: "hold", key: "main\th2", until: PAST }]))).toEqual(["7"]);
+  });
+
+  it("leaves the card out of 這個篩選之外還有 until it is back", () => {
+    const owed = (view: View): string =>
+      textOf(owedLine(view, {} as Actions, new Map([["parked", []]])) as unknown as FakeElement);
+    expect(owed(cards())).toBe("這個篩選之外還有：等你決定 3、要你動手 1");
+    expect(owed(putOff())).toBe("這個篩選之外還有：等你決定 2");
+    expect(owed(cards([{ kind: "todo", key: "k1", until: PAST }]))).toBe(
+      "這個篩選之外還有：等你決定 3、要你動手 1",
+    );
+    const setFilter = vi.fn();
+    const line = owedLine(cards(), { setFilter } as unknown as Actions, new Map([["web", []]]));
+    expect((line as unknown as FakeElement).className).toBe("owed red");
+    elements(line)
+      .find((element) => element.tagName === "button")
+      ?.click();
+    expect(setFilter).toHaveBeenCalledWith(expect.objectContaining({ any: [], none: [] }));
+    expect(owedLine(cards(), {} as Actions, null)).toBeNull();
+    const decisions = ["hold\tmain\th1", "hold\tmain\th2", "close\told", "idle\tweb"];
+    const allPutOff = (extra: string[]): View =>
+      cards(
+        [...decisions, ...extra].map((at) => {
+          const [kind, ...key] = at.split("\t");
+          return { kind, key: key.join("\t"), until: AHEAD };
+        }),
+      );
+    const classOf = (view: View): string =>
+      (owedLine(view, {} as Actions, new Map([["parked", []]])) as unknown as FakeElement)
+        .className;
+    expect(owed(allPutOff([]))).toBe("這個篩選之外還有：等你決定 0、要你動手 1");
+    expect(classOf(allPutOff([]))).toBe("owed red");
+    expect(owed(allPutOff(["todo\tk1"]))).toBe("這個篩選之外還有：等你決定 0");
+    expect(classOf(allPutOff(["todo\tk1"]))).toBe("owed");
   });
 });
 

@@ -265,13 +265,13 @@ export function waitingCount(
 const SNOOZE_DAYS = [1, 3];
 
 /** `card` with `foot` as its last line. */
-function withFoot(card: Child, foot: Child): Child {
-  if (card instanceof Node && foot instanceof Node) card.appendChild(foot);
+function withFoot(card: Child, foot: Node): Child {
+  if (card instanceof Node) card.appendChild(foot);
   return card;
 }
 
 /** 「延後 1 天」 and 「延後 3 天」 under a card of 待辦: quiet, one press, no confirmation. */
-function snoozeButtons(actions: Actions, kind: SnoozeKind, key: string): Child {
+function snoozeButtons(actions: Actions, kind: SnoozeKind, key: string): Node {
   return h(
     "div",
     { class: "btns snooze" },
