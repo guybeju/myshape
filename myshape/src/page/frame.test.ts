@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SETTINGS, MISSED_MODES, RANGES, RT_VALUES } from "#board/schedules.js";
-import { byClass, elements, stubDocument, textOf } from "./fake-dom.test-helper.js";
-import type { FakeElement } from "./fake-dom.test-helper.js";
+import { FakeElement, byClass, elements, stubDocument, textOf } from "./fake-dom.test-helper.js";
 import { frame } from "./frame.js";
 import { TABS } from "./filter.js";
 import type { Tab } from "./filter.js";
@@ -220,6 +219,105 @@ describe("the home page's frame", () => {
   });
 });
 
+describe("a program waiting for the captain's confirmation", () => {
+  beforeEach(() => {
+    stubDocument();
+    vi.spyOn(Date, "now").mockReturnValue(NOW);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const PROGRAM = { path: "/opt/agg/plain", sha256: "ab".repeat(32), roles: ["feed", "deliver"] };
+  const KEY = `program:${PROGRAM.path}`;
+
+  /**
+   * A page on `tab` at `hash` with nothing connected and one program to
+   * confirm, opened by `hostname`; `asked` when its first step was pressed.
+   */
+  function waiting(
+    tab: Tab,
+    {
+      hash = "",
+      hostname = "127.0.0.1",
+      asked = false,
+    }: { hash?: string; hostname?: string; asked?: boolean } = {},
+  ): Page {
+    vi.stubGlobal("location", { hash, hostname });
+    const at = page(tab);
+    at.view!.aggregator = {
+      connected: false,
+      unavailable: "deliver 的程式要先在頁面上確認才會執行",
+      confirm: [PROGRAM],
+      binding: { name: "plain" },
+    } as unknown as View["aggregator"];
+    if (asked) at.pending.set(KEY, { confirm: "c", expires_at: 0 } as never);
+    return at;
+  }
+
+  /** The frame's own elements, header to main, without what is inside them. */
+  const top = (all: Child): FakeElement[] =>
+    Array.isArray(all) ? all.flatMap(top) : all instanceof FakeElement ? [all] : [];
+
+  const OFFER = `要接上 plain，看板得在讀取與送出時執行 ${PROGRAM.path}。這支程式不是看板程式目錄 bin/ 裡、和 commit 相同的檔，要你確認一次才會執行。`;
+
+  it("is offered right below the not-connected note, as a note, on every tab and on a topic page", () => {
+    const shapes = (all: Child): string[] =>
+      top(all).map((element) => `${element.tagName}.${element.className}`);
+    const expected = ["header.", "p.note not-connected", "p.note program-confirm", "main."];
+    for (const tab of TABS) {
+      const all = frame(waiting(tab), actions);
+      expect(shapes(all)).toEqual(expected);
+      expect(textOf(byClass(all, "program-confirm")[0]!)).toBe(`${OFFER}確認…`);
+      expect(byClass(all, "banner")).toEqual([]);
+      for (const pane of TABS) expect(byClass(paneOf(all, pane), "program-confirm")).toEqual([]);
+    }
+    expect(shapes(frame(waiting("wait", { hash: "#/topic/web" }), actions))).toEqual(expected);
+  });
+
+  it("asks the board for the first step, then shows the second in the same place", () => {
+    const ask = vi.fn();
+    const first = frame(waiting("queue"), { ask } as unknown as Actions);
+    elements(first)
+      .find((element) => element.tagName === "button" && textOf(element) === "確認…")
+      ?.click();
+    expect(ask).toHaveBeenCalledWith(KEY, "programs/confirm", { role: "feed" });
+    const confirm = vi.fn();
+    const second = top(frame(waiting("queue", { asked: true }), { confirm } as unknown as Actions));
+    expect(second.map((element) => element.className)).toEqual([
+      "",
+      "note not-connected",
+      "confirm",
+      "",
+    ]);
+    expect(textOf(second[2]!)).toBe(
+      `確定讓看板在每次讀取與送出時執行 ${PROGRAM.path} 嗎？確認的是它現在的內容（SHA-256 ${PROGRAM.sha256}）與 config/myshape-aggregator.json 現在的內容；之後兩者有一個改了，看板就不執行，再問你一次。確定執行取消`,
+    );
+    elements(second[2])
+      .find((element) => element.tagName === "button" && textOf(element) === "確定執行")
+      ?.click();
+    expect(confirm).toHaveBeenCalledWith(KEY);
+  });
+
+  it("by the remote name says where to confirm instead of offering 確認…", () => {
+    const all = frame(waiting("more", { hostname: "board.example" }), actions);
+    const [offer] = byClass(all, "program-confirm");
+    expect(textOf(offer!)).toBe(`${OFFER}只能在 PC 上確認：在 PC 的瀏覽器打開看板再按「確認…」。`);
+    expect(
+      elements(all).filter(
+        (element) => element.tagName === "button" && textOf(element).startsWith("確認"),
+      ),
+    ).toEqual([]);
+  });
+
+  it("is not there, nor the note, while connected with nothing to confirm", () => {
+    const all = draw("wait");
+    expect(byClass(all, "program-confirm")).toEqual([]);
+    expect(byClass(all, "not-connected")).toEqual([]);
+  });
+});
+
 describe("the 排程 tab's line and list", () => {
   beforeEach(() => {
     stubDocument();
@@ -248,6 +346,49 @@ describe("the 排程 tab's line and list", () => {
     expect(textOf(named(none, "data-column", "schedules")[0]!)).toContain("沒有排程。");
     const one = schedulesPane(() => undefined);
     expect(textOf(named(one, "data-column", "schedules")[0]!)).not.toContain("沒有排程。");
+  });
+
+  /** The 排程 pane's schedule cards when `waiting` of the schedules on `topics` wait for 啟用. */
+  function scheduleCards(topics: string[], waiting: string[], with_: Actions = actions) {
+    const pane = schedulesPane((view) => {
+      const [first] = view.schedules.series;
+      view.schedules.series = topics.map((topic) => ({
+        ...first!,
+        id: topic,
+        topic,
+        rings: !waiting.includes(topic),
+        awaiting_enable: waiting.includes(topic),
+      }));
+    }, with_);
+    return elements(pane).filter((element) => element.getAttribute("data-schedule") !== null);
+  }
+
+  it("has the topic page's 啟用 on a card waiting for it, and sends the same", () => {
+    const send = vi.fn();
+    const [waiting, other] = scheduleCards(["weekly", "parked"], ["weekly"], {
+      send,
+    } as unknown as Actions);
+    expect(textOf(waiting!)).toContain("等你按啟用");
+    expect(buttons(waiting!).map(textOf)).toEqual(["Weekly", "啟用（並把它標成看過）"]);
+    buttons(waiting!)
+      .find((button) => textOf(button) === "啟用（並把它標成看過）")
+      ?.click();
+    expect(send).toHaveBeenCalledWith("schedules/seen", {});
+    expect(buttons(other!).map(textOf)).toEqual(["Parked"]);
+    expect(byClass(other!, "btns")).toEqual([]);
+  });
+
+  it("says 啟用 enables every waiting schedule, an archived topic's too, which has no card", () => {
+    const both = scheduleCards(["weekly", "parked"], ["weekly", "parked"]);
+    for (const card of both)
+      expect(buttons(card).map(textOf).slice(1)).toEqual([
+        "啟用（aggregator 建的 2 筆新排程會一起啟用，並標成看過）",
+      ]);
+    const archived = scheduleCards(["weekly", "old"], ["weekly", "old"]);
+    expect(archived.map((card) => card.getAttribute("data-schedule"))).toEqual(["weekly"]);
+    expect(buttons(archived[0]!).map(textOf).slice(1)).toEqual([
+      "啟用（aggregator 建的 2 筆新排程會一起啟用，並標成看過）",
+    ]);
   });
 
   it("offers the agent's recent changes only when there are some, and opens or closes them", () => {

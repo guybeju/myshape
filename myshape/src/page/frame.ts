@@ -1,7 +1,8 @@
 // The page around the content: header, the banners that say what is wrong, and
 // the choice between the home page and a topic page. The programs waiting for
-// the captain's confirmation go to the home page's 更多 tab; 用量 goes in the
-// home page's header, so every tab shows it.
+// the captain's confirmation go right below the not-connected note, so every
+// tab and topic page shows them; 用量 goes in the home page's header, so every
+// tab shows it.
 import { h } from "./dom.js";
 import type { Child } from "./dom.js";
 import { hasFilter } from "./filter.js";
@@ -86,8 +87,8 @@ function confirmStart(actions: Actions, key: string, role: ProgramView["roles"][
  * steps that show its full path; the board checks both steps against the
  * program and binding as they are then.
  */
-function programConfirm(page: Page, actions: Actions, program: ProgramView): Child {
-  const name = page.view?.aggregator.binding?.name ?? "aggregator";
+function programConfirm(page: Page, view: View, actions: Actions, program: ProgramView): Child {
+  const name = view.aggregator.binding?.name ?? "aggregator";
   const roles = program.roles.map((role) => ROLE_WORD[role]).join("與");
   const key = `program:${program.path}`;
   const role = program.roles[0] ?? "deliver";
@@ -116,10 +117,17 @@ function programConfirm(page: Page, actions: Actions, program: ProgramView): Chi
   );
 }
 
-function programConfirms(page: Page, actions: Actions): Child {
-  return (page.view?.aggregator.confirm ?? []).map((program) =>
-    programConfirm(page, actions, program),
-  );
+/**
+ * The not-connected note and, right below it, each program waiting for the
+ * captain's confirmation: the note says why nothing is connected, the
+ * confirmation is how to connect. Both are notes, not banners, though drawn
+ * among them, first.
+ */
+function connectionNotes(page: Page, view: View, actions: Actions): Child {
+  return [
+    notConnectedNote(view),
+    view.aggregator.confirm.map((program) => programConfirm(page, view, actions, program)),
+  ];
 }
 
 function banners(page: Page, actions: Actions): Child {
@@ -143,7 +151,12 @@ function banners(page: Page, actions: Actions): Child {
       : null,
     view === null
       ? null
-      : [notConnectedNote(view), staleBanner(view), versionBanner(view), ledgerBanner(view)],
+      : [
+          connectionNotes(page, view, actions),
+          staleBanner(view),
+          versionBanner(view),
+          ledgerBanner(view),
+        ],
     page.notice === null
       ? null
       : h(
@@ -194,9 +207,7 @@ function loading(page: Page): Child {
 }
 
 function content(page: Page, view: View, actions: Actions, topic: string | null): Child {
-  return topic === null
-    ? home(page, view, actions, programConfirms(page, actions))
-    : topicPage(page, view, actions, topic);
+  return topic === null ? home(page, view, actions) : topicPage(page, view, actions, topic);
 }
 
 export function frame(page: Page, actions: Actions): Child {

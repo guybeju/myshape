@@ -5,6 +5,7 @@ import { TABS, isShown, resolveFilter, shownTopics } from "./filter.js";
 import { ORDER_LABEL } from "./sort.js";
 import { FILTER_PANEL, filterPanel, hashtagBar, mergeTagNote, owedLine } from "./tags.js";
 import { schedulesPart } from "./schedule-parts.js";
+import { awaitingEnableCount, listedSeries } from "./schedules.js";
 import { lifecycleSettings, snoozedCard, undelivered, waitCards, waitTodo, waitingCount, } from "./cards.js";
 import { queuePart, queueTopics } from "./queues.js";
 import { snoozedAt } from "./snooze.js";
@@ -166,12 +167,11 @@ function archivedBox(view, actions, shown) {
     return h("details", { "data-key": "archived" }, h("summary", {}, `已封存 ${archived.length}`), archived.map(([id, topic]) => h("div", { class: "card" }, h("button", { class: "link", onclick: () => actions.open(id) }, topic.name), h("div", { class: "goal" }, topic.goal), h("div", { class: "btns" }, h("button", { onclick: () => actions.topic("reopen", { id }) }, "重開（放「一般」）")))));
 }
 /**
- * 更多: the programs waiting for the captain's confirmation first, then the
- * settings and 已封存.
+ * 更多: the settings and 已封存. The programs waiting for the captain's
+ * confirmation are not here but below the not-connected note (frame.ts).
  */
-function morePart(page, view, actions, confirms, shown) {
+function morePart(page, view, actions, shown) {
     return [
-        confirms,
         hashtagBar(page, view, actions),
         lifecycleSettings(page, actions, view),
         archivedBox(view, actions, shown),
@@ -181,10 +181,14 @@ function waitingPill(view) {
     const count = waitingCount(view, snoozedAt(view, Date.now()));
     return h("span", { class: count > 0 ? "count red" : "count" }, count);
 }
-function confirmDot(view) {
-    return view.aggregator.confirm.length > 0
-        ? h("span", { class: "dot-new", title: "有程式等你確認" })
-        : null;
+/**
+ * The schedules waiting for the captain's 啟用 that the 排程 tab lists with no
+ * filter, red like 待辦's; nothing when none waits. An archived topic's is not
+ * listed, so it is not counted: the mark points only at cards that have 啟用.
+ */
+function enablePill(view) {
+    const count = awaitingEnableCount({ series: listedSeries(view.schedules, view.topics, null) });
+    return count > 0 ? h("span", { class: "count red", title: "等你按啟用的排程" }, count) : null;
 }
 const TAB_LABEL = {
     wait: "待辦",
@@ -195,15 +199,16 @@ const TAB_LABEL = {
 };
 /**
  * The tabs: above the page on a wide screen and at the bottom of a narrow one.
- * 待辦 always shows its count; 更多 has a dot while a program waits for confirmation.
+ * 待辦 always shows its count; 排程 shows how many schedules wait for 啟用,
+ * only while one does.
  */
 export function tabBar(page, view, actions) {
     const marks = {
         wait: waitingPill(view),
         queue: null,
-        schedules: null,
+        schedules: enablePill(view),
         activity: null,
-        more: confirmDot(view),
+        more: null,
     };
     return h("nav", { class: "tabs" }, TABS.map((tab) => h("button", {
         class: tab === page.tab ? "on" : "",
@@ -214,11 +219,11 @@ export function tabBar(page, view, actions) {
 function pane(tab, content) {
     return h("div", { class: "pane", "data-pane": tab }, content);
 }
-/** The home page; `confirms` are the programs waiting for the captain's confirmation (frame.ts). */
-export function home(page, view, actions, confirms) {
+/** The home page, below the banners and notes frame.ts draws. */
+export function home(page, view, actions) {
     const shown = shownOf(page, view);
     return [
         page.open.has(FILTER_PANEL) ? filterPanel(page, view, actions) : null,
-        h("div", { class: "home", "data-tab": page.tab }, tabBar(page, view, actions), owedLine(view, actions, shown), pane("wait", waitPart(page, view, actions, shown)), pane("queue", queuePart(page, view, actions, shown)), pane("schedules", schedulesPart(page, view, actions, shown)), pane("activity", activityPart(view, actions, shown)), pane("more", morePart(page, view, actions, confirms, shown))),
+        h("div", { class: "home", "data-tab": page.tab }, tabBar(page, view, actions), owedLine(view, actions, shown), pane("wait", waitPart(page, view, actions, shown)), pane("queue", queuePart(page, view, actions, shown)), pane("schedules", schedulesPart(page, view, actions, shown)), pane("activity", activityPart(view, actions, shown)), pane("more", morePart(page, view, actions, shown))),
     ];
 }

@@ -1,6 +1,6 @@
 import { h } from "./dom.js";
 import { draftInput, recentCard, settingsTable, topicLink } from "./parts.js";
-import { FORM_DAYS, STATE_LABEL, enableLabel, flipDay, formBody, formDays, formHints, lastMissed, lockLabel, listedSeries, liveNow, nextLine, outcomeLabel, rtHint, scheduleOn, settingWords, silentReason, } from "./schedules.js";
+import { FORM_DAYS, STATE_LABEL, awaitingEnableCount, enableLabel, flipDay, formBody, formDays, formHints, lastMissed, lockLabel, listedSeries, liveNow, nextLine, outcomeLabel, rtHint, scheduleOn, settingWords, silentReason, } from "./schedules.js";
 import { agentName } from "./state.js";
 function rtPill(rt) {
     return rt === "none" ? null : h("span", { class: `pill rt ${rt}` }, rt);
@@ -49,10 +49,15 @@ function marks(view, card) {
 }
 /**
  * 排程: a card for each of `cards`, the scheduled topics. They stay in 暫緩;
- * their time, not a drag, brings them into 現在.
+ * their time, not a drag, brings them into 現在. A card waiting for 啟用 has
+ * the topic page's 啟用 button too.
  */
 function scheduleColumn(view, actions, cards) {
-    return h("div", { class: "schedules", "data-column": "schedules" }, h("h3", {}, "排程（照時間進「現在」）"), cards.length === 0 ? h("div", { class: "note" }, "沒有排程。") : null, cards.map((card) => h("div", { class: "card", "data-schedule": card.id }, topicLink(view, card.topic, actions), h("div", { class: "note" }, nextLine(card)), h("div", { class: "meta" }, marks(view, card)))));
+    return h("div", { class: "schedules", "data-column": "schedules" }, h("h3", {}, "排程（照時間進「現在」）"), cards.length === 0 ? h("div", { class: "note" }, "沒有排程。") : null, cards.map((card) => h("div", { class: "card", "data-schedule": card.id }, topicLink(view, card.topic, actions), h("div", { class: "note" }, nextLine(card)), h("div", { class: "meta" }, marks(view, card)), 
+    // checked here too, so a card that does not wait has no empty .btns row
+    card.awaiting_enable
+        ? h("div", { class: "btns" }, enableButton(view, actions, card))
+        : null)));
 }
 // ---------------------------------------------------------------- the line on the home page
 const SETTING_LABEL = {
@@ -199,8 +204,7 @@ function lockButton(actions, card, lock) {
 function enableButton(view, actions, card) {
     if (!card.awaiting_enable)
         return null;
-    const waiting = view.schedules.series.filter((entry) => entry.awaiting_enable).length;
-    return h("button", { class: "primary", onclick: () => actions.send("schedules/seen", {}) }, enableLabel(waiting, agentName()));
+    return h("button", { class: "primary", onclick: () => actions.send("schedules/seen", {}) }, enableLabel(awaitingEnableCount(view.schedules), agentName()));
 }
 function deleteControl(page, actions, card) {
     const key = `schedule-delete:${card.topic}`;

@@ -18,6 +18,15 @@ export function scheduledTopics(schedules) {
 export function listedSeries(schedules, topics, shown) {
     return schedules.series.filter((card) => isShown(shown, card.topic) && topics[card.topic]?.status !== "archived");
 }
+/**
+ * How many of `schedules` the aggregator made wait for the captain's 啟用.
+ * One press enables every one of them, archived topics' too, so 啟用's words
+ * count all the board sends; the 排程 tab counts only those it can list
+ * with no filter (home.ts).
+ */
+export function awaitingEnableCount(schedules) {
+    return schedules.series.filter((card) => card.awaiting_enable).length;
+}
 /** The schedule on `topic`, if it has one. */
 export function scheduleOn(schedules, topic) {
     return schedules.series.find((card) => card.topic === topic);
