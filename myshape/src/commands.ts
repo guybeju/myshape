@@ -6,6 +6,7 @@
 // Every run is an argument array for execFile (no shell), with captain text
 // only on stdin, and gets a short fixed environment, never the starter's.
 import { execFile } from "node:child_process";
+import path from "node:path";
 import type { Role } from "./binding.js";
 import type { BoardConfig } from "./layout.js";
 
@@ -119,11 +120,12 @@ export function roleFor(command: AllowedCommand): Role {
 }
 
 /** PATH without its empty and relative entries, which would search the working directory. */
-export function absolutePath(value: string): string {
+export function absolutePath(value: string, platform: NodeJS.Platform = process.platform): string {
+  const paths = platform === "win32" ? path.win32 : path.posix;
   return value
-    .split(":")
-    .filter((entry) => entry.startsWith("/"))
-    .join(":");
+    .split(paths.delimiter)
+    .filter((entry) => paths.isAbsolute(entry))
+    .join(paths.delimiter);
 }
 
 /**
@@ -147,6 +149,23 @@ export type ProgramGate = (role: Role) => { program: string } | { blocked: strin
 export type CommandRunner = (command: AllowedCommand, timeoutMs: number) => Promise<CommandResult>;
 
 /** Builds the runner bound to one home, whose programs `gate` allows. */
+/**
+ * The file and arguments that start `program`. Windows runs no script by its
+ * shebang line, so there a JavaScript program (.js, .mjs, .cjs) runs under
+ * the node that runs the board; everywhere else, and for any other file, the
+ * program itself is started.
+ */
+export function launchFor(
+  program: string,
+  args: string[],
+  platform: NodeJS.Platform = process.platform,
+): { file: string; args: string[] } {
+  if (platform === "win32" && /\.[cm]?js$/i.test(program)) {
+    return { file: process.execPath, args: [program, ...args] };
+  }
+  return { file: program, args };
+}
+
 export function commandRunner(config: BoardConfig, gate: ProgramGate): CommandRunner {
   return (command, timeoutMs) =>
     new Promise((resolve) => {
@@ -164,9 +183,10 @@ export function commandRunner(config: BoardConfig, gate: ProgramGate): CommandRu
         resolve({ code: null, stdout: "", stderr: "", blocked: allowed.blocked });
         return;
       }
+      const launch = launchFor(allowed.program, invocation.args);
       const child = execFile(
-        allowed.program,
-        invocation.args,
+        launch.file,
+        launch.args,
         {
           env: programEnv(process.env, config.home),
           timeout: timeoutMs,

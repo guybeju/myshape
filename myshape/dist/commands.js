@@ -6,6 +6,7 @@
 // Every run is an argument array for execFile (no shell), with captain text
 // only on stdin, and gets a short fixed environment, never the starter's.
 import { execFile } from "node:child_process";
+import path from "node:path";
 /**
  * The only names the board copies from its own environment into each
  * program's, when set; MYSHAPE_HOME is the board's own (contracts section 7).
@@ -93,11 +94,12 @@ export function roleFor(command) {
     }
 }
 /** PATH without its empty and relative entries, which would search the working directory. */
-export function absolutePath(value) {
+export function absolutePath(value, platform = process.platform) {
+    const paths = platform === "win32" ? path.win32 : path.posix;
     return value
-        .split(":")
-        .filter((entry) => entry.startsWith("/"))
-        .join(":");
+        .split(paths.delimiter)
+        .filter((entry) => paths.isAbsolute(entry))
+        .join(paths.delimiter);
 }
 /**
  * The environment every program gets: the listed names the board has, with
@@ -115,6 +117,18 @@ export function programEnv(own, home) {
     return env;
 }
 /** Builds the runner bound to one home, whose programs `gate` allows. */
+/**
+ * The file and arguments that start `program`. Windows runs no script by its
+ * shebang line, so there a JavaScript program (.js, .mjs, .cjs) runs under
+ * the node that runs the board; everywhere else, and for any other file, the
+ * program itself is started.
+ */
+export function launchFor(program, args, platform = process.platform) {
+    if (platform === "win32" && /\.[cm]?js$/i.test(program)) {
+        return { file: process.execPath, args: [program, ...args] };
+    }
+    return { file: program, args };
+}
 export function commandRunner(config, gate) {
     return (command, timeoutMs) => new Promise((resolve) => {
         let role;
@@ -132,7 +146,8 @@ export function commandRunner(config, gate) {
             resolve({ code: null, stdout: "", stderr: "", blocked: allowed.blocked });
             return;
         }
-        const child = execFile(allowed.program, invocation.args, {
+        const launch = launchFor(allowed.program, invocation.args);
+        const child = execFile(launch.file, launch.args, {
             env: programEnv(process.env, config.home),
             timeout: timeoutMs,
             maxBuffer: MAX_OUTPUT_BYTES,

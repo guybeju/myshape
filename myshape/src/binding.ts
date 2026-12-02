@@ -21,6 +21,12 @@ const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 // A path relative to the code root under bin/, written plainly: every part
 // starts with a letter, a digit or "_", so "." and ".." never pass.
 const EXEMPT_CANDIDATE = /^bin\/(?:[A-Za-z0-9_][A-Za-z0-9._-]*\/)*[A-Za-z0-9_][A-Za-z0-9._-]*$/;
+// Whether a file's owner and permission bits say who may run and write it. On
+// Windows they do not: NTFS keeps access in ACLs, Node reports every file as
+// mode 0666 (0444 when read-only) with no execute bits and uid 0, and the
+// board has no uid of its own. There the owner and mode checks are skipped;
+// the page's confirmation of the program's SHA-256 still holds every run.
+const POSIX_PERMISSIONS = process.platform !== "win32";
 
 export type Role = "feed" | "deliver";
 export const ROLES: readonly Role[] = ["feed", "deliver"];
@@ -87,8 +93,9 @@ function bindingFileProblem(file: string, uid: number): string | null {
   const stat = fs.lstatSync(file);
   if (stat.isSymbolicLink()) return "是符號連結";
   if (!stat.isFile()) return "不是一般檔案";
-  if (stat.uid !== uid) return `擁有者不是執行看板的帳號（uid ${uid}）`;
-  if ((stat.mode & 0o002) !== 0) return `別的帳號也能寫（權限 ${modeText(stat.mode)}）`;
+  if (POSIX_PERMISSIONS && stat.uid !== uid) return `擁有者不是執行看板的帳號（uid ${uid}）`;
+  if (POSIX_PERMISSIONS && (stat.mode & 0o002) !== 0)
+    return `別的帳號也能寫（權限 ${modeText(stat.mode)}）`;
   if (stat.size > BINDING_MAX_BYTES) return `超過 ${BINDING_MAX_BYTES} 位元組`;
   return null;
 }
@@ -150,6 +157,7 @@ export interface CheckInput {
 function fileProblem(program: string, stat: fs.Stats, uid: number): string | null {
   if (stat.isSymbolicLink()) return `${program} 是符號連結，看板不執行符號連結`;
   if (!stat.isFile()) return `${program} 不是一般檔案`;
+  if (!POSIX_PERMISSIONS) return null;
   if ((stat.mode & 0o111) === 0) return `${program} 不能執行（權限 ${modeText(stat.mode)}）`;
   if (stat.uid !== uid) return `${program} 的擁有者不是執行看板的帳號（uid ${uid}）`;
   if ((stat.mode & 0o002) !== 0)
@@ -169,7 +177,7 @@ export function checkProgram(written: string, input: CheckInput): ProgramCheck {
   const problem = fileProblem(program, stat, input.uid);
   if (problem !== null) return { ok: false, path: program, reason: problem, confirm: null };
   if (input.exempt(written)) return { ok: true, path: program };
-  if ((stat.mode & 0o020) !== 0) {
+  if (POSIX_PERMISSIONS && (stat.mode & 0o020) !== 0) {
     const reason =
       `${program} 的群組也能寫（權限 ${modeText(stat.mode)}）；需要確認的程式不能讓群組寫，` +
       `確認了也不執行。要用它，只改這一個檔：chmod g-w ${program}`;

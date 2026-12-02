@@ -34,7 +34,7 @@ import type { ProgramGate } from "./commands.js";
 import { isConfirmed } from "./confirmations.js";
 import { Journal, MAIN_HOME, Offsets, SUMMARY_KINDS, SUMMARY_MAX, Summaries } from "./journal.js";
 import type { Summary } from "./journal.js";
-import { boardPaths, parseConfigArgs } from "./layout.js";
+import { boardPaths, parseConfigArgs, socketIsFile } from "./layout.js";
 import type { BoardConfig, BoardPaths } from "./layout.js";
 import { MAX_REQUEST_BYTES } from "./protocol.js";
 import type { BoardRequest, BoardResponse, HealthData } from "./protocol.js";
@@ -861,7 +861,7 @@ function shutdown(
   service.ipc?.close();
   service.web.close();
   for (const file of [service.paths.socket, service.paths.pid]) {
-    fs.rmSync(file, { force: true });
+    if (socketIsFile(file)) fs.rmSync(file, { force: true });
   }
   process.exit(0);
 }
@@ -1415,7 +1415,7 @@ function serveBrowser(service: Service): void {
 
 function bindSocket(service: Service): void {
   const { paths } = service;
-  fs.rmSync(paths.socket, { force: true });
+  if (socketIsFile(paths.socket)) fs.rmSync(paths.socket, { force: true });
   const ipc = net.createServer((connection) => serveConnection(service, connection));
   ipc.on("error", (error) =>
     failStartup(paths, `socket 綁不起來（${error.message}）`, "檢查 state/myshape 的權限"),
@@ -1478,7 +1478,7 @@ function main(): void {
   const { config } = parseConfigArgs(process.argv.slice(2));
   const paths = boardPaths(config);
   const socketBytes = Buffer.byteLength(paths.socket);
-  if (socketBytes > SOCKET_PATH_MAX) {
+  if (socketIsFile(paths.socket) && socketBytes > SOCKET_PATH_MAX) {
     failStartup(
       paths,
       `socket 路徑太長（${socketBytes} 位元組，上限 ${SOCKET_PATH_MAX}）`,

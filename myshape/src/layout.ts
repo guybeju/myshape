@@ -1,5 +1,6 @@
 // Where the board keeps its files. One place, so the service and the client
 // can never disagree about a path.
+import crypto from "node:crypto";
 import path from "node:path";
 import { BINDING_NAME } from "./binding.js";
 
@@ -70,12 +71,37 @@ export interface BoardPaths {
   snoozes: string;
 }
 
+/**
+ * Where the service listens for myshape.sh. A Unix socket in the runtime
+ * directory, except on Windows, where Node cannot bind a socket at a file path
+ * (listen fails with EACCES) and listens on a named pipe instead. Pipe names
+ * share one machine-wide namespace, so the name carries a hash of the runtime
+ * directory: each home still gets a pipe of its own.
+ */
+export function socketPath(
+  runtimeDir: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  if (platform !== "win32") return path.posix.join(runtimeDir, "board.sock");
+  const key = crypto
+    .createHash("sha256")
+    .update(path.win32.resolve(runtimeDir).toLowerCase())
+    .digest("hex")
+    .slice(0, 32);
+  return `\\\\.\\pipe\\myshape-board-${key}`;
+}
+
+/** Whether the socket is a file that a stale run can leave behind (a named pipe is not). */
+export function socketIsFile(socket: string): boolean {
+  return !socket.startsWith("\\\\.\\pipe\\");
+}
+
 export function boardPaths(config: Pick<BoardConfig, "state" | "data" | "config">): BoardPaths {
   const runtimeDir = path.join(config.state, "myshape");
   const boardDataDir = path.join(config.data, "myshape");
   return {
     runtimeDir,
-    socket: path.join(runtimeDir, "board.sock"),
+    socket: socketPath(runtimeDir),
     token: path.join(runtimeDir, "token"),
     port: path.join(runtimeDir, "port"),
     pid: path.join(runtimeDir, "pid"),

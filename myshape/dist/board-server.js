@@ -20,7 +20,7 @@ import { ROLES, checkRole, readBinding, roleReason } from "./binding.js";
 import { TASK_ID, commandRunner } from "./commands.js";
 import { isConfirmed } from "./confirmations.js";
 import { Journal, MAIN_HOME, Offsets, SUMMARY_KINDS, SUMMARY_MAX, Summaries } from "./journal.js";
-import { boardPaths, parseConfigArgs } from "./layout.js";
+import { boardPaths, parseConfigArgs, socketIsFile } from "./layout.js";
 import { MAX_REQUEST_BYTES } from "./protocol.js";
 import { DispatchNotifier, fileStore } from "./notifier.js";
 import { DEFAULT_TIMINGS, Poller } from "./poller.js";
@@ -690,7 +690,8 @@ function shutdown(service) {
     service.ipc?.close();
     service.web.close();
     for (const file of [service.paths.socket, service.paths.pid]) {
-        fs.rmSync(file, { force: true });
+        if (socketIsFile(file))
+            fs.rmSync(file, { force: true });
     }
     process.exit(0);
 }
@@ -1188,7 +1189,8 @@ function serveBrowser(service) {
 }
 function bindSocket(service) {
     const { paths } = service;
-    fs.rmSync(paths.socket, { force: true });
+    if (socketIsFile(paths.socket))
+        fs.rmSync(paths.socket, { force: true });
     const ipc = net.createServer((connection) => serveConnection(service, connection));
     ipc.on("error", (error) => failStartup(paths, `socket 綁不起來（${error.message}）`, "檢查 state/myshape 的權限"));
     const previousMask = process.umask(0o177);
@@ -1246,7 +1248,7 @@ function main() {
     const { config } = parseConfigArgs(process.argv.slice(2));
     const paths = boardPaths(config);
     const socketBytes = Buffer.byteLength(paths.socket);
-    if (socketBytes > SOCKET_PATH_MAX) {
+    if (socketIsFile(paths.socket) && socketBytes > SOCKET_PATH_MAX) {
         failStartup(paths, `socket 路徑太長（${socketBytes} 位元組，上限 ${SOCKET_PATH_MAX}）`, "home 的路徑太深，請把 home 搬到較短的路徑");
     }
     const web = http.createServer((_request, response) => {

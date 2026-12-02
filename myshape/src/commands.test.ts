@@ -5,9 +5,11 @@ import { afterAll, describe, expect, it } from "vitest";
 import {
   CommandRefused,
   PROGRAM_ENV_NAMES,
+  absolutePath,
   commandRunner,
   directTextProblem,
   invocationFor,
+  launchFor,
   programEnv,
   roleFor,
 } from "./commands.js";
@@ -125,14 +127,54 @@ describe("programEnv", () => {
     expect(PROGRAM_ENV_NAMES).toEqual(["PATH", "HOME", "LANG", "TMPDIR"]);
   });
 
-  it("drops empty and relative PATH entries and keeps the rest in order", () => {
-    expect(programEnv({ PATH: ":/usr/bin::.:bin:/bin:" }, "/h")["PATH"]).toBe("/usr/bin:/bin");
-    expect(programEnv({ PATH: "" }, "/h")["PATH"]).toBe("");
-  });
+  it.skipIf(process.platform === "win32")(
+    "drops empty and relative PATH entries and keeps the rest in order",
+    () => {
+      expect(programEnv({ PATH: ":/usr/bin::.:bin:/bin:" }, "/h")["PATH"]).toBe("/usr/bin:/bin");
+      expect(programEnv({ PATH: "" }, "/h")["PATH"]).toBe("");
+    },
+  );
 
   it("does not let the starter's MYSHAPE_HOME through", () => {
     expect(programEnv({ MYSHAPE_HOME: "/other" }, "/the/home")).toEqual({
       MYSHAPE_HOME: "/the/home",
+    });
+  });
+});
+
+describe("absolutePath", () => {
+  it("keeps absolute POSIX entries split on ':'", () => {
+    expect(absolutePath(":/usr/bin::.:bin:/bin:", "linux")).toBe("/usr/bin:/bin");
+  });
+
+  it("splits a Windows PATH on ';' and keeps its drive-letter entries", () => {
+    expect(absolutePath("C:\\Windows;;.;bin;D:\\tools\\bin;", "win32")).toBe(
+      "C:\\Windows;D:\\tools\\bin",
+    );
+  });
+});
+
+describe("launchFor", () => {
+  it("starts the program itself off Windows", () => {
+    expect(launchFor("/x/agg.mjs", ["feed"], "linux")).toEqual({
+      file: "/x/agg.mjs",
+      args: ["feed"],
+    });
+  });
+
+  it("runs a JavaScript program under node on Windows", () => {
+    for (const program of ["C:\\x\\agg.mjs", "C:\\x\\agg.js", "C:\\x\\agg.CJS"]) {
+      expect(launchFor(program, ["deliver"], "win32")).toEqual({
+        file: process.execPath,
+        args: [program, "deliver"],
+      });
+    }
+  });
+
+  it("starts any other program itself on Windows", () => {
+    expect(launchFor("C:\\x\\agg.exe", ["feed"], "win32")).toEqual({
+      file: "C:\\x\\agg.exe",
+      args: ["feed"],
     });
   });
 });
