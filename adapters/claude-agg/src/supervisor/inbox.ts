@@ -8,6 +8,8 @@
 //   - `notice` about a task's 要你動手 item: kept for that task's resume;
 //   - `notice` about a schedule's occurrence (coming up, due, missed): kept
 //     for the supervisor's schedule step; one the captain closed: handled;
+//   - `stall.nudge`: the cards it names (nudge.ts), kept until each is settled;
+//   - `summary.missing`: the gap it names, for the supervisor to fill;
 //   - anything else: handled (the board files say what changed).
 // An action stays in inbox/ until it has been handed on, so a restart
 // finds it again; only then is it moved to inbox/handled/.
@@ -15,6 +17,7 @@
 import type { HoldEntry, TaskEntry } from "#agg/state-files.js";
 
 import { RT_VALUES, type Rt } from "./board-files.js";
+import { nudgeCards, summaryGap, type Card, type NudgeFile, type SummaryGap } from "./nudge.js";
 import { isOccurrenceKey, keyAt, type ScheduleNotice } from "./occurrences.js";
 
 type Json = Record<string, unknown>;
@@ -37,6 +40,10 @@ export type Action =
       by: string;
       /** The occurrence a schedule notice is about, or null for any other notice. */
       schedule: ScheduleNotice | null;
+      /** The cards a `stall.nudge` names, or null for any other notice. */
+      nudge: readonly Card[] | null;
+      /** The gap a `summary.missing` names, or null for any other notice or an unusable one. */
+      gap: SummaryGap | null;
     };
 
 /** One landed action: its file name in inbox/, when it landed, and what it says. */
@@ -122,12 +129,15 @@ function parseScheduleNotice(event: string, record: Json): ScheduleNotice | null
 function parseNotice(record: Json): Action | undefined {
   const event = str(record["event"]);
   if (event === undefined) return undefined;
+  const text = textOf(record["text"]);
   return {
     kind: "notice",
     event,
     item: parseTodoRef(record["item"]),
     by: str(record["by"]) ?? "",
     schedule: parseScheduleNotice(event, record),
+    nudge: event === "stall.nudge" ? nudgeCards(text) : null,
+    gap: event === "summary.missing" ? summaryGap(text) : null,
   };
 }
 
@@ -186,16 +196,25 @@ export interface Sorted {
   inputs: Map<string, InboxItem[]>;
   /** Notices that an occurrence is coming up, is due, or was missed, oldest first. */
   schedule: ScheduleItem[];
+  /** `stall.nudge` notices that name at least one card, oldest first. */
+  nudges: NudgeFile[];
+  /** `summary.missing` notices that name a gap, oldest first. */
+  gaps: GapItem[];
 }
 
 /** A landed notice about an occurrence the supervisor acts on. */
 export type ScheduleItem = InboxItem & { kind: "notice"; schedule: ScheduleNotice };
+
+/** A landed `summary.missing` notice with the gap it names. */
+export type GapItem = InboxItem & { kind: "notice"; gap: SummaryGap };
 
 export const INBOX_LOG = {
   ended: (task: string) => `direct for ${task} came after its worker ended; not passed on`,
   notHandled: (event: string) => `notice ${event} is not handled in this version`,
   noOccurrence: (event: string) => `notice ${event} names no occurrence it can use; not acted on`,
   closed: (key: string) => `the user ended occurrence ${key} on the page`,
+  noCard: "notice stall.nudge names no card it can use; not acted on",
+  noGap: "notice summary.missing names no task of home main it can use; not acted on",
 } as const;
 
 const ENDED = new Set(["done", "failed"]);
@@ -265,6 +284,26 @@ function sortDirect(item: InboxItem & { kind: "direct" }, view: InboxView, sorte
   }
 }
 
+function sortNudge(item: InboxItem & { kind: "notice" }, sorted: Sorted): void {
+  const cards = item.nudge ?? [];
+  if (cards.length === 0) sorted.retire.push({ item, log: INBOX_LOG.noCard });
+  else sorted.nudges.push({ file: item.file, cards });
+}
+
+function sortGap(item: InboxItem & { kind: "notice" }, sorted: Sorted): void {
+  const { gap } = item;
+  if (gap === null) sorted.retire.push({ item, log: INBOX_LOG.noGap });
+  else sorted.gaps.push({ ...item, gap });
+}
+
+/** Sorts a notice by its event: a schedule's, a nudge, a missing summary, or another. */
+function sortAnyNotice(item: InboxItem & { kind: "notice" }, view: InboxView, sorted: Sorted) {
+  if (item.event.startsWith("schedule.")) sortScheduleNotice(item, sorted);
+  else if (item.event === "stall.nudge") sortNudge(item, sorted);
+  else if (item.event === "summary.missing") sortGap(item, sorted);
+  else sortNotice(item, view, sorted);
+}
+
 function sortOne(item: InboxItem, view: InboxView, sorted: Sorted): void {
   switch (item.kind) {
     case "message":
@@ -274,9 +313,7 @@ function sortOne(item: InboxItem, view: InboxView, sorted: Sorted): void {
     case "answer":
       return sortAnswer(item, view, sorted);
     case "notice":
-      return item.event.startsWith("schedule.")
-        ? sortScheduleNotice(item, sorted)
-        : sortNotice(item, view, sorted);
+      return sortAnyNotice(item, view, sorted);
     case "tag":
       sorted.retire.push({ item });
   }
@@ -291,6 +328,8 @@ export function sortInbox(items: readonly InboxItem[], view: InboxView): Sorted 
     messages: new Map(),
     inputs: new Map(),
     schedule: [],
+    nudges: [],
+    gaps: [],
   };
   const ordered = items.toSorted(
     (a, b) => a.receivedMs - b.receivedMs || a.file.localeCompare(b.file),
