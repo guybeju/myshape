@@ -195,7 +195,7 @@ export const INBOX_LOG = {
   ended: (task: string) => `direct for ${task} came after its worker ended; not passed on`,
   notHandled: (event: string) => `notice ${event} is not handled in this version`,
   noOccurrence: (event: string) => `notice ${event} names no occurrence it can use; not acted on`,
-  closed: (key: string) => `the captain ended occurrence ${key} on the page`,
+  closed: (key: string) => `the user ended occurrence ${key} on the page`,
 } as const;
 
 const ENDED = new Set(["done", "failed"]);

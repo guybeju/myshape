@@ -116,7 +116,7 @@ export const PUSH_DIR = ".claude-agg-push";
 export const DETAIL = {
   preparing: "準備 worktree",
   started: "worker 在做",
-  restarted: "supervisor 重啟時這個 worker 已經不在了，等 captain 決定接著做或結束",
+  restarted: "supervisor 重啟時這個 worker 已經不在了，等使用者決定接著做或結束",
   resumed: "額度恢復，接著做",
   unpushed: "worktree 還有沒推的提交",
   dirty: (reason: string) => `worktree 沒有刪掉：${reason}`,
@@ -125,9 +125,9 @@ export const DETAIL = {
   noPushRepo: (reason: string) => `建不出推送用的 repo：${reason}`,
   merged: "已合併",
   closed: "PR 關掉了，沒有合併",
-  answered: (label: string) => `接著做：captain 回答了「${label}」`,
-  directed: "接著做：captain 直送了話",
-  verifying: "回來確認 captain 做完的要你動手的事",
+  answered: (label: string) => `接著做：使用者回答了「${label}」`,
+  directed: "接著做：使用者直送了話",
+  verifying: "回來確認使用者做完的要你動手的事",
 } as const;
 
 export const QUOTA_HOLD = {
@@ -690,7 +690,7 @@ export class Supervisor {
     const answer = this.currentAnswer(item.task);
     if (answer !== undefined) {
       this.closeHold(item.task, answer.id);
-      this.log(`task ${item.task}: the captain answered ${answer.label || answer.answer}`);
+      this.log(`task ${item.task}: the user answered ${answer.label || answer.answer}`);
     }
     this.store.retireInbox(item.file);
     this.proposeClose(item.task).catch((error: unknown) =>
@@ -703,7 +703,7 @@ export class Supervisor {
     const stream = this.streams.get(task);
     const taken = () => {
       this.pushed.delete(item.file);
-      this.log(`task ${task}: passed the captain's ${item.kind} on to its running session`);
+      this.log(`task ${task}: passed the user's ${item.kind} on to its running session`);
       try {
         this.store.retireInbox(item.file);
       } catch (error) {

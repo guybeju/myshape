@@ -564,7 +564,7 @@ describe.skipIf(!IN_CI)(
         }
         expect(boardFile("data/myshape/events.jsonl")).not.toContain(CANARY);
         expect(
-          logs.filter((line) => !/^(proposed closing|task ask-1: (the captain|passed))/.test(line)),
+          logs.filter((line) => !/^(proposed closing|task ask-1: (the user|passed))/.test(line)),
           serviceLog(),
         ).toEqual([]);
         supervisor.close();

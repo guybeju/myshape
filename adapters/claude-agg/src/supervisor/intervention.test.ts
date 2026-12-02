@@ -241,7 +241,7 @@ describe("direct", () => {
     const [worker] = workerCalls(world);
     expect(worker?.prompts).toHaveLength(2);
     expect(worker?.prompts[1]).toContain('"text": "先跑 \\u003cscript> 測試"');
-    expect(worker?.prompts[1]).toContain("captain 在看板上直送的話");
+    expect(worker?.prompts[1]).toContain("使用者在看板上直送的話");
     expect(workerCalls(world)).toHaveLength(1);
     supervisor.close();
   });

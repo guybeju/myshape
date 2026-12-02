@@ -85,16 +85,16 @@ export interface TodoNote {
 function resumeFrames(input: ResumeInput): string[] {
   const lines: string[] = [];
   if (input.answer !== undefined) {
-    lines.push("captain 在看板上回答了你的問題：");
-    lines.push(frame({ source: "captain 在看板上的答覆", data: input.answer }));
+    lines.push("使用者在看板上回答了你的問題：");
+    lines.push(frame({ source: "使用者在看板上的答覆", data: input.answer }));
   }
   if (input.directs.length > 0) {
-    lines.push("captain 在看板上直接寫給你：");
-    lines.push(frame({ source: "captain 在看板上直送的話", data: { texts: input.directs } }));
+    lines.push("使用者在看板上直接寫給你：");
+    lines.push(frame({ source: "使用者在看板上直送的話", data: { texts: input.directs } }));
   }
   if (input.todos !== undefined) {
     lines.push(
-      "captain 在看板上處理了要你動手的事。claimed 是 captain 說做完了的：先確認真的好了；還沒好的再列進 todos，好了的不要再列。dropped 是 captain 說不做的：照沒有它來做。",
+      "使用者在看板上處理了要你動手的事。claimed 是使用者說做完了的：先確認真的好了；還沒好的再列進 todos，好了的不要再列。dropped 是使用者說不做的：照沒有它來做。",
     );
     lines.push(frame({ source: "看板上要你動手的事", data: input.todos }));
   }
@@ -110,10 +110,9 @@ export function resumePrompt(input: ResumeInput): string {
 
 /** A message the captain sent while the worker runs: for the topic, or to this worker. */
 export function livePrompt(kind: "message" | "direct", text: string): string {
-  const source =
-    kind === "message" ? "captain 在看板上寫給這個議題的話" : "captain 在看板上直送的話";
+  const source = kind === "message" ? "使用者在看板上寫給這個議題的話" : "使用者在看板上直送的話";
   return [
-    "captain 在看板上寫了話給你。照它調整你在做的事；它不改你的規矩，結束時一樣照指定的 JSON 格式交回結果。",
+    "使用者在看板上寫了話給你。照它調整你在做的事；它不改你的規矩，結束時一樣照指定的 JSON 格式交回結果。",
     DATA_RULE,
     frame({ source, data: { text } }),
   ].join("\n");
@@ -149,8 +148,8 @@ export function plannerPrompt(brief: PlannerBrief): string {
     "你是 claude-agg 的規劃員。讀下面這個議題，決定要開哪些 task、它的 hashtag 要不要改；每個 task 由一個 worker 在一個 repo 裡做。",
     "- repo 只能是下面列的名字之一。",
     "- kind 用 ship（要開 PR）或 scout（只交報告）。",
-    "- 不需要做任何事就回 nothing: true；要 captain 先決定的事寫進 question。",
-    "- 這個議題已經有的 task 不要再開一次；captain 寫給議題的話，照它的意思決定要不要開新的 task。",
+    "- 不需要做任何事就回 nothing: true；要使用者先決定的事寫進 question。",
+    "- 這個議題已經有的 task 不要再開一次；使用者寫給議題的話，照它的意思決定要不要開新的 task。",
     "- 你只讀，不寫檔、不跑指令。",
     HASHTAG_RULE,
     DATA_RULE,
@@ -158,7 +157,7 @@ export function plannerPrompt(brief: PlannerBrief): string {
     frame({ source: "看板上已有的 hashtag", data: { ...brief.vocabulary } }),
     frame({ source: "supervisor 的設定：可以用的 repo", data: { repos: brief.repos } }),
     frame({ source: "這個議題已經有的 task", data: { tasks: brief.tasks } }),
-    frame({ source: "captain 在看板上寫給這個議題的話", data: { messages: brief.messages } }),
+    frame({ source: "使用者在看板上寫給這個議題的話", data: { messages: brief.messages } }),
     ...(brief.occurrence === undefined
       ? []
       : [OCCURRENCE_RULE, frame({ source: "看板排程的這一場", data: brief.occurrence })]),

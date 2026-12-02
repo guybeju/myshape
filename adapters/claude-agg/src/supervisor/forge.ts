@@ -43,7 +43,7 @@ export const FORGE_TEXT = {
   noHistory: "分支和預設分支沒有共同的歷史",
   noCommits: "分支沒有比預設分支多的提交",
   compare: "比對 .github/ 失敗",
-  github: "分支改到了 .github/；CI 的改動交給 captain",
+  github: "分支改到了 .github/；CI 的改動交給使用者",
   pushFailed: (line: string) => `git push 失敗：${line}`,
   notPushed: "還沒有成功推送這個分支，不能開 PR。",
   notGithub: "origin 不是 GitHub 的 repo，不能開 PR。",
