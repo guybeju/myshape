@@ -158,11 +158,16 @@ function parseEntry(raw: unknown): Snooze | null {
   return Number.isNaN(Date.parse(until)) || Number.isNaN(Date.parse(at)) ? null : { until, at };
 }
 
-/** The entries of a snoozes.json it can read; anything else is no 延後. */
+/**
+ * The entries of a snoozes.json it can read; anything else is no 延後. The
+ * result has no prototype, and a `__proto__` key is no card's identity, so a
+ * file cannot reach Object.prototype or make an inherited name look put off.
+ */
 export function parseSnoozes(raw: unknown): Snoozes {
   if (!isRecord(raw) || raw["v"] !== 1 || !isRecord(raw["snoozes"])) return {};
-  const snoozes: Record<string, Snooze> = {};
+  const snoozes: Record<string, Snooze> = Object.create(null);
   for (const [identity, value] of Object.entries(raw["snoozes"])) {
+    if (identity === "__proto__") continue;
     const entry = parseEntry(value);
     if (entry !== null) snoozes[identity] = entry;
   }
