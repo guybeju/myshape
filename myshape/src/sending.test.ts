@@ -937,6 +937,10 @@ function api(
     programConfirmed: () => seen.push("confirmed"),
     hashtagTopics: (name) => overrides.tagged?.[name] ?? [],
     scheduleOf: (topic) => overrides.scheduled?.[topic] ?? null,
+    snoozeCard: (body) => {
+      seen.push(`snooze:${JSON.stringify(body)}`);
+      return { ok: true, line: "ok snooze" };
+    },
   });
   const call = (route: string, body: Record<string, unknown> = {}, query = "") =>
     handler(

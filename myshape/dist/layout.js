@@ -32,6 +32,7 @@ export function boardPaths(config) {
         schedules: path.join(boardDataDir, "schedules.json"),
         lifecycle: path.join(boardDataDir, "lifecycle.json"),
         summaryGaps: path.join(boardDataDir, "summary-gaps.json"),
+        snoozes: path.join(boardDataDir, "snoozes.json"),
     };
 }
 const CONFIG_FLAGS = [

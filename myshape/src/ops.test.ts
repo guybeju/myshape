@@ -1119,14 +1119,17 @@ describe("the lifecycle operations", () => {
     });
   });
 
-  it("keeps the deadline settings and the lifecycle answers on the page only", () => {
+  it("keeps the deadline settings, the lifecycle answers and the captain's 延後 on the page only", () => {
     const board = readBoard(paths).board;
-    for (const op of ["lifecycle-settings", "lifecycle-answer"])
+    for (const op of ["lifecycle-settings", "lifecycle-answer", "card-snooze"])
       expect(apply(board, op, {}, false).response).toEqual({
         ok: false,
         code: "refused",
         line: `${op} 是使用者在頁面上按的，不能從指令送。`,
       });
+    const snooze = apply(board, "card-snooze", { kind: "todo", key: "open", days: 1 }, false);
+    expect(snooze.committed).toBeNull();
+    expect(snooze.records).toEqual([]);
     expect(
       apply(board, "lifecycle-settings", { T2: { remind: 9, raise: 1 } }).response,
     ).toMatchObject({

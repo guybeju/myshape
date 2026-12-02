@@ -188,6 +188,7 @@ describe("layout", () => {
       schedules: "/d/myshape/schedules.json",
       lifecycle: "/d/myshape/lifecycle.json",
       summaryGaps: "/d/myshape/summary-gaps.json",
+      snoozes: "/d/myshape/snoozes.json",
     });
   });
 

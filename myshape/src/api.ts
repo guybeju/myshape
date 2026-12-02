@@ -31,6 +31,8 @@ export interface ApiHost {
   hashtagTopics: (name: string) => string[];
   /** The id of the schedule on `topic` (merges followed), or null when it has none. */
   scheduleOf: (topic: string) => string | null;
+  /** The captain's 延後 or 取消延後 on one card of 待辦, kept in its own file and nowhere else (snoozes.ts). */
+  snoozeCard: (body: Record<string, unknown>) => BoardResponse;
 }
 
 /** What the captain confirms: computed by the service at both steps, never taken from the request. */
@@ -243,6 +245,7 @@ export const ROUTES: Record<string, Route> = {
     fromAction(
       actions.message(host.actionContext(), field(body, "topic"), field(body, "text"), "browser"),
     ),
+  "POST cards/snooze": (host, body) => fromTopicOp(host.snoozeCard(body)),
   "POST direct": (host, body) =>
     fromAction(
       actions.direct(

@@ -66,6 +66,8 @@ export interface BoardPaths {
   lifecycle: string;
   /** When the board started looking for missing summaries (summary-gaps.ts go-live). */
   summaryGaps: string;
+  /** The captain's own 延後 on 待辦's cards, which only the page writes and only the page reads (snoozes.ts). */
+  snoozes: string;
 }
 
 export function boardPaths(config: Pick<BoardConfig, "state" | "data" | "config">): BoardPaths {
@@ -97,6 +99,7 @@ export function boardPaths(config: Pick<BoardConfig, "state" | "data" | "config"
     schedules: path.join(boardDataDir, "schedules.json"),
     lifecycle: path.join(boardDataDir, "lifecycle.json"),
     summaryGaps: path.join(boardDataDir, "summary-gaps.json"),
+    snoozes: path.join(boardDataDir, "snoozes.json"),
   };
 }
 

@@ -167,6 +167,7 @@ export const ROUTES = {
     "POST topics/merge": merge,
     "POST agents/tag": (host, body) => fromAction(actions.tagAgent(host.actionContext(), field(body, "home"), field(body, "task"), field(body, "topic"), "browser")),
     "POST messages": (host, body) => fromAction(actions.message(host.actionContext(), field(body, "topic"), field(body, "text"), "browser")),
+    "POST cards/snooze": (host, body) => fromTopicOp(host.snoozeCard(body)),
     "POST direct": (host, body) => fromAction(actions.direct(host.actionContext(), field(body, "home"), field(body, "task"), field(body, "text"), "browser")),
     "POST holds/answer": answer,
     "POST todos/claim": (host, body) => fromTopicOp(host.topicOp("todo-claim", { task: field(body, "task") })),
