@@ -170,6 +170,8 @@ O3 過了期限就進它議題的「沒人接」卡（決定 5 選 B）：船長
 
 順序的常數在 `lifecycle-settings.ts` 的 `TURN_ORDER`。
 
+船長可以把佇列裡的一張卡（與還沒按做完了的要你動手項目）延後 1 天或 3 天（C71，[stage-5-browser](stage-5-browser.markdown) 的首頁）：卡在那段時間裡列在「待辦」的「已延後」，不算進「待辦」的數字。延後只在頁面上：它不是一個狀態，不改負責人、計時、提醒或交給船長的期限，不寫系統紀錄，也不通知 aggregator；延後中的卡到了期限照樣提醒、照樣交給船長，就和沒延後一樣。看板把它存在 `snoozes.json`（[contracts](contracts.markdown) 第 3.10 節），不在 `lifecycle.json`。
+
 較舊的看板有一個上限與「決定排隊」（D2）的狀態：上限之外的卡摺成「還有 N 個決定排隊，輪到時才顯示」，輪到時送 `decision.front`。換上這一版時不用搬任何資料：D2 不計時，所以 `lifecycle.json` 沒有存過它（讀的一方本來就略過不計時的狀態）；舊的 aggregator 回報與看板存的 `aggregator.json` 裡的 `decisions_at_once` 照 [contracts](contracts.markdown) C10 略過；寫入紀錄裡還沒送完的 `decision.front` 照存下的樣子送完。
 
 ## 5. 期限的設定

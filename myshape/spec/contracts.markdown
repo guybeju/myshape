@@ -54,6 +54,7 @@ fork 裡看板新增的檔案、改到上游檔案的三處例外與 fork 的硬
 | `data/myshape/summary-gaps.json` | 0644 | 看板開始找缺的摘要的那一刻，`{"v":1,"since":"<UTC>"}`（第 7.1 節「缺摘要」） | 只有看板服務，只在第一次用這一版啟動時 |
 | `data/myshape/lifecycle.json` | 0644 | 期限設定、先不關的日期，與看板記下的每張計時中的卡何時進入那個狀態、兩種看板的卡（[lifecycle](lifecycle.markdown) 第 6 節） | 只有看板服務 |
 | `data/myshape/confirmations.json` | 0644 | 使用者在頁面上確認過的程式：每支程式一筆，完整路徑、程式內容與設定檔內容的 SHA-256、時間，加上一次改動的 `outbox`（第 7 節） | 只有看板服務，只在頁面上的確認動作 |
+| `data/myshape/snoozes.json` | 0600 | 使用者在「待辦」延後的卡與回來的時間（第 3.10 節）；只有看板自己的頁面讀 | 只有看板服務，只在頁面上的延後與取消延後 |
 | `data/<task-id>/topic` | 0644 | 議題標記，每個 home 各自一份 | `fm-board.sh tag`（first mate 這一側；看板經 feed 讀） |
 | `state/myshape/` | 0700 | 下面這些檔的目錄 | 服務 |
 | `state/myshape/board.sock` | 0600 | Unix socket | 服務 |
@@ -68,7 +69,7 @@ fork 裡看板新增的檔案、改到上游檔案的三處例外與 fork 的硬
 | `config/myshape-aggregator.json` | 0644，別的帳號不能寫 | 看板接哪個 aggregator：名稱與 feed、deliver 兩支程式的路徑（第 7 節）；看板只讀 | 使用者，或 aggregator 照使用者的意思寫（first mate 是 `fm-board.sh setup`、`bind` 與 session start） |
 | `config/fleet-ledger` | — | 上游的帳本旗標，每個 home 各一 | `fm-board.sh setup`（first mate 這一側） |
 
-每次改寫整個檔（`topics.json`、`topics-archive.json`、`offsets.json`、`notify-pending.json`、`aggregator.json`、`todos.json`、`decisions.json`、`confirmations.json`、`hashtags.json`、`schedules.json`、`lifecycle.json`、`summary-gaps.json`、`token`、`port`、`pid`）都用同目錄的暫存檔 `<檔名>.tmp-<pid>` 加 rename。
+每次改寫整個檔（`topics.json`、`topics-archive.json`、`offsets.json`、`notify-pending.json`、`aggregator.json`、`todos.json`、`decisions.json`、`confirmations.json`、`hashtags.json`、`schedules.json`、`lifecycle.json`、`summary-gaps.json`、`snoozes.json`、`token`、`port`、`pid`）都用同目錄的暫存檔 `<檔名>.tmp-<pid>` 加 rename。
 
 ### 3.1 `data/topics.json`
 
@@ -306,6 +307,18 @@ fork 裡看板新增的檔案、改到上游檔案的三處例外與 fork 的硬
 - 看板回來時：每個排程只看最近的那一場。還在時段裡的照常開，通知寫明晚了多久（晚超過 `late_after_min` 才寫，例如「（晚了 7 分鐘）」）；更早整個錯過的只記一筆。時段整個過去了的，照 `missed` 設定：`notice` 記一筆錯過並送一則 `schedule.missed`（每個排程只有最近那一場一則，更早的算進同一筆的 `count`），`record` 只記下來，`due` 把最近那一場重新開成 `due`、從現在算時段長度並送晚了的 `schedule.due`。錯過先記進 `recent`（帶 `notice` 的 id）再交出，所以看板一天重啟幾次都只送一次。
 - 時鐘往回跳時，`recent` 裡或開著的場次不會再開，`checked_through` 不往回寫。
 
+### 3.10 `data/myshape/snoozes.json`
+
+```json
+{"v": 1, "snoozes": {"hold\tmain\th2\t8693fa754070c4b6": {"until": "2026-12-03T05:32:04.053Z",
+  "at": "2026-12-02T05:32:04.053Z"}, "todo\tk1": {"until": "…", "at": "…"}}}
+```
+
+- 使用者在「待辦」按「延後 1 天」「延後 3 天」的卡（[stage-5-browser](stage-5-browser.markdown) 的首頁）。鍵是卡的身分：要你動手的項目是 `todo\t<id>`；等你決定的決定是 `hold\t<home>\t<task>\t<問題的 SHA-256 前 16 個十六進位字>`；提議關閉、沒人處理的議題、沒人接的卡是 `close`、`idle`、`stall` 加 tab 加它在「待辦」的 key（議題 id；沒有議題的「沒人接」是 lifecycle 固定的那個 key）。`at` 是按的時間，`until` 正好是 `at` 加 24 或 72 小時。
+- 只有 `myshape/src/snoozes.ts` 寫它，只在頁面的 `POST /api/cards/snooze`（第 6.2 節）改了什麼的時候；不寫系統紀錄、不進 `outbox`、不交給 aggregator，也不在任何讀取（feed）或寫入（deliver）的資料裡。aggregator 讀的檔沒有一個因此改變。
+- 每次寫之前先丟掉已經到期的、卡已經不在「待辦」的，和身分變了的（例如同一個 task 換了問題）；只在寫的時候丟，所以一張卡離開「待辦」、在下一次寫之前又以同一個身分回來，延後照舊。沒有這個檔、讀不懂或欄位不合格時當成沒有延後的卡，讀不懂的原因寫進 `service.log`，不當成錯誤；第一次延後時才建立。
+- 延後不改生命週期：計時、提醒與看板自己的狀態照沒延後的算（[lifecycle](lifecycle.markdown)）。
+
 ## 4. 讀取契約（feed）
 
 看板讀每一個 home 都用同一個程式、同一種形狀（第 7 節）：`<feed> feed <home> <offset> <prefix-sha256> [<closed-offset> <closed-sha256>]`，`<feed>` 是設定檔寫的那支程式。
@@ -421,8 +434,9 @@ first mate 這一側怎麼產生這份回報（`fm-topic-board-read.sh` 讀 back
 `state/myshape/board.sock`，0600，不帶 token。一條連線一個要求：client 送一行 JSON `{"v":1,"op":"<名稱>","args":{…}}`，服務回一行 JSON `{"ok":true,"line":"<要印的那一行>",…}` 或 `{"ok":false,"code":"refused|usage|…","line":"<原因與修法>"}`，然後關閉連線。
 
 `op` 的清單：`health`、`status`、`stop`、`create`、`merge`、`close-propose`、`move`、`rename`、`split`、`goal`、`archive`、`reopen`、`summary`、`which`、`find`、`todo-add`、`todo-done`、`todo-failed`、`todo-obsolete`、`hashtag-add`、`hashtag-remove`、`schedule-add`、`schedule-edit`、`schedule-pause`、`schedule-resume`、`schedule-skip`、`schedule-rt`、`schedule-delete`、`schedule-take`、`schedule-close`、`schedule-tick`、`reset-token`。`create` 另收 `hashtags` 與 `new_hashtags`（名稱的清單，後者是明說要開新的），`hashtag-add` 另收 `new`（`true` 是明說要開新的，第 3.8 節）。`schedule-tick` 不在操作表裡：它跑一次排程的時鐘（第 3.9 節），改動記成 `board` 的，不先等讀取，回「ok schedule tick：…」寫這次做了什麼。
-改動看板的操作全部列在一張表裡（`myshape/src/ops.ts` 的 `OPERATIONS`）：哪條通道可以用、經哪個檔存（第 3.3 節）。socket 與頁面都只經這張表改看板，每一個改動都至少寫一筆系統紀錄，沒有紀錄的改動編譯不過。
+改動看板的操作全部列在一張表裡（`myshape/src/ops.ts` 的 `OPERATIONS`）：哪條通道可以用、經哪個檔存（第 3.3 節）。socket 與頁面都只經這張表改看板，每一個改動都至少寫一筆系統紀錄，沒有紀錄的改動編譯不過；唯一的例外是使用者的延後（`card-snooze`，第 3.10 節），它不是看板的改動，只存在 `snoozes.json`。
 `keep`（頁面的「先不關」）、`todo-claim`（「做完了」）、`todo-drop`（「不做了」）與 `todo-takedown`（「好，撤下」）是使用者自己按的，socket 收到就拒絕，什麼都不改；它們只在頁面的 API 上。hashtag 的 `hashtag-rename`、`hashtag-merge`、`hashtag-delete`、`hashtag-settings`、`hashtag-lock`、`hashtag-color`、`hashtag-revert`、`hashtag-seen`、`view-save`、`view-delete` 也是（第 3.8 節）。
+`card-snooze`（「待辦」的延後與取消延後，第 3.10 節）也是使用者自己按的，socket 收到就拒絕、什麼都不改；它不在操作表裡，只在頁面的 `POST /api/cards/snooze`。
 `lifecycle-settings`（期限設定）與 `lifecycle-answer`（「沒人處理的議題」的先不關、「沒人接」的延到，與帶 `ask: true` 的〔請 <aggregator> 處理〕）也是使用者自己按的，socket 收到就拒絕；`keep` 帶 `days`（1 到 90，沒帶是 14）或 `later: true`。要你動手的操作只能從 [lifecycle](lifecycle.markdown) 第 2.6 節表裡的狀態出發，其他一律拒絕、什麼都不改。
 `schedule-settings`、`schedule-lock`、`schedule-pause-all`、`schedule-revert`、`schedule-seen` 也是使用者自己按的，socket 收到就拒絕，什麼都不改；它們和使用者在頁面上的建立、修改、暫停、恢復、跳過、rt、刪除與結束一場，都在頁面的 API 上（`/api/schedules/…`，[第五段](stage-5-browser.markdown)）。`schedule-take` 是 aggregator 的回報，只從 socket 收，頁面沒有它的路由；`schedule-tick` 也沒有。
 aggregator 經 socket 改排程時：上了鎖的排程（rt 另有自己的鎖）不能改、暫停、恢復、跳過或刪除，只能刪自己建的；`aggregator_may_create`、`max_active`（啟用中的筆數，恢復也算）、`aggregator_may_set_rt` 與 `aggregator_changes_per_hour`（`events.jsonl` 裡一小時內 aggregator 的 `schedule.created`、`edited`、`paused`、`resumed`、`skipped`、`rt_changed`、`deleted` 紀錄）擋得住就拒絕；建立或改規則、時間、時區、提前分鐘數之後，`first_bell_min_ahead` 分鐘內會響第一則的場次事先跳過，回話寫「最快的一場是 …」。接下與結束一場是回報，上鎖的排程也可以。這些是擋 aggregator 一時不小心或被誤導的護欄，不是界線：socket 不驗證身分，擋不住同一個帳號下存心的程式。頁面上的撤回只撤 aggregator 的改動，而且只在那筆排程還是那次改動留下的樣子時；刪掉的排程只在 `removed` 還留著它時（30 天內）撤得回來；撤回過的再撤一次什麼都不改。每小時上限、撤回與「看過」都由 `myshape/src/oversight.ts` 從系統紀錄算，和 hashtag 用的是同一份。
