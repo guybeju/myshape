@@ -226,7 +226,9 @@ order new work is handed out in (`dispatch-order.ts`), and then:
   which the supervisor makes for each session alone (`/tmp/cagg-…`, its
   `TMPDIR` and `CLAUDE_CODE_TMPDIR`) and removes when the session ends. A
   worker's also holds its git identity file, `.gitconfig`, named by
-  `GIT_CONFIG_GLOBAL` (with `GIT_CONFIG_NOSYSTEM=1`; `gitIdentity`, below). Its
+  `GIT_CONFIG_GLOBAL` (with `GIT_CONFIG_NOSYSTEM=1`; `gitIdentity`, below),
+  which neither its commands (`denyWrite`) nor its file tools (deny rules)
+  may write. Its
   file tools cannot write outside the worktree
   (`blockWritesOutsideWorkingDirectories`), have no read allow rule, so a
   read outside the worktree waits for an approval nobody gives, and are
@@ -537,7 +539,8 @@ as a repository cannot run it. Clone this repository once more for that.
      here, or `git config --global user.name "Your Name"` (or `user.email`).
      Each worker session gets its own git configuration file holding only
      that `[user]` name and email, mode 0600, in the session's temporary
-     directory, removed when the session ends. Workers' git reads it in
+     directory, removed when the session ends. The worker cannot change,
+     remove or replace it. Workers' git reads it in
      place of your global configuration and reads no system configuration,
      so a credential helper, `commit.gpgsign` or any other setting of your
      global or system git configuration does not apply to their commits. A
