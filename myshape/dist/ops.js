@@ -14,6 +14,7 @@ import { closedNotice } from "./schedule-notices.js";
 import { todoState, todoTransitionProblem, withKept, withSettings, withStall, } from "./lifecycle.js";
 import { KEEP_DEFAULT_DAYS, KEEP_MAX_DAYS, changeSettings } from "./lifecycle-settings.js";
 import { askStall, deferStall, localDay } from "./stalls.js";
+import { SNOOZE_OP } from "./snoozes.js";
 /** The schedule on `id`, if any. */
 function scheduled(ctx, id) {
     return schedules.scheduleOfTopic(ctx.schedules, ctx.topics, id) !== null;
@@ -757,9 +758,12 @@ function withSuffix(records, actor) {
     }));
     return [first, ...rest];
 }
+function pageOnly(op) {
+    return `${op} 是使用者在頁面上按的，不能從指令送。`;
+}
 function channelProblem(op, operation, fromPage) {
     if (!fromPage && operation.channel === "page")
-        return `${op} 是使用者在頁面上按的，不能從指令送。`;
+        return pageOnly(op);
     if (fromPage && operation.channel === "socket")
         return `${op} 只能從指令送。`;
     return null;
@@ -939,6 +943,9 @@ function applyScheduleOp(target, board, request, actor, result) {
  * operations.
  */
 export function applyOperation(target, board, request, who) {
+    // The captain's 延後 is no board operation: the page's route keeps it in its own file (snoozes.ts).
+    if (request.op === SNOOZE_OP && !request.fromPage)
+        return answer(board, refused(pageOnly(request.op)));
     const operation = operationOf(request.op);
     if (operation === undefined)
         return answer(board, { ok: false, code: "usage", line: `不認得的 op：${request.op}` });

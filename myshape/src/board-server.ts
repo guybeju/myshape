@@ -72,6 +72,8 @@ import { checkName, hashtagView, nameOfKey, topicsWith } from "./hashtags.js";
 import type { HashtagRecord } from "./hashtags.js";
 import { openKeys, scheduleView } from "./schedule-view.js";
 import { scheduleOfTopic } from "./schedules.js";
+import { pageSnoozes, pressSnooze, readSnoozes, snoozableCards } from "./snoozes.js";
+import type { Snoozes } from "./snoozes.js";
 import {
   beforeDeadline,
   findTasks,
@@ -135,6 +137,8 @@ interface Service extends Boot {
   goLive: number | null;
   /** The missing summaries the page was last told of, to tell it when they change. */
   gapsShown: string;
+  /** The captain's 延後 on 待辦's cards (data/myshape/snoozes.json), which only the page reads. */
+  snoozes: Snoozes;
 }
 
 function log(message: string): void {
@@ -547,6 +551,7 @@ function boardRecords(service: Service): (HashtagRecord & { text: string })[] {
 }
 
 function boardView(service: Service): Record<string, unknown> {
+  const view = buildView(viewInput(service));
   return {
     hashtags: hashtagView(service.board.hashtags, boardRecords(service)),
     schedules: scheduleView(
@@ -562,8 +567,25 @@ function boardView(service: Service): Record<string, unknown> {
     polling: service.poller.active,
     writes: visibleWrites(service),
     lifecycle: lifecycleView(service),
-    ...buildView(viewInput(service)),
+    ...view,
+    snoozes: pageSnoozes(service.snoozes, snoozableCards(view), Date.now()),
   };
+}
+
+/**
+ * The captain's 延後 or 取消延後 on one card of 待辦: checked against the
+ * cards in front of the captain now and kept in snoozes.json alone. No
+ * record, notice or write: nothing the aggregator reads changes.
+ */
+function snoozeCard(service: Service, args: Record<string, unknown>): BoardResponse {
+  const cards = snoozableCards(buildView(viewInput(service)));
+  const result = pressSnooze(service.paths.snoozes, service.snoozes, args, cards, Date.now());
+  if (!result.ok) return { ok: false, code: result.code, line: result.line };
+  if (result.changed) {
+    service.snoozes = result.snoozes;
+    service.version += 1;
+  }
+  return { ok: true, line: result.line };
 }
 
 /**
@@ -1192,6 +1214,8 @@ function loadService(boot: Boot): Service {
   const decisions = new DecisionStore(paths.decisions);
   const goLive = loadGoLive(paths.summaryGaps, Date.now());
   if (goLive.problem !== null) log(goLive.problem);
+  const snoozes = readSnoozes(paths.snoozes);
+  if (snoozes.problem !== null) log(snoozes.problem);
   const service: Service = {
     ...boot,
     board: loaded.board,
@@ -1206,6 +1230,7 @@ function loadService(boot: Boot): Service {
     lifecycleShown: "",
     goLive: goLive.since,
     gapsShown: "",
+    snoozes: snoozes.snoozes,
     aggregator,
     poller: new Poller(
       run,
@@ -1372,6 +1397,7 @@ function serveBrowser(service: Service): void {
       hashtagTopics: (name) => hashtagTopics(service, name),
       scheduleOf: (topic) =>
         scheduleOfTopic(service.board.schedules, service.board.topics, topic)?.id ?? null,
+      snoozeCard: (body) => snoozeCard(service, body),
     }),
     // Only the path is recorded: a query string could carry a token someone pasted into the URL.
     onRejected: (reason, request) => {

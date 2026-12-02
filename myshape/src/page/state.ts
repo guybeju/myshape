@@ -1,6 +1,7 @@
 // What the page remembers between renders, and the actions its buttons call.
 import type { CardOrder, HashtagView } from "#board/hashtags.js";
 import type { ScheduleView } from "#board/schedule-view.js";
+import type { PageSnooze } from "#board/snoozes.js";
 import type { Queue } from "#board/topics.js";
 import type { BoardView } from "#board/view.js";
 import type { Anchor } from "./drop.js";
@@ -51,6 +52,8 @@ export type View = BoardView & {
   writes: WriteView[];
   hashtags: HashtagView;
   schedules: ScheduleView;
+  /** The cards of 待辦 the captain put off, and when each comes back (snoozes.ts pageSnoozes). */
+  snoozes: PageSnooze[];
   /** The captain's deadline settings, each with its default (board-server.ts lifecycleView). */
   lifecycle: {
     settings: {

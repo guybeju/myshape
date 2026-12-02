@@ -15,6 +15,8 @@
 //     written only in decisions.ts (DecisionStore), and the decision records
 //     that read leaves are saved only through board-server.ts saveRecords,
 //     which commits them with commitChange;
+//   - snoozes.json, the captain's 延後 on 待辦's cards, is written only in
+//     snoozes.ts;
 //   - no file but topics.ts, todos.ts, confirmations.ts, hashtags.ts,
 //     schedules.ts, schedule-clock.ts (the clock's pure step over the
 //     schedules, which the service commits), lifecycle.ts, lifecycle-settings.ts
@@ -152,6 +154,7 @@ for (const file of files) {
       const allowed = base === "store.ts" && WRITERS.has(token.fn);
       if (statePath && !allowed) problems.push(`${where(token)}: a state file written outside store.ts's writers (${args.join("")})`);
       if (args.includes("decisions") && base !== "decisions.ts") problems.push(`${where(token)}: decisions.json written outside decisions.ts (${args.join("")})`);
+      if (args.includes("snoozes") && base !== "snoozes.ts") problems.push(`${where(token)}: snoozes.json written outside snoozes.ts (${args.join("")})`);
     }
     if (call && WRITERS.has(token.value) && token.value !== "writeIfChanged" && !(base === "store.ts" && WRITER_CALLERS.has(token.fn)))
       problems.push(`${where(token)}: ${token.value} called outside commitChange`);

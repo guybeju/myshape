@@ -31,6 +31,7 @@ import {
 import type { LifecycleStore, StallView } from "./lifecycle.js";
 import { KEEP_DEFAULT_DAYS, KEEP_MAX_DAYS, changeSettings } from "./lifecycle-settings.js";
 import { askStall, deferStall, localDay } from "./stalls.js";
+import { SNOOZE_OP } from "./snoozes.js";
 import type { AskMessage } from "./stalls.js";
 
 /** What an operation reads: the board as it is, who the agent side is, and the time. */
@@ -953,9 +954,12 @@ function withSuffix(records: Records, actor: string): Records {
   return [first as Draft, ...rest];
 }
 
+function pageOnly(op: string): string {
+  return `${op} 是使用者在頁面上按的，不能從指令送。`;
+}
+
 function channelProblem(op: string, operation: Operation, fromPage: boolean): string | null {
-  if (!fromPage && operation.channel === "page")
-    return `${op} 是使用者在頁面上按的，不能從指令送。`;
+  if (!fromPage && operation.channel === "page") return pageOnly(op);
   if (fromPage && operation.channel === "socket") return `${op} 只能從指令送。`;
   return null;
 }
@@ -1204,6 +1208,9 @@ export function applyOperation(
   request: OpRequest,
   who: Who,
 ): Applied {
+  // The captain's 延後 is no board operation: the page's route keeps it in its own file (snoozes.ts).
+  if (request.op === SNOOZE_OP && !request.fromPage)
+    return answer(board, refused(pageOnly(request.op)));
   const operation = operationOf(request.op);
   if (operation === undefined)
     return answer(board, { ok: false, code: "usage", line: `不認得的 op：${request.op}` });

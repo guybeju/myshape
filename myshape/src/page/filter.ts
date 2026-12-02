@@ -4,6 +4,8 @@
 // filter's URL fragment. Pure, so it is tested on its own.
 import type { HashtagView, SavedView } from "#board/hashtags.js";
 import type { BoardView } from "#board/view.js";
+import { snoozeKey } from "./snooze.js";
+import type { Snoozed } from "./snooze.js";
 
 /**
  * Topics with any of `any` (or every topic when `any` is empty), none of
@@ -217,19 +219,25 @@ export function isShown(shown: Map<string, string[]> | null, topic: string | nul
 
 /**
  * What the filter hides that waits on the captain: decisions (live holds and
- * close proposals) and hands-on items still to do.
+ * close proposals) and hands-on items still to do; a card put off counts once
+ * it is back.
  */
 export function owedOutside(
   source: FilterSource,
   shown: Map<string, string[]> | null,
+  snoozed: Snoozed,
 ): { decide: number; handsOn: number } {
   if (shown === null) return { decide: 0, handsOn: 0 };
-  const holds = source.holds.filter((hold) => hold.live && !isShown(shown, hold.topic)).length;
+  const on = (kind: Parameters<typeof snoozeKey>[0], card: string): boolean =>
+    !snoozed.has(snoozeKey(kind, card));
+  const holds = source.holds.filter(
+    (hold) => hold.live && !isShown(shown, hold.topic) && on("hold", `${hold.home}\t${hold.task}`),
+  ).length;
   const proposals = Object.entries(source.topics).filter(
-    ([id, topic]) => topic.close_reason !== null && !shown.has(id),
+    ([id, topic]) => topic.close_reason !== null && !shown.has(id) && on("close", id),
   ).length;
   const handsOn = source.todos.filter(
-    (todo) => todo.state !== "claimed" && !isShown(shown, todo.topic),
+    (todo) => todo.state !== "claimed" && !isShown(shown, todo.topic) && on("todo", todo.task),
   ).length;
   return { decide: holds + proposals, handsOn };
 }

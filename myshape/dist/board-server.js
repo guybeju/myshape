@@ -41,6 +41,7 @@ import { findLines } from "./lineage.js";
 import { checkName, hashtagView, nameOfKey, topicsWith } from "./hashtags.js";
 import { openKeys, scheduleView } from "./schedule-view.js";
 import { scheduleOfTopic } from "./schedules.js";
+import { pageSnoozes, pressSnooze, readSnoozes, snoozableCards } from "./snoozes.js";
 import { beforeDeadline, findTasks, freshTags, knowHomes, lookupDeadline, reminderPrefix, } from "./lookup.js";
 import { DEFAULT_WRITE_TIMINGS, WriteEngine } from "./writes.js";
 import { deliveryRecord } from "./writes.js";
@@ -400,6 +401,7 @@ function boardRecords(service) {
     return service.journal.events.flatMap((event) => (event.src === "board" ? [event] : []));
 }
 function boardView(service) {
+    const view = buildView(viewInput(service));
     return {
         hashtags: hashtagView(service.board.hashtags, boardRecords(service)),
         schedules: scheduleView(service.board.schedules, service.board.topics, boardRecords(service), Date.now()),
@@ -410,8 +412,25 @@ function boardView(service) {
         polling: service.poller.active,
         writes: visibleWrites(service),
         lifecycle: lifecycleView(service),
-        ...buildView(viewInput(service)),
+        ...view,
+        snoozes: pageSnoozes(service.snoozes, snoozableCards(view), Date.now()),
     };
+}
+/**
+ * The captain's 延後 or 取消延後 on one card of 待辦: checked against the
+ * cards in front of the captain now and kept in snoozes.json alone. No
+ * record, notice or write: nothing the aggregator reads changes.
+ */
+function snoozeCard(service, args) {
+    const cards = snoozableCards(buildView(viewInput(service)));
+    const result = pressSnooze(service.paths.snoozes, service.snoozes, args, cards, Date.now());
+    if (!result.ok)
+        return { ok: false, code: result.code, line: result.line };
+    if (result.changed) {
+        service.snoozes = result.snoozes;
+        service.version += 1;
+    }
+    return { ok: true, line: result.line };
 }
 /**
  * The deadline settings as the page's 期限設定 panel shows them, each with its
@@ -994,6 +1013,9 @@ function loadService(boot) {
     const goLive = loadGoLive(paths.summaryGaps, Date.now());
     if (goLive.problem !== null)
         log(goLive.problem);
+    const snoozes = readSnoozes(paths.snoozes);
+    if (snoozes.problem !== null)
+        log(snoozes.problem);
     const service = {
         ...boot,
         board: loaded.board,
@@ -1008,6 +1030,7 @@ function loadService(boot) {
         lifecycleShown: "",
         goLive: goLive.since,
         gapsShown: "",
+        snoozes: snoozes.snoozes,
         aggregator,
         poller: new Poller(run, journal, new Offsets(paths), timings, {
             onChange: bump,
@@ -1148,6 +1171,7 @@ function serveBrowser(service) {
             programConfirmed: () => programConfirmed(service),
             hashtagTopics: (name) => hashtagTopics(service, name),
             scheduleOf: (topic) => scheduleOfTopic(service.board.schedules, service.board.topics, topic)?.id ?? null,
+            snoozeCard: (body) => snoozeCard(service, body),
         }),
         // Only the path is recorded: a query string could carry a token someone pasted into the URL.
         onRejected: (reason, request) => {

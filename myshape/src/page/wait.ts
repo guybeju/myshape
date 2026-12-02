@@ -1,12 +1,16 @@
 // The order of the 待辦 tab's cards: the hands-on items and every card of
 // 等你決定. They follow the queues' chosen order; the board shows them all, so
-// the order only changes their places. Below them, 之後再決定 lists the
-// decisions not yet the captain's turn, the earliest date first, whatever the
-// order. Pure, so it is tested on its own. The reasons are in
-// spec/card-sort.markdown, decisions 8 to 13.
+// the order only changes their places. A card the captain put off (延後) is
+// listed under 已延後 instead, the soonest back first, and is in its place
+// again once it is back. Below them, 之後再決定 lists the decisions not yet
+// the captain's turn, the earliest date first, whatever the order. Pure, so it
+// is tested on its own. The reasons are in spec/card-sort.markdown, decisions
+// 8 to 14.
 import type { CardOrder } from "#board/hashtags.js";
 import type { HoldView, TodoView, TurnView } from "#board/view.js";
 import { liveTodos } from "./parts.js";
+import { snoozeKey } from "./snooze.js";
+import type { Snoozed } from "./snooze.js";
 import { cardOrder, sortCards } from "./sort.js";
 import type { Page, View } from "./state.js";
 
@@ -66,32 +70,63 @@ export function laterHolds(
   return view.holds.filter((hold) => !hold.live && shows(hold.topic)).toSorted(byLaterDate);
 }
 
+/** A card of 待辦 the captain put off, and when it comes back (epoch milliseconds). */
+export type SnoozedCard = { until: number } & (
+  | { kind: "todo"; todo: TodoView }
+  | { kind: "turn"; turn: TurnView }
+);
+
 /** The 待辦 tab's sorted lists, in the order the page shows them now. */
 export interface WaitLists {
   order: CardOrder;
-  /** The hands-on items, the ones waiting on the captain before the claimed ones. */
+  /** The hands-on items, the ones waiting on the captain before the claimed ones; none put off. */
   todos: TodoView[];
+  /** 等你決定's cards; none put off. */
   turns: TurnView[];
+  /** 已延後: the cards put off, the soonest back first. */
+  snoozed: SnoozedCard[];
   /** 之後再決定: the decisions not yet due, the earliest date first. */
   later: HoldView[];
 }
 
-/** The 待辦 tab's cards that `shows` lets through, in the queues' chosen order. */
+/**
+ * The 待辦 tab's cards that `shows` lets through, in the queues' chosen order,
+ * with the ones in `snoozed` taken out to 已延後.
+ */
 export function waitLists(
   page: Pick<Page, "filter" | "order">,
   view: WaitSource,
   shows: (topic: string | null) => boolean,
+  snoozed: Snoozed,
 ): WaitLists {
   const order = cardOrder(page, view.hashtags.views);
-  const todos = sortCards(
-    view.todos.filter((todo) => shows(todo.topic)),
-    order,
-    (todo) => todo.created_at,
-  );
+  const todos = liveTodos({
+    todos: sortCards(
+      view.todos.filter((todo) => shows(todo.topic)),
+      order,
+      (todo) => todo.created_at,
+    ),
+  });
+  const turns = shownTurns(view, shows, order);
+  const todoBack = (todo: TodoView): number | undefined =>
+    snoozed.get(snoozeKey("todo", todo.task));
+  const turnBack = (turn: TurnView): number | undefined =>
+    snoozed.get(snoozeKey(turn.kind, turn.key));
+  const off: SnoozedCard[] = [
+    ...todos.flatMap((todo) => {
+      const until = todoBack(todo);
+      return until === undefined ? [] : [{ until, kind: "todo" as const, todo }];
+    }),
+    ...turns.flatMap((turn) => {
+      const until = turnBack(turn);
+      return until === undefined ? [] : [{ until, kind: "turn" as const, turn }];
+    }),
+  ];
   return {
     order,
-    todos: liveTodos({ todos }),
-    turns: shownTurns(view, shows, order),
+    todos: todos.filter((todo) => todoBack(todo) === undefined),
+    turns: turns.filter((turn) => turnBack(turn) === undefined),
+    snoozed: off.toSorted((a, b) => a.until - b.until),
     later: laterHolds(view, shows),
   };
 }

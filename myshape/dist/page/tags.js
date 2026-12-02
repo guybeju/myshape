@@ -1,5 +1,6 @@
 import { h } from "./dom.js";
 import { NO_FILTER, cycleHashtag, isActive, owedOutside, viewFilter } from "./filter.js";
+import { snoozedAt } from "./snooze.js";
 import { draftInput, recentCard, settingsTable, topicName } from "./parts.js";
 import { cardOrder } from "./sort.js";
 import { agentName } from "./state.js";
@@ -89,7 +90,7 @@ function keywordRow(page, view, actions) {
 export function owedLine(view, actions, shown) {
     if (shown === null)
         return null;
-    const owed = owedOutside(view, shown);
+    const owed = owedOutside(view, shown, snoozedAt(view, Date.now()));
     const parts = [
         `等你決定 ${owed.decide}`,
         ...(owed.handsOn > 0 ? [`要你動手 ${owed.handsOn}`] : []),

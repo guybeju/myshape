@@ -336,7 +336,7 @@ test_every_change_leaves_a_record() {
   covered_ops="$covered_ops schedule-add schedule-close schedule-delete schedule-edit schedule-pause"
   covered_ops="$covered_ops schedule-resume schedule-rt schedule-skip schedule-take split"
   covered_ops="$covered_ops todo-add todo-done todo-failed todo-obsolete"
-  covered_routes="GET state|POST agents/tag|POST direct|POST hashtags/add|POST hashtags/color|POST hashtags/delete|POST hashtags/lock|POST hashtags/merge|POST hashtags/remove|POST hashtags/rename|POST hashtags/revert|POST hashtags/seen|POST hashtags/settings|POST holds/answer|POST lifecycle/answer|POST lifecycle/settings|POST messages|POST programs/confirm|POST refresh"
+  covered_routes="GET state|POST agents/tag|POST cards/snooze|POST direct|POST hashtags/add|POST hashtags/color|POST hashtags/delete|POST hashtags/lock|POST hashtags/merge|POST hashtags/remove|POST hashtags/rename|POST hashtags/revert|POST hashtags/seen|POST hashtags/settings|POST holds/answer|POST lifecycle/answer|POST lifecycle/settings|POST messages|POST programs/confirm|POST refresh"
   covered_routes="$covered_routes|POST schedules/add|POST schedules/close|POST schedules/delete|POST schedules/edit|POST schedules/lock|POST schedules/pause|POST schedules/pause-all|POST schedules/resume|POST schedules/revert|POST schedules/rt|POST schedules/seen|POST schedules/settings|POST schedules/skip"
   covered_routes="$covered_routes|POST todos/claim|POST todos/drop|POST todos/takedown|POST topics/archive|POST topics/goal|POST topics/keep|POST topics/merge|POST topics/move|POST topics/rename|POST topics/reopen|POST views/delete|POST views/save|POST writes/ignore|POST writes/resend"
   assert_equals "$covered_ops" "$ops" "every socket operation needs a case here"
@@ -436,6 +436,10 @@ test_every_change_leaves_a_record() {
   records_after hashtag.merged "hashtags/merge" two_step hashtags/merge '{"name":"SOON","into":"AI_INFRA"}'
   records_after hashtag.deleted "hashtags/delete" two_step hashtags/delete '{"name":"AI_INFRA"}'
   t todo add it4 "Item four" --topic rec --do "do it" >/dev/null
+  # The captain's 延後 is no record: it is kept in snoozes.json alone, and the card still answers.
+  records_after - "cards/snooze" api cards/snooze '{"kind":"todo","key":"it4","days":1}'
+  assert_equals 1 "$(jq '.snoozes | length' "$MAIN/data/myshape/snoozes.json")" \
+    "cards/snooze must keep the 延後 in snoozes.json"
   records_after todo.claimed "todos/claim" api todos/claim '{"task":"it4"}'
   t todo add it5 "Item five" --topic rec --do "do it" >/dev/null
   records_after todo.dropped "todos/drop" two_step todos/drop '{"task":"it5"}'

@@ -91,6 +91,8 @@ details.closed>summary{color:var(--ink)}
 details.closed>summary .t{color:var(--mute);font-size:12px;margin-right:6px}
 .later>details>summary{color:var(--ink);margin-bottom:8px}
 .later>details>summary h2{display:inline;margin:0}
+.btns.snooze{justify-content:flex-end;margin-top:8px}
+button.quiet{background:none;color:var(--mute);border-color:var(--tint);font-size:12px;padding:2px 8px}
 .tag{display:inline-block;border-radius:10px;padding:0 7px;font-size:12px;border:1px solid var(--tint);white-space:nowrap;color:var(--ink)}
 .tag.c1{background:var(--c1)}.tag.c2{background:var(--c2)}.tag.c3{background:var(--c3)}.tag.c4{background:var(--c4)}
 .tag.c5{background:var(--c5)}.tag.c6{background:var(--c6)}.tag.c7{background:var(--c7)}.tag.c8{background:var(--c8)}

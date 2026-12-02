@@ -1,12 +1,13 @@
 import { h } from "./dom.js";
-import { agentRow, closedFold, closedTodoEntries, fileMenu, holdCard, todoCard, queuedRow, questionRow, summaryRow, topicLink, topicName, untaggedQueued, } from "./parts.js";
+import { agentRow, closedFold, closedTodoEntries, fileMenu, holdCard, queuedRow, questionRow, summaryRow, topicLink, topicName, untaggedQueued, } from "./parts.js";
 import { QUEUES, QUEUE_LABEL } from "./state.js";
 import { TABS, isShown, resolveFilter, shownTopics } from "./filter.js";
 import { ORDER_LABEL } from "./sort.js";
 import { FILTER_PANEL, filterPanel, hashtagBar, mergeTagNote, owedLine } from "./tags.js";
 import { schedulesPart } from "./schedule-parts.js";
-import { lifecycleSettings, queueCards, undelivered, waitingCount } from "./cards.js";
+import { lifecycleSettings, snoozedCard, undelivered, waitCards, waitTodo, waitingCount, } from "./cards.js";
 import { queuePart, queueTopics } from "./queues.js";
+import { snoozedAt } from "./snooze.js";
 import { laterHolds, waitLists } from "./wait.js";
 function shownOf(page, view) {
     return shownTopics(view, resolveFilter(page.filter, view.hashtags.hashtags));
@@ -106,22 +107,35 @@ function laterPart(page, view, actions, holds) {
         return null;
     return h("section", { class: "later" }, h("details", { "data-key": LATER_KEY }, h("summary", {}, h("h2", {}, `之後再決定（${holds.length}）`)), h("p", { class: "note" }, "日期到了、或不再等別的事時，就移到上面的「等你決定」，才算進「待辦」的數字；現在就答也可以。"), holds.map((hold) => holdCard(page, view, actions, hold, true))));
 }
+/** The 待辦 tab's own fold key for 已延後; the 5-second redraw keeps it open or closed. */
+export const SNOOZED_KEY = "snoozed-cards";
+/**
+ * 已延後: the cards the captain put off, folded above 之後再決定, the soonest
+ * back first, each with when it comes back and 取消延後. Nothing when there are none.
+ */
+function snoozedPart(page, view, actions, cards) {
+    if (cards.length === 0)
+        return null;
+    return h("section", { class: "later" }, h("details", { "data-key": SNOOZED_KEY }, h("summary", {}, h("h2", {}, `已延後（${cards.length}）`)), h("p", { class: "note" }, "你延後的卡，時間到了就回到上面原來的位置，才算進「待辦」的數字；提醒照常。現在就答也可以。"), cards.map((card) => snoozedCard(page, view, actions, card))));
+}
 /**
  * 待辦: what waits on the captain, under the buttons that choose the order its
  * cards and the 佇列 tab's lanes are listed in, and at the bottom, folded, the
- * decisions that come due later.
+ * cards the captain put off and the decisions that come due later.
  */
 export function waitPart(page, view, actions, shown) {
-    const lists = waitLists(page, view, (topic) => isShown(shown, topic));
+    const shows = (topic) => isShown(shown, topic);
+    const lists = waitLists(page, view, shows, snoozedAt(view, Date.now()));
     const { todos } = lists;
     return [
         orderButtons(page, view, actions, lists.order),
         todos.length === 0
             ? null
-            : section("要你動手", todos.map((todo) => todoCard(page, view, actions, todo, true))),
+            : section("要你動手", todos.map((todo) => waitTodo(page, view, actions, todo))),
         shown === null ? noTopic(view) : null,
-        section("等你決定", queueCards(page, view, actions, lists.turns)),
+        section("等你決定", waitCards(page, view, actions, lists.turns)),
         undelivered(page, actions),
+        snoozedPart(page, view, actions, lists.snoozed),
         laterPart(page, view, actions, lists.later),
     ];
 }
@@ -164,7 +178,7 @@ function morePart(page, view, actions, confirms, shown) {
     ];
 }
 function waitingPill(view) {
-    const count = waitingCount(view);
+    const count = waitingCount(view, snoozedAt(view, Date.now()));
     return h("span", { class: count > 0 ? "count red" : "count" }, count);
 }
 function confirmDot(view) {
