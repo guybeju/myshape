@@ -86,12 +86,22 @@ export function boardEnv(home: string): Record<string, string> {
   };
 }
 
-/** Runs `node bin/agg-board.mjs <args>` the way the board does, with `stdin` as its input. */
-export function runProgram(home: string, args: string[], stdin = "", program = PROGRAM): Run {
+/**
+ * Runs `node bin/agg-board.mjs <args>` the way the board does, with `stdin` as its input; another
+ * program or environment when given.
+ */
+export function runProgram(
+  home: string,
+  args: string[],
+  stdin = "",
+  program = PROGRAM,
+  env: NodeJS.ProcessEnv = boardEnv(home),
+): Run {
   const result = spawnSync(process.execPath, [program, ...args], {
-    env: boardEnv(home),
+    env,
     input: stdin,
     encoding: "utf8",
+    windowsHide: true,
   });
   if (result.error !== undefined) throw result.error;
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };

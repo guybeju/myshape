@@ -676,34 +676,60 @@ worker, on code the worker wrote. So list a repository only if:
 When no supervisor runs, an agent session (or a person) can play the
 supervisor by hand with two scripts in `bin/`: it writes the state files with
 `agg-state.mjs` and watches the inbox with `agg-watch-inbox.mjs`. Both run
-with Node 22 or later and `MYSHAPE_HOME` set to the board home's absolute
-path. The board runs neither, so neither needs a confirmation on the page.
+with Node 22 or later. `agg-state.mjs` needs `MYSHAPE_HOME` set to the board
+home's absolute path; so does the watcher, unless it is given the inbox
+directory. The board runs neither, so neither needs a confirmation on the
+page.
 
 | Command | What it does |
 | --- | --- |
-| `agg-state.mjs init` | Makes `agg/`, its directories and empty `tasks.json`, `holds.json` and `queued.json`; leaves files that exist alone |
-| `agg-state.mjs task <task> <field>=<value>...` | Makes or updates the task in `tasks.json`, with `detail` `""` and `unstarted` `false` unless given; a value is read as JSON when it parses |
-| `agg-state.mjs drop-task <task>` | Takes the task out of `tasks.json` |
+| `agg-state.mjs init` | Makes `agg/`, its directories and empty `tasks.json`, `holds.json` and `queued.json`; leaves files that exist alone. Every other command needs `agg/` |
+| `agg-state.mjs task <task> <field>=<value>...` | Makes or updates the task in `tasks.json`, with `detail` `""` and `unstarted` `false` unless given. Refuses, and writes nothing, an entry the board's feed would refuse: `kind` and `state` must be non-empty words, `kind` not `secondmate`, `unstarted` `true` or `false` |
+| `agg-state.mjs drop-task <task>` | Takes the task out of `tasks.json`; refuses a task that is not there |
 | `agg-state.mjs tag <task> <topic>` | Appends `<topic> <UTC time>` to `tags/<task>` |
-| `agg-state.mjs ledger <event> <task> [<field>=<value>...]` | Appends one line to `ledger.jsonl` |
-| `agg-state.mjs hold <task> <title> <question> [release\|close]` | Opens the task's hold in `holds.json` and prints `question_sha256 <hex>`; options must be the question's last line, starting with 「選項：」 |
-| `agg-state.mjs close-hold <task>` | Marks the task's hold `closed` |
+| `agg-state.mjs ledger <event> <task> [<field>=<value>...]` | Appends one line to `ledger.jsonl`, with `v`, `ts`, `event` and `task` set by the script (a field of those names is refused) |
+| `agg-state.mjs hold <task> <title> <question> [release\|close]` | Opens the task's hold in `holds.json`, replacing an earlier one, and prints `question_sha256 <hex>`. Options go on the question's last line as 「選項：A \| B」 (two or more), as the board reads them; other options are refused. Refused while `answers/<task>.json` is there: `close-hold` first |
+| `agg-state.mjs close-hold <task>` | Marks the task's hold `closed` and moves its answer, when there is one, from `answers/<task>.json` to `answers/handled/<task>.<write-id>.json`, as the supervisor does; refuses a task with no hold |
 | `agg-state.mjs show` | Prints `tasks.json`, `holds.json` and `queued.json` |
-| `agg-watch-inbox.mjs [--for <ms>] [--every <ms>] [<inbox>]` | Prints `inbox <file> -> <one-line summary>` for each record file in `agg/inbox/`: those there first, then each new one, checking every 2 seconds |
+| `agg-watch-inbox.mjs [--for <ms>] [--every <ms>] [<inbox>]` | Prints `inbox <file> -> <one-line summary>` for each record file in `agg/inbox/`: those there first, in `received_ms` order, then each new one, checking every 2 seconds; says on stderr while the directory is missing |
+
+In `<field>=<value>`, a field the formats type as text keeps its value as
+text (for `task`: `kind`, `state`, `detail`, `title`, `repo`, `session_id`,
+`worktree`, `branch`, `model`; for `ledger`: `kind`, `state`, `text`, `pr`),
+so `detail=42` stores `"42"`. Any other value is read as JSON when it parses
+(`unstarted=true`, `cost_usd_estimate=0.42`, `pr_url=null`) and kept as text
+otherwise. Give `ledger`'s `pr` the pull request's URL: the board shows the
+PR link only from a URL.
 
 `agg-state.mjs` writes the formats of
-[`spec/state-files.markdown`](spec/state-files.markdown), each whole file as a
-temporary file and a rename, and refuses a task or topic id outside the
-board's grammar. Whoever plays the supervisor reads each file the watcher
-prints, acts on it, and moves it into `inbox/handled/`, and moves a handed-on
-answer into `answers/handled/` after `close-hold`; what is still in the inbox
-is unhandled, so a watcher started again misses nothing. An agent session runs
-the watcher under a tool that wakes it on each line a command prints.
+[`spec/state-files.markdown`](spec/state-files.markdown), each whole file the
+way the supervisor does (a new temporary file, synced, then renamed over the
+old one), checks each file it reads as the supervisor does (a `v` 1 object of
+the right shape), and refuses a task or topic id outside the board's grammar.
+Its exit codes match `agg-board.mjs`'s: 0 done; 1 a state file could not be
+read or written, or is not the spec's format (stderr names the file); 2 a bad
+argument, an unknown command or id, a step the state does not allow yet
+(stderr says what to run first), or no absolute `MYSHAPE_HOME`. Nothing is
+written on 2. The watcher exits 2 on a bad argument.
+
+Whoever plays the supervisor reads each file the watcher prints, acts on it,
+and moves it into `inbox/handled/` under the same name; what is still in the
+inbox is unhandled, so a watcher started again misses nothing. To pass an
+answer on, it runs `close-hold`, which moves the answer out of `answers/` so
+the task can be held again; until then the board's answer to a new hold for
+that task gets `retry`. An agent session runs the watcher under a tool that
+wakes it on each line a command prints.
 
 Never do this while the supervisor runs: the supervisor must stay the only
 writer of `tasks.json`, `holds.json`, `queued.json` and `ledger.jsonl`, and
 the only one that moves files into `handled/`. Stop the supervisor first, and
-stop playing it before you start the supervisor again.
+stop playing it before you start the supervisor again. The supervisor does
+not know the tasks made by hand: on start it sets a `working` one to
+`paused`, and ends it as failed (no session) when an answer or a direct
+message reaches it. So before you start the supervisor again, handle or move
+what is in `inbox/`, `close-hold` each hold you opened, and `drop-task` each
+task you made by hand, or set it to `state=done` to keep it on the board as
+ended. Its tag file and ledger lines stay.
 
 ## Running the checks
 

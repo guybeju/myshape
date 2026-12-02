@@ -12,10 +12,13 @@ programs touch it:
   exactly three kinds of write: a new file in `inbox/`, a new file in
   `answers/`, and one appended line in `tags/<task-id>`.
 
-So no file is rewritten by both programs. When no supervisor runs,
-`bin/agg-state.mjs`, run by hand by whoever plays the supervisor, is the
-stand-in writer of those four files; it never runs while the supervisor does.
-The TypeScript types for every format below are in `src/state-files.ts`.
+So no file is rewritten by both programs. When no supervisor runs, whoever
+plays it by hand takes its place everywhere below that says "supervisor":
+`bin/agg-state.mjs` makes the directories, writes the four files and the
+tag lines, and moves an answer into `answers/handled/` when it closes a hold;
+that person moves files into `inbox/handled/`. Neither runs while the
+supervisor does (README, "Running without the supervisor"). The TypeScript
+types for every format below are in `src/state-files.ts`.
 
 ## Layout and permissions
 

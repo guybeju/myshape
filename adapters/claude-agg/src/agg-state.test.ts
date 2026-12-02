@@ -6,7 +6,7 @@
  * program the board runs (feed and deliver), so the formats are checked
  * against that program, not only against the spec.
  */
-import { spawn, spawnSync } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -23,7 +23,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { boardEnv, PACKAGE_DIR, PROGRAM, type Run } from "./test-home.js";
+import { PACKAGE_DIR, type Run, runProgram } from "./test-home.js";
 
 const AGG_STATE = join(PACKAGE_DIR, "bin", "agg-state.mjs");
 const WATCH = join(PACKAGE_DIR, "bin", "agg-watch-inbox.mjs");
@@ -46,19 +46,8 @@ function envWith(myshapeHome: string | null): NodeJS.ProcessEnv {
   return env;
 }
 
-function spawnRun(program: string, args: string[], env: NodeJS.ProcessEnv, input = ""): Run {
-  const result = spawnSync(process.execPath, [program, ...args], {
-    env,
-    input,
-    encoding: "utf8",
-    windowsHide: true,
-  });
-  if (result.error !== undefined) throw result.error;
-  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
-}
-
 function run(args: string[], myshapeHome: string | null = home): Run {
-  return spawnRun(AGG_STATE, args, envWith(myshapeHome));
+  return runProgram(home, args, "", AGG_STATE, envWith(myshapeHome));
 }
 
 function ok(args: string[]): string {
@@ -66,6 +55,15 @@ function ok(args: string[]): string {
   expect(result.stderr, `agg-state ${args.join(" ")}`).toBe("");
   expect(result.status).toBe(0);
   return result.stdout;
+}
+
+/** Runs agg-state, expects it to fail with `status`, and returns its stderr. */
+function fails(args: string[], status: number): string {
+  const result = run(args);
+  expect(result.status, `agg-state ${args.join(" ")}: ${result.stderr}`).toBe(status);
+  expect(result.stdout).toBe("");
+  expect(result.stderr).toMatch(/^agg-state: .+\n$/);
+  return result.stderr;
 }
 
 const agg = (...parts: string[]): string => join(home, "agg", ...parts);
@@ -85,8 +83,27 @@ function sha256(text: string): string {
   return createHash("sha256").update(text).digest("hex");
 }
 
-describe("agg-state.mjs: the home", SPAWNS, () => {
-  it("refuses to run without an absolute MYSHAPE_HOME, and writes nothing", () => {
+/** Writes answers/<task>.json the way `deliver` lands an answer. */
+function landAnswer(task: string, id: string, question: string): string {
+  const text = `${JSON.stringify({
+    v: 1,
+    received_ms: Date.now(),
+    record: {
+      v: 1,
+      id,
+      attempt: 0,
+      kind: "answer",
+      task,
+      answer: "A",
+      question_sha256: sha256(question),
+    },
+  })}\n`;
+  writeFileSync(agg("answers", `${task}.json`), text);
+  return text;
+}
+
+describe("agg-state.mjs: the home and exit codes", SPAWNS, () => {
+  it("refuses to run without an absolute MYSHAPE_HOME with exit 2, and writes nothing", () => {
     for (const myshapeHome of [null, "relative/home"]) {
       const result = run(["init"], myshapeHome);
       expect(result.status).toBe(2);
@@ -95,8 +112,21 @@ describe("agg-state.mjs: the home", SPAWNS, () => {
     expect(existsSync(agg())).toBe(false);
   });
 
-  it("refuses an unknown command", () => {
-    expect(run(["frobnicate"]).status).toBe(2);
+  it("refuses an unknown command with exit 2", () => {
+    expect(fails(["frobnicate"], 2)).toMatch(/usage/);
+  });
+
+  it("refuses every command but init with exit 2 before init, and writes nothing", () => {
+    for (const args of [
+      ["task", "t1", "kind=ship", "state=working"],
+      ["tag", "t1", "topic-a"],
+      ["ledger", "task.dispatched", "t1"],
+      ["hold", "t1", "title", "question"],
+      ["show"],
+    ]) {
+      expect(fails(args, 2)).toMatch(/run agg-state\.mjs init first/);
+    }
+    expect(existsSync(agg())).toBe(false);
   });
 });
 
@@ -144,43 +174,123 @@ describe("agg-state.mjs task", SPAWNS, () => {
     expect(task?.["pr_url"]).toBe("https://example.invalid/pull/1");
   });
 
-  it("reads a value as JSON when it is JSON, else as text, and keeps '=' inside a value", () => {
-    ok(["task", "t1", "unstarted=true", "cost_usd_estimate=0.42", "pr_url=null", "detail=a=b"]);
-    const task = tasksOf()["t1"];
-    expect(task?.["unstarted"]).toBe(true);
-    expect(task?.["cost_usd_estimate"]).toBe(0.42);
-    expect(task?.["pr_url"]).toBeNull();
-    expect(task?.["detail"]).toBe("a=b");
+  it("keeps a text field as text, reads another value as JSON when it is JSON, and keeps '='", () => {
+    ok(["task", "t1", "kind=ship", "state=working", "detail=42", "title=true", "model=null"]);
+    ok(["task", "t1", "unstarted=true", "cost_usd_estimate=0.42", "pr_url=null", "repo=a=b"]);
+    expect(tasksOf()["t1"]).toMatchObject({
+      detail: "42",
+      title: "true",
+      model: "null",
+      unstarted: true,
+      cost_usd_estimate: 0.42,
+      pr_url: null,
+      repo: "a=b",
+    });
   });
 
   it("keeps Chinese text as written", () => {
-    ok(["task", "t1", "detail=PR #68 已開，等 CI 與 review"]);
+    ok(["task", "t1", "kind=ship", "state=working", "detail=PR #68 已開，等 CI 與 review"]);
     expect(tasksOf()["t1"]?.["detail"]).toBe("PR #68 已開，等 CI 與 review");
   });
 
-  it("refuses a task id outside the board's grammar and writes nothing", () => {
+  it("refuses a task id outside the board's grammar with exit 2 and writes nothing", () => {
     for (const id of [".hidden", "a/b", "has space", "x".repeat(129), ""]) {
-      expect(run(["task", id, "state=working"]).status, `id ${JSON.stringify(id)}`).not.toBe(0);
+      expect(fails(["task", id, "kind=ship", "state=working"], 2)).toMatch(/bad task id/);
     }
-    ok(["task", "x".repeat(128), "state=working"]);
+    ok(["task", "x".repeat(128), "kind=ship", "state=working"]);
     expect(Object.keys(tasksOf())).toEqual(["x".repeat(128)]);
   });
 
-  it("refuses a field without '='", () => {
-    expect(run(["task", "t1", "working"]).status).not.toBe(0);
+  it("refuses a field without '=' with exit 2", () => {
+    fails(["task", "t1", "working"], 2);
     expect(readJson("tasks.json")).toEqual({ v: 1, tasks: {} });
   });
 
-  it("leaves no temporary file behind", () => {
-    ok(["task", "t1", "state=working"]);
+  it("refuses with exit 2 every entry agg-board.mjs feed would refuse, and writes nothing", () => {
+    const refused: [string[], RegExp][] = [
+      [["state=working"], /kind must be a non-empty word/],
+      [["kind=ship"], /state must be a non-empty word/],
+      [["kind=", "state=working"], /kind must be a non-empty word/],
+      [["kind=ship", "state="], /state must be a non-empty word/],
+      [["kind=secondmate", "state=working"], /kind cannot be secondmate/],
+      [["kind=ship", "state=working", "unstarted=yes"], /unstarted must be true or false/],
+      [["kind=ship", "state=working", "unstarted=null"], /unstarted must be true or false/],
+      [["kind=ship", "state=working", "unstarted=1"], /unstarted must be true or false/],
+    ];
+    for (const [given, message] of refused) {
+      const stderr = fails(["task", "t1", ...given], 2);
+      expect(stderr).toMatch(message);
+      expect(stderr).toMatch(/feed would refuse it, so nothing was written/);
+    }
+    expect(readJson("tasks.json")).toEqual({ v: 1, tasks: {} });
+    ok(["task", "t1", "kind=ship", "state=working"]);
+    const before = readFileSync(agg("tasks.json"), "utf8");
+    fails(["task", "t1", "kind="], 2);
+    fails(["task", "t1", "state="], 2);
+    expect(readFileSync(agg("tasks.json"), "utf8")).toBe(before);
+  });
+
+  it("writes one compact JSON line, as the supervisor does, and leaves no temporary file", () => {
+    ok(["task", "t1", "kind=ship", "state=working"]);
+    const text = readFileSync(agg("tasks.json"), "utf8");
+    expect(text).toBe(`${JSON.stringify(JSON.parse(text))}\n`);
     expect(readdirSync(agg()).filter((name) => name.startsWith("."))).toEqual([]);
   });
 
   it("drop-task takes one task out and leaves the others", () => {
-    ok(["task", "t1", "state=working"]);
-    ok(["task", "t2", "state=paused"]);
+    ok(["task", "t1", "kind=ship", "state=working"]);
+    ok(["task", "t2", "kind=ship", "state=paused"]);
     ok(["drop-task", "t1"]);
     expect(Object.keys(tasksOf())).toEqual(["t2"]);
+  });
+
+  it("drop-task refuses an unknown task with exit 2 and writes nothing", () => {
+    ok(["task", "t1", "kind=ship", "state=working"]);
+    const before = readFileSync(agg("tasks.json"), "utf8");
+    expect(fails(["drop-task", "t2"], 2)).toMatch(/no task t2/);
+    expect(readFileSync(agg("tasks.json"), "utf8")).toBe(before);
+  });
+});
+
+describe("agg-state.mjs: a state file that is not the spec's format", SPAWNS, () => {
+  beforeEach(() => {
+    ok(["init"]);
+  });
+
+  /** Writes `content` as agg/<name>, runs `args`, expects exit 1 naming the file, and no change. */
+  function refusesBroken(name: string, content: string, args: string[], problem: RegExp): void {
+    writeFileSync(agg(name), content);
+    const stderr = fails(args, 1);
+    expect(stderr).toContain(agg(name));
+    expect(stderr).toMatch(problem);
+    expect(readFileSync(agg(name), "utf8")).toBe(content);
+  }
+
+  it("refuses a tasks.json without tasks, of another v, or with a task that is not an object", () => {
+    const task = ["task", "t1", "kind=ship", "state=working"];
+    refusesBroken("tasks.json", '{"v":1}', task, /has no tasks object/);
+    refusesBroken("tasks.json", '{"v":2,"tasks":{}}', task, /is not a v 1 object/);
+    refusesBroken("tasks.json", '{"v":1,"tasks":{"t1":3}}', task, /tasks t1 is not an object/);
+    refusesBroken("tasks.json", '{"v":1,"tasks":[]}', ["drop-task", "t1"], /has no tasks object/);
+  });
+
+  it("refuses a holds.json that is not a v 1 object or not valid JSON", () => {
+    refusesBroken("holds.json", "{}", ["hold", "t1", "title", "question"], /is not a v 1 object/);
+    refusesBroken("holds.json", '{"v":1,"holds":{', ["close-hold", "t1"], /is not valid JSON/);
+  });
+
+  it("refuses a queued.json whose queued is not an array", () => {
+    refusesBroken("queued.json", '{"v":1,"queued":{}}', ["show"], /has no queued array/);
+  });
+
+  it("close-hold refuses an answer file with no write id and leaves the hold open", () => {
+    ok(["hold", "t1", "title", "question"]);
+    writeFileSync(agg("answers", "t1.json"), '{"v":1,"record":{}}\n');
+    const stderr = fails(["close-hold", "t1"], 1);
+    expect(stderr).toContain(agg("answers", "t1.json"));
+    expect(stderr).toMatch(/no write id/);
+    expect(holdsOf()["t1"]?.["state"]).toBe("open");
+    expect(existsSync(agg("answers", "t1.json"))).toBe(true);
   });
 });
 
@@ -198,9 +308,9 @@ describe("agg-state.mjs tag", SPAWNS, () => {
     expect(readFileSync(agg("tags", "t1"), "utf8").endsWith("\n")).toBe(true);
   });
 
-  it("refuses a topic id outside the grammar, or longer than 64 characters", () => {
-    expect(run(["tag", "t1", "bad topic"]).status).not.toBe(0);
-    expect(run(["tag", "t1", "x".repeat(65)]).status).not.toBe(0);
+  it("refuses a topic id outside the grammar, or longer than 64 characters, with exit 2", () => {
+    fails(["tag", "t1", "bad topic"], 2);
+    fails(["tag", "t1", "x".repeat(65)], 2);
     expect(existsSync(agg("tags", "t1"))).toBe(false);
   });
 });
@@ -212,25 +322,35 @@ describe("agg-state.mjs ledger", SPAWNS, () => {
 
   it("appends one JSON line per event with v, ts, event, task and the fields", () => {
     const before = Math.floor(Date.now() / 1000);
-    ok(["ledger", "task.dispatched", "t1"]);
-    ok(["ledger", "task.pr_ready", "t1", "pr=68"]);
+    ok(["ledger", "task.dispatched", "t1", "kind=ship"]);
+    ok(["ledger", "task.pr_ready", "t1", "pr=https://example.invalid/pull/68"]);
     ok(["ledger", "task.status", "t1", "state=working", "text=在跑測試"]);
+    ok(["ledger", "task.merged", "t1", "pr=68", "extra=3"]);
     const records = lines(agg("ledger.jsonl")).map(
       (line) => JSON.parse(line) as Record<string, unknown>,
     );
     expect(records.map(({ ts: _ts, ...rest }) => rest)).toEqual([
-      { v: 1, event: "task.dispatched", task: "t1" },
-      { v: 1, event: "task.pr_ready", task: "t1", pr: 68 },
+      { v: 1, event: "task.dispatched", task: "t1", kind: "ship" },
+      { v: 1, event: "task.pr_ready", task: "t1", pr: "https://example.invalid/pull/68" },
       { v: 1, event: "task.status", task: "t1", state: "working", text: "在跑測試" },
+      { v: 1, event: "task.merged", task: "t1", pr: "68", extra: 3 },
     ]);
     for (const record of records) {
       expect(Number.isInteger(record["ts"])).toBe(true);
       expect(record["ts"]).toBeGreaterThanOrEqual(before);
     }
   });
+
+  it("refuses with exit 2 a field that would replace v, ts, event or task, or no event", () => {
+    for (const field of ["v=2", "ts=0", "event=x", "task=other"]) {
+      expect(fails(["ledger", "task.status", "t1", field], 2)).toMatch(/ledger sets \w+ itself/);
+    }
+    fails(["ledger", "", "t1"], 2);
+    expect(existsSync(agg("ledger.jsonl"))).toBe(false);
+  });
 });
 
-describe("agg-state.mjs hold", SPAWNS, () => {
+describe("agg-state.mjs hold and close-hold", SPAWNS, () => {
   beforeEach(() => {
     ok(["init"]);
   });
@@ -258,24 +378,85 @@ describe("agg-state.mjs hold", SPAWNS, () => {
     expect(holdsOf()["t1"]?.["on_answer"]).toBe("close");
   });
 
-  it("refuses options that are not alone on the last line, and a bad answer mode", () => {
-    expect(run(["hold", "t1", "title", "Which one?選項：A | B"]).status).not.toBe(0);
-    expect(run(["hold", "t1", "title", "選項：A | B\nmore text"]).status).not.toBe(0);
-    expect(run(["hold", "t1", "title", "question", "later"]).status).not.toBe(0);
-    expect(readJson("holds.json")).toEqual({ v: 1, holds: {} });
-    ok(["hold", "t1", "title", "Which one?\n選項：A | B"]);
+  it("takes options wherever the board's parseOptions reads them", () => {
+    ok(["hold", "t1", "title", "Which one?選項：A | B"]);
+    ok(["hold", "t2", "title", "Which one?\n選項：A | B\n"]);
+    ok(["hold", "t3", "title", "選項：mentioned\nWhich one?\n選項：A | B | C"]);
+    expect(Object.keys(holdsOf())).toEqual(["t1", "t2", "t3"]);
   });
 
-  it("close-hold closes it and keeps it on file", () => {
+  it("refuses with exit 2 options the board would not read, and a bad answer mode", () => {
+    for (const question of [
+      "選項：A | B\nmore text",
+      "Which one?\n選項：A",
+      "Which one?\n選項：A|B",
+      "Which one?\n選項：A | ",
+    ]) {
+      expect(fails(["hold", "t1", "title", question], 2)).toMatch(/options only from/);
+    }
+    expect(fails(["hold", "t1", "title", "question", "later"], 2)).toMatch(/release or close/);
+    fails(["hold", "t1", "title"], 2);
+    expect(readJson("holds.json")).toEqual({ v: 1, holds: {} });
+  });
+
+  it("replaces the task's open hold with a new one", () => {
+    ok(["hold", "t1", "first", "first question"]);
+    ok(["hold", "t1", "second", "second question"]);
+    expect(holdsOf()["t1"]).toMatchObject({
+      state: "open",
+      title: "second",
+      question: "second question",
+    });
+  });
+
+  it("refuses with exit 2 a new hold while the last answer is still in answers/", () => {
     ok(["hold", "t1", "title", "question"]);
-    ok(["close-hold", "t1"]);
+    landAnswer("t1", "w-a-1", "question");
+    const before = readFileSync(agg("holds.json"), "utf8");
+    expect(fails(["hold", "t1", "title", "next question"], 2)).toMatch(/run close-hold t1 first/);
+    expect(readFileSync(agg("holds.json"), "utf8")).toBe(before);
+  });
+
+  it("close-hold closes the hold and keeps it on file", () => {
+    ok(["hold", "t1", "title", "question"]);
+    expect(ok(["close-hold", "t1"])).toBe("");
     expect(holdsOf()["t1"]?.["state"]).toBe("closed");
+  });
+
+  it("close-hold moves the answer to answers/handled/<task>.<write-id>.json", () => {
+    ok(["hold", "t1", "title", "question"]);
+    const answer = landAnswer("t1", "w-a-1", "question");
+    expect(ok(["close-hold", "t1"])).toBe(
+      "moved answers/t1.json to answers/handled/t1.w-a-1.json\n",
+    );
+    expect(holdsOf()["t1"]?.["state"]).toBe("closed");
+    expect(existsSync(agg("answers", "t1.json"))).toBe(false);
+    expect(readFileSync(agg("answers", "handled", "t1.w-a-1.json"), "utf8")).toBe(answer);
+  });
+
+  it("close-hold refuses a task with no hold with exit 2 and writes nothing", () => {
+    ok(["hold", "t1", "title", "question"]);
+    const before = readFileSync(agg("holds.json"), "utf8");
+    expect(fails(["close-hold", "t2"], 2)).toMatch(/no hold for task t2/);
+    expect(readFileSync(agg("holds.json"), "utf8")).toBe(before);
+  });
+});
+
+describe("agg-state.mjs show", SPAWNS, () => {
+  it("prints the three files, and says when one is missing", () => {
+    ok(["init"]);
+    ok(["task", "t1", "kind=ship", "state=working"]);
+    rmSync(agg("queued.json"));
+    const out = ok(["show"]);
+    expect(out).toMatch(
+      /^== tasks\.json\n[\s\S]*"t1"[\s\S]*\n== holds\.json\n[\s\S]*\n== queued\.json\n\(no file\)\n$/,
+    );
   });
 });
 
 describe("agg-state.mjs with agg-board.mjs", SPAWNS, () => {
   function board(args: string[], stdin = ""): string {
-    const result = spawnRun(PROGRAM, args, boardEnv(home), stdin);
+    const result = runProgram(home, args, stdin);
     expect(result.stderr, `agg-board ${args.join(" ")}`).toBe("");
     expect(result.status).toBe(0);
     return result.stdout;
@@ -284,6 +465,32 @@ describe("agg-state.mjs with agg-board.mjs", SPAWNS, () => {
   function deliver(record: Record<string, unknown>): unknown {
     return JSON.parse(board(["deliver"], `${JSON.stringify(record)}\n`));
   }
+
+  function answer(id: string, sha: string | undefined): Record<string, unknown> {
+    return {
+      v: 1,
+      id,
+      attempt: 0,
+      kind: "answer",
+      home: "main",
+      task: "t1",
+      answer: "A",
+      label: "A",
+      mode: "release",
+      question_sha256: sha,
+      topic: null,
+    };
+  }
+
+  interface Report {
+    schema: number;
+    tasks: { id: string; state: string; detail: string }[];
+    topics: Record<string, string>;
+    holds: { id: string; question: string }[];
+    ledger: { lines: string[] };
+  }
+
+  const feed = (): Report => JSON.parse(board(["feed", "main", "0", "-"])) as Report;
 
   beforeEach(() => {
     ok(["init"]);
@@ -294,13 +501,7 @@ describe("agg-state.mjs with agg-board.mjs", SPAWNS, () => {
     ok(["tag", "t1", "topic-a"]);
     ok(["ledger", "task.dispatched", "t1"]);
     ok(["hold", "t1", "快取", "要用哪個？\n選項：A | B"]);
-    const report = JSON.parse(board(["feed", "main", "0", "-"])) as {
-      schema: number;
-      tasks: { id: string; state: string; detail: string }[];
-      topics: Record<string, string>;
-      holds: unknown[];
-      ledger: { lines: string[] };
-    };
+    const report = feed();
     expect(report.schema).toBe(1);
     expect(report.tasks.find((entry) => entry.id === "t1")).toMatchObject({
       state: "working",
@@ -311,46 +512,63 @@ describe("agg-state.mjs with agg-board.mjs", SPAWNS, () => {
     expect(report.holds).toHaveLength(1);
   });
 
+  it("feed still reads tasks.json after task was refused, and a number given as detail", () => {
+    ok(["task", "t1", "kind=ship", "state=working", "detail=42"]);
+    for (const given of [
+      ["state=working"],
+      ["kind=secondmate", "state=working"],
+      ["unstarted=yes"],
+    ])
+      fails(["task", "t2", ...given], 2);
+    fails(["task", "t1", "kind="], 2);
+    expect(feed().tasks.map(({ id, detail }) => ({ id, detail }))).toEqual([
+      { id: "t1", detail: "42" },
+    ]);
+  });
+
   it("deliver lands an answer to the hold agg-state opened, by its printed SHA-256", () => {
     ok(["task", "t1", "kind=ship", "state=working"]);
     ok(["tag", "t1", "topic-a"]);
     const sha = ok(["hold", "t1", "快取", "要用哪個？\n選項：A | B"]).trim().split(" ")[1];
-    const outcome = deliver({
-      v: 1,
-      id: "w-test-1",
-      attempt: 0,
-      kind: "answer",
-      home: "main",
-      task: "t1",
-      answer: "A",
-      label: "A",
-      mode: "release",
-      question_sha256: sha,
-      topic: { id: "topic-a", name: "Topic A" },
+    expect(
+      deliver({ ...answer("w-test-1", sha), topic: { id: "topic-a", name: "Topic A" } }),
+    ).toEqual({
+      outcome: "delivered",
     });
-    expect(outcome).toEqual({ outcome: "delivered" });
     expect(existsSync(agg("answers", "t1.json"))).toBe(true);
     expect(existsSync(agg("inbox", "w-test-1.json"))).toBe(true);
+  });
+
+  it("after close-hold, a new hold reaches the board and takes its answer, same question or not", () => {
+    ok(["task", "t1", "kind=ship", "state=working"]);
+    const sha1 = ok(["hold", "t1", "title", "question one"]).trim().split(" ")[1];
+    expect(deliver(answer("w-1", sha1))).toEqual({ outcome: "delivered" });
+    expect(feed().holds).toEqual([]);
+    ok(["close-hold", "t1"]);
+
+    ok(["hold", "t1", "title", "question one"]);
+    expect(feed().holds.map((hold) => hold.id)).toEqual(["t1"]);
+    expect(deliver(answer("w-2", sha1))).toEqual({ outcome: "delivered" });
+    ok(["close-hold", "t1"]);
+
+    const sha2 = ok(["hold", "t1", "title", "question two"]).trim().split(" ")[1];
+    expect(feed().holds.map((hold) => hold.question)).toEqual(["question two"]);
+    expect(deliver(answer("w-3", sha2))).toEqual({ outcome: "delivered" });
+    ok(["close-hold", "t1"]);
+
+    expect(readdirSync(agg("answers", "handled")).toSorted()).toEqual([
+      "t1.w-1.json",
+      "t1.w-2.json",
+      "t1.w-3.json",
+    ]);
+    expect(readdirSync(agg("answers")).filter((name) => name.endsWith(".json"))).toEqual([]);
   });
 
   it("deliver says handled_elsewhere once close-hold closed the hold", () => {
     ok(["task", "t1", "kind=ship", "state=working"]);
     const sha = ok(["hold", "t1", "title", "question"]).trim().split(" ")[1];
     ok(["close-hold", "t1"]);
-    const outcome = deliver({
-      v: 1,
-      id: "w-test-2",
-      attempt: 0,
-      kind: "answer",
-      home: "main",
-      task: "t1",
-      answer: "A",
-      label: "A",
-      mode: "release",
-      question_sha256: sha,
-      topic: null,
-    });
-    expect(outcome).toEqual({ outcome: "handled_elsewhere" });
+    expect(deliver(answer("w-test-2", sha))).toEqual({ outcome: "handled_elsewhere" });
   });
 
   it("deliver refuses a direct message to a task drop-task took out", () => {
@@ -377,12 +595,13 @@ interface Watched {
 }
 
 /**
- * Runs agg-watch-inbox.mjs with `args` until it exits, calling `onLine` with each line it prints.
+ * Runs agg-watch-inbox.mjs with `args` until it exits, calling `onLine` with each line it prints
+ * and the child, which `onLine` may kill.
  */
 function watch(
   args: string[],
   myshapeHome: string | null,
-  onLine: (line: string) => void = () => {},
+  onLine: (line: string, child: ChildProcess) => void = () => {},
 ): Promise<Watched> {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [WATCH, ...args], {
@@ -402,7 +621,7 @@ function watch(
         const line = pending.slice(0, end);
         pending = pending.slice(end + 1);
         printed.push(line);
-        onLine(line);
+        onLine(line, child);
         end = pending.indexOf("\n");
       }
     });
@@ -417,8 +636,13 @@ function watch(
 }
 
 /** Writes an inbox file the way `deliver` lands one. */
-function landRecord(dir: string, name: string, record: Record<string, unknown>): void {
-  writeFileSync(join(dir, name), `${JSON.stringify({ v: 1, received_ms: Date.now(), record })}\n`);
+function landRecord(
+  dir: string,
+  name: string,
+  record: Record<string, unknown>,
+  receivedMs = Date.now(),
+): void {
+  writeFileSync(join(dir, name), `${JSON.stringify({ v: 1, received_ms: receivedMs, record })}\n`);
 }
 
 describe("agg-watch-inbox.mjs", SPAWNS, () => {
@@ -446,15 +670,60 @@ describe("agg-watch-inbox.mjs", SPAWNS, () => {
     ]);
   });
 
+  it("prints the backlog in received_ms order, then by name", async () => {
+    landRecord(
+      inbox(),
+      "w-a.json",
+      { v: 1, id: "w-a", kind: "direct", task: "t1", text: "a" },
+      300,
+    );
+    landRecord(
+      inbox(),
+      "w-b.json",
+      { v: 1, id: "w-b", kind: "direct", task: "t1", text: "b" },
+      100,
+    );
+    landRecord(
+      inbox(),
+      "w-d.json",
+      { v: 1, id: "w-d", kind: "direct", task: "t1", text: "d" },
+      200,
+    );
+    landRecord(
+      inbox(),
+      "w-c.json",
+      { v: 1, id: "w-c", kind: "direct", task: "t1", text: "c" },
+      200,
+    );
+    const result = await watch(["--for", "200", inbox()], null);
+    expect(result.lines.map((line) => line.split(" ")[1])).toEqual([
+      "w-b.json",
+      "w-c.json",
+      "w-d.json",
+      "w-a.json",
+    ]);
+  });
+
   it("prints a file that lands while it runs, once", async () => {
     landRecord(inbox(), "w-1.json", { v: 1, id: "w-1", kind: "notice", event: "e", text: "x" });
-    const result = await watch(["--for", "5000", "--every", "100", inbox()], null, (line) => {
-      if (line.startsWith("inbox w-1.json ")) {
-        landRecord(inbox(), "w-2.json", { v: 1, id: "w-2", kind: "direct", task: "t1", text: "y" });
-      }
-    });
+    const result = await watch(
+      ["--for", "20000", "--every", "100", inbox()],
+      null,
+      (line, child) => {
+        if (line.startsWith("inbox w-1.json ")) {
+          landRecord(inbox(), "w-2.json", {
+            v: 1,
+            id: "w-2",
+            kind: "direct",
+            task: "t1",
+            text: "y",
+          });
+        } else {
+          child.kill();
+        }
+      },
+    );
     expect(result.stderr).toBe("");
-    expect(result.status).toBe(0);
     expect(result.lines).toEqual([
       "inbox w-1.json -> notice e: x",
       "inbox w-2.json -> direct t1: y",
@@ -465,15 +734,64 @@ describe("agg-watch-inbox.mjs", SPAWNS, () => {
     landRecord(join(inbox(), "handled"), "w-old.json", { v: 1, id: "w-old", kind: "tag" });
     landRecord(inbox(), ".tmp-w-3.json", { v: 1, id: "w-3", kind: "tag" });
     writeFileSync(join(inbox(), "notes.txt"), "not a record\n");
-    landRecord(inbox(), "w-4.json", { v: 1, id: "w-4", kind: "tag" });
+    landRecord(inbox(), "w-4.json", { v: 1, id: "w-4", kind: "tag", task: "t1", topic: "topic-b" });
     writeFileSync(join(inbox(), "w-5.json"), "{not json");
     const result = await watch(["--for", "200", inbox()], null);
     expect(result.status).toBe(0);
-    expect(result.lines).toEqual(["inbox w-4.json -> tag", "inbox w-5.json -> unreadable"]);
+    expect(result.lines).toEqual([
+      "inbox w-4.json -> tag t1: topic-b",
+      "inbox w-5.json -> unreadable",
+    ]);
   });
 
-  it("refuses to run with no directory and no MYSHAPE_HOME, or a bad --for", async () => {
+  it("says on stderr while the inbox is missing, and again once it is there", async () => {
+    rmSync(inbox(), { recursive: true });
+    const missing = await new Promise<Watched>((resolve, reject) => {
+      const child = spawn(process.execPath, [WATCH, "--for", "20000", "--every", "100", inbox()], {
+        env: envWith(null),
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+      });
+      let stderr = "";
+      const printed: string[] = [];
+      child.stderr.setEncoding("utf8");
+      child.stdout.setEncoding("utf8");
+      child.stderr.on("data", (chunk: string) => {
+        stderr += chunk;
+        if (stderr.includes("waiting for it") && !existsSync(inbox())) {
+          mkdirSync(inbox());
+          landRecord(inbox(), "w-1.json", {
+            v: 1,
+            id: "w-1",
+            kind: "notice",
+            event: "e",
+            text: "x",
+          });
+        }
+      });
+      child.stdout.on("data", (chunk: string) => {
+        printed.push(chunk);
+        child.kill();
+      });
+      child.on("error", reject);
+      child.on("close", (status) => {
+        resolve({ status, lines: printed.join("").split("\n").filter(Boolean), stderr });
+      });
+    });
+    const stderrLines = missing.stderr.split("\n").filter(Boolean);
+    expect(stderrLines).toHaveLength(2);
+    expect(stderrLines[0]).toMatch(/^agg-watch-inbox: cannot read .+ \(ENOENT\); waiting for it$/);
+    expect(stderrLines[1]).toMatch(/^agg-watch-inbox: .+ can be read now$/);
+    expect(missing.lines).toEqual(["inbox w-1.json -> notice e: x"]);
+  });
+
+  it("refuses with exit 2 no directory and no absolute MYSHAPE_HOME, or a bad --for or --every", async () => {
     expect((await watch(["--for", "200"], null)).status).toBe(2);
+    expect((await watch(["--for", "200"], "relative/home")).status).toBe(2);
     expect((await watch(["--for", "soon", inbox()], null)).status).toBe(2);
+    const tooLong = await watch(["--every", "3000000000", inbox()], null);
+    expect(tooLong.status).toBe(2);
+    expect(tooLong.stderr).toMatch(/up to 2147483647/);
+    expect((await watch(["--for", "2147483648", inbox()], null)).status).toBe(2);
   });
 });
