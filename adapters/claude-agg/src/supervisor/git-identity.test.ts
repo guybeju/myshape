@@ -54,14 +54,20 @@ describe("checkGitIdentity", () => {
       { ...GOOD, email: `${"x".repeat(EMAIL_MAX)}@b.c` },
       "user.email is longer than 254",
     ],
-    ["< in the name", { ...GOOD, name: "Ann <x>" }, "user.name holds < or >"],
+    ["< in the name", { ...GOOD, name: "Ann <x> B" }, "user.name holds < or >"],
+    ["a name of a semicolon", { ...GOOD, name: ";" }, "user.name starts or ends with a space"],
+    ["a name of a quote", { ...GOOD, name: "'" }, "user.name starts or ends with a space"],
+    ["a leading space", { ...GOOD, name: " Ann" }, "user.name starts or ends with a space"],
+    ["a trailing comma", { ...GOOD, name: "Ann," }, "user.name starts or ends with a space"],
+    ["a trailing backslash", { ...GOOD, name: "Ann\\" }, "user.name starts or ends with"],
+    ["an email led by a quote", { ...GOOD, email: "'a@b.c" }, "user.email starts or ends"],
     ["no @", { ...GOOD, email: "ann.example.com" }, "user.email is not an address"],
     ["two @", { ...GOOD, email: "a@b@c.d" }, "user.email is not an address"],
     ["no dot in the domain", { ...GOOD, email: "ann@localhost" }, "user.email is not an address"],
     ["an empty label", { ...GOOD, email: "ann@b..c" }, "user.email is not an address"],
     ["a space", { ...GOOD, email: "ann x@b.c" }, "user.email is not an address"],
     ["a quote", { ...GOOD, email: 'a"b@c.d' }, "user.email is not an address"],
-    ["angle brackets", { ...GOOD, email: "<a@b.c>" }, "user.email is not an address"],
+    ["angle brackets", { ...GOOD, email: "a<b@c.d" }, "user.email is not an address"],
   ])("refuses %s", (_, identity, said) => {
     expect(refusalOf(identity)).toContain(said);
   });
@@ -70,7 +76,7 @@ describe("checkGitIdentity", () => {
     const name = "名".repeat(NAME_MAX);
     const email = `${"x".repeat(EMAIL_MAX - 4)}@b.c`;
     expect(checkGitIdentity({ name, email }, "x")).toEqual({ name, email });
-    const odd = { name: 'Ann "A" \\ [x] ;# =', email: "a+b.c@d-e.f.example" };
+    const odd = { name: 'Ann "A" \\ [x] ;# =.', email: "a+b.c@d-e.f.example" };
     expect(checkGitIdentity(odd, "x")).toEqual(odd);
   });
 
@@ -192,7 +198,8 @@ function candidate(next: () => number): GitIdentity {
       6,
     ) || "x";
   const email = next() < 0.1 ? draw(next, chars, 16) : `${local}@${label()}.${label()}`;
-  return { name: draw(next, chars, 20), email };
+  const name = draw(next, chars, 20);
+  return { name: next() < 0.7 ? `N${name}N` : name, email };
 }
 
 /** Every `key value` pair git itself reads from `file`, no system or global config. */
@@ -228,6 +235,6 @@ describe("property: the identity file holds the name and email and nothing else"
         `user.email\n${input.email}`,
       ]);
     }
-    expect(accepted).toBeGreaterThan(250);
+    expect(accepted).toBeGreaterThan(200);
   });
 });

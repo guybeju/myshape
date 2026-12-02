@@ -26,14 +26,13 @@ export type CheckedIdentity = GitIdentity & { readonly [checked]: true };
 export const NAME_MAX = 128;
 export const EMAIL_MAX = 254;
 
-/**
- * The file's name in the session's temporary directory. The sandbox keeps
- * every file of this name out of the worker's writes.
- */
+/** The file's name in the session's temporary directory. */
 export const GIT_CONFIG_NAME = ".gitconfig";
 
 /** Control characters (C0, DEL, C1) and the Unicode line and paragraph separators. */
 const CONTROL = /[\p{Cc}\u2028\u2029]/u;
+/** A character git strips from either end of a name or email (ident.c's crud). */
+const EDGE = /^[\s,:;<>"'\\]|[\s,:;<>"'\\]$/u;
 const EMAIL = /^[^\s@<>"\\]+@[^\s@<>"\\.]+(?:\.[^\s@<>"\\.]+)+$/u;
 
 /** What is wrong with `value` as any one-line git value of at most `max` code points. */
@@ -42,6 +41,7 @@ function lineProblem(value: string, max: number): string | undefined {
   if (/[\n\r]/u.test(value)) return "has more than one line";
   if (CONTROL.test(value)) return "holds a control character";
   if ([...value].length > max) return `is longer than ${max} characters`;
+  if (EDGE.test(value)) return "starts or ends with a space or one of , : ; < > \" ' \\";
   return undefined;
 }
 
@@ -73,8 +73,9 @@ function refusal(key: "name" | "email", found: string, where: string): SettingsE
 
 /**
  * `identity` as a CheckedIdentity: each value one line, not blank, no control
- * character, within its length; the name without `<` or `>` (git drops
- * them), the email shaped like `local@domain.tld`.
+ * character, within its length, and nothing git strips at either end; the
+ * name without `<` or `>` (git drops them), the email shaped like
+ * `local@domain.tld`. A commit's author is then exactly these values.
  *
  * Raises:
  *   SettingsError: one line naming the first bad value, where it came from,
