@@ -13,7 +13,9 @@ Claude Agent SDK (`@anthropic-ai/claude-agent-sdk`, pinned in `package.json`),
 its entry point `bin/claude-agg-supervisor.mjs`, which whoever runs it
 starts by hand in a terminal ([Running the supervisor](#running-the-supervisor)),
 and `plugin/`, the Claude Code plugin with the workers' rules and a status
-skill ([The plugin](#the-plugin-plugin)).
+skill ([The plugin](#the-plugin-plugin)). Two more scripts in `bin/` let an
+agent session play the supervisor by hand when none runs
+([Running without the supervisor](#running-without-the-supervisor)).
 The tests pass a scripted double for the SDK's `query()`, so no test calls a
 model unless the real-binary checks are switched on.
 
@@ -669,6 +671,40 @@ worker, on code the worker wrote. So list a repository only if:
 - its main checkout's `.git/config` holds no credential (no token in a remote
   URL, no `http.extraheader`): a worker's commands can read that `.git`.
 
+## Running without the supervisor
+
+When no supervisor runs, an agent session (or a person) can play the
+supervisor by hand with two scripts in `bin/`: it writes the state files with
+`agg-state.mjs` and watches the inbox with `agg-watch-inbox.mjs`. Both run
+with Node 22 or later and `MYSHAPE_HOME` set to the board home's absolute
+path. The board runs neither, so neither needs a confirmation on the page.
+
+| Command | What it does |
+| --- | --- |
+| `agg-state.mjs init` | Makes `agg/`, its directories and empty `tasks.json`, `holds.json` and `queued.json`; leaves files that exist alone |
+| `agg-state.mjs task <task> <field>=<value>...` | Makes or updates the task in `tasks.json`, with `detail` `""` and `unstarted` `false` unless given; a value is read as JSON when it parses |
+| `agg-state.mjs drop-task <task>` | Takes the task out of `tasks.json` |
+| `agg-state.mjs tag <task> <topic>` | Appends `<topic> <UTC time>` to `tags/<task>` |
+| `agg-state.mjs ledger <event> <task> [<field>=<value>...]` | Appends one line to `ledger.jsonl` |
+| `agg-state.mjs hold <task> <title> <question> [release\|close]` | Opens the task's hold in `holds.json` and prints `question_sha256 <hex>`; options must be the question's last line, starting with 「選項：」 |
+| `agg-state.mjs close-hold <task>` | Marks the task's hold `closed` |
+| `agg-state.mjs show` | Prints `tasks.json`, `holds.json` and `queued.json` |
+| `agg-watch-inbox.mjs [--for <ms>] [--every <ms>] [<inbox>]` | Prints `inbox <file> -> <one-line summary>` for each record file in `agg/inbox/`: those there first, then each new one, checking every 2 seconds |
+
+`agg-state.mjs` writes the formats of
+[`spec/state-files.markdown`](spec/state-files.markdown), each whole file as a
+temporary file and a rename, and refuses a task or topic id outside the
+board's grammar. Whoever plays the supervisor reads each file the watcher
+prints, acts on it, and moves it into `inbox/handled/`, and moves a handed-on
+answer into `answers/handled/` after `close-hold`; what is still in the inbox
+is unhandled, so a watcher started again misses nothing. An agent session runs
+the watcher under a tool that wakes it on each line a command prints.
+
+Never do this while the supervisor runs: the supervisor must stay the only
+writer of `tasks.json`, `holds.json`, `queued.json` and `ledger.jsonl`, and
+the only one that moves files into `handled/`. Stop the supervisor first, and
+stop playing it before you start the supervisor again.
+
 ## Running the checks
 
 Node 22 or later and pnpm (CI uses the version locked in
@@ -682,9 +718,10 @@ pnpm --dir adapters/claude-agg run format:check
 pnpm --dir adapters/claude-agg test
 ```
 
-`typecheck` checks `bin/agg-board.mjs` too, from its JSDoc types
+`typecheck` checks the scripts in `bin/` too, from their JSDoc types
 (`checkJs`); lint and format cover `src/` and `bin/`. The tests run the
-program as a child process against scratch homes, and the supervisor with a
+program, `agg-state.mjs` and `agg-watch-inbox.mjs` as child processes against
+scratch homes, and the supervisor with a
 scripted `query()` and fake commands; `worktrees.sandbox.test.ts` runs real
 git in sandbox repositories under its own temporary directory. The tests in
 `src/board.integration.test.ts` and `src/worker-loop.integration.test.ts`

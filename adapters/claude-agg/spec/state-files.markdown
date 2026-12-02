@@ -12,8 +12,10 @@ programs touch it:
   exactly three kinds of write: a new file in `inbox/`, a new file in
   `answers/`, and one appended line in `tags/<task-id>`.
 
-So no file is rewritten by both programs. The TypeScript types for every
-format below are in `src/state-files.ts`.
+So no file is rewritten by both programs. When no supervisor runs,
+`bin/agg-state.mjs`, run by hand by whoever plays the supervisor, is the
+stand-in writer of those four files; it never runs while the supervisor does.
+The TypeScript types for every format below are in `src/state-files.ts`.
 
 ## Layout and permissions
 
