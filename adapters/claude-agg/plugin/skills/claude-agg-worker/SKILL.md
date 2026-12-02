@@ -34,6 +34,7 @@ description: claude-agg worker 的規矩：在自己的 worktree 裡改檔、哪
 ## 交出改動（ship）
 
 - 在 worktree 裡提交到你的分支，呼叫 `push_branch` 工具推送；推送成功後呼叫 `open_pr` 工具開 PR。
+- commit 的作者是 supervisor 替這個 session 設好的使用者名字與 email：直接 `git commit`，不用設定 `user.name` 或 `user.email`。
 - 你沒有 GitHub 的憑證：不要自己跑 `git push` 或 `gh`。沒有合併的工具，合併由使用者決定。
 - `push_branch` 拒絕改到 `.github/` 底下任何檔的分支，也拒絕沒有新 commit 的分支。不要改 `.github/`：CI 的改動交給使用者。
 
