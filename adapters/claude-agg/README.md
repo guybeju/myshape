@@ -17,6 +17,145 @@ skill ([The plugin](#the-plugin-plugin)).
 The tests pass a scripted double for the SDK's `query()`, so no test calls a
 model unless the real-binary checks are switched on.
 
+## Quick start
+
+This takes you from nothing to a running supervisor and a first topic on the
+board's page, on Linux or macOS. You need nothing but this repository: the
+board (`bin/myshape.sh`) and this adapter. Each step names the section with
+the details; read it before you do the step.
+
+The placeholders below stand for absolute paths and values you choose:
+
+- `<user>`: your login name. Home directories are `/home/<user>` on Linux and
+  `/Users/<user>` on macOS.
+- `<checkout>`: the clone of this repository that runs the board and the
+  supervisor, such as `/home/<user>/myshape-run`.
+- `<home>`: the board home, a directory of its own that holds the board's
+  data and the agent's state, outside `<checkout>`, such as
+  `/home/<user>/agg-home`.
+- `<port>`: a TCP port from 1024 to 65535 that nothing else on the machine
+  uses, such as `47900`. The page is served on it at `127.0.0.1`.
+- `<work>`: the directory the tasks' git worktrees are made in, outside
+  `<home>`, such as `/home/<user>/claude-agg-work`.
+- `<settings>`: the supervisor's settings file, such as
+  `/home/<user>/.config/claude-agg/settings.json`.
+
+1. **Install the tools** ([Running the supervisor](#running-the-supervisor)
+   lists what each is for):
+   - on both: Node 22 or later (<https://nodejs.org/en/download>; check with
+     `node --version`), pnpm (`npm install -g pnpm`, or
+     <https://pnpm.io/installation>), git, jq (<https://jqlang.github.io/jq/download/>;
+     the board's command needs it to list hashtags and add 要你動手 items) and
+     the GitHub CLI `gh` (<https://cli.github.com/>);
+   - on Linux: bubblewrap and socat, for the workers' sandbox
+     (`sudo apt-get install bubblewrap socat` on Debian and Ubuntu; your
+     distribution's package manager elsewhere);
+   - on macOS: nothing more for the sandbox. With Homebrew,
+     `brew install node jq gh` installs three of the tools; git comes with
+     the Xcode command line tools (`xcode-select --install`).
+
+   Then log `gh` in with `gh auth login`, and check that `git push` works
+   from each repository you will let workers work in.
+2. **Clone this repository** to `<checkout>`:
+
+   ```sh
+   git clone https://github.com/guybeju/myshape.git <checkout>
+   ```
+
+   The supervisor refuses to start when the checkout's
+   `adapters/claude-agg/plugin/` lies inside the board home, inside `<work>`
+   or inside the main checkout of a repository it lets workers work in, so
+   keep `<checkout>` apart from all three. To let workers work on myshape itself, clone it a second time
+   somewhere else and list that clone in the settings (step 6), never
+   `<checkout>`.
+3. **Make the board home and give it its port.** The board listens on
+   47819 when the home names no port, so write yours first:
+
+   ```sh
+   mkdir -p <home>/config
+   printf '%s\n' <port> > <home>/config/myshape-port
+   ```
+
+4. **Start the board** and open its page:
+
+   ```sh
+   MYSHAPE_HOME=<home> <checkout>/bin/myshape.sh open
+   ```
+
+   The first `open` in a directory makes it a board home: it starts the
+   board service, which creates `<home>/state/myshape/` and
+   `<home>/data/myshape/` and writes `<home>/state/myshape/token` the first
+   time it starts. Every other `myshape.sh` subcommand refuses a directory
+   without that token file, so `open` always comes first. When the port is
+   taken, it says so (「埠 <port> 被別的程式佔用」): write another number
+   into `<home>/config/myshape-port` and run `open` again.
+
+   `open` prints the page's address, `http://127.0.0.1:<port>/#t=<token>`.
+   Open it in your browser. The address carries the board's token, so keep
+   it to yourself; run `open` again whenever you need it. The board keeps
+   running after the command returns.
+5. **Wire the program the board runs**, `agg-board.mjs`: do steps 2 to 4 of
+   [Wiring it to a board](#wiring-it-to-a-board) with this `<home>` and
+   `<checkout>`, then run the `open` command of step 4 again and confirm the
+   program on the page, in its two steps. Check the SHA-256 the page shows
+   against the file's:
+
+   ```sh
+   sha256sum <checkout>/adapters/claude-agg/bin/agg-board.mjs     # Linux
+   shasum -a 256 <checkout>/adapters/claude-agg/bin/agg-board.mjs # macOS
+   ```
+
+6. **Write the key file and the settings file**: steps 2 and 3 of
+   [Running the supervisor](#running-the-supervisor). Make `<work>` first
+   (`mkdir -p <work>`), and make the settings file only you can read before
+   you write it:
+
+   ```sh
+   install -m 600 /dev/null <settings>
+   ```
+
+   In it, `home` is `<home>`, `worktreeRoot` is `<work>`, `boardCommand` is
+   `<checkout>/bin/myshape.sh` and `credentialFile` is the key file. List in
+   `repos` only repositories that pass the rule **Which repositories may be
+   listed** at the end of [Running the supervisor](#running-the-supervisor).
+7. **Start the supervisor**, from `<checkout>`, in a terminal you leave open:
+
+   ```sh
+   cd <checkout>
+   pnpm --dir adapters/claude-agg install --frozen-lockfile
+   pnpm --dir adapters/claude-agg run supervisor <settings>
+   ```
+
+   It logs to that terminal (step 4 of
+   [Running the supervisor](#running-the-supervisor)).
+8. **Make a first topic.** The page has no button that makes a topic; the
+   board's command does, in another terminal:
+
+   ```sh
+   MYSHAPE_HOME=<home> <checkout>/bin/myshape.sh create '<name>' --goal '<one line>'
+   ```
+
+   `<name>` is the topic's title and `<one line>` says what you want done
+   and in which listed repository. The topic shows on the page's 佇列 tab,
+   in the normal queue. Within about a minute the supervisor plans it and,
+   when the plan finds work in a listed repository, starts its first task;
+   the topic's page shows the task and its updates.
+9. **Answer it on the page.** What waits for you is on the 待辦 tab:
+   要你動手 lists the steps only you can do (a login, a `sudo` command),
+   which you mark done or drop there, and 等你決定 lists the questions,
+   which you answer there. Some lines the supervisor writes to the board
+   still say "captain", as in 「等 captain 決定：」: that means you. A
+   finished task's pull request is yours to review and merge on GitHub; the
+   supervisor never merges. To ask in a Claude Code session what the
+   supervisor is doing, use the status skill ([The plugin](#the-plugin-plugin)).
+10. **Stop and resume.** Press Ctrl-C in the supervisor's terminal, or run
+    `kill <pid>` with the pid it printed (step 5 of
+    [Running the supervisor](#running-the-supervisor)); a task it cut off
+    waits as `paused`. To resume, run the `pnpm --dir adapters/claude-agg run
+    supervisor <settings>` command of step 7 again from `<checkout>`. To stop
+    the board too, run `MYSHAPE_HOME=<home> <checkout>/bin/myshape.sh stop`;
+    the next `open`, or the supervisor's next start, starts it again.
+
 ## The supervisor: `src/supervisor/`
 
 It reads a board home's `data/topics.json`, `data/topics-archive.json`,
@@ -98,7 +237,7 @@ order new work is handed out in (`dispatch-order.ts`), and then:
 - **writes** the ledger (`task.dispatched`, `task.status`, `task.pr_ready`,
   `task.merged`, `task.cleaned_up`) and summaries through the board's
   `bin/myshape.sh summary`; workers never write the board;
-- **takes the captain's actions** from `agg/inbox/` each pass, oldest first,
+- **takes the user's actions** from `agg/inbox/` each pass, oldest first,
   and moves each file to `inbox/handled/` once it is handed on:
   - a worker's `question` opens a hold keyed by its task, its options as the
     last line 「選項：A | B」; `release` (the work waits) unless the worker
@@ -111,21 +250,21 @@ order new work is handed out in (`dispatch-order.ts`), and then:
     worker's session; one that lands after its worker ended is logged and
     dropped (`deliver` refuses one for a worker already ended);
   - a worker's `todos` go on the board with `todo add` (item ids under the
-    task id, the task id as `--ref`); once the captain claimed or dropped
+    task id, the task id as `--ref`); once the user claimed or dropped
     every open item of a task, the worker's session is resumed to check, and
     the supervisor runs `todo done` for an item it no longer lists, `todo
     failed --reason` for one it lists again, and `todo obsolete` for an item
     no longer needed or left when the task ends;
   - a topic whose tasks have all landed gets `close-propose`;
   - every resume goes through the same scheduler (2 sessions, 1 per topic),
-    and the captain's text reaches a session only inside a data frame;
+    and the user's text reaches a session only inside a data frame;
 - **cleans up** a worktree with `git worktree remove` once its task ended
   (after the PR merged or closed, for a PR), never with `--force`, and records
   `blocked` with 「worktree 還有沒推的提交」 instead when it holds commits no remote
   has;
 - **stops dispatching** when a session ends on the quota or rate limit,
   leaves running workers alone, opens a hold on that task, and resumes its
-  session when the time the limit gave has passed or the captain answers
+  session when the time the limit gave has passed or the user answers
   「現在恢復」;
 - **follows the board's schedules** (plan section 3.8, `occurrences.ts` and
   `schedule-step.ts`), reading each occurrence from `schedules.json` every
@@ -139,7 +278,7 @@ order new work is handed out in (`dispatch-order.ts`), and then:
     gets no `schedule.due`) the planner plans from the topic's goal, and its
     tasks are dispatched though the topic stays in 暫緩. Nothing starts for an
     occurrence before its time, nor for one whose schedule does not ring
-    (paused, all paused, or waiting for the captain's enable);
+    (paused, all paused, or waiting for the user's enable);
   - once every task of the occurrence has ended it runs `schedule close <key>
     done --note <line>`; a planner that finds nothing to do closes it the same
     way. Queued work of an occurrence that ended before it started leaves the
@@ -163,7 +302,7 @@ order new work is handed out in (`dispatch-order.ts`), and then:
   away.
 
 `src/supervisor/hashtags.ts` keeps topics tagged. Each time the planner
-plans a topic (its first plan, a plan after the captain writes to the topic,
+plans a topic (its first plan, a plan after the user writes to the topic,
 and each scheduled occurrence's plan) it is shown the board's hashtags, as
 `bin/myshape.sh hashtags` lists them: most used first, at most 200, each with
 how many topics carry it, whether it is locked, and up to three live topics'
@@ -182,16 +321,16 @@ supervisor sends them for the topic it planned, never one the model names:
 - a name taken off must be on the topic (hashtags left on topics merged into
   it count) with the same key, and the topic's own spelling is sent;
 - locked hashtags, a key asked both ways in one plan, and a change the
-  captain reverted on the page (same topic, hashtag and kind of change, read
+  user reverted on the page (same topic, hashtag and kind of change, read
   from `events.jsonl`) are dropped.
 
 Each change left then goes through the guarded hashtag operation: through
 `bin/myshape.sh hashtag`, one at a time, only when the name is a hashtag name
-and the captain's `aggregator_may_tag`, `aggregator_may_create`, lock,
+and the user's `aggregator_may_tag`, `aggregator_may_create`, lock,
 per-topic, board-wide and hourly limits (read from `hashtags.json` and
 `events.jsonl`) allow it; nothing is sent once the supervisor is stopping.
 The board records each change `by: aggregator` and lists it on the page,
-where the captain can take it back. A change that is dropped or refused is
+where the user can take it back. A change that is dropped or refused is
 logged, never retried or spelled another way, and every name and board reply
 in a log line is written as a JSON string with control and direction
 characters escaped. A topic in 暫緩 with no schedule is not planned, so its
@@ -254,7 +393,7 @@ types are in `src/state-files.ts`.
 
 ## Wiring it to a board
 
-The board runs the program only after the captain confirms it on the page,
+The board runs the program only after you confirm it on the page,
 and asks again whenever its content changes (contract section 7).
 
 1. Use a board home of its own, with its own port in `config/myshape-port`.
@@ -268,7 +407,8 @@ and asks again whenever its content changes (contract section 7).
 3. Create the agent's state directories in that home:
 
    ```sh
-   mkdir -m 700 -p <home>/agg/inbox/handled <home>/agg/answers/handled <home>/agg/tags
+   mkdir -m 700 <home>/agg <home>/agg/inbox <home>/agg/inbox/handled \
+     <home>/agg/answers <home>/agg/answers/handled <home>/agg/tags
    ```
 
 4. Write `<home>/config/myshape-aggregator.json`, mode 0644, naming the
@@ -285,10 +425,10 @@ and asks again whenever its content changes (contract section 7).
    `sha256sum <checkout>/adapters/claude-agg/bin/agg-board.mjs`. One
    confirmation covers both roles.
 
-Only the captain confirms, on the page. The agent never reads the board's
+Only you confirm it, on the page. The agent never reads the board's
 token, never calls the page's API and never writes the board's confirmation
 record. After a `git pull` that changes `agg-board.mjs`, the board stops
-running it and holds its writes until the captain confirms the new content.
+running it and holds its writes until you confirm the new content.
 
 `agg-board.mjs` must never be moved or copied into the repository's top-level
 `bin/`: a tracked file there that matches HEAD runs without any confirmation.
@@ -481,7 +621,7 @@ git in sandbox repositories under its own temporary directory. The tests in
 start a real board service in a scratch root and home on a free port, so they
 run only when `CI` is set (GitHub's runner sets it) and are skipped otherwise.
 The schedule test in `worker-loop.integration.test.ts` waits for the board's
-real clock (about three minutes): the captain's schedule is made through the
+real clock (about three minutes): the user's schedule is made through the
 page's API, a few minutes ahead.
 
 `src/supervisor/real-claude.test.ts` runs the bundled `claude` binary itself
