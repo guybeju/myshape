@@ -92,13 +92,14 @@ const PIPE_PREFIX = "\\\\.\\pipe\\";
  * bytes in hex, readable by the owner only, written whole (writeFileAtomic's
  * temporary file and rename, which the next start sweeps up if a crash leaves
  * it). Only Windows uses it. The service calls it each time it starts as the
- * board and listens on the name it returns, so a pipe name another account
- * saw while an earlier run listened is never used again.
+ * board and listens on the pipe it returns, so a pipe name another account
+ * saw while an earlier run listened is never used again; it keeps the key to
+ * prove its health answers (pipe-proof.ts).
  */
-export function newPipeKey(file: string): string {
+export function newPipeKey(file: string): { key: string; pipe: string } {
   const key = crypto.randomBytes(32).toString("hex");
   writeFileAtomic(file, `${key}\n`, 0o600);
-  return pipeName(key);
+  return { key, pipe: pipeName(key) };
 }
 
 /** Takes the pipe key away when the service stops, so no client looks for a pipe nobody owns. */
@@ -112,7 +113,8 @@ export function pipeName(key: string): string {
   return `${PIPE_PREFIX}myshape-board-${digest.slice(0, 32)}`;
 }
 
-function readPipeKey(runtimeDir: string): string | null {
+/** The home's pipe key, or null when there is none or it is not 64 hex characters. */
+export function readPipeKey(runtimeDir: string): string | null {
   try {
     const key = fs.readFileSync(path.join(runtimeDir, PIPE_KEY_NAME), "utf8").trim();
     return PIPE_KEY.test(key) ? key : null;
@@ -138,8 +140,22 @@ export function socketPath(
   runtimeDir: string,
   platform: NodeJS.Platform = process.platform,
 ): string {
-  if (platform !== "win32") return path.posix.join(runtimeDir, "board.sock");
-  return pipeName(readPipeKey(runtimeDir) ?? crypto.randomBytes(32).toString("hex"));
+  return endpointOf(runtimeDir, platform).socket;
+}
+
+/**
+ * Where to reach the service and, on Windows, the pipe key that named it,
+ * read once, so the pipe and the key a health answer is checked with
+ * (pipe-proof.ts) always belong together. The key is null off Windows and
+ * while the home has none.
+ */
+export function endpointOf(
+  runtimeDir: string,
+  platform: NodeJS.Platform = process.platform,
+): { socket: string; key: string | null } {
+  if (platform !== "win32") return { socket: path.posix.join(runtimeDir, "board.sock"), key: null };
+  const key = readPipeKey(runtimeDir);
+  return { socket: pipeName(key ?? crypto.randomBytes(32).toString("hex")), key };
 }
 
 /** Whether the socket is a file that a stale run can leave behind (a named pipe is not). */

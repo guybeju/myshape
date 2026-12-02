@@ -1,7 +1,9 @@
 // The Windows pipe's life with the real service (dist/board-server.js): the
 // service makes a fresh pipe key when it starts as the board, answers on the
-// pipe that key names, and removes the key when it stops, so a name seen
-// during one run is never listened on again. Windows only (the describe.runIf
+// pipe that key names, proves the key in its health answers, and removes the
+// key when it stops, so a name seen during one run is never listened on
+// again. And the client (dist/board-client.js) refuses a pipe that answers on
+// the key's name without proving the key. Windows only (the describe.runIf
 // below): elsewhere the service listens on board.sock, which
 // test/stage-2-service.sh covers.
 import { spawn } from "node:child_process";
@@ -13,12 +15,15 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { PIPE_KEY_NAME, pipeName } from "./layout.js";
+import { newNonce, pipeProof, provesKey } from "./pipe-proof.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SERVER = path.join(ROOT, "myshape", "dist", "board-server.js");
+const CLIENT = path.join(ROOT, "myshape", "dist", "board-client.js");
 
 let children: ChildProcess[] = [];
 let homes: string[] = [];
+let fakes: net.Server[] = [];
 afterEach(async () => {
   const exits = children
     .filter((child) => child.exitCode === null && child.signalCode === null)
@@ -29,6 +34,8 @@ afterEach(async () => {
     });
   await Promise.all(exits);
   children = [];
+  await Promise.all(fakes.map((fake) => new Promise((resolve) => fake.close(() => resolve(null)))));
+  fakes = [];
   for (const home of homes) fs.rmSync(home, { recursive: true, force: true });
   homes = [];
 });
@@ -45,11 +52,11 @@ function freePort(): Promise<number> {
 }
 
 /** One request over the pipe; the first answer line, or the error's code. */
-function ask(pipe: string, op: string): Promise<string> {
+function ask(pipe: string, op: string, args: Record<string, unknown> = {}): Promise<string> {
   return new Promise((resolve) => {
     const connection = net.connect(pipe);
     let data = "";
-    connection.on("connect", () => connection.write(`${JSON.stringify({ v: 1, op, args: {} })}\n`));
+    connection.on("connect", () => connection.write(`${JSON.stringify({ v: 1, op, args })}\n`));
     connection.on("data", (chunk) => {
       data += chunk.toString("utf8");
       if (data.includes("\n")) {
@@ -79,10 +86,8 @@ function readKey(runtimeDir: string): string | null {
   }
 }
 
-async function start(home: string, port: number): Promise<{ child: ChildProcess; pipe: string }> {
-  const runtimeDir = path.join(home, "state", "myshape");
-  fs.mkdirSync(runtimeDir, { recursive: true });
-  fs.mkdirSync(path.join(home, "config"), { recursive: true });
+/** The flags myshape.sh passes to both programs, for a home with no binding. */
+function configArgs(home: string, port: number): string[] {
   const config = {
     home,
     root: ROOT,
@@ -91,8 +96,7 @@ async function start(home: string, port: number): Promise<{ child: ChildProcess;
     data: path.join(home, "data"),
     config: path.join(home, "config"),
   };
-  const args = [
-    SERVER,
+  return [
     ...(["home", "root", "commit", "state", "data", "config"] as const).flatMap((name) => [
       `--${name}`,
       config[name],
@@ -104,7 +108,20 @@ async function start(home: string, port: number): Promise<{ child: ChildProcess;
     "--port",
     String(port),
   ];
-  const child = spawn(process.execPath, args, {
+}
+
+function makeHome(): { home: string; runtimeDir: string } {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "tb-pipe-"));
+  homes.push(home);
+  const runtimeDir = path.join(home, "state", "myshape");
+  fs.mkdirSync(runtimeDir, { recursive: true });
+  fs.mkdirSync(path.join(home, "config"), { recursive: true });
+  return { home, runtimeDir };
+}
+
+async function start(home: string, port: number): Promise<{ child: ChildProcess; pipe: string }> {
+  const runtimeDir = path.join(home, "state", "myshape");
+  const child = spawn(process.execPath, [SERVER, ...configArgs(home, port)], {
     cwd: runtimeDir,
     stdio: "ignore",
     windowsHide: true,
@@ -125,11 +142,68 @@ async function stop(child: ChildProcess, pipe: string): Promise<void> {
   await exited;
 }
 
+/** Runs the client like myshape.sh does; resolves with its exit code and output. */
+function client(
+  home: string,
+  port: number,
+  sub: string,
+): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [CLIENT, ...configArgs(home, port), "--", sub], {
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString("utf8")));
+    child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString("utf8")));
+    child.on("exit", (code) => resolve({ code, stdout, stderr }));
+  });
+}
+
+/**
+ * Another account's pipe on the name a left-behind key names: it saw the
+ * name, not the key, so it answers every request "ok" with a healthy-looking
+ * reply whose proof is made with a key of its own.
+ */
+function fakeBoard(pipe: string, port: number): Promise<string[]> {
+  const ops: string[] = [];
+  const ownKey = "5a".repeat(32);
+  return new Promise((resolve, reject) => {
+    const fake = net.createServer((connection) => {
+      let line = "";
+      connection.setEncoding("utf8");
+      connection.on("error", () => {});
+      connection.on("data", (chunk: string) => {
+        line += chunk;
+        if (!line.includes("\n")) return;
+        const request = JSON.parse(line.split("\n")[0] ?? "{}") as {
+          op: string;
+          args: { nonce?: string };
+        };
+        ops.push(request.op);
+        const data = {
+          pid: 4242,
+          port,
+          code_commit: "test",
+          binding_sha256: "-",
+          root: ROOT,
+          boot_id: "fake",
+          started_at: "2026-12-01T00:00:00Z",
+          proof: pipeProof(ownKey, request.args.nonce ?? newNonce()),
+        };
+        connection.end(`${JSON.stringify({ ok: true, line: "ok", data })}\n`);
+      });
+    });
+    fakes.push(fake);
+    fake.on("error", reject);
+    fake.listen(pipe, () => resolve(ops));
+  });
+}
+
 describe.runIf(process.platform === "win32")("the Windows pipe", () => {
   it("is named afresh at each start and its key is gone after a stop", async () => {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), "tb-pipe-"));
-    homes.push(home);
-    const runtimeDir = path.join(home, "state", "myshape");
+    const { home, runtimeDir } = makeHome();
     const port = await freePort();
 
     const first = await start(home, port);
@@ -143,5 +217,72 @@ describe.runIf(process.platform === "win32")("the Windows pipe", () => {
     expect(await ask(first.pipe, "health")).toMatch(/^error /);
     await stop(second.child, second.pipe);
     expect(readKey(runtimeDir)).toBeNull();
+  }, 60000);
+
+  it("answers a health nonce with the HMAC of its key, and the client accepts it", async () => {
+    const { home, runtimeDir } = makeHome();
+    const port = await freePort();
+    const board = await start(home, port);
+    const key = readKey(runtimeDir)!;
+    const nonce = newNonce();
+    const answer = JSON.parse(await ask(board.pipe, "health", { nonce })) as {
+      data: { proof?: string };
+    };
+    expect(provesKey(key, nonce, answer.data.proof)).toBe(true);
+    const bare = JSON.parse(await ask(board.pipe, "health")) as { data: { proof?: string } };
+    expect(bare.data.proof).toBeUndefined();
+
+    const token = fs.readFileSync(path.join(runtimeDir, "token"), "utf8").trim();
+    const opened = await client(home, port, "open");
+    expect(opened.stderr).toBe("");
+    expect(opened.stdout).toBe(`http://127.0.0.1:${port}/#t=${token}\n`);
+    expect(opened.code).toBe(0);
+    await stop(board.child, board.pipe);
+  }, 60000);
+
+  it("is refused by the client when it answers without the key, and the token is not printed", async () => {
+    const { home, runtimeDir } = makeHome();
+    const port = await freePort();
+    // A board that ended without its stop (logoff, Task Manager) left its key.
+    const staleKey = "3c".repeat(32);
+    fs.writeFileSync(path.join(runtimeDir, PIPE_KEY_NAME), `${staleKey}\n`);
+    const token = "7d".repeat(32);
+    fs.writeFileSync(path.join(runtimeDir, "token"), `${token}\n`);
+    const ops = await fakeBoard(pipeName(staleKey), port);
+
+    for (const sub of ["open", "stop"]) {
+      const result = await client(home, port, sub);
+      expect(result.code).toBe(69);
+      expect(result.stdout).toBe("");
+      expect(result.stdout + result.stderr).not.toContain(token);
+      expect(result.stderr).toContain("證明不了自己有 pipe-key");
+    }
+    // open asked for health and tried stop, in case it was this home's old
+    // board; no request carrying the captain's data reached it.
+    expect(new Set(ops)).toEqual(new Set(["health", "stop"]));
+    expect(readKey(runtimeDir)).toBe(staleKey);
+  }, 60000);
+
+  it("tells the captain to end the node process when the pipe hangs, without running ps", async () => {
+    const { home, runtimeDir } = makeHome();
+    const port = await freePort();
+    const key = "4b".repeat(32);
+    fs.writeFileSync(path.join(runtimeDir, PIPE_KEY_NAME), `${key}\n`);
+    // A live pid that is not the board: this test's own process.
+    fs.writeFileSync(path.join(runtimeDir, "pid"), `${process.pid}\n`);
+    const held: net.Socket[] = [];
+    const silent = net.createServer((connection) => {
+      connection.on("error", () => {});
+      held.push(connection);
+    });
+    fakes.push(silent);
+    await new Promise<void>((resolve) => silent.listen(pipeName(key), resolve));
+
+    const result = await client(home, port, "open");
+    for (const connection of held) connection.destroy();
+    expect(result.code).toBe(69);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("看板服務沒有回應，而且找不到它的程序");
+    expect(result.stderr).toContain("在工作管理員結束執行 board-server.js 的 node 程序");
   }, 60000);
 });

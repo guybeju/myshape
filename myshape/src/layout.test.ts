@@ -6,6 +6,7 @@ import { removeStaleTemps } from "./files.js";
 import {
   PIPE_KEY_NAME,
   boardPaths,
+  endpointOf,
   newPipeKey,
   pipeName,
   removePipeKey,
@@ -34,10 +35,13 @@ describe("socketPath", () => {
 
   it("is the named pipe of the home's key on Windows", () => {
     const dir = tempDir();
-    const pipe = newPipeKey(path.join(dir, PIPE_KEY_NAME));
+    const made = newPipeKey(path.join(dir, PIPE_KEY_NAME));
     const key = fs.readFileSync(path.join(dir, PIPE_KEY_NAME), "utf8").trim();
     expect(key).toMatch(/^[0-9a-f]{64}$/);
+    expect(made.key).toBe(key);
+    const pipe = made.pipe;
     expect(pipe).toBe(pipeName(key));
+    expect(endpointOf(dir, "win32")).toEqual({ socket: pipe, key });
     expect(socketPath(dir, "win32")).toBe(pipe);
     expect(socketPath(dir, "win32")).toMatch(PIPE);
     expect(socketPath(dir, "win32")).not.toContain(key);
@@ -48,6 +52,16 @@ describe("socketPath", () => {
     const one = socketPath(dir, "win32");
     expect(one).toMatch(PIPE);
     expect(socketPath(dir, "win32")).not.toBe(one);
+    expect(endpointOf(dir, "win32").key).toBeNull();
+  });
+
+  it("has no key off Windows, even when the runtime directory holds one", () => {
+    const dir = tempDir();
+    newPipeKey(path.join(dir, PIPE_KEY_NAME));
+    expect(endpointOf(dir, "linux")).toEqual({
+      socket: path.posix.join(dir, "board.sock"),
+      key: null,
+    });
   });
 });
 
@@ -55,9 +69,9 @@ describe("newPipeKey and removePipeKey", () => {
   it("give each start a new pipe and leave no key or temporary file at stop", () => {
     const dir = tempDir();
     const file = path.join(dir, PIPE_KEY_NAME);
-    const first = newPipeKey(file);
+    const first = newPipeKey(file).pipe;
     expect(socketPath(dir, "win32")).toBe(first);
-    expect(newPipeKey(file)).not.toBe(first);
+    expect(newPipeKey(file).pipe).not.toBe(first);
     expect(socketPath(dir, "win32")).not.toBe(first);
     removePipeKey(file);
     expect(fs.readdirSync(dir)).toEqual([]);

@@ -35,6 +35,17 @@ function usesPosixPermissions(platform) {
  * accept and the files launchFor hands to node can never drift apart.
  */
 export const NODE_PROGRAM = /\.[cm]?js$/i;
+/**
+ * A whole program path on Windows: a drive letter, a colon and a slash
+ * (C:/agg/feed.mjs or C:\agg\feed.mjs). Windows' own rule also takes a UNC
+ * path (\\host\share\feed.exe) and a path rooted on whatever the current
+ * drive is (\agg\feed.exe, /opt/feed.exe); the board takes neither, nor a
+ * drive-relative C:feed.exe. The checks here and confirmations.ts
+ * isProgramPath use it; page/frame.ts confirmReason carries the same pattern.
+ */
+export const WINDOWS_PATH = /^[A-Za-z]:[\\/]/;
+// How a Windows path that is neither whole nor plainly relative starts.
+const WINDOWS_ROOTED = /^(?:[\\/]|[A-Za-z]:)/;
 // The programs Windows can start as written: an .exe itself, or a JavaScript
 // file under node. Anything else is refused, so Windows never picks a file by
 // extension that the board did not check.
@@ -164,9 +175,26 @@ function fileProblem(program, stat, uid, platform) {
         return `${program} 別的帳號也能寫（權限 ${modeText(stat.mode)}），看板不執行`;
     return null;
 }
+/**
+ * The file a written program path names: absolute as written, else under the
+ * code root. Null on Windows for a path that is rooted but not whole
+ * (WINDOWS_PATH), which the board does not run.
+ */
+function programFile(written, root, platform) {
+    if (platform !== "win32")
+        return path.isAbsolute(written) ? written : path.join(root, written);
+    if (WINDOWS_PATH.test(written))
+        return written;
+    return WINDOWS_ROOTED.test(written) ? null : path.join(root, written);
+}
 /** Checks one program of the binding as it is on disk now. */
 export function checkProgram(written, input) {
-    const program = path.isAbsolute(written) ? written : path.join(input.root, written);
+    const platform = input.platform ?? process.platform;
+    const program = programFile(written, input.root, platform);
+    if (program === null) {
+        const reason = `${written} 在 Windows 上要寫成以磁碟機代號開頭的完整路徑（例如 C:/agg/feed.mjs），或 code root 裡的相對路徑`;
+        return { ok: false, path: written, reason, confirm: null };
+    }
     let stat;
     try {
         stat = fs.lstatSync(program);
@@ -174,7 +202,6 @@ export function checkProgram(written, input) {
     catch {
         return { ok: false, path: program, reason: `找不到 ${program}`, confirm: null };
     }
-    const platform = input.platform ?? process.platform;
     const posix = usesPosixPermissions(platform);
     const problem = fileProblem(program, stat, input.uid, platform);
     if (problem !== null)

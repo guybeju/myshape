@@ -14,6 +14,14 @@ import {
 import type { CheckInput } from "./binding.js";
 
 const UID = process.getuid?.() ?? -1;
+/** Paths Windows itself calls absolute (or drive-relative) that a Windows board refuses. */
+const WINDOWS_ROOTED_ELSEWHERE = [
+  "\\\\host\\share\\feed.exe",
+  "//host/share/feed.exe",
+  "\\agg\\feed.exe",
+  "/opt/agg/feed.mjs",
+  "C:feed.mjs",
+];
 let dir: string;
 
 beforeEach(() => {
@@ -204,10 +212,16 @@ describe("checkProgram", () => {
   describe("on Windows", () => {
     const win = (extra: Partial<CheckInput> = {}): CheckInput =>
       input({ uid: 4242, platform: "win32", ...extra });
+    // The programs are written relative to the code root (the temporary
+    // directory), so these run the same on a Linux host, whose absolute paths
+    // a Windows board refuses.
 
     it("ignores the owner and the mode bits, which NTFS does not keep", () => {
       const file = program("agg.mjs", 0o666);
-      expect(checkProgram(file, win({ confirmed: () => true }))).toEqual({ ok: true, path: file });
+      expect(checkProgram("agg.mjs", win({ confirmed: () => true }))).toEqual({
+        ok: true,
+        path: file,
+      });
       expect(
         checkProgram(file, input({ uid: 4242, platform: "linux", confirmed: () => true })).ok,
       ).toBe(false);
@@ -226,15 +240,33 @@ describe("checkProgram", () => {
 
     it("runs only an .exe or a JavaScript file, so Windows never picks an extension", () => {
       for (const name of ["agg.exe", "agg.js", "agg.cjs", "agg.MJS"]) {
-        const file = program(name, 0o666);
-        expect(checkProgram(file, win({ confirmed: () => true })).ok).toBe(true);
+        program(name, 0o666);
+        expect(checkProgram(name, win({ confirmed: () => true })).ok).toBe(true);
       }
       for (const name of ["agg", "agg.sh", "agg.bat", "agg.cmd", "agg.ps1", "agg.ts", "agg.mts"]) {
         const file = program(name, 0o666);
-        expect(checkProgram(file, win({ confirmed: () => true }))).toEqual({
+        expect(checkProgram(name, win({ confirmed: () => true }))).toEqual({
           ok: false,
           path: file,
           reason: `${file} 在 Windows 上只能是 .exe、.js、.mjs 或 .cjs`,
+          confirm: null,
+        });
+      }
+    });
+
+    it("takes a whole path only with a drive letter, never one rooted elsewhere", () => {
+      // A drive-letter path is looked up as written (here it does not exist).
+      expect(checkProgram("C:/agg/feed.mjs", win())).toEqual({
+        ok: false,
+        path: "C:/agg/feed.mjs",
+        reason: "找不到 C:/agg/feed.mjs",
+        confirm: null,
+      });
+      for (const written of WINDOWS_ROOTED_ELSEWHERE) {
+        expect(checkProgram(written, win({ confirmed: () => true }))).toEqual({
+          ok: false,
+          path: written,
+          reason: `${written} 在 Windows 上要寫成以磁碟機代號開頭的完整路徑（例如 C:/agg/feed.mjs），或 code root 裡的相對路徑`,
           confirm: null,
         });
       }

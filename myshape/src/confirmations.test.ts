@@ -42,4 +42,14 @@ describe("isProgramPath", () => {
     expect(isProgramPath("bin/feed.mjs", "win32")).toBe(false);
     expect(isProgramPath("C:feed.mjs", "win32")).toBe(false);
   });
+
+  it("refuses on Windows a UNC path and one rooted on the current drive", () => {
+    for (const program of [
+      "\\\\host\\share\\feed.exe",
+      "//host/share/feed.exe",
+      "\\agg\\feed.exe",
+      "/opt/agg/feed.mjs",
+    ])
+      expect(isProgramPath(program, "win32")).toBe(false);
+  });
 });

@@ -11,8 +11,9 @@ import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CodedError, fileSize, isAlive, isRecord, readPidFile } from "./files.js";
-import { boardPaths, parseConfigArgs, socketIsFile } from "./layout.js";
+import { boardPaths, endpointOf, parseConfigArgs, socketIsFile } from "./layout.js";
 import type { BoardConfig, BoardPaths } from "./layout.js";
+import { newNonce, provesKey } from "./pipe-proof.js";
 import { REQUEST_TIMEOUT_MS } from "./protocol.js";
 import type { BoardRequest, BoardResponse, HealthData } from "./protocol.js";
 
@@ -85,13 +86,44 @@ function request(op: string, args: Record<string, unknown> = {}): BoardRequest {
   return { v: 1, op, args };
 }
 
-type Health = { kind: "running"; data: HealthData } | { kind: "absent" } | { kind: "hung" };
+/**
+ * "unproven": something answers on the Windows pipe's name but cannot prove
+ * it holds this home's pipe key, so it is not this home's board.
+ */
+type Health =
+  | { kind: "running"; data: HealthData }
+  | { kind: "absent" }
+  | { kind: "hung" }
+  | { kind: "unproven" };
 
+/**
+ * Asks the board for its health. On Windows the request carries a fresh
+ * nonce and the answer must carry its HMAC under the pipe key read with the
+ * pipe's name (pipe-proof.ts); on Linux and macOS there is no key and the
+ * socket's directory is the proof.
+ */
 async function health(paths: BoardPaths): Promise<Health> {
-  const outcome = await exchange(paths.socket, request("health"), HEALTH_TIMEOUT_MS);
+  const { socket, key } = endpointOf(paths.runtimeDir);
+  const nonce = key === null ? null : newNonce();
+  const outcome = await exchange(
+    socket,
+    request("health", nonce === null ? {} : { nonce }),
+    HEALTH_TIMEOUT_MS,
+  );
   if (outcome.kind === "absent") return { kind: "absent" };
   if (outcome.kind === "silent" || !outcome.response.ok) return { kind: "hung" };
-  return { kind: "running", data: outcome.response.data as unknown as HealthData };
+  const data = outcome.response.data ?? {};
+  if (key !== null && nonce !== null && !provesKey(key, nonce, data["proof"]))
+    return { kind: "unproven" };
+  return { kind: "running", data: data as unknown as HealthData };
+}
+
+/** Why a client stops when the Windows pipe's name answers without this home's key. */
+function impostor(paths: BoardPaths): Exit {
+  return unavailable(
+    "named pipe 上回答的不是這個 home 的看板（它證明不了自己有 pipe-key）",
+    `看板沒有在跑時，別的帳號可能佔用了舊的 pipe 名稱。確認這個 home 的看板沒有在跑（工作管理員裡沒有執行 board-server.js 的 node 程序）之後，刪掉 ${paths.pipeKey} 再試`,
+  );
 }
 
 function lastLogLines(paths: BoardPaths, count: number): string {
@@ -149,6 +181,8 @@ async function start(config: BoardConfig, paths: BoardPaths): Promise<HealthData
     await sleep(POLL_MS);
     const failure = readStartupError(paths);
     if (failure !== null) throw failure;
+    // Only a proven answer: until the new board writes its key, the old
+    // key's name may answer for someone else.
     const state = await health(paths);
     if (state.kind === "running") return state.data;
   }
@@ -158,7 +192,13 @@ async function start(config: BoardConfig, paths: BoardPaths): Promise<HealthData
   );
 }
 
+/**
+ * The process's command line, or "" when it cannot be read. Never on
+ * Windows: Git Bash's ps cannot show one, and Windows looks for ps in the
+ * current directory first.
+ */
 function commandLineOf(pid: number): string {
+  if (process.platform === "win32") return "";
   try {
     return execFileSync("ps", ["-o", "args=", "-p", String(pid)], { encoding: "utf8" });
   } catch {
@@ -257,7 +297,11 @@ async function ensureRunning(config: BoardConfig, paths: BoardPaths): Promise<He
     const state = await health(paths);
     if (state.kind === "running" && matches(config, state.data)) return state.data;
     if (state.kind === "hung") await killHung(config, paths);
-    if (state.kind === "running") await stopAndWait(paths);
+    if (state.kind === "running" || state.kind === "unproven") await stopAndWait(paths);
+    // A board of this home from before the proof answers stop and goes;
+    // anyone else on the pipe's name is still there.
+    if (state.kind === "unproven" && (await health(paths)).kind === "unproven")
+      throw impostor(paths);
     return await start(config, paths);
   } finally {
     release();
@@ -468,6 +512,12 @@ function readTrimmed(file: string): string {
   return fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim() : "（沒有）";
 }
 
+const STATE_LINE: Record<Exclude<Health["kind"], "running">, string> = {
+  hung: "看板服務：沒有回應",
+  absent: "看板服務：沒在跑",
+  unproven: "看板服務：named pipe 上回答的不是這個 home 的看板（證明不了 pipe-key）",
+};
+
 async function status(config: BoardConfig, paths: BoardPaths): Promise<never> {
   const state = await health(paths);
   const lines: string[] = [];
@@ -493,7 +543,7 @@ async function status(config: BoardConfig, paths: BoardPaths): Promise<never> {
     );
   } else {
     lines.push(
-      state.kind === "hung" ? "看板服務：沒有回應" : "看板服務：沒在跑",
+      STATE_LINE[state.kind],
       `上次的 pid：${readTrimmed(paths.pid)}`,
       `上次的埠：${readTrimmed(paths.port)}`,
     );
@@ -505,6 +555,7 @@ async function status(config: BoardConfig, paths: BoardPaths): Promise<never> {
 async function stop(paths: BoardPaths): Promise<never> {
   const state = await health(paths);
   if (state.kind === "absent") finish({ ok: true, line: "ok stop 看板服務本來就沒在跑" });
+  if (state.kind === "unproven") throw impostor(paths);
   const outcome = await exchange(paths.socket, request("stop"), HEALTH_TIMEOUT_MS);
   if (outcome.kind === "answer") finish(outcome.response);
   throw new Exit(EXIT_REFUSED, "看板服務沒有回應 stop。跑 myshape.sh restart 會把它換掉。");
@@ -516,11 +567,12 @@ async function restart(config: BoardConfig, paths: BoardPaths): Promise<never> {
   return finish({ ok: true, line: "ok restart 看板服務已重啟" });
 }
 
+/** The page's address: the configured port, never one a reply names. */
 async function open(config: BoardConfig, paths: BoardPaths): Promise<never> {
-  const running = await ensureRunning(config, paths);
+  await ensureRunning(config, paths);
   return finish({
     ok: true,
-    line: `http://127.0.0.1:${running.port}/#t=${readTrimmed(paths.token)}`,
+    line: `http://127.0.0.1:${config.port}/#t=${readTrimmed(paths.token)}`,
   });
 }
 

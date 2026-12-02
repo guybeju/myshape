@@ -21,8 +21,10 @@ import { ROLES, checkRole, readBinding, roleReason } from "./binding.js";
 import { TASK_ID, commandRunner } from "./commands.js";
 import { isConfirmed } from "./confirmations.js";
 import { Journal, MAIN_HOME, Offsets, SUMMARY_KINDS, SUMMARY_MAX, Summaries } from "./journal.js";
-import { boardPaths, newPipeKey, parseConfigArgs, removePipeKey, socketIsFile } from "./layout.js";
-import { MAX_REQUEST_BYTES } from "./protocol.js";
+import { boardPaths, endpointOf, newPipeKey, parseConfigArgs, removePipeKey, socketIsFile, } from "./layout.js";
+import { newNonce, proofFor, provesKey } from "./pipe-proof.js";
+import { MAX_REQUEST_BYTES, REQUEST_TIMEOUT_MS } from "./protocol.js";
+import { takeRequestLine } from "./request-line.js";
 import { DispatchNotifier, fileStore } from "./notifier.js";
 import { DEFAULT_TIMINGS, Poller } from "./poller.js";
 import { parseAggregator } from "./report.js";
@@ -638,7 +640,14 @@ async function testIgnore(service, args) {
     return problem === null ? { ok: true, line: "ok" } : refused(problem);
 }
 const SERVICE_HANDLERS = {
-    health: async (service) => ({ ok: true, line: "ok", data: { ...healthData(service) } }),
+    health: async (service, args) => {
+        const proof = proofFor(service.pipeKey, args["nonce"]);
+        return {
+            ok: true,
+            line: "ok",
+            data: { ...healthData(service), ...(proof === null ? {} : { proof }) },
+        };
+    },
     status: async (service) => ({ ok: true, line: "ok", data: statusData(service) }),
     stop: async () => ({ ok: true, line: "ok stop 看板服務已停止" }),
     "reset-token": async (service) => resetToken(service),
@@ -715,24 +724,18 @@ async function respond(service, connection, line) {
             shutdown(service);
     });
 }
+/**
+ * Answers one request line. A connection that sends no whole line within
+ * REQUEST_TIMEOUT_MS is closed (request-line.ts), so nobody who can open the
+ * pipe can hold connections open.
+ */
 function serveConnection(service, connection) {
-    let buffered = "";
-    let answered = false;
-    connection.setEncoding("utf8");
     connection.on("error", (error) => log(`connection error: ${error.message}`));
-    connection.on("data", (chunk) => {
-        if (answered)
-            return;
-        buffered += chunk;
-        const newline = buffered.indexOf("\n");
-        if (newline === -1 && Buffer.byteLength(buffered) <= MAX_REQUEST_BYTES)
-            return;
-        answered = true;
-        if (newline === -1) {
+    takeRequestLine(connection, REQUEST_TIMEOUT_MS, MAX_REQUEST_BYTES, (request) => {
+        if (request.kind === "too-large")
             connection.end(`${JSON.stringify(usage("要求太大。"))}\n`);
-            return;
-        }
-        void respond(service, connection, buffered.slice(0, newline));
+        else
+            void respond(service, connection, request.line);
     });
 }
 /** A positive MYSHAPE_<name>_MS from the environment, else `fallback`. */
@@ -1032,6 +1035,7 @@ function loadService(boot) {
         timings,
         version: 1,
         ipc: null,
+        pipeKey: null,
         clock: null,
         lifecycleShown: "",
         goLive: goLive.since,
@@ -1232,13 +1236,26 @@ function becomeTheBoard(boot) {
         // This run holds the port, so it is the board: give its pipe a fresh name,
         // and listen on exactly that name, whatever the key file says later.
         try {
-            socket = newPipeKey(paths.pipeKey);
+            const made = newPipeKey(paths.pipeKey);
+            socket = made.pipe;
+            service.pipeKey = made.key;
         }
         catch (error) {
             failStartup(paths, `pipe-key 寫不進去（${error.message}）`, "檢查 state/myshape 的權限");
         }
     }
     bindSocket(service, socket);
+}
+/** The proof in a health answer's first line, if it has one. */
+function proofIn(answer) {
+    try {
+        const response = JSON.parse(answer.split("\n")[0] ?? "");
+        const data = isRecord(response) ? response["data"] : undefined;
+        return isRecord(data) ? data["proof"] : undefined;
+    }
+    catch {
+        return undefined;
+    }
 }
 /** The port is taken: exit quietly if a board already answers, else report who holds it. */
 function yieldOrFail(boot) {
@@ -1249,11 +1266,25 @@ function yieldOrFail(boot) {
         log(`board ${holder} already holds the port; exiting`);
         process.exit(0);
     }
-    const probe = net.connect(paths.socket);
+    // On Windows the pipe is this home's board only if it proves the key
+    // (pipe-proof.ts): the name of a key left behind may be held by another account.
+    const { socket, key } = endpointOf(paths.runtimeDir);
+    const nonce = key === null ? null : newNonce();
+    const probe = net.connect(socket);
     const timer = setTimeout(holderIsNotBoard, HEALTH_PROBE_MS);
-    probe.on("connect", () => probe.write(`${JSON.stringify({ v: 1, op: "health", args: {} })}\n`));
-    probe.on("data", () => {
+    let answer = "";
+    probe.setEncoding("utf8");
+    probe.on("connect", () => probe.write(`${JSON.stringify({ v: 1, op: "health", args: nonce === null ? {} : { nonce } })}\n`));
+    probe.on("data", (chunk) => {
+        answer += chunk;
+        if (nonce !== null && !answer.includes("\n"))
+            return;
         clearTimeout(timer);
+        probe.destroy();
+        if (key !== null && nonce !== null && !provesKey(key, nonce, proofIn(answer))) {
+            log("the pipe answered without proving this home's pipe key");
+            holderIsNotBoard();
+        }
         log("another board already holds the port; exiting");
         process.exit(0);
     });

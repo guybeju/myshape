@@ -35,9 +35,18 @@ import type { ProgramGate } from "./commands.js";
 import { isConfirmed } from "./confirmations.js";
 import { Journal, MAIN_HOME, Offsets, SUMMARY_KINDS, SUMMARY_MAX, Summaries } from "./journal.js";
 import type { Summary } from "./journal.js";
-import { boardPaths, newPipeKey, parseConfigArgs, removePipeKey, socketIsFile } from "./layout.js";
+import {
+  boardPaths,
+  endpointOf,
+  newPipeKey,
+  parseConfigArgs,
+  removePipeKey,
+  socketIsFile,
+} from "./layout.js";
 import type { BoardConfig, BoardPaths } from "./layout.js";
-import { MAX_REQUEST_BYTES } from "./protocol.js";
+import { newNonce, proofFor, provesKey } from "./pipe-proof.js";
+import { MAX_REQUEST_BYTES, REQUEST_TIMEOUT_MS } from "./protocol.js";
+import { takeRequestLine } from "./request-line.js";
 import type { BoardRequest, BoardResponse, HealthData } from "./protocol.js";
 import { DispatchNotifier, fileStore } from "./notifier.js";
 import type { Dispatchable } from "./notifier.js";
@@ -126,6 +135,12 @@ interface Service extends Boot {
   /** Bumped whenever anything a viewer could see changes. */
   version: number;
   ipc: net.Server | null;
+  /**
+   * Windows only: the pipe key this run made and listens under. A health
+   * request's nonce is answered with its HMAC, so the client can tell this
+   * board from anyone else on the pipe's name (pipe-proof.ts).
+   */
+  pipeKey: string | null;
   /** The last root report's aggregator block, kept across starts. */
   aggregator: Aggregator | null;
   /** What the last read of each home showed of its decisions (data/myshape/decisions.json). */
@@ -809,7 +824,14 @@ async function testIgnore(service: Service, args: Record<string, unknown>): Prom
 type AsyncHandler = (service: Service, args: Record<string, unknown>) => Promise<BoardResponse>;
 
 const SERVICE_HANDLERS: Record<string, AsyncHandler> = {
-  health: async (service) => ({ ok: true, line: "ok", data: { ...healthData(service) } }),
+  health: async (service, args) => {
+    const proof = proofFor(service.pipeKey, args["nonce"]);
+    return {
+      ok: true,
+      line: "ok",
+      data: { ...healthData(service), ...(proof === null ? {} : { proof }) },
+    };
+  },
   status: async (service) => ({ ok: true, line: "ok", data: statusData(service) }),
   stop: async () => ({ ok: true, line: "ok stop 看板服務已停止" }),
   "reset-token": async (service) => resetToken(service),
@@ -885,22 +907,16 @@ async function respond(service: Service, connection: net.Socket, line: string): 
   });
 }
 
+/**
+ * Answers one request line. A connection that sends no whole line within
+ * REQUEST_TIMEOUT_MS is closed (request-line.ts), so nobody who can open the
+ * pipe can hold connections open.
+ */
 function serveConnection(service: Service, connection: net.Socket): void {
-  let buffered = "";
-  let answered = false;
-  connection.setEncoding("utf8");
   connection.on("error", (error) => log(`connection error: ${error.message}`));
-  connection.on("data", (chunk: string) => {
-    if (answered) return;
-    buffered += chunk;
-    const newline = buffered.indexOf("\n");
-    if (newline === -1 && Buffer.byteLength(buffered) <= MAX_REQUEST_BYTES) return;
-    answered = true;
-    if (newline === -1) {
-      connection.end(`${JSON.stringify(usage("要求太大。"))}\n`);
-      return;
-    }
-    void respond(service, connection, buffered.slice(0, newline));
+  takeRequestLine(connection, REQUEST_TIMEOUT_MS, MAX_REQUEST_BYTES, (request) => {
+    if (request.kind === "too-large") connection.end(`${JSON.stringify(usage("要求太大。"))}\n`);
+    else void respond(service, connection, request.line);
   });
 }
 
@@ -1231,6 +1247,7 @@ function loadService(boot: Boot): Service {
     timings,
     version: 1,
     ipc: null,
+    pipeKey: null,
     clock: null,
     lifecycleShown: "",
     goLive: goLive.since,
@@ -1463,7 +1480,9 @@ function becomeTheBoard(boot: Boot): void {
     // This run holds the port, so it is the board: give its pipe a fresh name,
     // and listen on exactly that name, whatever the key file says later.
     try {
-      socket = newPipeKey(paths.pipeKey);
+      const made = newPipeKey(paths.pipeKey);
+      socket = made.pipe;
+      service.pipeKey = made.key;
     } catch (error) {
       failStartup(
         paths,
@@ -1473,6 +1492,17 @@ function becomeTheBoard(boot: Boot): void {
     }
   }
   bindSocket(service, socket);
+}
+
+/** The proof in a health answer's first line, if it has one. */
+function proofIn(answer: string): unknown {
+  try {
+    const response = JSON.parse(answer.split("\n")[0] ?? "") as unknown;
+    const data = isRecord(response) ? response["data"] : undefined;
+    return isRecord(data) ? data["proof"] : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The port is taken: exit quietly if a board already answers, else report who holds it. */
@@ -1485,11 +1515,28 @@ function yieldOrFail(boot: Boot): void {
     log(`board ${holder} already holds the port; exiting`);
     process.exit(0);
   }
-  const probe = net.connect(paths.socket);
+  // On Windows the pipe is this home's board only if it proves the key
+  // (pipe-proof.ts): the name of a key left behind may be held by another account.
+  const { socket, key } = endpointOf(paths.runtimeDir);
+  const nonce = key === null ? null : newNonce();
+  const probe = net.connect(socket);
   const timer = setTimeout(holderIsNotBoard, HEALTH_PROBE_MS);
-  probe.on("connect", () => probe.write(`${JSON.stringify({ v: 1, op: "health", args: {} })}\n`));
-  probe.on("data", () => {
+  let answer = "";
+  probe.setEncoding("utf8");
+  probe.on("connect", () =>
+    probe.write(
+      `${JSON.stringify({ v: 1, op: "health", args: nonce === null ? {} : { nonce } })}\n`,
+    ),
+  );
+  probe.on("data", (chunk: string) => {
+    answer += chunk;
+    if (nonce !== null && !answer.includes("\n")) return;
     clearTimeout(timer);
+    probe.destroy();
+    if (key !== null && nonce !== null && !provesKey(key, nonce, proofIn(answer))) {
+      log("the pipe answered without proving this home's pipe key");
+      holderIsNotBoard();
+    }
     log("another board already holds the port; exiting");
     process.exit(0);
   });

@@ -62,7 +62,9 @@ function confirmStart(actions, key, role) {
 /**
  * Why a program needs the captain's confirmation. A drive-letter path comes
  * only from a board on Windows, where no program is exempt, so there the
- * bin/ reason would be wrong.
+ * bin/ reason would be wrong. The pattern is binding.ts WINDOWS_PATH, the
+ * only whole path a Windows board runs or confirms; the page cannot import
+ * the service's modules, so it is repeated here.
  */
 function confirmReason(program) {
     return /^[A-Za-z]:[\\/]/.test(program)

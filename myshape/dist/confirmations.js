@@ -4,16 +4,19 @@
 // so a change to either asks again. Written only by the page's confirm action,
 // through store.ts commitChange, into data/myshape/confirmations.json.
 import path from "node:path";
+import { WINDOWS_PATH } from "./binding.js";
 export function emptyConfirmations() {
     return { v: 1, entries: [] };
 }
 const SHA = /^[0-9a-f]{64}$/;
 /**
- * Whether a confirmation's program path is a whole one: absolute by the
- * platform's own rule, so a Windows path such as C:/agg/feed.mjs counts.
+ * Whether a confirmation's program path is a whole one: absolute by POSIX's
+ * rule, or on Windows one that starts with a drive letter, a colon and a
+ * slash (binding.ts WINDOWS_PATH), so C:/agg/feed.mjs counts and a UNC path
+ * or one rooted on the current drive does not.
  */
 export function isProgramPath(program, platform = process.platform) {
-    return (platform === "win32" ? path.win32 : path.posix).isAbsolute(program);
+    return platform === "win32" ? WINDOWS_PATH.test(program) : path.posix.isAbsolute(program);
 }
 export function isConfirmed(store, program, sha256, bindingSha256) {
     return store.entries.some((entry) => entry.path === program && entry.sha256 === sha256 && entry.binding_sha256 === bindingSha256);

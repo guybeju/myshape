@@ -591,7 +591,7 @@ describe("store", () => {
     }
   });
 
-  it("keeps a stored confirmation whose path is absolute by the platform's rule", () => {
+  it("keeps a stored confirmation whose path is whole by the platform's rule", () => {
     const sha = "a".repeat(64);
     const entry = (program: string) => ({ path: program, sha256: sha, binding_sha256: sha });
     fs.writeFileSync(
@@ -603,7 +603,7 @@ describe("store", () => {
     );
     const kept = (platform: NodeJS.Platform) =>
       readBoard(paths, platform).board.confirmations.entries.map((stored) => stored.path);
-    expect(kept("win32")).toEqual(["C:/agg/feed.mjs", "/opt/agg/feed"]);
+    expect(kept("win32")).toEqual(["C:/agg/feed.mjs"]);
     expect(kept("linux")).toEqual(["/opt/agg/feed"]);
   });
 });
