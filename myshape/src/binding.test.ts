@@ -191,3 +191,51 @@ describe("checkProgram", () => {
     fs.rmSync(outside, { recursive: true, force: true });
   });
 });
+
+describe("on Windows", () => {
+  const win = (extra: Partial<CheckInput> = {}): CheckInput =>
+    input({ uid: 4242, platform: "win32", ...extra });
+
+  it("ignores the owner and the mode bits, which NTFS does not keep", () => {
+    const file = program("agg.mjs", 0o666);
+    expect(checkProgram(file, win({ confirmed: () => true }))).toEqual({ ok: true, path: file });
+    expect(
+      checkProgram(file, input({ uid: 4242, platform: "linux", confirmed: () => true })).ok,
+    ).toBe(false);
+  });
+
+  it("asks for the page's confirmation even for an exempt program", () => {
+    const file = program("bin/agg.mjs", 0o666);
+    const check = checkProgram("bin/agg.mjs", win({ exempt: () => true }));
+    expect(check).toEqual({
+      ok: false,
+      path: file,
+      reason: `${file} 要先在頁面上確認才會執行`,
+      confirm: { sha256: sha256Of(fs.readFileSync(file)) },
+    });
+  });
+
+  it("runs only an .exe or a JavaScript file, so Windows never picks an extension", () => {
+    for (const name of ["agg.exe", "agg.js", "agg.cjs", "agg.MJS"]) {
+      const file = program(name, 0o666);
+      expect(checkProgram(file, win({ confirmed: () => true })).ok).toBe(true);
+    }
+    for (const name of ["agg", "agg.sh", "agg.bat", "agg.cmd", "agg.ps1"]) {
+      const file = program(name, 0o666);
+      expect(checkProgram(file, win({ confirmed: () => true }))).toEqual({
+        ok: false,
+        path: file,
+        reason: `${file} 在 Windows 上只能是 .exe、.js、.mjs 或 .cjs`,
+        confirm: null,
+      });
+    }
+  });
+
+  it("reads a binding file whatever its owner and mode bits say", () => {
+    const file = path.join(dir, "myshape-aggregator.json");
+    fs.writeFileSync(file, JSON.stringify({ v: 1, name: "x", feed: "/a.mjs", deliver: "/a.mjs" }));
+    fs.chmodSync(file, 0o666);
+    expect(readBinding(file, 4242, "win32").kind).toBe("ok");
+    expect(readBinding(file, 4242, "linux").kind).toBe("invalid");
+  });
+});

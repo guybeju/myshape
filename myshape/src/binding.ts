@@ -27,7 +27,9 @@ const EXEMPT_CANDIDATE = /^bin\/(?:[A-Za-z0-9_][A-Za-z0-9._-]*\/)*[A-Za-z0-9_][A
 // board has no uid of its own. There the owner and mode checks are skipped,
 // and to make up for them nothing runs unconfirmed: no program is exempt, so
 // every run needs the page's confirmation of the program's current SHA-256.
-const POSIX_PERMISSIONS = process.platform !== "win32";
+function posixPermissions(platform: NodeJS.Platform): boolean {
+  return platform !== "win32";
+}
 // The programs Windows can start as written: an .exe itself, a JavaScript
 // file under node (commands.ts launchFor). Anything else is refused, so
 // Windows never picks a file by extension that the board did not check.
@@ -94,24 +96,28 @@ function bindingBytes(file: string): Buffer | null {
 }
 
 /** Why the binding file itself may not be trusted, or null. */
-function bindingFileProblem(file: string, uid: number): string | null {
+function bindingFileProblem(file: string, uid: number, platform: NodeJS.Platform): string | null {
+  const posix = posixPermissions(platform);
   const stat = fs.lstatSync(file);
   if (stat.isSymbolicLink()) return "是符號連結";
   if (!stat.isFile()) return "不是一般檔案";
-  if (POSIX_PERMISSIONS && stat.uid !== uid) return `擁有者不是執行看板的帳號（uid ${uid}）`;
-  if (POSIX_PERMISSIONS && (stat.mode & 0o002) !== 0)
-    return `別的帳號也能寫（權限 ${modeText(stat.mode)}）`;
+  if (posix && stat.uid !== uid) return `擁有者不是執行看板的帳號（uid ${uid}）`;
+  if (posix && (stat.mode & 0o002) !== 0) return `別的帳號也能寫（權限 ${modeText(stat.mode)}）`;
   if (stat.size > BINDING_MAX_BYTES) return `超過 ${BINDING_MAX_BYTES} 位元組`;
   return null;
 }
 
 /** Reads and checks the binding file as it is now. */
-export function readBinding(file: string, uid: number): BindingRead {
+export function readBinding(
+  file: string,
+  uid: number,
+  platform: NodeJS.Platform = process.platform,
+): BindingRead {
   let bytes: Buffer | null;
   let problem: string | null;
   try {
     bytes = bindingBytes(file);
-    problem = bytes === null ? null : bindingFileProblem(file, uid);
+    problem = bytes === null ? null : bindingFileProblem(file, uid, platform);
   } catch (error) {
     return { kind: "invalid", reason: `讀不到（${(error as Error).message}）`, sha256: null };
   }
@@ -156,13 +162,20 @@ export interface CheckInput {
   exempt: (written: string) => boolean;
   /** Whether the page confirmed these bytes of this program under this binding. */
   confirmed: (program: string, sha256: string) => boolean;
+  /** The platform whose rules apply; the host's when not given. */
+  platform?: NodeJS.Platform;
 }
 
 /** The checks every program must pass, exempt or not; the reason, or null. */
-function fileProblem(program: string, stat: fs.Stats, uid: number): string | null {
+function fileProblem(
+  program: string,
+  stat: fs.Stats,
+  uid: number,
+  platform: NodeJS.Platform,
+): string | null {
   if (stat.isSymbolicLink()) return `${program} 是符號連結，看板不執行符號連結`;
   if (!stat.isFile()) return `${program} 不是一般檔案`;
-  if (!POSIX_PERMISSIONS) {
+  if (!posixPermissions(platform)) {
     return WINDOWS_PROGRAM.test(program)
       ? null
       : `${program} 在 Windows 上只能是 .exe、.js、.mjs 或 .cjs`;
@@ -183,10 +196,12 @@ export function checkProgram(written: string, input: CheckInput): ProgramCheck {
   } catch {
     return { ok: false, path: program, reason: `找不到 ${program}`, confirm: null };
   }
-  const problem = fileProblem(program, stat, input.uid);
+  const platform = input.platform ?? process.platform;
+  const posix = posixPermissions(platform);
+  const problem = fileProblem(program, stat, input.uid, platform);
   if (problem !== null) return { ok: false, path: program, reason: problem, confirm: null };
-  if (POSIX_PERMISSIONS && input.exempt(written)) return { ok: true, path: program };
-  if (POSIX_PERMISSIONS && (stat.mode & 0o020) !== 0) {
+  if (posix && input.exempt(written)) return { ok: true, path: program };
+  if (posix && (stat.mode & 0o020) !== 0) {
     const reason =
       `${program} 的群組也能寫（權限 ${modeText(stat.mode)}）；需要確認的程式不能讓群組寫，` +
       `確認了也不執行。要用它，只改這一個檔：chmod g-w ${program}`;
