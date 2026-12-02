@@ -650,6 +650,23 @@ C67 把左欄搬進「佇列」分頁時，左欄的東西全部跟著進去：�
 - 不改的：指令表、程式的環境變數、引數的形狀、確認與 SHA-256 的綁定、看板什麼時候交什麼給 aggregator；規則範本不用寫延後（延後從不交給 aggregator）。
 - 防呆：`snoozes.test.ts`（24、72 小時的前一毫秒、那一刻與之後；取消；再延一次；問題換了、卡不在了、到期的都丟掉；已做完的與不在的卡拒絕；body 的檢查與 512、513 字；檔不在、讀不懂、部分讀得懂；0600；沒改就不寫；寫失敗；其他檔一個位元組都沒變、`events.jsonl` 沒有多一行）、`ops.test.ts`（socket 拒絕，什麼都不改）、`api.test.ts`（路由只交給延後，400、409，GET 是 404）、`page/snooze.test.ts`、`page/wait.test.ts`、`page/filter.test.ts`、`page/cards.test.ts`、`page/home.test.ts`（每種卡都有按鈕、做完了的與「之後再決定」沒有；按下送的內容；段落的順序、收合；「回來」的時間與「取消延後」；延後的卡照樣作答；到期回來；篩選；數字）；`fm-board/test/stage-5-http.sh` 打一次路由並看 `snoozes.json`；`myshape/test/state-writers.mjs` 釘住只有 `snoozes.ts` 寫它。
 
+### C72　看板在原生 Windows 上起不來
+
+2026-12-02，在 Windows 11 的 Git Bash 上跑 `bin/myshape.sh open`：Node 不能把 socket 綁在檔案路徑上（`listen EACCES … board.sock`）；過了這一關，aggregator 的程式也過不了設定檔與程式的檔案檢查（Windows 回報每個檔都是 0666、uid 0），也啟動不了（Windows 不看 shebang）。guybeju/myshape#68。
+
+**做法**（[contracts](contracts.markdown) 第 3、6.1、7、8 節，[第二段](stage-2-service.markdown)的 client 流程、啟動的方式與服務啟動的順序）：
+
+- `myshape.sh` 與服務之間在 Windows 上是 named pipe `\\.\pipe\myshape-board-<雜湊>`。名稱來自 `state/myshape/pipe-key`（32 位元組亂數，0600），不從 home 的路徑算；服務每次成為看板時寫一把新的、聽它命名的那一個名稱，停止時刪掉，所以一個名稱在一次執行時被別人看到，之後也不會再被用。沒有 key 時 client 用一個沒人聽的亂數名稱。不刪 pipe、不查路徑長度。
+- 設定檔與程式的擁有者、權限位元檢查在 Windows 上不做（NTFS 的權限在 ACL 裡）。換成更嚴的：沒有程式不用確認，`bin/` 底下等於 HEAD 的也要在頁面上確認；程式只能是 `.exe`、`.js`、`.mjs`、`.cjs`，JavaScript 由看板自己的 `node` 執行。兩件事共用一個副檔名的定義（`binding.ts` 的 `NODE_PROGRAM`）。
+- 確認的程式路徑照平台的規則算完整（`confirmations.ts` 的 `isProgramPath`），頁面能確認 `C:/…`，存的確認重啟後也讀得回來；原本只認 `/` 開頭。
+- `PATH` 照平台的分隔字元切（Windows 是 `;`，原本一律切 `:`，把 Windows 的 `PATH` 切空了）。Windows 上 Node 另外補上 Windows 程序需要的環境變數，看板擋不掉也不擋（contracts 第 7 節「固定的環境」）。
+- 服務與它執行的程式都帶 `windowsHide`，不閃主控台視窗。
+- `.gitattributes` 讓每個文字檔都以 LF 取出，`check-dist.sh` 與頁面確認的 SHA-256 在 Windows 的 clone 上和 repository 的位元組相同。這之前的 clone 要重新取出一次（README）。
+- 頁面與指令在 Windows 上說對的話：確認程式的第一步寫「Windows 上看板執行的每一支程式都要你確認一次才會執行。」；卡死又找不到程序時叫使用者在工作管理員結束那個 node 程序，不叫他刪 pipe；綁不起來寫「named pipe 綁不起來」。
+- 不改的：Linux 與 macOS 的行為（`board.sock`、所有檢查、不用確認的程式、`PATH` 的 `:`）；指令、引數、確認的兩步與 SHA-256 的綁定；存的資料的格式。
+- 防呆：`binding.test.ts`（Windows 上不查擁有者與權限位元、不用確認的也要確認、只收 `.exe` 與 JavaScript、設定檔任何權限都讀）、`confirmations.test.ts` 與 `storage.test.ts`（兩種平台的完整路徑，確認與讀回 `confirmations.json`）、`commands.test.ts`（`launchFor`、兩種平台的 `PATH`、`programOptions`，與 `commandRunner` 真的跑一支 `.mjs`：Linux 經 shebang、Windows 經 `node`）、`layout.test.ts`（pipe 的名稱、key 的輪替、刪除與暫存檔名）、`page/frame.test.ts`（確認的說明）、`checkout.test.ts`（工作目錄裡的檔是 LF）；只在 Windows 跑的 `pipe.win32.test.ts` 用真的服務啟動兩次。Windows 上的 Bash 整合測試沒有跑（第 4 節）。
+- 已知限制在 [handover](handover.markdown) 第 4 節與 README 的「Running the board on Windows」。
+
 ### C28　使用者的 ub-mode 與全域規範裡沒有做到的
 
 - 測試不是每一步都先寫：第一段與之後的修正是測試先行；第二段起多半是程式與測試一起寫，再用測試把問題找出來（找到的都記在上面）。單元測試是全部寫完之後才補的。

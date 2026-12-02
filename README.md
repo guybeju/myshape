@@ -53,23 +53,48 @@ board runs and is tested without it.
 ## Running the board on Windows
 
 The board runs on Windows too, from Git Bash (which brings `bash`, `git` and
-`curl`; add Node 22 or later and `jq`). Three things differ there:
+`curl`; add Node 22 or later and `jq`). These things differ there:
 
 - `bin/myshape.sh` talks to the service over a named pipe, not a Unix socket.
   Its name comes from `state/myshape/pipe-key`, a secret the board makes anew
-  each time it starts,
-  so keep the home in a directory other accounts cannot read, such as one
-  under your own user folder.
-- The owner and permission checks on the aggregator's programs do not run
-  (NTFS keeps access in ACLs). In their place every program needs the
-  page's confirmation, even one under `bin/`, and a program must be an
-  `.exe` or a `.js`, `.mjs` or `.cjs` file, which the board runs with node.
+  each time it starts, so keep the home in a directory other accounts cannot
+  read, such as one under your own user folder.
+- The owner and permission checks on the binding file and the aggregator's
+  programs do not run (NTFS keeps access in ACLs). In their place every
+  program needs the page's confirmation, even one under `bin/`, and a program
+  must be an `.exe`, or a `.js`, `.mjs` or `.cjs` file that the board runs
+  with its own node.
+- Write the programs' paths without spaces. The board refuses a path with
+  whitespace on every platform, which on Windows rules out an absolute path
+  under `C:/Program Files` or under a user folder whose name has a space; use
+  a path relative to the checkout, or an absolute one without spaces.
+- A program gets the board's fixed environment plus the variables Node adds
+  for every Windows process (`SYSTEMROOT`, `WINDIR`, `TEMP`, `USERPROFILE`
+  and the like), taken from the board's own environment.
 - `.gitattributes` checks every file out with LF line endings, so a Windows
-  clone keeps the bytes the page's SHA-256 confirmation and
-  `check-dist.sh` compare.
+  clone keeps the bytes the page's SHA-256 confirmation and `check-dist.sh`
+  compare. A clone made before `.gitattributes` came in keeps its CRLF files
+  after a pull; commit or stash your changes, then run
+  `git rm --cached -r . && git reset --hard` (or clone again).
 
-The `claude-agg` supervisor's worker sandbox needs Linux or macOS; run it in
-WSL if you need it on a Windows machine.
+Known limits on Windows:
+
+- A board that crashes or is killed leaves its last `pipe-key` behind, and
+  `bin/myshape.sh` keeps using the pipe name it gives until a new start writes
+  a new key. Node cannot set the pipe's ACL or check who serves it, so another
+  account on the machine that saw the name while the board ran could create
+  that pipe after the crash, receive the requests (topic text included) and
+  answer them. This is not the same as a Unix socket in a 0700 directory.
+- The page's confirmation hashes the program file only. The DLLs an `.exe`
+  loads from its own folder and the modules a `.js` file imports are guarded
+  only by that folder's NTFS ACL, and so is the time between hashing a
+  program and starting it.
+- A hung board is not killed automatically: the check that the pid is this
+  home's board uses `ps -o args=`, which Git Bash's `ps` does not support.
+  End the `node` process whose pid is in `state/myshape/pid` (Task Manager)
+  and run the command again. A normal `stop` or `restart` works.
+- The `claude-agg` supervisor's worker sandbox needs Linux or macOS; run it in
+  WSL if you need it on a Windows machine.
 
 ## Running the board's checks
 

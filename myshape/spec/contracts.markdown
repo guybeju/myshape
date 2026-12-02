@@ -57,7 +57,8 @@ fork 裡看板新增的檔案、改到上游檔案的三處例外與 fork 的硬
 | `data/myshape/snoozes.json` | 0600 | 使用者在「待辦」延後的卡與回來的時間（第 3.10 節）；看板讀，還沒回來的放進頁面的 `GET /api/state`，從不交給 aggregator | 只有看板服務，只在頁面上的延後與取消延後 |
 | `data/<task-id>/topic` | 0644 | 議題標記，每個 home 各自一份 | `fm-board.sh tag`（first mate 這一側；看板經 feed 讀） |
 | `state/myshape/` | 0700 | 下面這些檔的目錄 | 服務 |
-| `state/myshape/board.sock` | 0600 | Unix socket | 服務 |
+| `state/myshape/board.sock` | 0600 | Unix socket；Windows 上沒有這個檔，改用 named pipe（第 6.1 節） | 服務 |
+| `state/myshape/pipe-key` | 0600 | 只在 Windows：32 位元組亂數的十六進位，命名 `myshape.sh` 連的 named pipe；每次啟動成為看板時重寫，停止時刪掉（第 6.1 節） | 服務 |
 | `state/myshape/token` | 0600 | 瀏覽器用的 token | 服務 |
 | `state/myshape/port`、`pid` | 0600 | 實際的埠、服務的 pid | 服務 |
 | `state/myshape/startup-error` | 0600 | 上一次啟動失敗的原因，一行 JSON；啟動成功就刪掉 | 服務 |
@@ -69,7 +70,7 @@ fork 裡看板新增的檔案、改到上游檔案的三處例外與 fork 的硬
 | `config/myshape-aggregator.json` | 0644，別的帳號不能寫 | 看板接哪個 aggregator：名稱與 feed、deliver 兩支程式的路徑（第 7 節）；看板只讀 | 使用者，或 aggregator 照使用者的意思寫（first mate 是 `fm-board.sh setup`、`bind` 與 session start） |
 | `config/fleet-ledger` | — | 上游的帳本旗標，每個 home 各一 | `fm-board.sh setup`（first mate 這一側） |
 
-每次改寫整個檔（`topics.json`、`topics-archive.json`、`offsets.json`、`notify-pending.json`、`aggregator.json`、`todos.json`、`decisions.json`、`confirmations.json`、`hashtags.json`、`schedules.json`、`lifecycle.json`、`summary-gaps.json`、`snoozes.json`、`token`、`port`、`pid`）都用同目錄的暫存檔 `<檔名>.tmp-<pid>` 加 rename。
+每次改寫整個檔（`topics.json`、`topics-archive.json`、`offsets.json`、`notify-pending.json`、`aggregator.json`、`todos.json`、`decisions.json`、`confirmations.json`、`hashtags.json`、`schedules.json`、`lifecycle.json`、`summary-gaps.json`、`snoozes.json`、`token`、`port`、`pid`、`pipe-key`）都用同目錄的暫存檔 `<檔名>.tmp-<pid>` 加 rename。
 
 ### 3.1 `data/topics.json`
 
@@ -429,7 +430,7 @@ first mate 這一側怎麼產生這份回報（`fm-topic-board-read.sh` 讀 back
 
 ## 6. 兩條通道
 
-### 6.1 Unix socket（`myshape.sh` 用）
+### 6.1 Unix socket（`myshape.sh` 用；Windows 上是 named pipe）
 
 `state/myshape/board.sock`，0600，不帶 token。一條連線一個要求：client 送一行 JSON `{"v":1,"op":"<名稱>","args":{…}}`，服務回一行 JSON `{"ok":true,"line":"<要印的那一行>",…}` 或 `{"ok":false,"code":"refused|usage|…","line":"<原因與修法>"}`，然後關閉連線。
 
@@ -444,6 +445,11 @@ aggregator 經 socket 改排程時：上了鎖的排程（rt 另有自己的鎖�
 socket 上改議題的操作寫進議題更新的紀錄都註明「<aggregator 的名稱> 用指令」，頁面做的註明「你在頁面上」；`move`、`rename`、`goal` 也寫紀錄，`move` 與 `goal` 另記進來歷（第 3.1 節）。`open` 與 `restart` 由 client 用 `health` 與 `stop` 組出來。另有只給測試用的 `dump`、`test-write`、`test-resend`、`test-ignore`，只在服務的環境變數 `MYSHAPE_TEST=1` 時註冊，平常送這些 `op` 會得到「不認得的 op」。
 
 `health` 回 `{"ok":true,"pid":…,"port":…,"code_commit":…,"boot_id":…,"started_at":…}`。
+
+**Windows（C72）。** Node 在 Windows 上不能把 socket 綁在檔案路徑上（`listen` 回 `EACCES`），所以服務改聽 named pipe `\\.\pipe\myshape-board-<雜湊>`，要求與回應的格式和上面一樣。
+pipe 的名稱在整台機器共用一個命名空間，任何帳號都能列出與建立，所以名稱不從 home 的路徑算：服務每次綁到埠、成為看板時寫一個新的 `state/myshape/pipe-key`（32 位元組亂數，0600，暫存檔加 rename），名稱是 `myshape-board-pipe` 加這把 key 的 SHA-256 的前 32 個十六進位字；停止時刪掉 key（只有綁過 pipe 的那一次刪，沒綁成的不動它）。client 每次讀 key 算名稱；沒有 key 就用一個亂數的名稱，沒有人在聽，所以要求不會送給別人。
+named pipe 沒有檔，所以不刪殘留的 socket 檔、不檢查路徑長度（[第二段](stage-2-service.markdown)）。
+這擋得住別的帳號搶用一個它之前看過的名稱，擋不住的寫在 [handover](handover.markdown) 第 4 節：Node 不能設 pipe 的 ACL 或查是誰在聽；看板當掉或被殺時 key 留著，下一次啟動之前 `myshape.sh` 照舊連那個名稱。
 
 ### 6.2 TCP（瀏覽器用）
 
@@ -485,7 +491,7 @@ API 的路徑與 body 由第五段定；這裡只定兩件事：
 設定檔只寫程式的路徑，不寫參數：`{"v":1,"name":"<名稱>","feed":"<路徑>","deliver":"<路徑>"}`，`feed`、`topics` 與 `deliver` 這幾個字由看板自己加上（`topics` 跑的是 `feed` 那支程式）。
 只能有這四個鍵；`name` 是 1 到 64 個英數字、`.`、`_` 或 `-`，以英數字開頭；路徑是一個字串，不含空白與控制字元。
 陣列、帶參數的路徑、多出來的鍵都讓整個設定檔不能用。
-設定檔本身要是一般檔、不是符號連結、擁有者是執行看板的帳號、別的帳號不能寫，最多 4096 位元組。
+設定檔本身要是一般檔、不是符號連結、擁有者是執行看板的帳號、別的帳號不能寫，最多 4096 位元組。Windows 上不查擁有者與權限位元（見下面的「Windows」）。
 看板只讀設定檔，從不寫它；頁面上也沒有地方能改它。
 一律用 `execFile` 傳參數陣列、不經 shell；使用者輸入只進 stdin 的動作紀錄。
 
@@ -518,6 +524,7 @@ first mate 的 `bin/fm-board.sh` 是這一種。
 這只在 `bin/myshape.sh` 決定 code root 的那一處判定一次，之後只用判定的結果；判定只看啟動它的環境與它自己的位置。
 它擋得住一個誤設或繼承來的 `MYSHAPE_ROOT_OVERRIDE` 不經確認就把看板指到另一個 checkout，擋不住啟動看板的人把指令本身放在別處：經過另一個目錄裡的符號連結執行 `bin/myshape.sh`，那個目錄就算它自己的位置。
 這和今天的門檻相同，不比這個更多。
+Windows 上沒有程式不用確認（見下面的「Windows」）。
 
 **其他每一支程式都要在頁面上確認。**
 包括 `bin/` 底下沒有追蹤的檔、追蹤但在啟動時和 HEAD 不同的檔、code root 裡其他地方的檔、home 的 `state/` 底下的檔，以及 code root 外面的檔。
@@ -530,6 +537,13 @@ first mate 的 `bin/fm-board.sh` 是這一種。
 群組能寫的：不用確認的程式照常執行，這是今天 `bin/fm-board.sh` 的門檻，而它已經要求追蹤、等於 HEAD；要確認的程式一律拒絕，確認過也一樣，原因寫出檔名與權限，例如「/opt/agg/feed 的群組也能寫（權限 0775）；需要確認的程式不能讓群組寫，確認了也不執行。要用它，只改這一個檔：chmod g-w /opt/agg/feed」。
 符號連結、找不到、不能執行、別的帳號能寫的程式也拒絕，不提供確認。
 
+**Windows（C72）。**
+NTFS 的權限在 ACL 裡：Node 回報每個檔都是 0666（唯讀的是 0444）、沒有執行位元、擁有者 uid 0，看板也沒有自己的 uid，所以上面的擁有者與權限位元檢查（設定檔與每一支程式的「可執行」「擁有者」「別的帳號不能寫」「群組能寫」）在 Windows 上都不做。
+換成：沒有程式不用確認，`bin/` 底下追蹤而且等於 HEAD 的也一樣，每一支都要在頁面上確認它現在的 SHA-256；程式只能是 `.exe`，或 `.js`、`.mjs`、`.cjs`，其他的（沒有副檔名、`.bat`、`.cmd`、`.ps1`、`.sh` 等）拒絕，不提供確認，原因寫「<路徑> 在 Windows 上只能是 .exe、.js、.mjs 或 .cjs」，所以 Windows 不會自己依副檔名挑一個看板沒查過的檔。
+Windows 不看 shebang：`.js`、`.mjs`、`.cjs` 由執行看板的那個 `node`（`process.execPath`）執行，參數陣列是 `<程式> <參數…>`；`.exe` 直接執行。哪些副檔名交給 `node` 只寫在一處（`myshape/src/binding.ts` 的 `NODE_PROGRAM`），檢查與執行用同一份。
+程式路徑「完整」的意思照 Windows 的規則（`C:/…` 或 `C:\…`），頁面確認與讀回 `confirmations.json` 都一樣；路徑照樣不能有空白，所以 `C:/Program Files` 底下的程式要換一個沒有空白的路徑。
+確認只綁程式那一個檔的 SHA-256：`.exe` 從自己的目錄載入的 DLL、`.js` import 的模組，與算 SHA-256 到執行之間的那段時間，只靠那個目錄的 NTFS ACL（[handover](handover.markdown) 第 4 節）。
+
 **固定的環境。**
 每一支程式拿到的環境只有這五個名稱：`MYSHAPE_HOME`（看板設成自己的 home）、`PATH`、`HOME`、`LANG`、`TMPDIR`（後四個從啟動看板的那個程序的環境複製，那裡有才給；`PATH` 去掉空的項目與不是絕對路徑的項目）。
 名稱寫死在看板的程式裡，確認過的與不用確認的程式拿到的一樣。
@@ -537,6 +551,7 @@ first mate 的 `bin/fm-board.sh` 是這一種。
 其他的名稱一個都不傳，包括 `SSH_AUTH_SOCK`、`TMUX`、任何 `FM_*`。
 要是有程式需要另一個名稱（例如不在預設位置的終端機 socket），做法是在看板程式的那張表加上那一個名稱，不是改回傳整個環境。
 不傳 `SSH_AUTH_SOCK` 並不讓一支確認過的程式到不了另一台機器：它拿得到 `HOME`，金鑰檔不需要 agent；真正的界線是頁面上的確認。
+Windows 上 `PATH` 以 `;` 分隔，去掉的是空的與不是絕對路徑（`C:\…`）的項目；另外 Node 啟動每一個 Windows 程序時，從看板自己的環境補上 Windows 程序需要的名稱（`SYSTEMROOT`、`WINDIR`、`TEMP`、`USERPROFILE`、`HOMEDRIVE`、`HOMEPATH`、`USERNAME`、`USERDOMAIN`、`LOGONSERVER`、`SYSTEMDRIVE`；2026-12-02 在 Windows 11、Node 22.12 上實測），看板擋不掉，程式也需要它們（DNS、加密與 `fetch` 都靠它們）。
 
 **沒有接上 aggregator。**
 沒有設定檔、設定檔不能用，或 feed 的程式現在不能執行時，不讀任何 home。
@@ -624,7 +639,7 @@ first mate 這一側的 `deliver` 每一種跑哪個指令、怎麼對應結果�
 第二步的畫面寫明「記成你的答覆並通知 <aggregator 的名稱>」「看板自己不會合併或捨棄」、確認碼的有效時間，以及送出之後這一項會怎樣（沒有記的再註明這是預設），只有一個「送出」鈕與「取消」。
 問題全文或處理方式在兩步之間變了（hold 被改寫或已關掉）就拒絕。請求裡帶的 `mode` 不看。
 
-確認程式的第一步寫「要接上 <名稱>，看板得在<讀取與送出>時執行 <完整路徑>。這支程式不是看板程式目錄 bin/ 裡、和 commit 相同的檔，要你確認一次才會執行。」與一個「確認…」鈕；第二步寫「確定讓看板在每次<讀取與送出>時執行 <完整路徑> 嗎？確認的是它現在的內容（SHA-256 <64 位>）與 config/myshape-aggregator.json 現在的內容；之後兩者有一個改了，看板就不執行，再問你一次。」與「確定執行」「取消」。<名稱> 是設定檔的 `name`，<讀取與送出> 依那支程式在設定檔裡的角色是「讀取」「送出」或「讀取與送出」。
+確認程式的第一步寫「要接上 <名稱>，看板得在<讀取與送出>時執行 <完整路徑>。這支程式不是看板程式目錄 bin/ 裡、和 commit 相同的檔，要你確認一次才會執行。」與一個「確認…」鈕（<完整路徑> 以磁碟代號開頭的，也就是 Windows 上的看板，第二句改成「Windows 上看板執行的每一支程式都要你確認一次才會執行。」）；第二步寫「確定讓看板在每次<讀取與送出>時執行 <完整路徑> 嗎？確認的是它現在的內容（SHA-256 <64 位>）與 config/myshape-aggregator.json 現在的內容；之後兩者有一個改了，看板就不執行，再問你一次。」與「確定執行」「取消」。<名稱> 是設定檔的 `name`，<讀取與送出> 依那支程式在設定檔裡的角色是「讀取」「送出」或「讀取與送出」。
 
 封存不用兩步：可以重開。頁面上只做一次畫面內的確認，說明排隊中的項目會被停住、已經在跑的不會停。
 
