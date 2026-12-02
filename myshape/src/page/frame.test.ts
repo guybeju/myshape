@@ -44,6 +44,7 @@ function board(): View {
     questions: [],
     summaries: [],
     writes: [],
+    snoozes: [],
     homes: [],
     aggregator: { connected: true, confirm: [], binding: null },
     hashtags: {

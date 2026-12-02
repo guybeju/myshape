@@ -1,11 +1,16 @@
 // The captain's one queue (等你決定) and the board's lifecycle cards: the
 // aggregator's decisions and close proposals, the board's 沒人處理的議題 and
-// 沒人接 cards, the writes that never arrived, and the deadline settings.
+// 沒人接 cards, the writes that never arrived, and the deadline settings. On
+// 待辦 every card that waits on the captain has 延後 under it.
 import type { StallMember, StallView } from "#board/lifecycle.js";
+import type { SnoozeKind } from "#board/snoozes.js";
 import type { TodoView, TurnView } from "#board/view.js";
 import { h } from "./dom.js";
 import type { Child } from "./dom.js";
-import { fileMenu, holdCard, needsCaptain, topicLink, when, writeRows } from "./parts.js";
+import { fileMenu, holdCard, needsCaptain, todoCard, topicLink, when, writeRows } from "./parts.js";
+import { snoozeKey } from "./snooze.js";
+import type { Snoozed } from "./snooze.js";
+import type { SnoozedCard } from "./wait.js";
 import { BAD_WRITES, agentName } from "./state.js";
 import type { Actions, Page, View, WriteView } from "./state.js";
 
@@ -242,15 +247,73 @@ function badWrites(writes: WriteView[]): WriteView[] {
 
 /**
  * What waits on the captain, whatever the filter shows: the hands-on items
- * still to do, every card waiting on a decision, and the writes that did not arrive.
- * The 待辦 tab's button carries it.
+ * still to do, every card waiting on a decision, and the writes that did not
+ * arrive; a card put off counts once it is back. The 待辦 tab's button carries it.
  */
-export function waitingCount(view: {
-  todos: TodoView[];
-  turns: TurnView[];
-  writes: WriteView[];
-}): number {
-  return view.todos.filter(needsCaptain).length + view.turns.length + badWrites(view.writes).length;
+export function waitingCount(
+  view: { todos: TodoView[]; turns: TurnView[]; writes: WriteView[] },
+  snoozed: Snoozed,
+): number {
+  const todos = view.todos.filter(
+    (todo) => needsCaptain(todo) && !snoozed.has(snoozeKey("todo", todo.task)),
+  );
+  const turns = view.turns.filter((turn) => !snoozed.has(snoozeKey(turn.kind, turn.key)));
+  return todos.length + turns.length + badWrites(view.writes).length;
+}
+
+/** The days a press of 延後 puts a card off for; the board takes exactly these (snoozes.ts). */
+const SNOOZE_DAYS = [1, 3];
+
+/** `card` with `foot` as its last line. */
+function withFoot(card: Child, foot: Child): Child {
+  if (card instanceof Node && foot instanceof Node) card.appendChild(foot);
+  return card;
+}
+
+/** 「延後 1 天」 and 「延後 3 天」 under a card of 待辦: quiet, one press, no confirmation. */
+function snoozeButtons(actions: Actions, kind: SnoozeKind, key: string): Child {
+  return h(
+    "div",
+    { class: "btns snooze" },
+    SNOOZE_DAYS.map((days) =>
+      h(
+        "button",
+        { class: "quiet", onclick: () => actions.send("cards/snooze", { kind, key, days }) },
+        `延後 ${days} 天`,
+      ),
+    ),
+  );
+}
+
+/** A 要你動手 item on 待辦; one still waiting on the captain can be put off. */
+export function waitTodo(page: Page, view: View, actions: Actions, todo: TodoView): Child {
+  const card = todoCard(page, view, actions, todo, true);
+  return needsCaptain(todo) ? withFoot(card, snoozeButtons(actions, "todo", todo.task)) : card;
+}
+
+/** 等你決定's cards on 待辦, each with 延後; the topic page lists the same cards without (queueCards). */
+export function waitCards(page: Page, view: View, actions: Actions, turns: TurnView[]): Child {
+  return turns.map((turn) =>
+    withFoot(turnCard(page, view, actions, turn), snoozeButtons(actions, turn.kind, turn.key)),
+  );
+}
+
+/** A card under 已延後: the card as it is, when it comes back, and 取消延後, which brings it back now. */
+export function snoozedCard(page: Page, view: View, actions: Actions, entry: SnoozedCard): Child {
+  const [card, kind, key] =
+    entry.kind === "todo"
+      ? [todoCard(page, view, actions, entry.todo, true), "todo" as const, entry.todo.task]
+      : [turnCard(page, view, actions, entry.turn), entry.turn.kind, entry.turn.key];
+  const back = (): void => actions.send("cards/snooze", { kind, key, days: 0 });
+  return withFoot(
+    card,
+    h(
+      "div",
+      { class: "btns snooze" },
+      h("span", { class: "note" }, `${when(Math.floor(entry.until / 1000))} 回來`),
+      h("button", { class: "quiet", onclick: back }, "取消延後"),
+    ),
+  );
 }
 
 /** Every card of the one queue, in the order shownTurns lists them. */

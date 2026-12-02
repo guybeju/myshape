@@ -8,6 +8,7 @@ import type { HashtagView } from "#board/hashtags.js";
 import { h } from "./dom.js";
 import type { Child } from "./dom.js";
 import { NO_FILTER, cycleHashtag, isActive, owedOutside, viewFilter } from "./filter.js";
+import { snoozedAt } from "./snooze.js";
 import type { Filter } from "./filter.js";
 import { draftInput, recentCard, settingsTable, topicName } from "./parts.js";
 import { cardOrder } from "./sort.js";
@@ -149,7 +150,7 @@ function keywordRow(page: Page, view: View, actions: Actions): Child {
 /** The line that never lets a filter hide what waits on the captain; it stays when the panel is closed. */
 export function owedLine(view: View, actions: Actions, shown: Map<string, string[]> | null): Child {
   if (shown === null) return null;
-  const owed = owedOutside(view, shown);
+  const owed = owedOutside(view, shown, snoozedAt(view, Date.now()));
   const parts = [
     `等你決定 ${owed.decide}`,
     ...(owed.handsOn > 0 ? [`要你動手 ${owed.handsOn}`] : []),

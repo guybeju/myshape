@@ -1,5 +1,6 @@
 import { h } from "./dom.js";
-import { fileMenu, holdCard, needsCaptain, topicLink, when, writeRows } from "./parts.js";
+import { fileMenu, holdCard, needsCaptain, todoCard, topicLink, when, writeRows } from "./parts.js";
+import { snoozeKey } from "./snooze.js";
 import { BAD_WRITES, agentName } from "./state.js";
 /** The days 先不關 or 延到 is shown with by default (KEEP_DEFAULT_DAYS; page scripts cannot load lifecycle-settings.ts). */
 const DEFAULT_DAYS = 14;
@@ -133,11 +134,42 @@ function badWrites(writes) {
 }
 /**
  * What waits on the captain, whatever the filter shows: the hands-on items
- * still to do, every card waiting on a decision, and the writes that did not arrive.
- * The 待辦 tab's button carries it.
+ * still to do, every card waiting on a decision, and the writes that did not
+ * arrive; a card put off counts once it is back. The 待辦 tab's button carries it.
  */
-export function waitingCount(view) {
-    return view.todos.filter(needsCaptain).length + view.turns.length + badWrites(view.writes).length;
+export function waitingCount(view, snoozed) {
+    const todos = view.todos.filter((todo) => needsCaptain(todo) && !snoozed.has(snoozeKey("todo", todo.task)));
+    const turns = view.turns.filter((turn) => !snoozed.has(snoozeKey(turn.kind, turn.key)));
+    return todos.length + turns.length + badWrites(view.writes).length;
+}
+/** The days a press of 延後 puts a card off for; the board takes exactly these (snoozes.ts). */
+const SNOOZE_DAYS = [1, 3];
+/** `card` with `foot` as its last line. */
+function withFoot(card, foot) {
+    if (card instanceof Node && foot instanceof Node)
+        card.appendChild(foot);
+    return card;
+}
+/** 「延後 1 天」 and 「延後 3 天」 under a card of 待辦: quiet, one press, no confirmation. */
+function snoozeButtons(actions, kind, key) {
+    return h("div", { class: "btns snooze" }, SNOOZE_DAYS.map((days) => h("button", { class: "quiet", onclick: () => actions.send("cards/snooze", { kind, key, days }) }, `延後 ${days} 天`)));
+}
+/** A 要你動手 item on 待辦; one still waiting on the captain can be put off. */
+export function waitTodo(page, view, actions, todo) {
+    const card = todoCard(page, view, actions, todo, true);
+    return needsCaptain(todo) ? withFoot(card, snoozeButtons(actions, "todo", todo.task)) : card;
+}
+/** 等你決定's cards on 待辦, each with 延後; the topic page lists the same cards without (queueCards). */
+export function waitCards(page, view, actions, turns) {
+    return turns.map((turn) => withFoot(turnCard(page, view, actions, turn), snoozeButtons(actions, turn.kind, turn.key)));
+}
+/** A card under 已延後: the card as it is, when it comes back, and 取消延後, which brings it back now. */
+export function snoozedCard(page, view, actions, entry) {
+    const [card, kind, key] = entry.kind === "todo"
+        ? [todoCard(page, view, actions, entry.todo, true), "todo", entry.todo.task]
+        : [turnCard(page, view, actions, entry.turn), entry.turn.kind, entry.turn.key];
+    const back = () => actions.send("cards/snooze", { kind, key, days: 0 });
+    return withFoot(card, h("div", { class: "btns snooze" }, h("span", { class: "note" }, `${when(Math.floor(entry.until / 1000))} 回來`), h("button", { class: "quiet", onclick: back }, "取消延後")));
 }
 /** Every card of the one queue, in the order shownTurns lists them. */
 export function queueCards(page, view, actions, turns) {

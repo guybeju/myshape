@@ -3,7 +3,15 @@ import type { CardOrder } from "#board/hashtags.js";
 import type { Child } from "./dom.js";
 import { byClass, elements, stubDocument, textOf } from "./fake-dom.test-helper.js";
 import type { FakeElement } from "./fake-dom.test-helper.js";
-import { LATER_KEY, activityPart, mergeConfirm, mergeMenu, tabBar, waitPart } from "./home.js";
+import {
+  LATER_KEY,
+  SNOOZED_KEY,
+  activityPart,
+  mergeConfirm,
+  mergeMenu,
+  tabBar,
+  waitPart,
+} from "./home.js";
 import type { Actions, Page, View } from "./state.js";
 
 /** A board with nothing waiting on the captain, and the saved view `w`. */
@@ -20,6 +28,7 @@ function board(): View {
     stalls: [],
     queued: [],
     writes: [],
+    snoozes: [],
     aggregator: { confirm: [] },
     hashtags: { views: [{ id: "w", name: "工作", order: "newest" }], topics: {}, hashtags: [] },
   } as unknown as View;
@@ -328,6 +337,215 @@ describe("之後再決定, at the bottom of 待辦", () => {
         .filter((element) => element.className.startsWith("count"))
         .map(textOf);
     expect(marks({ ...later(), writes: [] } as View)).toEqual(["1"]);
+  });
+});
+
+describe("延後 on 待辦's cards", () => {
+  beforeEach(stubDocument);
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const AHEAD = "2099-01-02T03:04:00.000Z";
+  const PAST = "2000-01-01T00:00:00.000Z";
+
+  /** Two hands-on items (one claimed), two live decisions, a close proposal and one put off by its date. */
+  function cards(snoozes: unknown[] = []): View {
+    return {
+      ...busy(),
+      topics: {
+        ...busy().topics,
+        old: { name: "Old", goal: "g", status: "confirmed", close_reason: "做完了" },
+      },
+      todos: [
+        {
+          task: "k1",
+          title: "登入 VPN",
+          topic: "web",
+          what: "登入",
+          guidance: "",
+          commands: [],
+          state: "open",
+        },
+        {
+          task: "k2",
+          title: "已按",
+          topic: "web",
+          what: "x",
+          guidance: "",
+          commands: [],
+          state: "claimed",
+        },
+      ],
+      holds: [
+        hold("h1", "選區域", "web", true),
+        hold("h2", "要合併嗎", "web", true),
+        hold("soon", "年底再看", "parked", false, "2026-12-31"),
+      ],
+      turns: [
+        { kind: "hold", key: "main\th1", topic: "web" },
+        { kind: "hold", key: "main\th2", topic: "web" },
+        { kind: "close", key: "old", topic: "old" },
+      ],
+      writes: [{ id: "w1", state: "failed", text: "沒送到的那筆", error: null, created_at: 1 }],
+      snoozes,
+    } as unknown as View;
+  }
+
+  const pageOf = (view: View): Page => ({ ...page("priority"), view }) as unknown as Page;
+  const sectionTitles = (part: Child): string[] =>
+    elements(part)
+      .filter((element) => element.tagName === "section")
+      .map((section) => textOf(elements(section).find((e) => e.tagName === "h2")!));
+  const sectionOf = (part: Child, title: string): FakeElement =>
+    elements(part).find(
+      (element) => element.tagName === "section" && textOf(element).startsWith(title),
+    )!;
+  const fold = (part: Child): FakeElement | undefined =>
+    elements(part).find((element) => attr(element, "data-key") === SNOOZED_KEY);
+  const buttonTexts = (root: unknown): string[] =>
+    byClass(root, "snooze").flatMap((row) =>
+      elements(row)
+        .filter((e) => e.tagName === "button")
+        .map(textOf),
+    );
+  /** Each card's title; a close proposal has none, so its topic id stands in. */
+  const cardTitles = (root: FakeElement): string[] =>
+    byClass(root, "card").map((card) => {
+      const title = elements(card).find((e) => e.tagName === "b");
+      return title === undefined ? `close:${attr(card, "data-close")}` : textOf(title);
+    });
+
+  it("are two quiet buttons under every card that waits on the captain, and none on a claimed item", () => {
+    const view = cards();
+    const part = waitPart(pageOf(view), view, {} as Actions, null);
+    const hands = sectionOf(part, "要你動手");
+    const decide = sectionOf(part, "等你決定");
+    expect(byClass(hands, "card").map((card) => buttonTexts(card))).toEqual([
+      ["延後 1 天", "延後 3 天"],
+      [],
+    ]);
+    expect(byClass(decide, "card").map((card) => buttonTexts(card))).toEqual([
+      ["延後 1 天", "延後 3 天"],
+      ["延後 1 天", "延後 3 天"],
+      ["延後 1 天", "延後 3 天"],
+    ]);
+    expect(byClass(part, "snooze", "btns").every((row) => byClass(row, "quiet").length === 2)).toBe(
+      true,
+    );
+  });
+
+  it("are not under the decisions in 之後再決定, which are put off already", () => {
+    const view = cards();
+    const part = waitPart(pageOf(view), view, {} as Actions, null);
+    const later = elements(part).find((element) => attr(element, "data-key") === LATER_KEY)!;
+    expect(cardTitles(later)).toEqual(["年底再看"]);
+    expect(buttonTexts(later)).toEqual([]);
+  });
+
+  it("put the card off with one press, naming its kind, its key and the days", () => {
+    const send = vi.fn();
+    const view = cards();
+    const part = waitPart(pageOf(view), view, { send } as unknown as Actions, null);
+    for (const row of byClass(part, "snooze"))
+      for (const button of elements(row).filter((e) => e.tagName === "button")) button.click();
+    expect(send.mock.calls).toEqual([
+      ["cards/snooze", { kind: "todo", key: "k1", days: 1 }],
+      ["cards/snooze", { kind: "todo", key: "k1", days: 3 }],
+      ["cards/snooze", { kind: "hold", key: "main\th1", days: 1 }],
+      ["cards/snooze", { kind: "hold", key: "main\th1", days: 3 }],
+      ["cards/snooze", { kind: "hold", key: "main\th2", days: 1 }],
+      ["cards/snooze", { kind: "hold", key: "main\th2", days: 3 }],
+      ["cards/snooze", { kind: "close", key: "old", days: 1 }],
+      ["cards/snooze", { kind: "close", key: "old", days: 3 }],
+    ]);
+  });
+
+  const putOff = (): View =>
+    cards([
+      { kind: "hold", key: "main\th2", until: AHEAD },
+      { kind: "todo", key: "k1", until: "2098-06-01T00:00:00.000Z" },
+    ]);
+
+  it("lists the cards put off under 已延後, folded, above 之後再決定, the soonest back first", () => {
+    const view = putOff();
+    const part = waitPart(pageOf(view), view, {} as Actions, null);
+    expect(sectionTitles(part)).toEqual([
+      "要你動手",
+      "等你決定",
+      "沒送到 1",
+      "已延後（2）",
+      "之後再決定（1）",
+    ]);
+    const box = fold(part)!;
+    expect(box.tagName).toBe("details");
+    expect(attr(box, "open")).toBeNull();
+    expect(cardTitles(box)).toEqual(["登入 VPN", "要合併嗎"]);
+    expect(cardTitles(sectionOf(part, "等你決定"))).toEqual(["選區域", "close:old"]);
+    expect(cardTitles(sectionOf(part, "要你動手"))).toEqual(["已按"]);
+  });
+
+  it("shows under each when it comes back and 取消延後, which brings it back at once", () => {
+    const send = vi.fn();
+    const view = putOff();
+    const box = fold(waitPart(pageOf(view), view, { send } as unknown as Actions, null))!;
+    const feet = byClass(box, "snooze");
+    expect(feet.map((foot) => textOf(byClass(foot, "note")[0]!))).toEqual([
+      expect.stringMatching(/^\d\d-\d\d \d\d:\d\d 回來$/),
+      expect.stringMatching(/^\d\d-\d\d \d\d:\d\d 回來$/),
+    ]);
+    expect(buttonTexts(box)).toEqual(["取消延後", "取消延後"]);
+    for (const foot of feet)
+      elements(foot)
+        .find((e) => e.tagName === "button")
+        ?.click();
+    expect(send.mock.calls).toEqual([
+      ["cards/snooze", { kind: "todo", key: "k1", days: 0 }],
+      ["cards/snooze", { kind: "hold", key: "main\th2", days: 0 }],
+    ]);
+  });
+
+  it("answers a card put off with the very write the card sends in 等你決定", () => {
+    const answered = (view: View, where: (part: Child) => FakeElement): unknown[][] => {
+      const ask = vi.fn();
+      const part = waitPart(pageOf(view), view, { ask } as unknown as Actions, null);
+      const card = byClass(where(part), "card").find((c) => textOf(c).includes("要合併嗎"))!;
+      elements(card)
+        .find((element) => element.tagName === "button" && textOf(element) === "好")
+        ?.click();
+      return ask.mock.calls;
+    };
+    const early = answered(putOff(), (part) => fold(part)!);
+    expect(early).toEqual([
+      ["answer:main/h2", "holds/answer", { home: "main", task: "h2", answer: "好", label: "好" }],
+    ]);
+    expect(answered(cards(), (part) => sectionOf(part, "等你決定"))).toEqual(early);
+  });
+
+  it("is gone once its time has passed: the card is back in its place, with no mark", () => {
+    const view = cards([{ kind: "hold", key: "main\th2", until: PAST }]);
+    const part = waitPart(pageOf(view), view, {} as Actions, null);
+    expect(fold(part)).toBeUndefined();
+    expect(cardTitles(sectionOf(part, "等你決定"))).toEqual(["選區域", "要合併嗎", "close:old"]);
+  });
+
+  it("under a filter lists only the filter's", () => {
+    const view = cards([
+      { kind: "hold", key: "main\th2", until: AHEAD },
+      { kind: "close", key: "old", until: AHEAD },
+    ]);
+    const box = fold(waitPart(pageOf(view), view, {} as Actions, new Map([["web", []]])))!;
+    expect(textOf(elements(box).find((e) => e.tagName === "summary")!)).toBe("已延後（1）");
+  });
+
+  it("leaves the card out of 待辦's number until it is back", () => {
+    const count = (view: View): string[] =>
+      elements(tabBar(page("priority"), view, {} as Actions))
+        .filter((element) => element.className.startsWith("count"))
+        .map(textOf);
+    expect(count(cards())).toEqual(["5"]);
+    expect(count(putOff())).toEqual(["3"]);
+    expect(count(cards([{ kind: "hold", key: "main\th2", until: PAST }]))).toEqual(["5"]);
   });
 });
 

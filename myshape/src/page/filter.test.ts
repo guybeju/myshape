@@ -13,6 +13,11 @@ import {
   viewFilter,
 } from "./filter.js";
 import type { Filter, FilterSource } from "./filter.js";
+import { snoozeKey } from "./snooze.js";
+import type { Snoozed } from "./snooze.js";
+
+/** Nothing put off. */
+const NONE: Snoozed = new Map();
 
 function topic(name: string, close: string | null = null) {
   return {
@@ -164,16 +169,16 @@ describe("the filter", () => {
 
   it("counts what waits on the captain outside the filter", () => {
     const shown = shownTopics(source(), filter({ any: ["AI_INFRA"] }));
-    expect(owedOutside(source(), shown)).toEqual({ decide: 3, handsOn: 1 });
-    expect(owedOutside(source(), shownTopics(source(), filter({ any: ["WORK"] })))).toEqual({
+    expect(owedOutside(source(), shown, NONE)).toEqual({ decide: 3, handsOn: 1 });
+    expect(owedOutside(source(), shownTopics(source(), filter({ any: ["WORK"] })), NONE)).toEqual({
       decide: 3,
       handsOn: 0,
     });
-    expect(owedOutside(source(), shownTopics(source(), filter({ untagged: true })))).toEqual({
+    expect(owedOutside(source(), shownTopics(source(), filter({ untagged: true })), NONE)).toEqual({
       decide: 3,
       handsOn: 1,
     });
-    expect(owedOutside(source(), null)).toEqual({ decide: 0, handsOn: 0 });
+    expect(owedOutside(source(), null, NONE)).toEqual({ decide: 0, handsOn: 0 });
   });
 
   it("leaves out of that count a decision that is not due yet, with a topic or without", () => {
@@ -184,7 +189,20 @@ describe("the filter", () => {
       deferred_reason: "延到 2099-12-31",
     }));
     const shown = shownTopics(later, filter({ any: ["AI_INFRA"] }));
-    expect(owedOutside(later, shown)).toEqual({ decide: 1, handsOn: 1 });
+    expect(owedOutside(later, shown, NONE)).toEqual({ decide: 1, handsOn: 1 });
+  });
+
+  it("leaves out of that count a card put off until it is back", () => {
+    const shown = shownTopics(source(), filter({ any: ["AI_INFRA"] }));
+    const off: Snoozed = new Map([
+      [snoozeKey("hold", "main\th3"), 1],
+      [snoozeKey("close", "bill"), 1],
+      [snoozeKey("todo", "t1"), 1],
+      [snoozeKey("hold", "main\th1"), 1],
+    ]);
+    expect(owedOutside(source(), shown, off)).toEqual({ decide: 1, handsOn: 0 });
+    const decisionOnly: Snoozed = new Map([[snoozeKey("hold", "main\th2"), 1]]);
+    expect(owedOutside(source(), shown, decisionOnly)).toEqual({ decide: 2, handsOn: 1 });
   });
 
   it("cycles a hashtag button through 有, 沒有 and off, leaving any saved view", () => {

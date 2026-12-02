@@ -11,6 +11,7 @@ import type { Listing, Place, Slot, Target } from "./drop.js";
 import { frame } from "./frame.js";
 import { NO_FILTER, filterHash, parseFilterHash, parseTab, viewFilter } from "./filter.js";
 import type { Filter, Tab } from "./filter.js";
+import { snoozeEnded } from "./snooze.js";
 import { ORDER_KEY, parseOrder } from "./sort.js";
 import { QUEUES, agentName, currentTopic, setAgentLabel } from "./state.js";
 import type { Actions, Page, View } from "./state.js";
@@ -65,6 +66,8 @@ let loadedCommit: string | null = null;
 /** The card being dragged, and where it was when the drag started. */
 let dragged: { id: string; start: Slot } | null = null;
 let toastTimer: number | undefined;
+/** When the page was last drawn: a card put off that came back since then needs a redraw. */
+let renderedAt = Date.now();
 
 /** What a redraw would otherwise lose: which input has focus, its caret, and the opened <details>. */
 function uiState(): { focusKey: string | null; caret: number | null; opened: string[] } {
@@ -82,6 +85,7 @@ function uiState(): { focusKey: string | null; caret: number | null; opened: str
 /** Redraws the page, keeping the focused input, its caret, and any opened <details>. */
 function render(): void {
   if (dragged !== null) return;
+  renderedAt = Date.now();
   const { focusKey, caret, opened } = uiState();
   replaceChildren(app, frame(page, actions));
   for (const key of opened)
@@ -576,6 +580,11 @@ window.addEventListener("hashchange", () => {
 });
 document.addEventListener("visibilitychange", () => void poll());
 window.setInterval(() => void poll(), POLL_MS);
+window.setInterval(() => {
+  // A card put off comes back by the page's clock; the board sends nothing then.
+  if (document.hidden || page.view === null) return;
+  if (snoozeEnded(page.view, renderedAt, Date.now())) render();
+}, POLL_MS);
 window.setInterval(() => {
   // 用量 writes its times relative to now; nothing the board sends changes them.
   if (document.hidden || currentTopic() !== null || (page.view?.metrics.length ?? 0) === 0) return;
