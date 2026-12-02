@@ -564,7 +564,12 @@ as a repository cannot run it. Clone this repository once more for that.
      so a credential helper, `commit.gpgsign` or any other setting of your
      global or system git configuration does not apply to their commits. A
      repository's own configuration (its `.git/config`) still applies, as
-     it does for any git: a `user.email` set there wins over this one. The
+     it does for any git: a `user.email` set there wins over this one. A
+     shell profile that sets `GIT_CONFIG_GLOBAL` or `GIT_CONFIG_NOSYSTEM`,
+     or puts a different `git` first on `PATH`, can change which
+     configuration or which `git` a worker's commands use; if commits must
+     carry `gitIdentity`, leave those out of the profile a worker's shell
+     loads, or check the author of a worker's commit. The
      supervisor's own git, which pushes the workers' branches, keeps your
      configuration.
    - `credentialFile` is the absolute path of the credential file: a regular
