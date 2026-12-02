@@ -18,6 +18,14 @@ export function scheduledTopics(schedules) {
 export function listedSeries(schedules, topics, shown) {
     return schedules.series.filter((card) => isShown(shown, card.topic) && topics[card.topic]?.status !== "archived");
 }
+/**
+ * How many schedules the aggregator made wait for the captain's 啟用, filter
+ * or not: one press enables them all, so the 排程 tab and the button count
+ * the same.
+ */
+export function awaitingEnable(schedules) {
+    return schedules.series.filter((card) => card.awaiting_enable).length;
+}
 /** The schedule on `topic`, if it has one. */
 export function scheduleOn(schedules, topic) {
     return schedules.series.find((card) => card.topic === topic);

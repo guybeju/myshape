@@ -198,16 +198,33 @@ async function handsOn(page) {
   await noFirstmate(page, "the home page after the items closed");
 }
 
+/** True when the offer to confirm a program is on screen right below the not-connected note. */
+const offerBelowNote = `${visible(".program-confirm")} && document.querySelector(".not-connected")?.nextElementSibling?.classList.contains("program-confirm") === true`;
+
+/**
+ * The offer to confirm is on every tab, right below the not-connected note and
+ * in no tab's pane, and no tab carries a mark for it. Ends on 待辦.
+ */
+async function offerOnEveryTab(page, where) {
+  for (const label of TABS) {
+    await showTab(page, label);
+    if (!(await page.evaluate(offerBelowNote)))
+      throw new Error(`${where}: the offer to confirm must be right below the not-connected note on the ${label} tab`);
+  }
+  await showTab(page, "待辦");
+  if (await page.evaluate(`document.querySelector(".pane .program-confirm") !== null || document.querySelector('.tabs button[data-tab="more"] span') !== null`))
+    throw new Error(`${where}: the offer to confirm is in no tab, and 更多 carries no mark`);
+}
+
 /**
  * The program bound outside the root runs only after the captain confirms it
  * on the page in two steps that show its full path; both steps' texts are
- * pinned here.
+ * pinned here. The offer is right below the not-connected note, on every tab.
  */
 async function confirmTheProgram(page) {
   const program = process.env.TB_PROGRAM;
-  await page.waitFor("the dot on 更多", visible('.tabs button[data-tab="more"] .dot-new'), 15000);
-  await showTab(page, "更多");
-  await page.waitFor("the offer to confirm the program, first under 更多", `${visible(".program-confirm")} && document.querySelector('.pane[data-pane="more"]').firstElementChild.classList.contains("program-confirm")`, 15000);
+  await page.waitFor("the offer to confirm the program, right below the not-connected note", offerBelowNote, 15000);
+  await offerOnEveryTab(page, "the home page");
   const offer = await page.evaluate(`document.querySelector(".program-confirm").innerText`);
   const expected = `要接上 plain，看板得在讀取與送出時執行 ${program}。這支程式不是看板程式目錄 bin/ 裡、和 commit 相同的檔，要你確認一次才會執行。`;
   if (!offer.startsWith(expected)) throw new Error(`the first step must read:\n${expected}\ngot:\n${offer}`);
@@ -220,8 +237,6 @@ async function confirmTheProgram(page) {
   await noFirstmate(page, "the confirmation's two steps");
   await page.click(".confirm button", "確定執行");
   await page.waitFor("the offer gone", `document.querySelector(".program-confirm") === null`, 15000);
-  await page.waitFor("the dot gone from 更多", `document.querySelector(".tabs .dot-new") === null`);
-  await showTab(page, "待辦");
 }
 
 async function connected(page) {
@@ -379,8 +394,9 @@ async function alone(page) {
 }
 
 /**
- * By the remote name the board refuses to confirm a program, so 更多 starts
- * with where to confirm it instead, and no page offers 確認….
+ * By the remote name the board refuses to confirm a program, so right below
+ * the not-connected note, on every tab, the page says where to confirm it
+ * instead, and no page offers 確認….
  */
 async function remote(page) {
   const stand = await serveStandIn({
@@ -393,14 +409,12 @@ async function remote(page) {
     await page.setViewport(390, 844);
     await page.evaluate(`void location.assign(${JSON.stringify(process.env.TB_REMOTE_URL)})`);
     await page.waitFor("the page by its remote name", `location.hostname === ${JSON.stringify(process.env.TB_REMOTE_HOST)} && document.querySelector(".tabs") !== null`, 20000);
-    await page.waitFor("the dot on 更多", visible('.tabs button[data-tab="more"] .dot-new'), 15000);
+    await page.waitFor("the confirmation's note right below the not-connected note", offerBelowNote, 15000);
     await everyTab(page, "the page by its remote name");
-    await showTab(page, "更多");
-    const first = `document.querySelector('.pane[data-pane="more"]').firstElementChild`;
-    await page.waitFor("the confirmation's note first under 更多", `${first}.classList.contains("program-confirm") && ${visible(".program-confirm")}`);
-    const note = await page.evaluate(`${first}.innerText`);
+    await offerOnEveryTab(page, "the page by its remote name");
+    const note = await page.evaluate(`document.querySelector(".program-confirm").innerText`);
     if (!note.startsWith("要接上 plain，") || !note.endsWith("只能在 PC 上確認：在 PC 的瀏覽器打開看板再按「確認…」。"))
-      throw new Error(`更多 must start with where to confirm the program:\n${note}`);
+      throw new Error(`the page must say where to confirm the program:\n${note}`);
     if (await page.evaluate(`[...document.querySelectorAll("button")].some((button) => button.textContent.startsWith("確認"))`))
       throw new Error("by the remote name the page must offer no 確認…");
     if (received().length !== 0) throw new Error("nothing may reach the program before it is confirmed");

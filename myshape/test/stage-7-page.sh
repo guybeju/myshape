@@ -138,7 +138,7 @@ test_the_page_by_its_remote_name() {
     node "$ROOT/myshape/test/kit/browser.mjs" "$url" "$ROOT/myshape/test/stage-7-page.mjs" 2>&1) || rc=$?
   assert_equals 0 "$rc" "the browser walk by the remote name failed: $out"
   sa "$home" stop >/dev/null
-  pass "by the remote name, on a phone's width, 更多 starts with where to confirm the program and nothing offers 確認…"
+  pass "by the remote name, on a phone's width, every tab says where to confirm the program below the not-connected note and nothing offers 確認…"
 }
 
 test_the_page_narrow_and_dark() {

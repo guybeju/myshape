@@ -1,7 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NowEntry, ScheduleCard } from "#board/schedule-view.js";
 import { DEFAULT_SETTINGS } from "#board/schedules.js";
+import { elements, stubDocument, textOf } from "./fake-dom.test-helper.js";
+import type { FakeElement } from "./fake-dom.test-helper.js";
+import { schedulesPart } from "./schedule-parts.js";
+import type { Actions, Page, View } from "./state.js";
 import {
+  awaitingEnable,
   enableLabel,
   flipDay,
   formBody,
@@ -108,6 +113,75 @@ describe("the schedules by topic", () => {
       ),
     ).toEqual(["a", "c"]);
     expect(ids(new Map())).toEqual([]);
+  });
+
+  it("counts the schedules waiting for 啟用", () => {
+    expect(awaitingEnable({ series: [] })).toBe(0);
+    expect(awaitingEnable({ series: [card(), card({ id: "b" })] })).toBe(0);
+    const series = [
+      card({ id: "a", awaiting_enable: true }),
+      card({ id: "b" }),
+      card({ id: "c", awaiting_enable: true }),
+    ];
+    expect(awaitingEnable({ series })).toBe(2);
+  });
+});
+
+describe("a card on the 排程 tab", () => {
+  beforeEach(stubDocument);
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** The 排程 tab's cards for `series`, every topic shown, drawn with `actions`. */
+  function cards(series: ScheduleCard[], actions = {} as Actions): FakeElement[] {
+    const view = {
+      topics: Object.fromEntries(
+        series.map((one) => [one.topic, { name: one.title, status: "confirmed" }]),
+      ),
+      schedules: { series, now: [], recent: [], settings: { all_paused: false } },
+    } as unknown as View;
+    const page = { schedulePanel: null } as unknown as Page;
+    return elements(schedulesPart(page, view, actions, null)).filter(
+      (element) => element.getAttribute("data-schedule") !== null,
+    );
+  }
+
+  const buttonTexts = (root: FakeElement): string[] =>
+    elements(root)
+      .filter((element) => element.tagName === "button")
+      .map(textOf);
+
+  it("has the topic page's 啟用 while the schedule waits for it, and sends the same", () => {
+    const send = vi.fn();
+    const [waiting, other] = cards(
+      [
+        card({ id: "a", topic: "a", awaiting_enable: true, rings: false }),
+        card({ id: "b", topic: "b" }),
+      ],
+      { send } as unknown as Actions,
+    );
+    expect(textOf(waiting!)).toContain("等你按啟用");
+    expect(buttonTexts(waiting!)).toEqual(["週會", "啟用（並把它標成看過）"]);
+    elements(waiting)
+      .find(
+        (element) => element.tagName === "button" && textOf(element) === "啟用（並把它標成看過）",
+      )
+      ?.click();
+    expect(send).toHaveBeenCalledWith("schedules/seen", {});
+    expect(buttonTexts(other!)).toEqual(["週會"]);
+  });
+
+  it("says 啟用 enables every waiting schedule when more than one waits", () => {
+    const drawn = cards([
+      card({ id: "a", topic: "a", awaiting_enable: true }),
+      card({ id: "b", topic: "b", awaiting_enable: true }),
+    ]);
+    for (const drawnCard of drawn)
+      expect(buttonTexts(drawnCard)).toEqual([
+        "週會",
+        "啟用（aggregator 建的 2 筆新排程會一起啟用，並標成看過）",
+      ]);
   });
 });
 

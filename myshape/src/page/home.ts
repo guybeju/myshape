@@ -26,6 +26,7 @@ import type { Tab } from "./filter.js";
 import { ORDER_LABEL } from "./sort.js";
 import { FILTER_PANEL, filterPanel, hashtagBar, mergeTagNote, owedLine } from "./tags.js";
 import { schedulesPart } from "./schedule-parts.js";
+import { awaitingEnable } from "./schedules.js";
 import {
   lifecycleSettings,
   snoozedCard,
@@ -362,12 +363,11 @@ function archivedBox(view: View, actions: Actions, shown: Shown): Child {
 }
 
 /**
- * 更多: the programs waiting for the captain's confirmation first, then the
- * settings and 已封存.
+ * 更多: the settings and 已封存. The programs waiting for the captain's
+ * confirmation are not here but below the not-connected note (frame.ts).
  */
-function morePart(page: Page, view: View, actions: Actions, confirms: Child, shown: Shown): Child {
+function morePart(page: Page, view: View, actions: Actions, shown: Shown): Child {
   return [
-    confirms,
     hashtagBar(page, view, actions),
     lifecycleSettings(page, actions, view),
     archivedBox(view, actions, shown),
@@ -379,10 +379,10 @@ function waitingPill(view: View): Child {
   return h("span", { class: count > 0 ? "count red" : "count" }, count);
 }
 
-function confirmDot(view: View): Child {
-  return view.aggregator.confirm.length > 0
-    ? h("span", { class: "dot-new", title: "有程式等你確認" })
-    : null;
+/** The schedules waiting for the captain's 啟用, red like 待辦's; nothing when none waits. */
+function enablePill(view: View): Child {
+  const count = awaitingEnable(view.schedules);
+  return count > 0 ? h("span", { class: "count red" }, count) : null;
 }
 
 const TAB_LABEL: Record<Tab, string> = {
@@ -395,15 +395,16 @@ const TAB_LABEL: Record<Tab, string> = {
 
 /**
  * The tabs: above the page on a wide screen and at the bottom of a narrow one.
- * 待辦 always shows its count; 更多 has a dot while a program waits for confirmation.
+ * 待辦 always shows its count; 排程 shows how many schedules wait for 啟用,
+ * only while one does.
  */
 export function tabBar(page: Page, view: View, actions: Actions): Child {
   const marks: Record<Tab, Child> = {
     wait: waitingPill(view),
     queue: null,
-    schedules: null,
+    schedules: enablePill(view),
     activity: null,
-    more: confirmDot(view),
+    more: null,
   };
   return h(
     "nav",
@@ -427,8 +428,8 @@ function pane(tab: Tab, content: Child): Child {
   return h("div", { class: "pane", "data-pane": tab }, content);
 }
 
-/** The home page; `confirms` are the programs waiting for the captain's confirmation (frame.ts). */
-export function home(page: Page, view: View, actions: Actions, confirms: Child): Child {
+/** The home page, below the banners and notes frame.ts draws. */
+export function home(page: Page, view: View, actions: Actions): Child {
   const shown = shownOf(page, view);
   return [
     page.open.has(FILTER_PANEL) ? filterPanel(page, view, actions) : null,
@@ -441,7 +442,7 @@ export function home(page: Page, view: View, actions: Actions, confirms: Child):
       pane("queue", queuePart(page, view, actions, shown)),
       pane("schedules", schedulesPart(page, view, actions, shown)),
       pane("activity", activityPart(view, actions, shown)),
-      pane("more", morePart(page, view, actions, confirms, shown)),
+      pane("more", morePart(page, view, actions, shown)),
     ),
   ];
 }

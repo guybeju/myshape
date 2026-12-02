@@ -1,7 +1,8 @@
 // The page around the content: header, the banners that say what is wrong, and
 // the choice between the home page and a topic page. The programs waiting for
-// the captain's confirmation go to the home page's 更多 tab; 用量 goes in the
-// home page's header, so every tab shows it.
+// the captain's confirmation go right below the not-connected note, so every
+// tab and topic page shows them; 用量 goes in the home page's header, so every
+// tab shows it.
 import { h } from "./dom.js";
 import { hasFilter } from "./filter.js";
 import { home } from "./home.js";
@@ -73,8 +74,16 @@ function programConfirm(page, actions, program) {
     }
     return h("div", { class: "confirm" }, `確定讓看板在每次${roles}時執行 `, h("code", {}, program.path), ` 嗎？確認的是它現在的內容（SHA-256 ${program.sha256}）與 config/myshape-aggregator.json 現在的內容；之後兩者有一個改了，看板就不執行，再問你一次。`, h("span", { class: "btns" }, h("button", { class: "danger", onclick: () => actions.confirm(key) }, "確定執行"), h("button", { onclick: () => actions.cancel(key) }, "取消")));
 }
-function programConfirms(page, actions) {
-    return (page.view?.aggregator.confirm ?? []).map((program) => programConfirm(page, actions, program));
+/**
+ * The not-connected note and, right below it, each program waiting for the
+ * captain's confirmation: the note says why nothing is connected, the
+ * confirmation is how to connect. Both are notes, not banners.
+ */
+function connection(page, view, actions) {
+    return [
+        notConnectedNote(view),
+        view.aggregator.confirm.map((program) => programConfirm(page, actions, program)),
+    ];
 }
 function banners(page, actions) {
     const view = page.view;
@@ -87,7 +96,12 @@ function banners(page, actions) {
             : null,
         view === null
             ? null
-            : [notConnectedNote(view), staleBanner(view), versionBanner(view), ledgerBanner(view)],
+            : [
+                connection(page, view, actions),
+                staleBanner(view),
+                versionBanner(view),
+                ledgerBanner(view),
+            ],
         page.notice === null
             ? null
             : h("div", { class: "banner warn" }, page.notice, " ", h("button", { class: "link", onclick: () => actions.cancel("notice") }, "知道了")),
@@ -113,9 +127,7 @@ function loading(page) {
     return h("p", { class: "note" }, page.tokenBad || page.down ? "" : "載入中…");
 }
 function content(page, view, actions, topic) {
-    return topic === null
-        ? home(page, view, actions, programConfirms(page, actions))
-        : topicPage(page, view, actions, topic);
+    return topic === null ? home(page, view, actions) : topicPage(page, view, actions, topic);
 }
 export function frame(page, actions) {
     const topic = currentTopic();
