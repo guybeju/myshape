@@ -57,9 +57,9 @@
 
 client 的流程，除了 `status`、`stop` 之外的每個經 socket 的子命令都一樣：
 
-1. 連 socket 送 `health`，逾時 3 秒。
-2. **沒有 socket 檔（`ENOENT`）或連線被拒（`ECONNREFUSED`）**：啟動服務，每 200 毫秒試一次 health，最多等 10 秒。
-3. **連得上但逾時沒回**：視為卡死。讀 `pid` 檔，用 `ps -o args= -p <pid>` 確認指令列同時含 `board-server.js` 與這個 home 的路徑，送 TERM，5 秒後還在就送 KILL，再啟動。比對不上就不殺，回 69。Windows 的 Git Bash 的 `ps` 不支援 `-o`，一律比對不上，所以 Windows 上卡死的看板不會自動被殺：回 69，修法寫「在工作管理員結束執行 board-server.js 的 node 程序（pid 記在 <pid 檔>）之後再試」，不叫使用者刪 named pipe（它不是檔）。
+1. 連 socket 送 `health`，逾時 3 秒。Windows 上 `health` 帶一個新的 `nonce`，回答要帶用 `pipe-key` 算的 `proof`（[contracts](contracts.markdown) 第 6.1 節）；驗不過就送一次 `stop`，等它不見，它還在就回 69（「named pipe 上回答的不是這個 home 的看板」），不印 token、不送要求。
+2. **沒有 socket 檔（`ENOENT`）或連線被拒（`ECONNREFUSED`）**：啟動服務，每 200 毫秒試一次 health，最多等 10 秒。Windows 上只有驗過的回答算就緒。
+3. **連得上但逾時沒回**：視為卡死。讀 `pid` 檔，用 `ps -o args= -p <pid>` 確認指令列同時含 `board-server.js` 與這個 home 的路徑，送 TERM，5 秒後還在就送 KILL，再啟動。比對不上就不殺，回 69。Windows 上不跑 `ps`（Git Bash 的 `ps` 不支援 `-o`，Windows 又先在目前目錄找它），一律當成比對不上，所以 Windows 上卡死的看板不會自動被殺：回 69，修法寫「在工作管理員結束執行 board-server.js 的 node 程序（pid 記在 <pid 檔>）之後再試」，不叫使用者刪 named pipe（它不是檔）。
 4. **health 正常，但回報的 `code_commit` 和現在傳入的不同，或回報的埠和 `config/myshape-port`（沒有這個檔就是 47819）不同**：送 `stop`，等它退出，再啟動。
 5. 都正常：送要求。
 
@@ -69,13 +69,15 @@ client 的流程，除了 `status`、`stop` 之外的每個經 socket 的子命�
 
 1. 檢查 socket 路徑的位元組長度：Linux 超過 107、macOS 超過 103 就印原因並以非 0 結束。Windows 的 named pipe（[contracts](contracts.markdown) 第 6.1 節）沒有這個檢查。
 2. 綁 TCP 埠。這是單例的仲裁點。
-   - 回 `EADDRINUSE`：`pid` 檔裡的程序還活著，就是已經有看板在跑或正在啟動，exit 0。否則連 socket 送 `health`，3 秒內有回應也 exit 0；沒有回應或連不上就是埠被別的程式佔用，把原因寫進 log 後以特定的 exit code 結束。不自動換埠。
+   - 回 `EADDRINUSE`：`pid` 檔裡的程序還活著，就是已經有看板在跑或正在啟動，exit 0。否則連 socket 送 `health`，3 秒內有回應也 exit 0（Windows 上回應要帶驗得過的 `proof`，否則當成埠被別的程式佔用）；沒有回應或連不上就是埠被別的程式佔用，把原因寫進 log 後以特定的 exit code 結束。不自動換埠。
 3. 綁到埠之後：先寫 `pid` 檔（另一個剛啟動的服務靠它知道佔住埠的是看板）。然後刪掉 `state/myshape/` 與 `data/` 底下殘留的 `*.tmp-<pid>` 暫存檔並記入 log；載入議題檔、`events.jsonl`、`summaries.jsonl`、`audit.jsonl`（後三個在這一段只要能讀、能截掉沒寫完的半行）。
 4. token 檔不存在就產生。寫 `port`。
 5. 最後才刪掉殘留的 socket 檔、`umask 0o177`、綁 socket。載入完成前不綁，免得 3 秒的 health 逾時把還在載入的新服務當成卡死。Windows 上先寫新的 `pipe-key`（寫不進去就啟動失敗，「pipe-key 寫不進去」），綁它命名的 named pipe，綁的就是這一次算出來的名稱；不刪任何檔。綁不起來的原因寫「socket 綁不起來」，Windows 上寫「named pipe 綁不起來」。
 6. 產生這次啟動的 `boot_id`（亂數）。
 
 這一段 TCP 只需要綁住埠、對任何請求回 404；瀏覽器那條通道的檢查與 API 是第五段的事。
+
+每個連線在 12 秒（`REQUEST_TIMEOUT_MS`）內沒送完一行要求，服務就關掉它；收到一行之後不再計時。
 
 服務不會閒置自動關，session 鎖換手時不重啟，沒有 watchdog。只有 `stop`、被殺或重開機會讓它停。收到 `stop` 或 TERM：不再接新要求，寫完手上的檔，刪掉 socket 檔與 `pid` 檔，退出。Windows 上沒有 socket 檔可刪，改刪 `pipe-key`，只有綁過 pipe 的那一次刪（還沒綁就結束的服務不是看板，key 不是它的）。被殺或當掉的服務什麼都不刪：Unix socket 檔留著，下一次啟動時刪；Windows 的 `pipe-key` 也留著，直到下一次啟動寫新的。
 
@@ -140,7 +142,7 @@ client 的流程，除了 `status`、`stop` 之外的每個經 socket 的子命�
    - 服務被 `kill -9` 之後 `topics.json` 仍是完整的 JSON。
    - `status`、`stop` 在服務沒跑時不啟動它。
    - `board.sock`、`token` 是 0600，`state/myshape/` 是 0700。
-   - Windows 上（`myshape/src/pipe.win32.test.ts`，只在 Windows 跑）：啟動時寫 `pipe-key`、它命名的 pipe 回 `health`、沒有 `board.sock`、`stop` 刪掉 key，下一次啟動聽另一個名稱，舊的名稱連不上。
+   - Windows 上（`myshape/src/pipe.win32.test.ts`，只在 Windows 跑，CI 的「Board on Windows」job）：啟動時寫 `pipe-key`、它命名的 pipe 回 `health`、用 key 回 `nonce` 的 HMAC、沒有 `board.sock`、`stop` 刪掉 key，下一次啟動聽另一個名稱，舊的名稱連不上；client 的 `open` 印設定的埠與 token；不知道 key 的假 pipe 在留下的 key 的名稱上時，`open` 與 `stop` 回 69、不印 token；不回答的 pipe，`open` 叫使用者到工作管理員結束 node 程序。
 2. `<clone>/myshape/test/check-dist.sh` 回 0（裝了 `typescript` 的情況下）。
 3. `cd <clone>/myshape && npx tsc --noEmit -p .` 沒有任何訊息。
 4. 把 `<clone>/myshape/node_modules` 移走後，`run.sh 2` 仍然過：證明執行期沒有 npm 相依。

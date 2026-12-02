@@ -449,7 +449,9 @@ socket 上改議題的操作寫進議題更新的紀錄都註明「<aggregator �
 **Windows（C73）。** Node 在 Windows 上不能把 socket 綁在檔案路徑上（`listen` 回 `EACCES`），所以服務改聽 named pipe `\\.\pipe\myshape-board-<雜湊>`，要求與回應的格式和上面一樣。
 pipe 的名稱在整台機器共用一個命名空間，任何帳號都能列出與建立，所以名稱不從 home 的路徑算：服務每次綁到埠、成為看板時寫一個新的 `state/myshape/pipe-key`（32 位元組亂數，0600，暫存檔加 rename），名稱是 `myshape-board-pipe` 加這把 key 的 SHA-256 的前 32 個十六進位字；停止時刪掉 key（只有綁過 pipe 的那一次刪，沒綁成的不動它）。client 每次讀 key 算名稱；沒有 key 就用一個亂數的名稱，沒有人在聽，所以要求不會送給別人。
 named pipe 沒有檔，所以不刪殘留的 socket 檔、不檢查路徑長度（[第二段](stage-2-service.markdown)）。
-這擋得住別的帳號搶用一個它之前看過的名稱，擋不住的寫在 [handover](handover.markdown) 第 4 節：Node 不能設 pipe 的 ACL 或查是誰在聽；看板當掉或被殺時 key 留著，下一次啟動之前 `myshape.sh` 照舊連那個名稱。
+看板沒經 `stop` 就結束時（登出、重開機、工作管理員）key 留著，名稱又是任何帳號都能列出的，所以名稱不算證明：Windows 上 `health` 的 `args` 帶 `"nonce"`（client 每次新取的 32 位元組亂數，64 個十六進位字），服務在回答的資料裡加 `"proof"`：以 key 的 32 個位元組為鑰匙、`nonce` 的 HMAC-SHA256，十六進位（`myshape/src/pipe-proof.ts`）。client 用它算名稱時讀的同一把 key 驗，固定時間比較；沒有 `proof`、不是 64 個十六進位字或對不上，就不是這個 home 的看板：client 只再送 `stop`（萬一是這個 home 還不會證明的舊看板），它還在就以 69 結束，不印 token 與它的回答。等新服務就緒時只認驗過的回答；埠被佔時新服務的 `health` 探測也一樣，驗不過就寫「埠被別的程式佔用」。`open` 的網址用設定的埠，不用回答裡的。服務只對 64 個十六進位字的 `nonce` 回 `proof`；沒有 key 的服務（Linux、macOS）不回，client 也不送 `nonce`。
+每個平台上，連線在 `REQUEST_TIMEOUT_MS`（12 秒）內沒送完一行要求，服務就關掉它。
+擋不住的寫在 [handover](handover.markdown) 第 4 節：Node 不能設 pipe 的 ACL，別的帳號能對跑著的看板開連線，也能在看板結束後佔住留下的 key 的名稱，讓看板起不來（冒充不了）；只有 `health` 有證明，之後的那一個要求照名稱再連一次。
 
 ### 6.2 TCP（瀏覽器用）
 
@@ -541,7 +543,8 @@ Windows 上沒有程式不用確認（見下面的「Windows」）。
 NTFS 的權限在 ACL 裡：Node 回報每個檔都是 0666（唯讀的是 0444）、沒有執行位元、擁有者 uid 0，看板也沒有自己的 uid，所以上面的擁有者與權限位元檢查（設定檔與每一支程式的「可執行」「擁有者」「別的帳號不能寫」「群組能寫」）在 Windows 上都不做。
 換成：沒有程式不用確認，`bin/` 底下追蹤而且等於 HEAD 的也一樣，每一支都要在頁面上確認它現在的 SHA-256；程式只能是 `.exe`，或 `.js`、`.mjs`、`.cjs`，其他的（沒有副檔名、`.bat`、`.cmd`、`.ps1`、`.sh` 等）拒絕，不提供確認，原因寫「<路徑> 在 Windows 上只能是 .exe、.js、.mjs 或 .cjs」，所以 Windows 不會自己依副檔名挑一個看板沒查過的檔。
 Windows 不看 shebang：`.js`、`.mjs`、`.cjs` 由執行看板的那個 `node`（`process.execPath`）執行，參數陣列是 `<程式> <參數…>`；`.exe` 直接執行。哪些副檔名交給 `node` 只寫在一處（`myshape/src/binding.ts` 的 `NODE_PROGRAM`），檢查與執行用同一份。
-程式路徑「完整」的意思照 Windows 的規則（`C:/…` 或 `C:\…`），頁面確認與讀回 `confirmations.json` 都一樣；路徑照樣不能有空白，所以 `C:/Program Files` 底下的程式要換一個沒有空白的路徑。
+程式路徑「完整」在 Windows 上只指磁碟機代號、冒號與斜線開頭的（`C:/…` 或 `C:\…`，`myshape/src/binding.ts` 的 `WINDOWS_PATH`）；其他以 `/`、`\` 或磁碟機代號開頭的（UNC 的 `\\host\share\…`、目前磁碟機的根 `\agg\…` 與 `/opt/…`、`C:feed.exe`）拒絕，不提供確認，原因寫「<路徑> 在 Windows 上要寫成以磁碟機代號開頭的完整路徑（例如 C:/agg/feed.mjs），或 code root 裡的相對路徑」；其餘的照樣是 code root 底下的相對路徑。檢查、頁面確認與讀回 `confirmations.json` 用同一個樣式，頁面說明裡認 Windows 路徑的也是。路徑照樣不能有空白，所以 `C:/Program Files` 底下的程式要換一個沒有空白的路徑。
+code root、home 與每一支程式都要放在 `C:\Users\<帳號>\` 底下（README 的「Running the board on Windows」）：上面的檢查在 Windows 上靠的是資料夾的 ACL，直接建在 `C:\` 底下的資料夾預設讓 Authenticated Users 能改。看板查不到這一點。
 確認只綁程式那一個檔的 SHA-256：`.exe` 從自己的目錄載入的 DLL、`.js` import 的模組，與算 SHA-256 到執行之間的那段時間，只靠那個目錄的 NTFS ACL（[handover](handover.markdown) 第 4 節）。
 
 **固定的環境。**
