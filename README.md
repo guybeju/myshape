@@ -50,6 +50,26 @@ specs are in `adapters/firstmate/fm-board/spec/` and
 `adapters/firstmate/dispatch-plan/spec/`. It is not part of the board: the
 board runs and is tested without it.
 
+## Running the board on Windows
+
+The board runs on Windows too, from Git Bash (which brings `bash`, `git` and
+`curl`; add Node 22 or later and `jq`). Three things differ there:
+
+- `bin/myshape.sh` talks to the service over a named pipe, not a Unix socket.
+  Its name comes from `state/myshape/pipe-key`, a secret made once per home,
+  so keep the home in a directory other accounts cannot read, such as one
+  under your own user folder.
+- The owner and permission checks on the aggregator's programs do not run
+  (NTFS keeps access in ACLs). In their place every program needs the
+  page's confirmation, even one under `bin/`, and a program must be an
+  `.exe` or a `.js`, `.mjs` or `.cjs` file, which the board runs with node.
+- `.gitattributes` checks every file out with LF line endings, so a Windows
+  clone keeps the bytes the page's SHA-256 confirmation and
+  `check-dist.sh` compare.
+
+The `claude-agg` supervisor's worker sandbox needs Linux or macOS; run it in
+WSL if you need it on a Windows machine.
+
 ## Running the board's checks
 
 The tools are Node 22 or later, `bash`, `git`, `jq` and `curl`; the page test
