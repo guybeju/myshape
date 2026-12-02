@@ -20,7 +20,7 @@ import { ROLES, checkRole, readBinding, roleReason } from "./binding.js";
 import { TASK_ID, commandRunner } from "./commands.js";
 import { isConfirmed } from "./confirmations.js";
 import { Journal, MAIN_HOME, Offsets, SUMMARY_KINDS, SUMMARY_MAX, Summaries } from "./journal.js";
-import { boardPaths, ensurePipeKey, parseConfigArgs, socketIsFile } from "./layout.js";
+import { boardPaths, newPipeKey, parseConfigArgs, removePipeKey, socketIsFile } from "./layout.js";
 import { MAX_REQUEST_BYTES } from "./protocol.js";
 import { DispatchNotifier, fileStore } from "./notifier.js";
 import { DEFAULT_TIMINGS, Poller } from "./poller.js";
@@ -693,6 +693,10 @@ function shutdown(service) {
         if (socketIsFile(file))
             fs.rmSync(file, { force: true });
     }
+    // Only the board that listened owns the key; a run that never bound leaves it.
+    if (process.platform === "win32" && service.ipc !== undefined) {
+        removePipeKey(service.paths.runtimeDir);
+    }
     process.exit(0);
 }
 async function respond(service, connection, line) {
@@ -1220,6 +1224,15 @@ function becomeTheBoard(boot) {
     writeFileAtomic(paths.port, `${config.port}\n`, PRIVATE_FILE);
     process.removeAllListeners("SIGTERM").on("SIGTERM", () => shutdown(service));
     process.removeAllListeners("SIGINT").on("SIGINT", () => shutdown(service));
+    if (process.platform === "win32") {
+        // This run holds the port, so it is the board: give its pipe a fresh name.
+        try {
+            newPipeKey(paths.runtimeDir);
+        }
+        catch (error) {
+            failStartup(paths, `pipe-key 寫不進去（${error.message}）`, "檢查 state/myshape 的權限");
+        }
+    }
     bindSocket(service);
 }
 /** The port is taken: exit quietly if a board already answers, else report who holds it. */
@@ -1247,14 +1260,6 @@ function yieldOrFail(boot) {
 function main() {
     const { config } = parseConfigArgs(process.argv.slice(2));
     const paths = boardPaths(config);
-    if (process.platform === "win32") {
-        try {
-            ensurePipeKey(paths.runtimeDir);
-        }
-        catch (error) {
-            failStartup(paths, `pipe-key 寫不進去（${error.message}）`, "檢查 state/myshape 的權限");
-        }
-    }
     const socketBytes = Buffer.byteLength(paths.socket);
     if (socketIsFile(paths.socket) && socketBytes > SOCKET_PATH_MAX) {
         failStartup(paths, `socket 路徑太長（${socketBytes} 位元組，上限 ${SOCKET_PATH_MAX}）`, "home 的路徑太深，請把 home 搬到較短的路徑");

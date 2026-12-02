@@ -9,17 +9,20 @@ export const DEFAULT_PORT = 47819;
 export const PIPE_KEY_NAME = "pipe-key";
 const PIPE_KEY = /^[0-9a-f]{64}$/;
 /**
- * Makes the home's pipe key once, if it is missing: 32 random bytes in hex,
- * readable by the owner only, never rewritten. Only Windows uses it.
+ * Gives the home a fresh pipe key: 32 random bytes in hex, readable by the
+ * owner only, written whole (a temporary file and a rename). Only Windows uses
+ * it. The service calls it each time it starts as the board, so a pipe name
+ * another account saw while an earlier run listened is never used again.
  */
-export function ensurePipeKey(runtimeDir) {
-    try {
-        fs.writeFileSync(path.join(runtimeDir, PIPE_KEY_NAME), `${crypto.randomBytes(32).toString("hex")}\n`, { mode: 0o600, flag: "wx" });
-    }
-    catch (error) {
-        if (error.code !== "EEXIST")
-            throw error;
-    }
+export function newPipeKey(runtimeDir) {
+    const file = path.join(runtimeDir, PIPE_KEY_NAME);
+    const temporary = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(temporary, `${crypto.randomBytes(32).toString("hex")}\n`, { mode: 0o600 });
+    fs.renameSync(temporary, file);
+}
+/** Takes the pipe key away when the service stops, so no client looks for a pipe nobody owns. */
+export function removePipeKey(runtimeDir) {
+    fs.rmSync(path.join(runtimeDir, PIPE_KEY_NAME), { force: true });
 }
 /** The pipe a home's key names: a hash of the secret, so the key itself never shows. */
 export function pipeName(key) {
@@ -42,8 +45,11 @@ function readPipeKey(runtimeDir) {
  * listens on a named pipe instead. Pipe names share one machine-wide namespace
  * that any account can read and create in, so a name worked out from the
  * home's path could be taken first by another account. The name comes from
- * the home's pipe key instead, a secret only the owner can read; with no key
- * yet it is a name nobody listens on, so nothing is sent to a stranger.
+ * the home's pipe key instead, a secret only the owner can read, made anew at
+ * each start and removed at stop; with no key it is a name nobody listens on,
+ * so nothing is sent to a stranger. Pipe names can be listed while a pipe
+ * exists, so the name hides nothing from a running board's neighbours: what
+ * the fresh key stops is another account taking a name it saw earlier.
  */
 export function socketPath(runtimeDir, platform = process.platform) {
     if (platform !== "win32")

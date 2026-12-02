@@ -2,7 +2,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { PIPE_KEY_NAME, ensurePipeKey, pipeName, socketIsFile, socketPath } from "./layout.js";
+import {
+  PIPE_KEY_NAME,
+  newPipeKey,
+  pipeName,
+  removePipeKey,
+  socketIsFile,
+  socketPath,
+} from "./layout.js";
 
 const PIPE = /^\\\\\.\\pipe\\myshape-board-[0-9a-f]{32}$/;
 
@@ -14,7 +21,7 @@ describe("socketPath", () => {
 
   it("is the named pipe of the home's key on Windows", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tb-layout-"));
-    ensurePipeKey(dir);
+    newPipeKey(dir);
     const key = fs.readFileSync(path.join(dir, PIPE_KEY_NAME), "utf8").trim();
     expect(key).toMatch(/^[0-9a-f]{64}$/);
     expect(socketPath(dir, "win32")).toBe(pipeName(key));
@@ -30,13 +37,17 @@ describe("socketPath", () => {
   });
 });
 
-describe("ensurePipeKey", () => {
-  it("makes the key once and never rewrites it", () => {
+describe("newPipeKey and removePipeKey", () => {
+  it("give each start a new pipe and leave no key or temporary file at stop", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tb-layout-"));
-    ensurePipeKey(dir);
-    const first = fs.readFileSync(path.join(dir, PIPE_KEY_NAME), "utf8");
-    ensurePipeKey(dir);
-    expect(fs.readFileSync(path.join(dir, PIPE_KEY_NAME), "utf8")).toBe(first);
+    newPipeKey(dir);
+    const first = socketPath(dir, "win32");
+    expect(socketPath(dir, "win32")).toBe(first);
+    newPipeKey(dir);
+    expect(socketPath(dir, "win32")).not.toBe(first);
+    removePipeKey(dir);
+    expect(fs.readdirSync(dir)).toEqual([]);
+    removePipeKey(dir);
   });
 });
 
