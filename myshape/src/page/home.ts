@@ -224,7 +224,7 @@ function laterPart(page: Page, view: View, actions: Actions, holds: HoldView[]):
       h(
         "p",
         { class: "note" },
-        "日期到了就移到上面的「等你決定」，才算進「待辦」的數字；現在就答也可以。",
+        "日期到了、或不再等別的事時，就移到上面的「等你決定」，才算進「待辦」的數字；現在就答也可以。",
       ),
       holds.map((hold) => holdCard(page, view, actions, hold, true)),
     ),

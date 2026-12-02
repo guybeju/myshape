@@ -104,7 +104,7 @@ export const LATER_KEY = "later-decisions";
 function laterPart(page, view, actions, holds) {
     if (holds.length === 0)
         return null;
-    return h("section", { class: "later" }, h("details", { "data-key": LATER_KEY }, h("summary", {}, h("h2", {}, `之後再決定（${holds.length}）`)), h("p", { class: "note" }, "日期到了就移到上面的「等你決定」，才算進「待辦」的數字；現在就答也可以。"), holds.map((hold) => holdCard(page, view, actions, hold, true))));
+    return h("section", { class: "later" }, h("details", { "data-key": LATER_KEY }, h("summary", {}, h("h2", {}, `之後再決定（${holds.length}）`)), h("p", { class: "note" }, "日期到了、或不再等別的事時，就移到上面的「等你決定」，才算進「待辦」的數字；現在就答也可以。"), holds.map((hold) => holdCard(page, view, actions, hold, true))));
 }
 /**
  * 待辦: what waits on the captain, under the buttons that choose the order its
