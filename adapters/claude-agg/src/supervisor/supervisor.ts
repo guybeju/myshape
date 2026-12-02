@@ -101,12 +101,15 @@ import { checkSettings, takeLock, type RepoSetting, type Settings } from "./sett
 import { StateStore, type PlannedTask } from "./state-store.js";
 import { boardTodos, todoOps, type TodoOp } from "./todos.js";
 import { AUTH_SOURCE, redactor, type Credential } from "./credential.js";
+import { writeGitConfig, type CheckedIdentity } from "./git-identity.js";
 
 export interface Deps {
   query: QueryFn;
   run: RunCommand;
   /** The settings' credential, handed to sessions only. */
   credential: Credential;
+  /** The author of workers' commits: written into each worker session's own git config file. */
+  gitIdentity: CheckedIdentity;
   env: PlainEnv;
   nowMs: () => number;
   log: (line: string) => void;
@@ -1422,6 +1425,7 @@ export class Supervisor {
     const abort = this.sessionAbort();
     const prompt = new PromptStream(text);
     const tmpdir = sessionTmpdir(this.deps.tmpRoot);
+    writeGitConfig(tmpdir, this.deps.gitIdentity);
     const options = workerOptions(
       { worktree: task.worktree ?? "", mainCheckout: repo.path, resume, forge },
       this.sessionContext(repo.defaultBranch, abort, tmpdir),

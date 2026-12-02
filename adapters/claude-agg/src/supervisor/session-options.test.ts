@@ -67,6 +67,13 @@ const ENV_ALL = {
   CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: "2",
 };
 
+/** A worker's: git reads only the identity file in its temporary directory, and no system file. */
+const WORKER_ENV = {
+  ...ENV_ALL,
+  GIT_CONFIG_GLOBAL: "/tmp/cagg-test/.gitconfig",
+  GIT_CONFIG_NOSYSTEM: "1",
+};
+
 const RULES = [
   "Bash(*myshape.sh*)",
   "Read(//srv/home/**)",
@@ -212,7 +219,7 @@ describe("workerOptions", () => {
       settings: SANDBOX_SETTINGS,
       sandbox: { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false },
       verbatimPrompts: true,
-      env: ENV_ALL,
+      env: WORKER_ENV,
       maxTurns: 200,
       outputFormat: { type: "json_schema", schema: WORKER_OUTPUT_SCHEMA },
       persistSession: true,

@@ -29,6 +29,7 @@ import { z } from "zod";
 import type { PlainEnv } from "./commands.js";
 import { AUTH_VARIABLE, CREDENTIAL_PATHS, type Credential } from "./credential.js";
 import type { Forge, ToolAnswer } from "./forge.js";
+import { gitConfigPath } from "./git-identity.js";
 import { preToolUseHook, type GuardContext } from "./guard.js";
 import { WORKER_SKILL } from "./plugin.js";
 import type { QueryOptions } from "./sdk.js";
@@ -139,7 +140,7 @@ export const PLANNER_OUTPUT_SCHEMA: Record<string, unknown> = {
  * credential under its mode's name, never `ANTHROPIC_AUTH_TOKEN` or a cloud
  * provider name, and the subprocess scrub always on, so the credential is
  * taken out of every Bash command, hook and stdio MCP server the session
- * starts.
+ * starts. A worker's environment also has workerGitEnv.
  */
 export function sessionEnv(
   base: PlainEnv,
@@ -157,6 +158,15 @@ export function sessionEnv(
     CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: MAX_SUBAGENT_DEPTH,
     CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: MAX_CONCURRENT_SUBAGENTS,
   };
+}
+
+/**
+ * What a worker's environment adds to sessionEnv: git's global configuration
+ * is only the identity file the supervisor wrote in the session's temporary
+ * directory `tmpdir` (git-identity.ts), and no system configuration is read.
+ */
+export function workerGitEnv(tmpdir: string): Record<string, string> {
+  return { GIT_CONFIG_GLOBAL: gitConfigPath(tmpdir), GIT_CONFIG_NOSYSTEM: "1" };
 }
 
 /**
@@ -474,7 +484,7 @@ export function workerOptions(session: WorkerSession, ctx: SessionContext): Quer
     settings: workerSettings(session, ctx),
     sandbox: { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false },
     verbatimPrompts: true,
-    env: sessionEnv(ctx.env, ctx.credential, ctx.tmpdir),
+    env: { ...sessionEnv(ctx.env, ctx.credential, ctx.tmpdir), ...workerGitEnv(ctx.tmpdir) },
     maxTurns: WORKER_MAX_TURNS,
     outputFormat: { type: "json_schema", schema: WORKER_OUTPUT_SCHEMA },
     persistSession: true,

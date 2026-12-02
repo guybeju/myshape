@@ -7,8 +7,10 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir as systemTmpdir } from "node:os";
@@ -188,7 +190,32 @@ describe("one worker end to end", () => {
       expect(existsSync(tmpdir), "removed once the session ended").toBe(false);
     }
     expect(planner?.options.env["TMPDIR"]).not.toBe(worker?.options.env["TMPDIR"]);
+    expect(planner?.options.env).not.toHaveProperty("GIT_CONFIG_GLOBAL");
     expect(worker?.prompts[0]).toContain('"prompt": "照目標做"');
+    supervisor.close();
+  });
+
+  it("gives a worker its own git identity file, removed with its temporary directory", async () => {
+    const gate = new Gate();
+    const world = new World({ normal: ["build"] });
+    world.query.planner.push({ messages: [init("p1", "default"), result(BUILD_PLAN, 0.01)] });
+    world.query.worker.push({ messages: [init("w1"), result(workerOutput("report"))], gate });
+    const supervisor = await world.start();
+    supervisor.tick();
+    await vi.waitFor(() => expect(world.query.calls).toHaveLength(2));
+    const env = world.query.calls[1]?.options.env ?? {};
+    const file = join(env["TMPDIR"] ?? "", ".gitconfig");
+    expect(env["GIT_CONFIG_GLOBAL"]).toBe(file);
+    expect(env["GIT_CONFIG_NOSYSTEM"]).toBe("1");
+    expect(readFileSync(file, "utf8")).toBe(
+      '[user]\n\tname = "claude-agg test"\n\temail = "agg-test@example.invalid"\n',
+    );
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    gate.open();
+    await supervisor.idle();
+    expect(existsSync(file), "removed with the session's directory").toBe(false);
+    for (const call of world.commands.calls)
+      expect(call.env).not.toHaveProperty("GIT_CONFIG_GLOBAL");
     supervisor.close();
   });
 

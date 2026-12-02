@@ -38,6 +38,7 @@ const SETTINGS: Settings = {
   model: undefined,
   credentialFile: "/secrets/claude-agg/credential",
   readPaths: ["/opt/toolchain"],
+  gitIdentity: undefined,
 };
 const same = (path: string): string => path;
 const USER_HOME = "/home/u";
