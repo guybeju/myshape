@@ -114,7 +114,8 @@ trash "$H"                                        # 再把暫時的 home 丟進�
 | C69 | 完成：「佇列」分頁只放三個佇列，新的「排程」分頁放現在、排程的卡與排程那一行，「用量」在頁首、每一個分頁都看得到，「已封存」在「更多」；同步進 `carry`（FORK-SETUP 描述「用量」位置的那一行）在下一步 | 這一條進 `carry` 的 PR |
 | C70 | 完成：還沒到期的決定從「動態」搬到「待辦」最下面的「之後再決定」，收合、照日期排、可以作答、不算進「待辦」的數字；「動態」沒有決定的卡；同步進 `carry` 在下一步（FORK-SETUP 不用改） | 這一條進 `carry` 的 PR |
 | C71 | 完成：「待辦」每張等你的卡可以延後 1 天或 3 天，延後的列在「已延後」、不算進數字、到時自己回來；看板存在只有頁面寫的 `snoozes.json`、放進頁面的 `GET /api/state`，從不交給 aggregator；同步進 `carry` 在下一步（FORK-SETUP 第 7 節退版那一段補一行 `snoozes.json`） | 這一條進 `carry` 的 PR |
-| C72 | 完成：看板在原生 Windows 的 Git Bash 上跑：`myshape.sh` 經 named pipe 連服務，名稱來自每次啟動換新的 `pipe-key`；不查擁有者與權限位元，換成每一支程式都要確認、只收 `.exe` 與 JavaScript；`.gitattributes` 讓 clone 是 LF；已知限制在第 4 節；同步進 `carry` 在下一步 | guybeju/myshape#68 |
+| C72 | 完成：確認程式的說明緊接在「沒有接上 aggregator」那一行下面，首頁每一個分頁與議題頁都看得到，「更多」不再有它與紅點；「排程」分頁鈕帶等你按啟用的紅色數字（不算已封存議題的），等你按啟用的卡上有「啟用」鈕；同步進 `carry` 在下一步 | 這一條進 `carry` 的 PR |
+| C73 | 完成：看板在原生 Windows 的 Git Bash 上跑：`myshape.sh` 經 named pipe 連服務，名稱來自每次啟動換新的 `pipe-key`；不查擁有者與權限位元，換成每一支程式都要確認、只收 `.exe` 與 JavaScript；`.gitattributes` 讓 clone 是 LF；已知限制在第 4 節；同步進 `carry` 在下一步 | guybeju/myshape#68 |
 
 C19 在 2026-11-18 改定：作答時送 `done` 還是 `release`，照開 hold 時記下的處理方式，卡片只剩一個送出鈕（見 C19）。
 
@@ -150,6 +151,7 @@ C19 在 2026-11-18 改定：作答時送 `done` 還是 `release`，照開 hold �
 | --- | --- | --- |
 | 上線 R-7（容量滿時照 `order` 的順序） | 暫時的 home、容量設 1、高／一般／暫緩各一個議題各一個排隊項目：`order` 的「可派」先印高的再印一般的，暫緩的列在「該 hold」並附指令 | 真的派工派到容量滿、下一輪由高優先的先拿到空位。需要真的專案與 worker |
 | first mate 照規則在對的時機跑指令（6-2） | 真的 home 上它照規則 `propose`、`split`、`todo add`、寫摘要 | 全新的 session 從頭開始照不照做 |
+| C72 的頁面在瀏覽器裡 | `stage-7-page.mjs`（CI 的 Firefox）：接上之前，每一個分頁與一個議題頁上，確認程式的說明緊接在「沒有接上」那一行之後；遠端名稱下每一個分頁上也是；分頁裡沒有，「更多」沒有標記 | 「排程」分頁鈕的紅色數字與卡上的「啟用」鈕只有單元測試（假的 DOM），瀏覽器沒有走過：要先有 aggregator 建、等你按啟用的排程 |
 
 ### 還開著，由 fleet 負責
 
@@ -184,7 +186,7 @@ C19 在 2026-11-18 改定：作答時送 `done` 還是 `release`，照開 hold �
 - 窄視窗與深色的版面，`stage-7-page.sh` 只量東西有沒有超出 390 px 的視窗、深色的背景是不是深的、有沒有留著白底，看不出好不好看；觸控尺寸（`pointer: coarse`）沒有自動測試。
 - 底部分頁、分段鈕與「更多」只有 `stage-7-page` 在 390 px 下的兩輪（沒有接上、遠端名稱）走過；底部分頁上方的「用量」那一行由 `stage-7-layout.mjs` 在 390 px 量位置與寬度。遠端名稱那一輪經 `test/kit/serve-stand-in.mjs` 這個替身打開頁面，不是真的 `tailscale serve`。
 - 頁面在佇列裡有上百個項目時的速度沒有量過。
-- Windows（C72）只跑過單元測試、只在 Windows 跑的 `pipe.win32.test.ts`（真的服務在 named pipe 上啟動兩次）與手動的一輪（`open`、`status`、`create`、`list`、`archive`、`restart`，頁面確認 `agg-board.mjs`、接上、讀取、重啟後確認還在）。Bash 的整合測試與頁面測試只在 Linux 跑；CI 沒有 Windows 的 job，所以 `pipe.win32.test.ts` 在 CI 上永遠跳過。Windows 上有些既有的單元測試照舊失敗（它們用 `#!/usr/bin/env bash` 的程式與 POSIX 的權限位元），`main` 上也一樣。
+- Windows（C73）只跑過單元測試、只在 Windows 跑的 `pipe.win32.test.ts`（真的服務在 named pipe 上啟動兩次）與手動的一輪（`open`、`status`、`create`、`list`、`archive`、`restart`，頁面確認 `agg-board.mjs`、接上、讀取、重啟後確認還在）。Bash 的整合測試與頁面測試只在 Linux 跑；CI 沒有 Windows 的 job，所以 `pipe.win32.test.ts` 在 CI 上永遠跳過。Windows 上有些既有的單元測試照舊失敗（它們用 `#!/usr/bin/env bash` 的程式與 POSIX 的權限位元），`main` 上也一樣。
 - 遠端名稱（contracts 第 6.2 節）只用 `curl` 自己帶 header 測過，沒有經真的 `tailscale serve` 與手機跑過。tailscaled 會先刪掉用戶端自帶的 `Tailscale-User-Login`、`Tailscale-Funnel-Request`，Funnel 的請求帶 `Tailscale-Funnel-Request: ?1` 而不帶登入，每個轉送的請求都設 `X-Forwarded-Host`：這些讀自 tailscale 的原始碼 `ipn/ipnlocal/serve.go`（v1.104.7 的 `addTailscaleIdentityHeaders`、`addProxyForwardedHeaders`）與 Serve 的文件，Tailscale 改了這些行為，這裡的測試看不出來。Serve 有沒有原樣轉 `Origin` 也沒驗：沒轉的話手機上的改動會被 403 擋下（不會放寬）。
   這些只在 Serve 的 HTTP 轉送（`tailscale serve --bg <埠>`）成立：TCP 轉送（`--tcp`、`--tls-terminated-tcp`）不讀 HTTP，不刪也不加任何 header，用戶端可以自己帶 `Tailscale-User-Login` 或本機的 `Host`，看板分不出來。這個埠只能用 HTTP 的那一種。
 
@@ -192,7 +194,7 @@ C19 在 2026-11-18 改定：作答時送 `done` 還是 `release`，照開 hold �
 
 - 主 home 的 checkout 裡改了 `bin/fm-board.sh` 而沒提交，下一次看板啟動時它就不是「不用確認」的程式；這台 PC 的 checkout 群組能寫，要確認的程式會被拒絕，看板就接不上（寫入等著、不讀 home），直到那個改動提交或還原，再跑一個看板指令。
 - `MYSHAPE_ROOT_OVERRIDE` 指向 `bin/myshape.sh` 自己的位置以外的目錄時，沒有程式不用確認（contracts 第 7 節）；它擋不住把指令本身放在別處啟動的人。
-- Windows 上（C72，contracts 第 6.1、7 節，README 的「Running the board on Windows」）。使用者定這個本機、一個人用的看板不再為別的帳號另加防護，下面這些只記下來：
+- Windows 上（C73，contracts 第 6.1、7 節，README 的「Running the board on Windows」）。使用者定這個本機、一個人用的看板不再為別的帳號另加防護，下面這些只記下來：
   - 看板當掉或被殺時 `pipe-key` 留著，下一次啟動寫新的之前，`myshape.sh`（與埠被佔時新服務的 `health` 探測）照舊連它命名的 pipe。Node 不能設 pipe 的 ACL，也查不到是誰在聽，所以在看板跑著時看過那個名稱的別的帳號，可以在當掉之後建一個同名的 pipe，收到要求（含議題的文字）並回假的答覆。這不等於 0700 目錄裡的 Unix socket；home 要放在別的帳號讀不到的地方，例如自己的使用者資料夾底下。
   - 頁面的確認只綁程式那一個檔的 SHA-256：`.exe` 從自己的目錄載入的 DLL、`.js` import 的模組，與算 SHA-256 到執行之間的那段時間，只靠那個目錄的 NTFS ACL（POSIX 上 import 的模組也一樣，DLL 是 Windows 才有的）。
   - 卡死的看板不會自動被殺：確認 pid 是這個 home 的看板要用 `ps -o args=`，Git Bash 的 `ps` 不支援，client 回 69，請使用者在工作管理員結束那個 `node` 程序（pid 在 `state/myshape/pid`）。一般的 `stop`、`restart` 照常。

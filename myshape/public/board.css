@@ -176,7 +176,6 @@ table.settings td[data-label]::before{content:attr(data-label) "：";color:var(-
 .tabs button.on{color:var(--ink);border-bottom-color:var(--accent);font-weight:600}
 .tabs .count{margin-left:6px;border-radius:10px;padding:0 7px;font-size:12px;border:1px solid var(--line)}
 .tabs .count.red{background:var(--red);color:var(--on-color);border-color:var(--red)}
-.dot-new{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--red);margin-left:5px;vertical-align:middle}
 .pane{display:none}
 .home[data-tab="wait"] .pane[data-pane="wait"],.home[data-tab="queue"] .pane[data-pane="queue"],.home[data-tab="schedules"] .pane[data-pane="schedules"],.home[data-tab="activity"] .pane[data-pane="activity"],.home[data-tab="more"] .pane[data-pane="more"]{display:block}
 .order{margin-bottom:12px}

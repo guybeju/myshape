@@ -13,6 +13,7 @@ import type { SettingRow } from "./parts.js";
 import {
   FORM_DAYS,
   STATE_LABEL,
+  awaitingEnableCount,
   enableLabel,
   flipDay,
   formBody,
@@ -122,7 +123,8 @@ function marks(view: View, card: ScheduleCard): Child {
 
 /**
  * 排程: a card for each of `cards`, the scheduled topics. They stay in 暫緩;
- * their time, not a drag, brings them into 現在.
+ * their time, not a drag, brings them into 現在. A card waiting for 啟用 has
+ * the topic page's 啟用 button too.
  */
 function scheduleColumn(view: View, actions: Actions, cards: ScheduleCard[]): Child {
   return h(
@@ -137,6 +139,10 @@ function scheduleColumn(view: View, actions: Actions, cards: ScheduleCard[]): Ch
         topicLink(view, card.topic, actions),
         h("div", { class: "note" }, nextLine(card)),
         h("div", { class: "meta" }, marks(view, card)),
+        // checked here too, so a card that does not wait has no empty .btns row
+        card.awaiting_enable
+          ? h("div", { class: "btns" }, enableButton(view, actions, card))
+          : null,
       ),
     ),
   );
@@ -407,11 +413,10 @@ function lockButton(actions: Actions, card: ScheduleCard, lock: "schedule" | "rt
 /** 啟用 is the seen mark (schedule-seen), so its words say it enables every waiting schedule. */
 function enableButton(view: View, actions: Actions, card: ScheduleCard): Child {
   if (!card.awaiting_enable) return null;
-  const waiting = view.schedules.series.filter((entry) => entry.awaiting_enable).length;
   return h(
     "button",
     { class: "primary", onclick: () => actions.send("schedules/seen", {}) },
-    enableLabel(waiting, agentName()),
+    enableLabel(awaitingEnableCount(view.schedules), agentName()),
   );
 }
 

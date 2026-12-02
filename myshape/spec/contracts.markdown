@@ -446,7 +446,7 @@ socket 上改議題的操作寫進議題更新的紀錄都註明「<aggregator �
 
 `health` 回 `{"ok":true,"pid":…,"port":…,"code_commit":…,"boot_id":…,"started_at":…}`。
 
-**Windows（C72）。** Node 在 Windows 上不能把 socket 綁在檔案路徑上（`listen` 回 `EACCES`），所以服務改聽 named pipe `\\.\pipe\myshape-board-<雜湊>`，要求與回應的格式和上面一樣。
+**Windows（C73）。** Node 在 Windows 上不能把 socket 綁在檔案路徑上（`listen` 回 `EACCES`），所以服務改聽 named pipe `\\.\pipe\myshape-board-<雜湊>`，要求與回應的格式和上面一樣。
 pipe 的名稱在整台機器共用一個命名空間，任何帳號都能列出與建立，所以名稱不從 home 的路徑算：服務每次綁到埠、成為看板時寫一個新的 `state/myshape/pipe-key`（32 位元組亂數，0600，暫存檔加 rename），名稱是 `myshape-board-pipe` 加這把 key 的 SHA-256 的前 32 個十六進位字；停止時刪掉 key（只有綁過 pipe 的那一次刪，沒綁成的不動它）。client 每次讀 key 算名稱；沒有 key 就用一個亂數的名稱，沒有人在聽，所以要求不會送給別人。
 named pipe 沒有檔，所以不刪殘留的 socket 檔、不檢查路徑長度（[第二段](stage-2-service.markdown)）。
 這擋得住別的帳號搶用一個它之前看過的名稱，擋不住的寫在 [handover](handover.markdown) 第 4 節：Node 不能設 pipe 的 ACL 或查是誰在聽；看板當掉或被殺時 key 留著，下一次啟動之前 `myshape.sh` 照舊連那個名稱。
@@ -537,7 +537,7 @@ Windows 上沒有程式不用確認（見下面的「Windows」）。
 群組能寫的：不用確認的程式照常執行，這是今天 `bin/fm-board.sh` 的門檻，而它已經要求追蹤、等於 HEAD；要確認的程式一律拒絕，確認過也一樣，原因寫出檔名與權限，例如「/opt/agg/feed 的群組也能寫（權限 0775）；需要確認的程式不能讓群組寫，確認了也不執行。要用它，只改這一個檔：chmod g-w /opt/agg/feed」。
 符號連結、找不到、不能執行、別的帳號能寫的程式也拒絕，不提供確認。
 
-**Windows（C72）。**
+**Windows（C73）。**
 NTFS 的權限在 ACL 裡：Node 回報每個檔都是 0666（唯讀的是 0444）、沒有執行位元、擁有者 uid 0，看板也沒有自己的 uid，所以上面的擁有者與權限位元檢查（設定檔與每一支程式的「可執行」「擁有者」「別的帳號不能寫」「群組能寫」）在 Windows 上都不做。
 換成：沒有程式不用確認，`bin/` 底下追蹤而且等於 HEAD 的也一樣，每一支都要在頁面上確認它現在的 SHA-256；程式只能是 `.exe`，或 `.js`、`.mjs`、`.cjs`，其他的（沒有副檔名、`.bat`、`.cmd`、`.ps1`、`.sh` 等）拒絕，不提供確認，原因寫「<路徑> 在 Windows 上只能是 .exe、.js、.mjs 或 .cjs」，所以 Windows 不會自己依副檔名挑一個看板沒查過的檔。
 Windows 不看 shebang：`.js`、`.mjs`、`.cjs` 由執行看板的那個 `node`（`process.execPath`）執行，參數陣列是 `<程式> <參數…>`；`.exe` 直接執行。哪些副檔名交給 `node` 只寫在一處（`myshape/src/binding.ts` 的 `NODE_PROGRAM`），檢查與執行用同一份。

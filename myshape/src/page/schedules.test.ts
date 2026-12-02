@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { NowEntry, ScheduleCard } from "#board/schedule-view.js";
 import { DEFAULT_SETTINGS } from "#board/schedules.js";
 import {
+  awaitingEnableCount,
   enableLabel,
   flipDay,
   formBody,
@@ -108,6 +109,17 @@ describe("the schedules by topic", () => {
       ),
     ).toEqual(["a", "c"]);
     expect(ids(new Map())).toEqual([]);
+  });
+
+  it("counts the schedules waiting for 啟用", () => {
+    expect(awaitingEnableCount({ series: [] })).toBe(0);
+    expect(awaitingEnableCount({ series: [card(), card({ id: "b" })] })).toBe(0);
+    const series = [
+      card({ id: "a", awaiting_enable: true }),
+      card({ id: "b" }),
+      card({ id: "c", awaiting_enable: true }),
+    ];
+    expect(awaitingEnableCount({ series })).toBe(2);
   });
 });
 
