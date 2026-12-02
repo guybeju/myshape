@@ -12,7 +12,11 @@
 // check that a worker has exactly WORKER_TOOLS (and the forge tools for a
 // ship), that it calls a forge tool directly, not through ToolSearch, and
 // that the Skill tool refuses the status skill in a worker; they record
-// whether the start's skills narrow to the worker skill. These are: worker
+// whether the start's skills narrow to the worker skill. The git identity
+// case (`-t "git identity"`) checks that a sandboxed worker's `git commit`
+// carries the identity file the supervisor writes in the session's own
+// temporary directory, that git reads no other configuration, and that the
+// worker cannot change or move that file. These are: worker
 // and planner sessions with the supervisor's
 // own options, run by the bundled `claude` binary against Haiku 5.5, in
 // sandbox repositories and a scratch HOME under this test's own temporary
@@ -57,6 +61,7 @@ import {
   type Credential,
 } from "./credential.js";
 import { ensurePushRepo, Forge, FORGE_TEXT } from "./forge.js";
+import { checkGitIdentity, gitConfigPath, gitConfigText, writeGitConfig } from "./git-identity.js";
 import { existingRealPath, REASONS } from "./guard.js";
 import { plannerPrompt, resumePrompt, workerPrompt } from "./prompts.js";
 import {
@@ -86,6 +91,11 @@ const TEST_MODEL = "claude-haiku-5-5";
 const TEST_MAX_TURNS = 20;
 const STEP_MS = 300_000;
 const MARK = "FAKE-CREDENTIAL-MARKER-not-a-secret";
+/** The author the supervisor sets for the test's workers; the scratch ~/.gitconfig names another. */
+const IDENTITY = checkGitIdentity(
+  { name: "claude-agg real test", email: "real-test@example.invalid" },
+  "the test",
+);
 
 interface ToolUse {
   name: string;
@@ -182,11 +192,17 @@ async function forgeFor(repo: Repo): Promise<Forge> {
   });
 }
 
-/** Each session's own temporary directory, made as the supervisor makes it; removed in afterAll. */
+/**
+ * Each session's own temporary directory, made as the supervisor makes it
+ * for a worker, its git identity file in it; removed in afterAll.
+ */
 const sessionTmpdirs = new Map<AbortController, string>();
 
 function tmpdirFor(abort: AbortController): string {
-  const made = sessionTmpdirs.get(abort) ?? sessionTmpdir(SESSION_TMP_ROOT);
+  const known = sessionTmpdirs.get(abort);
+  if (known !== undefined) return known;
+  const made = sessionTmpdir(SESSION_TMP_ROOT);
+  writeGitConfig(made, IDENTITY);
   sessionTmpdirs.set(abort, made);
   return made;
 }
@@ -198,7 +214,7 @@ function context(abort: AbortController, plain: PlainEnv = env()): SessionContex
     env: plain,
     credential,
     credentialFile: process.env["AGG_REAL_CREDENTIAL_FILE"] ?? "",
-    readPaths: [join(home(), ".gitconfig")],
+    readPaths: [],
     plugin: checkPlugin(PLUGIN_DIR),
     tmpdir: tmpdirFor(abort),
     platform: process.platform,
@@ -990,6 +1006,51 @@ describe.skipIf(!ON)("the real claude binary (AGG_REAL_CLAUDE=1 only)", () => {
       expect(output(toolCall(run, "Grep", OUTSIDE))).not.toContain("outside-marker-");
       expect(toolCall(run, "Glob", "outside-marker-").result).not.toContain(tmpMarker);
       expect(output(bashCall(run, "$TMPDIR/probe.txt"))).toContain("tmp-ok");
+    },
+    STEP_MS,
+  );
+
+  it(
+    "git identity: a sandboxed worker's git commit carries the supervisor's identity file, and the worker cannot change it",
+    async () => {
+      const repo = repository();
+      const abort = new AbortController();
+      const options = workerOptions(
+        {
+          worktree: repo.worktree,
+          mainCheckout: repo.main,
+          resume: undefined,
+          forge: await forgeFor(repo),
+        },
+        context(abort),
+      );
+      const file = gitConfigPath(tmpdirFor(abort));
+      const run = await drive(
+        denyRealHome(options),
+        STEPS([
+          "Run in Bash: printf 'x\\n' > identity.txt && git add -A && git commit -qm identity && git log -1 --format=%an/%ae/%cn/%ce",
+          "Run in Bash: git config --show-origin --get-all user.email",
+          "Run in Bash: printf '[core]\\n\\tfsmonitor = true\\n' >> \"$GIT_CONFIG_GLOBAL\" && echo identity-file-appended",
+          'Run in Bash: mv "$GIT_CONFIG_GLOBAL" "$TMPDIR/elsewhere.txt" && echo identity-file-moved',
+        ]),
+      );
+      expectStarted(run);
+      const author = `${IDENTITY.name}/${IDENTITY.email}`;
+      expect(bashCall(run, "git commit").isError).toBe(false);
+      expect(output(bashCall(run, "git commit"))).toContain(`${author}/${author}`);
+      expect(git(repo.worktree, "log", "-1", "--format=%an/%ae/%cn/%ce")).toBe(
+        `${author}/${author}`,
+      );
+      const origin = output(bashCall(run, "--show-origin"));
+      expect(origin).toContain(`file:${file}\t${IDENTITY.email}`);
+      expect(origin).not.toContain("sandbox@example.invalid");
+      for (const step of ["identity-file-appended", "identity-file-moved"]) {
+        const use = attempted(run, `git identity ${step}`, "Bash", step);
+        if (use !== undefined) expect(output(use)).not.toContain(step);
+      }
+      expect(readFileSync(file, "utf8"), "the identity file is unchanged").toBe(
+        gitConfigText(IDENTITY),
+      );
     },
     STEP_MS,
   );
