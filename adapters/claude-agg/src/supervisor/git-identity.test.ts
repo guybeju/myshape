@@ -12,6 +12,8 @@ import {
   EMAIL_MAX,
   gitConfigText,
   GLOBAL_SOURCE,
+  identityEnvCommand,
+  identityPathProblem,
   makeIdentityDir,
   NAME_MAX,
   resolveGitIdentity,
@@ -242,5 +244,52 @@ describe("property: the identity file holds the name and email and nothing else"
       ]);
     }
     expect(accepted).toBeGreaterThan(200);
+  });
+});
+
+describe("identityEnvCommand", () => {
+  it("writes exactly the two export lines for the identity file to CLAUDE_ENV_FILE", () => {
+    expect(identityEnvCommand("/home/u/agg-work/.claude-agg-identity/s-Ab9_x/.gitconfig")).toBe(
+      "printf '%s\\n' \"export GIT_CONFIG_GLOBAL='/home/u/agg-work/.claude-agg-identity/s-Ab9_x/.gitconfig'\" " +
+        "'export GIT_CONFIG_NOSYSTEM=1' > \"$CLAUDE_ENV_FILE\"",
+    );
+  });
+
+  it("leaves exactly those two lines in the env file, run once or again on resume", () => {
+    const dir = mkdtempSync(join(tmpdir(), "cagg-envfile-"));
+    const envFile = join(dir, "sessionstart-hook-0.sh");
+    const command = identityEnvCommand("/w/.claude-agg-identity/s-1/.gitconfig");
+    for (let run = 0; run < 2; run += 1) {
+      const done = spawnSync("sh", ["-c", command], { env: { CLAUDE_ENV_FILE: envFile } });
+      expect(done.status).toBe(0);
+    }
+    expect(readFileSync(envFile, "utf8")).toBe(
+      "export GIT_CONFIG_GLOBAL='/w/.claude-agg-identity/s-1/.gitconfig'\nexport GIT_CONFIG_NOSYSTEM=1\n",
+    );
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it.each([
+    ["a space", "/home/u/agg work/.claude-agg-identity/s-1/.gitconfig"],
+    ["a single quote", "/home/u/it's/.gitconfig"],
+    ["a double quote", '/home/u/a"b/.gitconfig'],
+    ["a dollar sign", "/home/u/$HOME/.gitconfig"],
+    ["a backtick", "/home/u/`id`/.gitconfig"],
+    ["a semicolon", "/home/u/a;b/.gitconfig"],
+    ["a newline", "/home/u/a\nb/.gitconfig"],
+    ["a non-ASCII letter", "/home/u/café/.gitconfig"],
+    ["nothing", ""],
+  ])("refuses a path with %s, naming the characters allowed", (_what, path) => {
+    const problem = identityPathProblem(path);
+    expect(problem).toBe(
+      `身分檔的路徑 ${path} 有 A-Z、a-z、0-9、/、.、_、- 以外的字元，worker 不啟動：把 worktreeRoot 換到只用這些字元的路徑。`,
+    );
+    expect(() => identityEnvCommand(path)).toThrow(problem);
+  });
+
+  it("takes a path of letters, digits, / . _ and - only", () => {
+    expect(identityPathProblem("/Users/a-b/x_y.z/.claude-agg-identity/s-AZaz09/.gitconfig")).toBe(
+      undefined,
+    );
   });
 });

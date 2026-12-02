@@ -148,6 +148,20 @@ const SANDBOX_SETTINGS = {
       denyWrite: [IDENTITY_FILE],
     },
   },
+  hooks: {
+    SessionStart: [
+      {
+        hooks: [
+          {
+            type: "command",
+            command:
+              "printf '%s\\n' \"export GIT_CONFIG_GLOBAL='/work/.claude-agg-identity/s-1/.gitconfig'\" " +
+              "'export GIT_CONFIG_NOSYSTEM=1' > \"$CLAUDE_ENV_FILE\"",
+          },
+        ],
+      },
+    ],
+  },
 };
 
 const CREDENTIAL_RULES = [
@@ -375,12 +389,12 @@ describe("workerOptions", () => {
     ]);
   });
 
-  it("has no file-read allow rule and no settings hook, the guard callback being the only hook", () => {
+  it("has no file-read allow rule, and no hook but the guard callback and the identity env hook", () => {
     for (const forge of [FORGE, null]) {
       const options = workerOptions({ ...SESSION, forge }, CTX);
       const allowed = options.allowedTools ?? [];
       expect(allowed.filter((rule) => /^(Read|Grep|Glob)\b/.test(rule))).toEqual([]);
-      expect(options.settings).not.toHaveProperty("hooks");
+      expect(options.settings).toHaveProperty("hooks", SANDBOX_SETTINGS.hooks);
       expect(Object.keys(options.hooks)).toEqual(["PreToolUse"]);
       expect(options.hooks.PreToolUse.flatMap((matcher) => matcher.hooks)).toHaveLength(1);
     }

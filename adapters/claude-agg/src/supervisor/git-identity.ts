@@ -150,6 +150,35 @@ export function makeIdentityDir(worktreeRoot: string): string {
   return mkdtempSync(join(parent, "s-"));
 }
 
+/** Every character an identity file's path may hold: a shell command names it (identityEnvCommand). */
+const SAFE_PATH = /^[A-Za-z0-9/._-]+$/u;
+
+/** Why `path` may not be an identity file's path, or one above it; undefined when it may. */
+export function identityPathProblem(path: string): string | undefined {
+  if (SAFE_PATH.test(path)) return undefined;
+  return `身分檔的路徑 ${path} 有 A-Z、a-z、0-9、/、.、_、- 以外的字元，worker 不啟動：把 worktreeRoot 換到只用這些字元的路徑。`;
+}
+
+/**
+ * The worker's SessionStart hook command. Claude Code keeps GIT_CONFIG_GLOBAL
+ * out of every Bash command's environment, and runs the file named by
+ * CLAUDE_ENV_FILE ahead of each one, so this writes the two export lines
+ * there: on start, resume, clear and compact alike. It writes rather than
+ * appends, as a resumed session's hook gets the same file again. The path is
+ * named as is, never quoted from text that could hold a quote.
+ *
+ * Raises:
+ *   Error: `identityFile` holds a character outside [A-Za-z0-9/._-].
+ */
+export function identityEnvCommand(identityFile: string): string {
+  const unsafe = identityPathProblem(identityFile);
+  if (unsafe !== undefined) throw new Error(unsafe);
+  return (
+    `printf '%s\\n' "export GIT_CONFIG_GLOBAL='${identityFile}'" ` +
+    `'export GIT_CONFIG_NOSYSTEM=1' > "$CLAUDE_ENV_FILE"`
+  );
+}
+
 /** The identity file's path in the session's identity folder `dir`. */
 export function gitConfigPath(dir: string): string {
   return join(dir, GIT_CONFIG_NAME);

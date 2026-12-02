@@ -101,7 +101,13 @@ import { checkSettings, takeLock, type RepoSetting, type Settings } from "./sett
 import { StateStore, type PlannedTask } from "./state-store.js";
 import { boardTodos, todoOps, type TodoOp } from "./todos.js";
 import { AUTH_SOURCE, redactor, type Credential } from "./credential.js";
-import { makeIdentityDir, writeGitConfig, type CheckedIdentity } from "./git-identity.js";
+import {
+  IDENTITY_ROOT,
+  identityPathProblem,
+  makeIdentityDir,
+  writeGitConfig,
+  type CheckedIdentity,
+} from "./git-identity.js";
 
 export interface Deps {
   query: QueryFn;
@@ -1412,7 +1418,9 @@ export class Supervisor {
   private async work(id: string, text: string, resume?: string): Promise<void> {
     const task = this.task(id);
     const repo = this.repoOf(task);
-    const problem = projectSandboxProblem(repo.path, readIfThere);
+    const problem =
+      projectSandboxProblem(repo.path, readIfThere) ??
+      identityPathProblem(join(this.settings.worktreeRoot, IDENTITY_ROOT));
     if (problem !== undefined) {
       await this.end(id, endingFailed(problem), 0);
       return;

@@ -40,6 +40,7 @@ import {
 } from "./harness.test-helper.js";
 import { PLUGIN_DIR, PluginError } from "./plugin.js";
 import { LOCK_NAME, SettingsError } from "./settings.js";
+import { identityEnvCommand } from "./git-identity.js";
 import { Supervisor, withForge } from "./supervisor.js";
 import { REPO, World } from "./world.test-helper.js";
 
@@ -225,6 +226,9 @@ describe("one worker end to end", () => {
     }
     expect(filesystem["allowRead"]).toContain(folder);
     expect(filesystem["denyWrite"]).toEqual([file]);
+    expect(options.settings).toHaveProperty("hooks", {
+      SessionStart: [{ hooks: [{ type: "command", command: identityEnvCommand(file) }] }],
+    });
     expect(options.disallowedTools).toEqual(
       expect.arrayContaining([`Edit(/${file})`, `Write(/${file})`]),
     );
@@ -567,6 +571,29 @@ describe("a main checkout that sets sandbox settings", () => {
       rmSync(main, { recursive: true, force: true });
     },
   );
+});
+
+describe("a worktree root that a shell command could not name as is", () => {
+  it("starts no worker, makes no identity file, and says why", async () => {
+    const world = new World({ normal: ["build"] });
+    // The scripted query tells the planner by its cwd under world.root; with
+    // the root moved, the planner's call takes the first worker script.
+    world.query.worker.push({ messages: [init("p1", "default"), result(BUILD_PLAN, 0.01)] });
+    const spaced = join(world.root, "agg work");
+    mkdirSync(spaced);
+    const supervisor = await Supervisor.start(
+      { ...world.settings(), worktreeRoot: spaced },
+      world.deps(),
+    );
+    supervisor.tick();
+    await supervisor.idle();
+    const text = `身分檔的路徑 ${join(spaced, ".claude-agg-identity")} 有 A-Z、a-z、0-9、/、.、_、- 以外的字元，worker 不啟動：把 worktreeRoot 換到只用這些字元的路徑。`;
+    expect(world.tasks()["build-1"]).toMatchObject({ state: "failed" });
+    expect(world.commands.summaries).toEqual([{ task: "build-1", kind: "failed", text }]);
+    expect(world.query.calls).toHaveLength(1);
+    expect(existsSync(join(spaced, ".claude-agg-identity"))).toBe(false);
+    supervisor.close();
+  });
 });
 
 describe("withForge", () => {

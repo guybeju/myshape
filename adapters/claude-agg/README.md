@@ -542,7 +542,14 @@ as a repository cannot run it. Clone this repository once more for that.
      (with `GIT_CONFIG_NOSYSTEM=1`), in a folder of its own, mode 0700, under
      `.claude-agg-identity` in `worktreeRoot`, beside the worktrees and
      outside every path a worker may write. The folder is removed when the
-     session ends. The worker cannot change, remove or replace it. Workers' git reads it in
+     session ends. The worker cannot change, remove or replace it. Claude
+     Code leaves `GIT_CONFIG_GLOBAL` out of the environment of a worker's
+     commands, so the worker's settings also hold a SessionStart hook that
+     writes the two `export` lines to the file Claude Code runs ahead of
+     each command (`CLAUDE_ENV_FILE`): at the start, and again on a resume,
+     clear or compact. The hook names the file's path in a shell command, so
+     a session does not start when that path, under `worktreeRoot`, holds a
+     character other than `A`–`Z`, `a`–`z`, `0`–`9`, `/`, `.`, `_` or `-`. Workers' git reads it in
      place of your global configuration and reads no system configuration,
      so a credential helper, `commit.gpgsign` or any other setting of your
      global or system git configuration does not apply to their commits. A
@@ -680,8 +687,9 @@ for what it needs. Its plugin cases alone run with `-t "plugin skill"`, and
 the cases for a worker's tools and skills (exactly the listed tools, the
 forge tools called directly, the status skill refused) with
 `-t "explicit tools"`, and the cases for a worker's commit author and its
-identity file (the author it gives, and that neither sandboxed commands nor
-the file tools can change or replace it) with `-t "git identity"`.
+identity file (the author it gives, at the start and after a resume, and
+that neither sandboxed commands nor the file tools can change or replace it,
+its folders or the session's env file) with `-t "git identity"`.
 
 The `Claude aggregator` job in `.github/workflows/tests.yml` runs the same
 checks, plus the guards on the top-level `bin/`, the vendor lists and imports.

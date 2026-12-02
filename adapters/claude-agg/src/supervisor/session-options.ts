@@ -32,6 +32,7 @@ import type { PlainEnv } from "./commands.js";
 import { AUTH_VARIABLE, CREDENTIAL_PATHS, type Credential } from "./credential.js";
 import type { Forge, ToolAnswer } from "./forge.js";
 import { preToolUseHook, type GuardContext } from "./guard.js";
+import { identityEnvCommand } from "./git-identity.js";
 import { WORKER_SKILL } from "./plugin.js";
 import type { QueryOptions } from "./sdk.js";
 
@@ -382,6 +383,11 @@ export function workerSettings(session: WorkerSession, ctx: SessionContext): Set
         allowWrite: [ctx.tmpdir],
         denyWrite: [session.identityFile],
       },
+    },
+    hooks: {
+      SessionStart: [
+        { hooks: [{ type: "command", command: identityEnvCommand(session.identityFile) }] },
+      ],
     },
   } satisfies Settings;
 }
