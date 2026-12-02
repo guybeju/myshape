@@ -130,12 +130,26 @@ describe("Nudges", () => {
     expect([...first.resume]).toEqual(["a"]);
     expect([...first.plan]).toEqual(["x"]);
     expect(first.retire).toEqual([]);
-    nudges.settle({ kind: "task", id: "a" });
+    expect(nudges.settle({ kind: "task", id: "a" })).toEqual([]);
     const second = nudges.pass(files, acts);
     expect([...second.resume]).toEqual([]);
     expect([...second.plan]).toEqual(["x"]);
-    nudges.settle({ kind: "topic", id: "x" });
-    expect(nudges.pass(files, acts).retire).toEqual(["n1"]);
+    expect(nudges.settle({ kind: "topic", id: "x" })).toEqual(["n1"]);
+  });
+
+  it("never acts again on a settled file whose move failed: it only comes back to be moved", () => {
+    const nudges = new Nudges();
+    const files = [file("n1", [{ kind: "topic", id: "x" }])];
+    expect([...nudges.pass(files, acts).plan]).toEqual(["x"]);
+    expect(nudges.settle({ kind: "topic", id: "x" })).toEqual(["n1"]);
+    for (let n = 0; n < 3; n += 1) {
+      const pass = nudges.pass(files, acts);
+      expect([...pass.plan]).toEqual([]);
+      expect(pass.logs).toEqual([]);
+      expect(pass.retire).toEqual(["n1"]);
+    }
+    nudges.forget("n1");
+    expect(nudges.settle({ kind: "topic", id: "x" })).toEqual([]);
   });
 
   it("logs a card it does not act on once, and retires a file with nothing to do", () => {
@@ -172,8 +186,7 @@ describe("Nudges", () => {
     const card: Card = { kind: "task", id: "a" };
     const files = [file("n1", [card]), file("n2", [card])];
     nudges.pass(files, acts);
-    nudges.settle(card);
-    expect(nudges.pass(files, acts).retire).toEqual(["n1", "n2"]);
+    expect(nudges.settle(card)).toEqual(["n1", "n2"]);
   });
 });
 

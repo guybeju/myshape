@@ -156,10 +156,11 @@ function why(card: Card, judge: NudgeJudge): string | undefined {
  * session resumed, its topic's planner started) or found to need nothing,
  * which is logged once; a file stays in the inbox until every card it names
  * is settled, so a restart finds what was not done yet. Unsettled cards are
- * judged again each pass.
+ * judged again each pass. What was settled is kept until the file is moved,
+ * so a move that fails is tried again and never acts on a card twice.
  */
 export class Nudges {
-  private readonly settled = new Map<string, Set<string>>();
+  private readonly files = new Map<string, { cards: readonly Card[]; settled: Set<string> }>();
 
   pass(files: readonly NudgeFile[], judge: NudgeJudge): NudgePass {
     const resume = new Set<string>();
@@ -167,8 +168,8 @@ export class Nudges {
     const logs: string[] = [];
     const retire: string[] = [];
     for (const { file, cards } of files) {
-      const settled = this.settled.get(file) ?? new Set<string>();
-      this.settled.set(file, settled);
+      const settled = this.files.get(file)?.settled ?? new Set<string>();
+      this.files.set(file, { cards, settled });
       for (const card of cards.filter((each) => !settled.has(key(each)))) {
         const reason = why(card, judge);
         if (reason === undefined) (card.kind === "task" ? resume : plan).add(card.id);
@@ -177,16 +178,28 @@ export class Nudges {
           settled.add(key(card));
         }
       }
-      if (cards.every((card) => settled.has(key(card)))) {
-        retire.push(file);
-        this.settled.delete(file);
-      }
+      if (cards.every((card) => settled.has(key(card)))) retire.push(file);
     }
     return { resume, plan, logs, retire };
   }
 
-  /** Marks `card` acted on, in every waiting file. */
-  settle(card: Card): void {
-    for (const settled of this.settled.values()) settled.add(key(card));
+  /**
+   * Marks `card` acted on, in every waiting file.
+   *
+   * Returns:
+   *   The files every card of which is now settled: they move to inbox/handled/ now.
+   */
+  settle(card: Card): string[] {
+    const done: string[] = [];
+    for (const [file, { cards, settled }] of this.files) {
+      settled.add(key(card));
+      if (cards.every((each) => settled.has(key(each)))) done.push(file);
+    }
+    return done;
+  }
+
+  /** Forgets a file once it has moved to inbox/handled/. */
+  forget(file: string): void {
+    this.files.delete(file);
   }
 }

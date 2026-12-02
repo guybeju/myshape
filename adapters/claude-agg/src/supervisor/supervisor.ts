@@ -732,8 +732,20 @@ export class Supervisor {
       topic: (id) => this.topicBlock(this.current(id), entries),
     });
     for (const line of pass.logs) this.log(line);
-    for (const file of pass.retire) this.retireLogged(file);
+    this.retireNudges(pass.retire);
     return pass;
+  }
+
+  /** Moves settled nudge files to inbox/handled/; one that does not move is tried next pass. */
+  private retireNudges(files: readonly string[]): void {
+    for (const file of files) {
+      try {
+        this.store.retireInbox(file);
+        this.nudges.forget(file);
+      } catch (error) {
+        this.log(`inbox/${file} was handled but not moved: ${(error as Error).message}`);
+      }
+    }
   }
 
   /** Why a nudged topic is not handed to the planner, or undefined when it is. */
@@ -755,7 +767,7 @@ export class Supervisor {
   private settleTopicNudges(topic: string): boolean {
     const ids = [...this.nudgePass.plan].filter((id) => this.current(id) === topic);
     for (const id of ids) {
-      this.nudges.settle({ kind: "topic", id });
+      this.retireNudges(this.nudges.settle({ kind: "topic", id }));
       this.log(`stall.nudge: topic ${id}: handed to the planner`);
     }
     return ids.length > 0;
@@ -1364,7 +1376,7 @@ export class Supervisor {
     if (resume.answerId !== undefined) this.closeHold(id, resume.answerId);
     for (const item of resume.files) this.store.retireInbox(item.file);
     if (resume.input.nudged === true) {
-      this.nudges.settle({ kind: "task", id });
+      this.retireNudges(this.nudges.settle({ kind: "task", id }));
       this.log(`stall.nudge: main/${id}: its session resumes`);
     }
     if (session === undefined) {

@@ -4,7 +4,7 @@
 // program's real deliver lands each notice, with a scripted query and the
 // fake commands. No model, no process but bin/agg-board.mjs, no board service.
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
@@ -196,6 +196,48 @@ describe("stall.nudge on a task", () => {
     expect(world.query.calls).toEqual([]);
     expect(world.logs).toContain(`stall.nudge: main/nobody: ${NUDGE_WHY.unknown}; nothing done`);
     expect(world.inbox().waiting).toEqual([]);
+    supervisor.close();
+  });
+
+  it("moves the notice to handled/ as the session resumes, so a stop then never resumes it twice", async () => {
+    const world = new World({ normal: ["build"] });
+    paused(world, "build-1");
+    finishing(world, "s-build-1", new Gate());
+    const first = await world.start();
+    nudge(world, [taskCard("build-1")]);
+    first.tick();
+    await settle();
+    expect(workerCalls(world)).toHaveLength(1);
+    expect(world.inbox()).toEqual({ waiting: [], handled: ["w-1.json"] });
+    await first.stop();
+    const supervisor = await world.start();
+    await pass(supervisor);
+    expect(workerCalls(world)).toHaveLength(1);
+    expect(world.tasks()["build-1"]?.state).toBe("paused");
+    supervisor.close();
+  });
+
+  it("plans a nudged topic once even while its file cannot be moved", async () => {
+    const world = new World({ normal: ["build"] });
+    seedTask(world, "build-1", "build", { state: "done", detail: TEXT.reported });
+    world.query.planner.push({ messages: [init("p1"), result(plan([]), 0.01)] });
+    const supervisor = await world.start();
+    nudge(world, [topicCard("build")]);
+    const handled = join(world.agg, "inbox", "handled");
+    chmodSync(handled, 0o500);
+    try {
+      for (let n = 0; n < 4; n += 1) await pass(supervisor);
+    } finally {
+      chmodSync(handled, 0o700);
+    }
+    expect(plannerCalls(world)).toHaveLength(1);
+    expect(world.logs.filter((line) => line.includes("handed to the planner"))).toHaveLength(1);
+    expect(
+      world.logs.some((line) => line.includes("inbox/w-1.json was handled but not moved")),
+    ).toBe(true);
+    await pass(supervisor);
+    expect(world.inbox()).toEqual({ waiting: [], handled: ["w-1.json"] });
+    expect(plannerCalls(world)).toHaveLength(1);
     supervisor.close();
   });
 
