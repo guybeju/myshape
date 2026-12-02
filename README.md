@@ -56,7 +56,8 @@ The board runs on Windows too, from Git Bash (which brings `bash`, `git` and
 `curl`; add Node 22 or later and `jq`). Three things differ there:
 
 - `bin/myshape.sh` talks to the service over a named pipe, not a Unix socket.
-  Its name comes from `state/myshape/pipe-key`, a secret made once per home,
+  Its name comes from `state/myshape/pipe-key`, a secret the board makes anew
+  each time it starts,
   so keep the home in a directory other accounts cannot read, such as one
   under your own user folder.
 - The owner and permission checks on the aggregator's programs do not run
