@@ -48,11 +48,13 @@ const FORGE = new Forge(new Git(failing, ENV), failing, ENV, {
   defaultBranch: "main",
   pushRepo: "/work/.claude-agg-push/app.git",
 });
+const IDENTITY_FILE = "/work/.claude-agg-identity/s-1/.gitconfig";
 const SESSION = {
   worktree: "/work/t-1",
   mainCheckout: "/repos/app",
   resume: undefined,
   forge: FORGE,
+  identityFile: IDENTITY_FILE,
 };
 
 const ENV_ALL = {
@@ -65,6 +67,13 @@ const ENV_ALL = {
   CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1",
   CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: "1",
   CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: "2",
+};
+
+/** A worker's: git reads only the identity file in its temporary directory, and no system file. */
+const WORKER_ENV = {
+  ...ENV_ALL,
+  GIT_CONFIG_GLOBAL: IDENTITY_FILE,
+  GIT_CONFIG_NOSYSTEM: "1",
 };
 
 const RULES = [
@@ -128,9 +137,30 @@ const SANDBOX_SETTINGS = {
         "/run/user",
         "/var/log",
       ],
-      allowRead: ["/work/t-1", "/repos/app/.git", "/tmp/cagg-test", "/opt/toolchain"],
+      allowRead: [
+        "/work/t-1",
+        "/repos/app/.git",
+        "/tmp/cagg-test",
+        "/work/.claude-agg-identity/s-1",
+        "/opt/toolchain",
+      ],
       allowWrite: ["/tmp/cagg-test"],
+      denyWrite: [IDENTITY_FILE],
     },
+  },
+  hooks: {
+    SessionStart: [
+      {
+        hooks: [
+          {
+            type: "command",
+            command:
+              "printf '%s\\n' \"export GIT_CONFIG_GLOBAL='/work/.claude-agg-identity/s-1/.gitconfig'\" " +
+              "'export GIT_CONFIG_NOSYSTEM=1' > \"$CLAUDE_ENV_FILE\"",
+          },
+        ],
+      },
+    ],
   },
 };
 
@@ -150,6 +180,9 @@ const WORKTREE_GIT_RULES = [
   "Write(//work/t-1/.git)",
   "Write(//work/t-1/.git/**)",
 ];
+
+/** The worker's git identity file: the file tools never change it either. */
+const IDENTITY_FILE_RULES = [`Edit(/${IDENTITY_FILE})`, `Write(/${IDENTITY_FILE})`];
 
 /** A forge tool, called the way Claude Code calls it: over MCP, by its name. */
 async function callTool(
@@ -182,6 +215,38 @@ const WORKER_BUILTINS = [
   "StructuredOutput",
 ];
 
+/**
+ * Where the sandbox lets a worker's commands write without being told
+ * (claude 2.1.332): its working directory, which is the worktree, and these.
+ */
+const SANDBOX_DEFAULT_WRITES = ["/tmp/claude", "/private/tmp/claude", "/dev/null", "/dev/tty"];
+
+function within(path: string, dir: string): boolean {
+  return path === dir || path.startsWith(`${dir}/`);
+}
+
+describe("the git identity file's place", () => {
+  it("is in a folder of its own under no path the worker's commands may write, and readable", () => {
+    const options = workerOptions(SESSION, CTX);
+    const file = options.env["GIT_CONFIG_GLOBAL"] ?? "";
+    const folder = file.slice(0, file.lastIndexOf("/"));
+    expect(file).toBe(SESSION.identityFile);
+    const settings = options.settings as typeof SANDBOX_SETTINGS;
+    const writable = [
+      ...settings.sandbox.filesystem.allowWrite,
+      SESSION.worktree,
+      CTX.tmpdir,
+      ...SANDBOX_DEFAULT_WRITES,
+    ];
+    for (const path of [file, folder]) {
+      for (const dir of writable) expect(within(path, dir), `${path} in ${dir}`).toBe(false);
+    }
+    expect(settings.sandbox.filesystem.allowRead).toContain(folder);
+    expect(settings.sandbox.filesystem.denyWrite).toEqual([file]);
+    expect(options.disallowedTools).toEqual(expect.arrayContaining(IDENTITY_FILE_RULES));
+  });
+});
+
 describe("workerOptions", () => {
   it("is exactly the object of plan sections 4.3 and 5.3 and option A", () => {
     const options = workerOptions(SESSION, CTX);
@@ -202,6 +267,7 @@ describe("workerOptions", () => {
         ...RULES,
         ...CREDENTIAL_RULES,
         ...WORKTREE_GIT_RULES,
+        ...IDENTITY_FILE_RULES,
         "WebFetch",
         "WebSearch",
       ],
@@ -212,7 +278,7 @@ describe("workerOptions", () => {
       settings: SANDBOX_SETTINGS,
       sandbox: { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false },
       verbatimPrompts: true,
-      env: ENV_ALL,
+      env: WORKER_ENV,
       maxTurns: 200,
       outputFormat: { type: "json_schema", schema: WORKER_OUTPUT_SCHEMA },
       persistSession: true,
@@ -288,6 +354,7 @@ describe("workerOptions", () => {
       ...rest.slice(5),
       ...CREDENTIAL_RULES,
       ...WORKTREE_GIT_RULES,
+      ...IDENTITY_FILE_RULES,
       "WebFetch",
       "WebSearch",
       "Agent",
@@ -322,12 +389,12 @@ describe("workerOptions", () => {
     ]);
   });
 
-  it("has no file-read allow rule and no settings hook, the guard callback being the only hook", () => {
+  it("has no file-read allow rule, and no hook but the guard callback and the identity env hook", () => {
     for (const forge of [FORGE, null]) {
       const options = workerOptions({ ...SESSION, forge }, CTX);
       const allowed = options.allowedTools ?? [];
       expect(allowed.filter((rule) => /^(Read|Grep|Glob)\b/.test(rule))).toEqual([]);
-      expect(options.settings).not.toHaveProperty("hooks");
+      expect(options.settings).toHaveProperty("hooks", SANDBOX_SETTINGS.hooks);
       expect(Object.keys(options.hooks)).toEqual(["PreToolUse"]);
       expect(options.hooks.PreToolUse.flatMap((matcher) => matcher.hooks)).toHaveLength(1);
     }

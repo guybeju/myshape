@@ -1,6 +1,8 @@
 // The supervisor's production entry point (plan section 7 step 8, D10):
 // started by hand in a terminal with one argument, the settings file. It
-// reads the settings and the credential file, takes the lock, starts the
+// reads the settings, the credential file and the author of workers' commits
+// (the settings' gitIdentity, else the global git config), takes the lock,
+// starts the
 // supervisor, runs a pass whenever the board's files or the agent's inbox
 // change and at least once a minute, and on SIGINT or SIGTERM stops: no new
 // session starts, running sessions are aborted (their tasks are found paused
@@ -13,6 +15,7 @@ import { query } from "@anthropic-ai/claude-agent-sdk";
 
 import { spawnCommand, type PlainEnv } from "./commands.js";
 import { readCredentialFile } from "./credential.js";
+import { resolveGitIdentity } from "./git-identity.js";
 import { existingRealPath } from "./guard.js";
 import { PLUGIN_DIR } from "./plugin.js";
 import type { QueryFn } from "./sdk.js";
@@ -64,11 +67,14 @@ function isAlive(pid: number): boolean {
 async function startFrom(path: string, deps: MainDeps): Promise<Supervisor> {
   const { settings, auth } = readSettingsFile(path, deps.uid);
   const credential = readCredentialFile(settings.credentialFile, deps.uid, auth);
+  const env = plainEnv(deps.env);
+  const gitIdentity = await resolveGitIdentity(settings.gitIdentity, spawnCommand, env);
   return Supervisor.start(settings, {
     query: deps.query,
     run: spawnCommand,
     credential,
-    env: plainEnv(deps.env),
+    gitIdentity,
+    env,
     nowMs: () => Date.now(),
     log: deps.log,
     realPath: existingRealPath,

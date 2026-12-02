@@ -15,6 +15,7 @@ import { PLUGIN_DIR } from "./plugin.js";
 import {
   boardHome,
   CANARY,
+  TEST_IDENTITY,
   ENV,
   FakeCommands,
   ScriptedQuery,
@@ -78,6 +79,7 @@ export class World {
       model: this.model,
       credentialFile: `${this.root}-credential`,
       readPaths: [],
+      gitIdentity: undefined,
     };
   }
 
@@ -86,6 +88,7 @@ export class World {
       query: this.query.query,
       run: this.commands.run,
       credential: { mode: "subscription-token", secret: CANARY },
+      gitIdentity: TEST_IDENTITY,
       env: ENV,
       nowMs: () => this.nowMs,
       log: (line) => this.logs.push(line),

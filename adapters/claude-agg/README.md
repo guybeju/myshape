@@ -44,7 +44,7 @@ The placeholders below stand for absolute paths and values you choose:
    lists what each is for):
    - on both: Node 22 or later (<https://nodejs.org/en/download>; check with
      `node --version`), pnpm (`npm install -g pnpm`, or
-     <https://pnpm.io/installation>), git, jq (<https://jqlang.github.io/jq/download/>;
+     <https://pnpm.io/installation>), git 2.32 or later, jq (<https://jqlang.github.io/jq/download/>;
      the board's command needs it to list hashtags and add 要你動手 items) and
      the GitHub CLI `gh` (<https://cli.github.com/>);
    - on Linux: bubblewrap and socat, for the workers' sandbox
@@ -118,6 +118,12 @@ The placeholders below stand for absolute paths and values you choose:
    `<checkout>/bin/myshape.sh` and `credentialFile` is the key file. List in
    `repos` only repositories that pass the rule **Which repositories may be
    listed** at the end of [Running the supervisor](#running-the-supervisor).
+
+   Workers' commits carry your name and email. The supervisor takes them
+   from `git config --global` (check with `git config --global user.name`
+   and `git config --global user.email`), or from `gitIdentity` in the
+   settings file when you write one there. With neither, it does not start
+   and says which value is missing.
 7. **Start the supervisor**, from `<checkout>`, in a terminal you leave open:
 
    ```sh
@@ -218,7 +224,11 @@ order new work is handed out in (`dispatch-order.ts`), and then:
   checkout's shared `.git` (not its `hooks/` or `config`: the sandbox allows
   that for a linked worktree) and the session's own temporary directory,
   which the supervisor makes for each session alone (`/tmp/cagg-…`, its
-  `TMPDIR` and `CLAUDE_CODE_TMPDIR`) and removes when the session ends. Its
+  `TMPDIR` and `CLAUDE_CODE_TMPDIR`) and removes when the session ends. A
+  worker's commands may also read the folder of its git identity file
+  (`gitIdentity`, below), which lies outside every path they may write; the
+  file is named in `denyWrite` too, and its file tools have deny rules for
+  it. Its
   file tools cannot write outside the worktree
   (`blockWritesOutsideWorkingDirectories`), have no read allow rule, so a
   read outside the worktree waits for an approval nobody gives, and are
@@ -470,7 +480,9 @@ It runs on Linux or macOS, from a checkout of this repository. You need:
   (`sudo apt-get install bubblewrap socat` on Debian and Ubuntu; without
   them no worker session starts). macOS needs nothing more: the sandbox is
   the system's own;
-- git that can push to each listed repository's `origin`, and the GitHub
+- git 2.32 or later that can push to each listed repository's `origin`, and
+  whose global configuration names you (`user.name` and `user.email`)
+  unless the settings give `gitIdentity`; and the GitHub
   CLI `gh`, logged in (`gh auth login`): the supervisor pushes the workers'
   branches and opens their pull requests with them, and workers never see
   either login;
@@ -505,7 +517,7 @@ as a repository cannot run it. Clone this repository once more for that.
      },
      "auth": "api-key",
      "credentialFile": "/home/<user>/.config/claude-agg/key",
-     "readPaths": ["/home/<user>/.gitconfig"]
+     "gitIdentity": {"name": "Your Name", "email": "you@example.com"}
    }
    ```
 
@@ -517,12 +529,44 @@ as a repository cannot run it. Clone this repository once more for that.
      With none, sessions use the SDK's own default.
    - `readPaths` (optional) are absolute paths a worker's commands may read
      besides its worktree, such as a toolchain installed under the home
-     directory or the git configuration that names its author. The
-     supervisor refuses an entry that is your home directory or one above it,
-     or that holds the credential file, the board home, `~/.config/gh`,
-     `~/.ssh` or `~/.claude/.credentials.json`. Before you list
-     `~/.gitconfig`, check that it holds no credential: no `[credential]`
-     helper line, and no `url.*.insteadOf` with a token in it.
+     directory. The supervisor refuses an entry that is your home directory
+     or one above it, or that holds the credential file, the board home,
+     `~/.config/gh`, `~/.ssh` or `~/.claude/.credentials.json`. Workers'
+     commits do not need `~/.gitconfig` listed here: their git reads only the
+     identity file of `gitIdentity` in place of `~/.gitconfig`, listed or
+     not.
+   - `gitIdentity` (optional) is the name and email on workers' commits.
+     Without it the supervisor runs `git config --global user.name` and
+     `git config --global user.email` once, when it starts, and takes those
+     two values and nothing else of your git configuration (no included
+     file, no repository's own configuration). Each must be one line with no
+     control characters and nothing at either end that git strips (a space,
+     `,`, `:`, `;`, `<`, `>`, `"`, `'` or `\`): a name of at most 128
+     characters without `<` or `>`, and an email shaped like
+     `you@example.com` of at most 254. When
+     one is missing or does not fit, the supervisor does not start; it says
+     which value and from where, and the two ways to set it: `gitIdentity`
+     here, or `git config --global user.name "Your Name"` (or `user.email`).
+     Each worker session gets its own git configuration file holding only
+     that `[user]` name and email, mode 0400, named by `GIT_CONFIG_GLOBAL`
+     (with `GIT_CONFIG_NOSYSTEM=1`), in a folder of its own, mode 0700, under
+     `.claude-agg-identity` in `worktreeRoot`, beside the worktrees and
+     outside every path a worker may write. The folder is removed when the
+     session ends. The worker cannot change, remove or replace it. Claude
+     Code leaves `GIT_CONFIG_GLOBAL` out of the environment of a worker's
+     commands, so the worker's settings also hold a SessionStart hook that
+     writes the two `export` lines to the file Claude Code runs ahead of
+     each command (`CLAUDE_ENV_FILE`): at the start, and again on a resume,
+     clear or compact. The hook names the file's path in a shell command, so
+     a session does not start when that path, under `worktreeRoot`, holds a
+     character other than `A`–`Z`, `a`–`z`, `0`–`9`, `/`, `.`, `_` or `-`. Workers' git reads it in
+     place of your global configuration and reads no system configuration,
+     so a credential helper, `commit.gpgsign` or any other setting of your
+     global or system git configuration does not apply to their commits. A
+     repository's own configuration (its `.git/config`) still applies, as
+     it does for any git: a `user.email` set there wins over this one. The
+     supervisor's own git, which pushes the workers' branches, keeps your
+     configuration.
    - `credentialFile` is the absolute path of the credential file: a regular
      file (not a symbolic link), owned by you, mode 0600 or stricter, holding
      exactly one line `ANTHROPIC_API_KEY=<key>`, with nothing else in the file
@@ -652,7 +696,10 @@ runs only when `AGG_REAL_CLAUDE=1` is set and skips otherwise; see that file
 for what it needs. Its plugin cases alone run with `-t "plugin skill"`, and
 the cases for a worker's tools and skills (exactly the listed tools, the
 forge tools called directly, the status skill refused) with
-`-t "explicit tools"`.
+`-t "explicit tools"`, and the cases for a worker's commit author and its
+identity file (the author it gives, at the start and after a resume, and
+that neither sandboxed commands nor the file tools can change or replace it,
+its folders or the session's env file) with `-t "git identity"`.
 
 The `Claude aggregator` job in `.github/workflows/tests.yml` runs the same
 checks, plus the guards on the top-level `bin/`, the vendor lists and imports.

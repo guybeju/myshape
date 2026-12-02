@@ -7,12 +7,14 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir as systemTmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { afterAll, describe, expect, it, vi } from "vitest";
 
@@ -38,6 +40,7 @@ import {
 } from "./harness.test-helper.js";
 import { PLUGIN_DIR, PluginError } from "./plugin.js";
 import { LOCK_NAME, SettingsError } from "./settings.js";
+import { identityEnvCommand } from "./git-identity.js";
 import { Supervisor, withForge } from "./supervisor.js";
 import { REPO, World } from "./world.test-helper.js";
 
@@ -188,7 +191,52 @@ describe("one worker end to end", () => {
       expect(existsSync(tmpdir), "removed once the session ended").toBe(false);
     }
     expect(planner?.options.env["TMPDIR"]).not.toBe(worker?.options.env["TMPDIR"]);
+    expect(planner?.options.env).not.toHaveProperty("GIT_CONFIG_GLOBAL");
     expect(worker?.prompts[0]).toContain('"prompt": "照目標做"');
+    supervisor.close();
+  });
+
+  it("gives a worker its own git identity file, in a folder of its own outside every path it may write, removed after", async () => {
+    const gate = new Gate();
+    const world = new World({ normal: ["build"] });
+    world.query.planner.push({ messages: [init("p1", "default"), result(BUILD_PLAN, 0.01)] });
+    world.query.worker.push({ messages: [init("w1"), result(workerOutput("report"))], gate });
+    const supervisor = await world.start();
+    supervisor.tick();
+    await vi.waitFor(() => expect(world.query.calls).toHaveLength(2));
+    const options = world.query.calls[1]?.options;
+    if (options === undefined) throw new Error("no worker session");
+    const env = options.env;
+    const file = env["GIT_CONFIG_GLOBAL"] ?? "";
+    const folder = dirname(file);
+    expect(dirname(folder)).toBe(join(world.root, ".claude-agg-identity"));
+    expect(env["GIT_CONFIG_NOSYSTEM"]).toBe("1");
+    expect(readFileSync(file, "utf8")).toBe(
+      '[user]\n\tname = "claude-agg test"\n\temail = "agg-test@example.invalid"\n',
+    );
+    expect(statSync(file).mode & 0o777).toBe(0o400);
+    expect(statSync(folder).mode & 0o777).toBe(0o700);
+    const filesystem = (options.settings as { sandbox: { filesystem: Record<string, string[]> } })
+      .sandbox.filesystem;
+    const writable = [...(filesystem["allowWrite"] ?? []), options.cwd ?? "", env["TMPDIR"] ?? ""];
+    for (const path of [file, folder]) {
+      for (const dir of writable) {
+        expect(path === dir || path.startsWith(`${dir}/`), `${path} in ${dir}`).toBe(false);
+      }
+    }
+    expect(filesystem["allowRead"]).toContain(folder);
+    expect(filesystem["denyWrite"]).toEqual([file]);
+    expect(options.settings).toHaveProperty("hooks", {
+      SessionStart: [{ hooks: [{ type: "command", command: identityEnvCommand(file) }] }],
+    });
+    expect(options.disallowedTools).toEqual(
+      expect.arrayContaining([`Edit(/${file})`, `Write(/${file})`]),
+    );
+    gate.open();
+    await supervisor.idle();
+    expect(existsSync(folder), "removed when the session ended").toBe(false);
+    for (const call of world.commands.calls)
+      expect(call.env).not.toHaveProperty("GIT_CONFIG_GLOBAL");
     supervisor.close();
   });
 
@@ -523,6 +571,29 @@ describe("a main checkout that sets sandbox settings", () => {
       rmSync(main, { recursive: true, force: true });
     },
   );
+});
+
+describe("a worktree root that a shell command could not name as is", () => {
+  it("starts no worker, makes no identity file, and says why", async () => {
+    const world = new World({ normal: ["build"] });
+    // The scripted query tells the planner by its cwd under world.root; with
+    // the root moved, the planner's call takes the first worker script.
+    world.query.worker.push({ messages: [init("p1", "default"), result(BUILD_PLAN, 0.01)] });
+    const spaced = join(world.root, "agg work");
+    mkdirSync(spaced);
+    const supervisor = await Supervisor.start(
+      { ...world.settings(), worktreeRoot: spaced },
+      world.deps(),
+    );
+    supervisor.tick();
+    await supervisor.idle();
+    const text = `身分檔的路徑 ${join(spaced, ".claude-agg-identity")} 有 A-Z、a-z、0-9、/、.、_、- 以外的字元，worker 不啟動：把 worktreeRoot 換到只用這些字元的路徑。`;
+    expect(world.tasks()["build-1"]).toMatchObject({ state: "failed" });
+    expect(world.commands.summaries).toEqual([{ task: "build-1", kind: "failed", text }]);
+    expect(world.query.calls).toHaveLength(1);
+    expect(existsSync(join(spaced, ".claude-agg-identity"))).toBe(false);
+    supervisor.close();
+  });
 });
 
 describe("withForge", () => {

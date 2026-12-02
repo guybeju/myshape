@@ -5,6 +5,7 @@
 // by whoever runs the supervisor, mode 0600 or stricter.
 
 import { AUTH_VARIABLE, readPrivateFile, type AuthMode } from "./credential.js";
+import { checkGitIdentity, type CheckedIdentity } from "./git-identity.js";
 import { boardPort, SettingsError, type RepoSetting, type Settings } from "./settings.js";
 
 /** The settings and the credential mode the file selects. */
@@ -23,8 +24,10 @@ const KEYS = new Set([
   "auth",
   "credentialFile",
   "readPaths",
+  "gitIdentity",
 ]);
 const REPO_KEYS = new Set(["path", "base", "defaultBranch"]);
+const IDENTITY_KEYS = new Set(["name", "email"]);
 
 type Json = Record<string, unknown>;
 
@@ -84,9 +87,23 @@ function model(value: unknown): string | undefined {
   return value;
 }
 
+export const SETTINGS_SOURCE = "the settings' gitIdentity";
+
+function gitIdentity(value: unknown): CheckedIdentity | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) throw new SettingsError('gitIdentity must be {"name": …, "email": …}');
+  onlyKeys(value, IDENTITY_KEYS, "gitIdentity");
+  const { name = "", email = "" } = value;
+  if (typeof name !== "string" || typeof email !== "string") {
+    throw new SettingsError("gitIdentity: name and email must be strings");
+  }
+  return checkGitIdentity({ name, email }, SETTINGS_SOURCE);
+}
+
 /**
  * The settings in the JSON text `source`, before checkSettings: every key
- * known and of its type, `v` 1. The port is the board home's
+ * known and of its type, `v` 1, a gitIdentity checked by checkGitIdentity.
+ * The port is the board home's
  * config/myshape-port.
  *
  * Raises:
@@ -112,6 +129,7 @@ export function parseSettings(source: string): SettingsFile {
     model: model(value["model"]),
     credentialFile: text(value, "credentialFile"),
     readPaths: readPaths(value["readPaths"]),
+    gitIdentity: gitIdentity(value["gitIdentity"]),
   };
   return { settings, auth: authMode(value["auth"]) };
 }

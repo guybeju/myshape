@@ -6,6 +6,7 @@ import { closeSync, openSync, readFileSync, unlinkSync, writeSync } from "node:f
 import { isAbsolute, join, resolve } from "node:path";
 
 import { CREDENTIAL_PATHS } from "./credential.js";
+import type { CheckedIdentity } from "./git-identity.js";
 
 /** A repository workers may work in. */
 export interface RepoSetting {
@@ -37,6 +38,11 @@ export interface Settings {
    * worktree, such as where its toolchain lives under the home directory.
    */
   readPaths: readonly string[];
+  /**
+   * The author of workers' commits, as the settings give it; undefined takes
+   * user.name and user.email of the global git config (git-identity.ts).
+   */
+  gitIdentity: CheckedIdentity | undefined;
 }
 
 export class SettingsError extends Error {
