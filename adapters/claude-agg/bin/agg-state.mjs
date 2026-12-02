@@ -17,27 +17,46 @@
 //   agg-state.mjs show
 //
 // A value is kept as text for the fields the formats type as text (task:
-// kind, state, detail, title, repo, session_id, worktree, branch, model;
-// ledger: kind, state, text, pr); any other value is read as JSON when it
-// parses, else kept as text.
+// kind, state, detail, title; ledger: kind, state, text, pr); any other value
+// is read as JSON when it parses, else kept as text. A command given more or
+// fewer arguments than its form above is refused.
 //
 // init makes agg/ and its directories and the three empty JSON files, and
 // leaves files that exist alone; every other command needs agg/. task refuses
-// an entry that bin/agg-board.mjs's feed would refuse (kind and state
-// non-empty words, kind not secondmate, detail text, unstarted true or false).
-// ledger sets v, ts, event and task itself. hold refuses options the board
-// would not read, and a task whose earlier answer is still in answers/; it
+// an entry the board could not show as given (kind a non-empty word but
+// secondmate, state one of the spec's five, detail text, unstarted true or
+// false), and refuses the fields that record the supervisor's own runs (repo,
+// session_id, worktree, branch, pr_url, model, cost_usd_estimate): on start
+// the supervisor cleans up a worktree, resumes a session and looks up a repo
+// by them, and a task made by hand has no worktree or session. ledger
+// takes only the events the board knows, sets v, ts, event and task itself,
+// and needs a state for task.status. hold needs the task in tasks.json, a
+// title and a question that are not blank, and refuses options the board
+// would not read and a task whose earlier answer is still in answers/; it
 // prints `question_sha256 <hex>`, the SHA-256 the board's answer will carry.
-// close-hold marks the hold closed and moves answers/<task>.json, when there
-// is one, to answers/handled/<task>.<write-id>.json. Whole files are written
-// the way the supervisor's StateStore writes them: a new temporary file in
-// agg/ (opened with `wx`), synced, then renamed over the old one.
+// close-hold does what the supervisor does with answers/<task>.json: when it
+// answers the question the hold asks now, it marks the hold closed and moves
+// the answer to answers/handled/<task>.<write-id>.json; when it answers an
+// earlier question, it moves the answer there and leaves the hold as it is,
+// and says so. Whole files are written the way the supervisor's StateStore
+// writes them: a new temporary file in agg/ (opened with `wx`), synced, then
+// renamed over the old one.
+//
+// init, task, drop-task, hold and close-hold read and rewrite whole files, so
+// each holds the lock file agg/.agg-state.lock (opened with `wx`, holding
+// `<pid> <host> <nonce>`) while it does, and removes it after: runs started
+// together take turns instead of losing writes. A run that finds the lock
+// taken tries again for up to 5 seconds, then exits 2. A lock is stale, and
+// is taken over, when its pid is not running on this host (its run was
+// killed) or when it is older than 60 seconds. tag and ledger append one line
+// in one write and take no lock; show only reads.
 //
 // Exit codes: 0 done; 1 a state file could not be read or written, or is not
 // the spec's format (stderr names it); 2 a bad argument, an unknown command or
-// id, a step the state does not allow yet (stderr says what to run first), or
-// no absolute MYSHAPE_HOME. Nothing is written on 2, nor on 1 unless a write
-// itself failed.
+// id, a step the state does not allow yet (stderr says what to run first), the
+// lock still taken after 5 seconds (run the command again), or no absolute
+// MYSHAPE_HOME. Nothing is written on 2, nor on 1 unless a write itself
+// failed.
 
 import { createHash, randomBytes } from "node:crypto";
 import {
@@ -50,8 +69,10 @@ import {
   readFileSync,
   renameSync,
   statSync,
+  unlinkSync,
   writeSync,
 } from "node:fs";
+import { hostname } from "node:os";
 import { isAbsolute, join } from "node:path";
 
 // The board's id grammar and option marker, as bin/agg-board.mjs and the
@@ -63,19 +84,33 @@ const TOPIC_MAX = 64;
 const WRITE_ID_MAX = 200;
 const RESERVED_KIND = "secondmate";
 const OPTIONS = "選項：";
-const TASK_TEXT = new Set([
-  "kind",
-  "state",
-  "detail",
-  "title",
+// The task states and ledger events of spec/state-files.markdown (src/state-files.ts's
+// TaskState and LedgerEvent): the board shows another state as unknown and knows no other event.
+const STATES = ["working", "paused", "blocked", "failed", "done"];
+const EVENTS = [
+  "task.dispatched",
+  "task.status",
+  "task.pr_ready",
+  "task.merged",
+  "task.cleaned_up",
+];
+// The task fields that record the supervisor's own runs: on start it cleans up a worktree,
+// resumes a session and looks up a repo by them, so a task made by hand must not carry them.
+const SUPERVISOR_ONLY = [
   "repo",
   "session_id",
   "worktree",
   "branch",
+  "pr_url",
   "model",
-]);
+  "cost_usd_estimate",
+];
+const TASK_TEXT = new Set(["kind", "state", "detail", "title"]);
 const LEDGER_TEXT = new Set(["kind", "state", "text", "pr"]);
 const LEDGER_OWN = ["v", "ts", "event", "task"];
+const LOCK = ".agg-state.lock";
+const LOCK_WAIT_MS = 5000;
+const LOCK_STALE_MS = 60_000;
 
 /** An error that ends the run with its exit code and a one-line message on stderr. */
 class Exit extends Error {
@@ -105,6 +140,11 @@ const broken = (message) => new Exit(1, `agg-state: ${message}`);
 /** @param {unknown} error */
 function messageOf(error) {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** @param {unknown} error */
+function codeOf(error) {
+  return /** @type {NodeJS.ErrnoException} */ (error).code;
 }
 
 /**
@@ -141,7 +181,7 @@ function readText(path) {
   try {
     return readFileSync(path, "utf8");
   } catch (error) {
-    if (/** @type {NodeJS.ErrnoException} */ (error).code === "ENOENT") return null;
+    if (codeOf(error) === "ENOENT") return null;
     throw broken(`cannot read ${path}: ${messageOf(error)}`);
   }
 }
@@ -213,6 +253,145 @@ function writeState(agg, name, key, value) {
   renameSync(temporary, join(agg, name));
 }
 
+/** @param {number} ms */
+function sleep(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * Whether a process with this pid runs on this host.
+ * @param {number} pid
+ */
+function isRunning(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return codeOf(error) === "EPERM";
+  }
+}
+
+/**
+ * The lock file's text and when it last changed, or null when there is none (or, on Windows,
+ * when it is being removed).
+ * @param {string} path
+ * @returns {{ text: string, mtimeMs: number } | null}
+ */
+function lockState(path) {
+  try {
+    return { text: readFileSync(path, "utf8"), mtimeMs: statSync(path).mtimeMs };
+  } catch (error) {
+    const code = codeOf(error);
+    if (code === "ENOENT" || code === "EPERM" || code === "EACCES") return null;
+    throw broken(`cannot read ${path}: ${messageOf(error)}`);
+  }
+}
+
+/**
+ * Whether a lock is stale: its run was killed (its pid does not run on this host), or it is older
+ * than any run holds it. A lock still being written (no pid yet) is stale only by its age.
+ * @param {{ text: string, mtimeMs: number }} lock
+ */
+function isStale(lock) {
+  if (Date.now() - lock.mtimeMs > LOCK_STALE_MS) return true;
+  const [pid, host] = lock.text.trimEnd().split(" ");
+  const number = Number(pid);
+  return host === hostname() && Number.isInteger(number) && number > 0 && !isRunning(number);
+}
+
+/**
+ * Removes the lock file when it still holds `text`, so a lock another run took meanwhile stays.
+ * @param {string} path
+ * @param {string} text
+ */
+function removeLock(path, text) {
+  const lock = lockState(path);
+  if (lock === null || lock.text !== text) return;
+  try {
+    unlinkSync(path);
+  } catch (error) {
+    if (codeOf(error) !== "ENOENT") throw error;
+  }
+}
+
+/**
+ * Makes the lock file holding `mine`; false when another run holds it.
+ * @param {string} path
+ * @param {string} mine
+ */
+function tryLock(path, mine) {
+  /** @type {number} */
+  let fd;
+  try {
+    fd = openSync(path, "wx", 0o600);
+  } catch (error) {
+    const code = codeOf(error);
+    // Windows refuses a name whose file is being removed with EPERM: taken a moment longer.
+    if (code === "EEXIST" || (process.platform === "win32" && code === "EPERM")) return false;
+    throw broken(`cannot make ${path}: ${messageOf(error)}`);
+  }
+  try {
+    writeSync(fd, mine);
+  } catch (error) {
+    closeSync(fd);
+    unlinkSync(path);
+    throw broken(`cannot write ${path}: ${messageOf(error)}`);
+  }
+  closeSync(fd);
+  return true;
+}
+
+/**
+ * Runs `step` holding agg/.agg-state.lock, so runs that read and rewrite the same files take
+ * turns. Waits up to LOCK_WAIT_MS for a lock another run holds, takes over a stale one, and
+ * always removes its own.
+ * @template T
+ * @param {string} agg
+ * @param {() => T} step
+ * @returns {T}
+ */
+function withLock(agg, step) {
+  const path = join(agg, LOCK);
+  const mine = `${process.pid} ${hostname()} ${randomBytes(8).toString("hex")}\n`;
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  while (!tryLock(path, mine)) {
+    const lock = lockState(path);
+    if (lock !== null && isStale(lock)) removeLock(path, lock.text);
+    else if (Date.now() >= deadline) {
+      const holder = lock === null ? "" : ` (pid ${lock.text.trimEnd().split(" ")[0] ?? "?"})`;
+      throw usage(
+        `${path} is held by another agg-state run${holder}; nothing was written: run the command again`,
+      );
+    }
+    sleep(20 + Math.floor(Math.random() * 30));
+  }
+  try {
+    return step();
+  } finally {
+    try {
+      removeLock(path, mine);
+    } catch (error) {
+      process.stderr.write(
+        `agg-state: could not remove ${path} (${messageOf(error)}); the next run takes it over once it is stale\n`,
+      );
+    }
+  }
+}
+
+/**
+ * `args` when there are `min` to `max` of them, else exit 2 with the command's form.
+ * @param {string[]} args
+ * @param {number} min
+ * @param {number} max
+ * @param {string} form
+ * @returns {string[]}
+ */
+function arity(args, min, max, form) {
+  if (args.length < min || args.length > max)
+    throw usage(`${args.length} argument(s) given; usage: agg-state.mjs ${form}`);
+  return args;
+}
+
 /**
  * `<field>=<value>` pairs as an object. A field in `text` keeps its value as text; any other
  * value that parses as JSON is that JSON, else the text.
@@ -262,16 +441,20 @@ function isoNow() {
   return new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
+/** @param {unknown} value */
+const isState = (value) => typeof value === "string" && STATES.includes(value);
+
 /**
- * Why agg-board.mjs's feed (its readTasks) would refuse this task entry, or null when it would not.
+ * Why agg-board.mjs's feed (its readTasks) would refuse this task entry, or the board would show
+ * its state as unknown; null when neither.
  * @param {Fields} entry
  * @returns {string | null}
  */
 function taskProblem(entry) {
-  for (const name of ["kind", "state"]) {
-    if (typeof entry[name] !== "string" || entry[name] === "")
-      return `${name} must be a non-empty word (give ${name}=<word>)`;
-  }
+  if (typeof entry["kind"] !== "string" || entry["kind"] === "")
+    return "kind must be a non-empty word (give kind=<word>; feed refuses a task without one)";
+  if (!isState(entry["state"]))
+    return `state must be one of ${STATES.join(", ")} (feed refuses a task without one, and the board shows any other as unknown)`;
   if (entry["kind"] === RESERVED_KIND)
     return `kind cannot be ${RESERVED_KIND}: the board reserves it`;
   if (typeof entry["detail"] !== "string") return "detail must be text";
@@ -296,13 +479,19 @@ function optionsOf(question) {
   return options.length >= 2 && options.every((option) => option !== "") ? options : [];
 }
 
+/** @param {string} text */
+function sha256(text) {
+  return createHash("sha256").update(text).digest("hex");
+}
+
 /**
- * The write id of the answer in answers/<task>.json, or null when there is none.
+ * The write id and question SHA-256 of the answer in answers/<task>.json, or null when there is
+ * none. The SHA-256 is read as the supervisor's StateStore.readAnswer reads it ("" when missing).
  * @param {string} agg
  * @param {string} task
- * @returns {string | null}
+ * @returns {{ id: string, questionSha256: string } | null}
  */
-function answerWriteId(agg, task) {
+function answerOf(agg, task) {
   const path = join(agg, "answers", `${task}.json`);
   const text = readText(path);
   if (text === null) return null;
@@ -313,107 +502,153 @@ function answerWriteId(agg, task) {
   } catch {
     file = null;
   }
-  const id = isObject(file) && isObject(file["record"]) ? file["record"]["id"] : undefined;
+  const record = isObject(file) && isObject(file["record"]) ? file["record"] : {};
+  const id = record["id"];
   if (typeof id !== "string" || id.length > WRITE_ID_MAX || !NAME.test(id))
     throw broken(`${path} is not an answer file deliver wrote (no write id in record.id)`);
-  return id;
+  return { id, questionSha256: String(record["question_sha256"] ?? "") };
 }
 
 /** @type {Record<string, (agg: string, args: string[]) => string>} */
 const COMMANDS = {
-  init(agg) {
+  init(agg, args) {
+    arity(args, 0, 0, "init");
     for (const dir of ["", "inbox", "inbox/handled", "answers", "answers/handled", "tags"])
       mkdirSync(join(agg, dir), { recursive: true, mode: 0o700 });
-    if (!existsSync(join(agg, "tasks.json"))) writeState(agg, "tasks.json", "tasks", new Map());
-    if (!existsSync(join(agg, "holds.json"))) writeState(agg, "holds.json", "holds", new Map());
-    if (!existsSync(join(agg, "queued.json"))) writeState(agg, "queued.json", "queued", []);
-    return "";
+    return withLock(agg, () => {
+      if (!existsSync(join(agg, "tasks.json"))) writeState(agg, "tasks.json", "tasks", new Map());
+      if (!existsSync(join(agg, "holds.json"))) writeState(agg, "holds.json", "holds", new Map());
+      if (!existsSync(join(agg, "queued.json"))) writeState(agg, "queued.json", "queued", []);
+      return "";
+    });
   },
 
-  task(agg, [id, ...rest]) {
+  task(agg, args) {
+    const [id, ...rest] = arity(args, 1, Infinity, "task <task-id> <field>=<value>...");
     const task = taskArg(id);
     const given = fields(rest, TASK_TEXT);
-    const tasks = readEntries(agg, "tasks");
-    const entry = { detail: "", unstarted: false, ...tasks.get(task), ...given };
-    const problem = taskProblem(entry);
-    if (problem !== null)
+    const own = SUPERVISOR_ONLY.find((name) => Object.hasOwn(given, name));
+    if (own !== undefined)
       throw usage(
-        `task ${task}: ${problem}; agg-board.mjs feed would refuse it, so nothing was written`,
+        `task ${task}: ${own} is the supervisor's record of its own runs; a task made by hand cannot set it, so nothing was written`,
       );
-    tasks.set(task, entry);
-    writeState(agg, "tasks.json", "tasks", tasks);
-    return "";
+    return withLock(agg, () => {
+      const tasks = readEntries(agg, "tasks");
+      const entry = { detail: "", unstarted: false, ...tasks.get(task), ...given };
+      const problem = taskProblem(entry);
+      if (problem !== null)
+        throw usage(
+          `task ${task}: ${problem}; the board could not show it as given, so nothing was written`,
+        );
+      tasks.set(task, entry);
+      writeState(agg, "tasks.json", "tasks", tasks);
+      return "";
+    });
   },
 
-  "drop-task"(agg, [id]) {
+  "drop-task"(agg, args) {
+    const [id] = arity(args, 1, 1, "drop-task <task-id>");
     const task = taskArg(id);
-    const tasks = readEntries(agg, "tasks");
-    if (!tasks.delete(task)) throw usage(`no task ${task} in tasks.json`);
-    writeState(agg, "tasks.json", "tasks", tasks);
-    return "";
+    return withLock(agg, () => {
+      const tasks = readEntries(agg, "tasks");
+      if (!tasks.delete(task)) throw usage(`no task ${task} in tasks.json`);
+      writeState(agg, "tasks.json", "tasks", tasks);
+      return "";
+    });
   },
 
-  tag(agg, [id, topic]) {
+  tag(agg, args) {
+    const [id, topic] = arity(args, 2, 2, "tag <task-id> <topic-id>");
     const task = taskArg(id);
     const line = `${nameArg("topic", topic, TOPIC_MAX)} ${isoNow()}\n`;
     appendFileSync(join(agg, "tags", task), line, { mode: 0o600 });
     return "";
   },
 
-  ledger(agg, [event, id, ...rest]) {
-    if (event === undefined || event === "") throw usage("ledger needs an event");
+  ledger(agg, args) {
+    const [event, id, ...rest] = arity(
+      args,
+      2,
+      Infinity,
+      "ledger <event> <task-id> [<field>=<value>...]",
+    );
+    if (event === undefined || !EVENTS.includes(event))
+      throw usage(
+        `the board knows no ledger event ${String(event)}: give one of ${EVENTS.join(", ")}`,
+      );
     const task = taskArg(id);
     const extra = fields(rest, LEDGER_TEXT);
     const own = LEDGER_OWN.find((name) => Object.hasOwn(extra, name));
     if (own !== undefined) throw usage(`ledger sets ${own} itself; leave ${own}= out`);
+    if (event === "task.status" && !Object.hasOwn(extra, "state"))
+      throw usage(`task.status needs state=<one of ${STATES.join(", ")}>`);
+    if (Object.hasOwn(extra, "state") && !isState(extra["state"]))
+      throw usage(`state must be one of ${STATES.join(", ")}, not ${String(extra["state"])}`);
     const record = { v: 1, ts: Math.floor(Date.now() / 1000), event, task, ...extra };
     appendFileSync(join(agg, "ledger.jsonl"), `${JSON.stringify(record)}\n`, { mode: 0o600 });
     return "";
   },
 
-  hold(agg, [id, title, question, onAnswer = "release"]) {
+  hold(agg, args) {
+    const form = "hold <task-id> <title> <question> [release|close]";
+    const [id, title = "", question = "", onAnswer = "release"] = arity(args, 3, 4, form);
     const task = taskArg(id);
-    if (title === undefined || question === undefined)
-      throw usage("hold <task-id> <title> <question> [release|close]");
+    if (title.trim() === "") throw usage("hold needs a title that is not blank");
+    if (question.trim() === "") throw usage("hold needs a question that is not blank");
     if (question.includes(OPTIONS) && optionsOf(question).length === 0)
       throw usage(
         `the board reads options only from the question's last line, as ${OPTIONS}A | B (two or more, split by " | ")`,
       );
     if (onAnswer !== "release" && onAnswer !== "close")
       throw usage(`on_answer must be release or close, not ${onAnswer}`);
-    const holds = readEntries(agg, "holds");
-    if (existsSync(join(agg, "answers", `${task}.json`)))
-      throw usage(`answers/${task}.json is still there: run close-hold ${task} first`);
-    holds.set(task, {
-      state: "open",
-      title,
-      question,
-      on_answer: onAnswer,
-      hold_set: isoNow(),
-      origin: "",
-      hold_bucket: "live",
-      hold_until: null,
-      unresolved_blocker_ids: [],
+    return withLock(agg, () => {
+      if (!readEntries(agg, "tasks").has(task))
+        throw usage(
+          `no task ${task} in tasks.json: run task ${task} kind=<word> state=<state> first`,
+        );
+      const holds = readEntries(agg, "holds");
+      if (existsSync(join(agg, "answers", `${task}.json`)))
+        throw usage(`answers/${task}.json is still there: run close-hold ${task} first`);
+      holds.set(task, {
+        state: "open",
+        title,
+        question,
+        on_answer: onAnswer,
+        hold_set: isoNow(),
+        origin: "",
+        hold_bucket: "live",
+        hold_until: null,
+        unresolved_blocker_ids: [],
+      });
+      writeState(agg, "holds.json", "holds", holds);
+      return `question_sha256 ${sha256(question)}\n`;
     });
-    writeState(agg, "holds.json", "holds", holds);
-    return `question_sha256 ${createHash("sha256").update(question).digest("hex")}\n`;
   },
 
-  "close-hold"(agg, [id]) {
+  "close-hold"(agg, args) {
+    const [id] = arity(args, 1, 1, "close-hold <task-id>");
     const task = taskArg(id);
-    const holds = readEntries(agg, "holds");
-    const hold = holds.get(task);
-    if (hold === undefined) throw usage(`no hold for task ${task} in holds.json`);
-    const writeId = answerWriteId(agg, task);
-    hold["state"] = "closed";
-    writeState(agg, "holds.json", "holds", holds);
-    if (writeId === null) return "";
-    const handled = `${task}.${writeId}.json`;
-    renameSync(join(agg, "answers", `${task}.json`), join(agg, "answers", "handled", handled));
-    return `moved answers/${task}.json to answers/handled/${handled}\n`;
+    return withLock(agg, () => {
+      const holds = readEntries(agg, "holds");
+      const hold = holds.get(task);
+      if (hold === undefined) throw usage(`no hold for task ${task} in holds.json`);
+      const answer = answerOf(agg, task);
+      const current = answer === null || answer.questionSha256 === sha256(String(hold["question"]));
+      if (current) {
+        hold["state"] = "closed";
+        writeState(agg, "holds.json", "holds", holds);
+      }
+      if (answer === null) return "";
+      const handled = `${task}.${answer.id}.json`;
+      renameSync(join(agg, "answers", `${task}.json`), join(agg, "answers", "handled", handled));
+      const moved = `moved answers/${task}.json to answers/handled/${handled}`;
+      if (current) return `${moved}\n`;
+      return `${moved}: it answers an earlier question, not the one the hold asks now; the hold stays ${String(hold["state"])}\n`;
+    });
   },
 
-  show(agg) {
+  show(agg, args) {
+    arity(args, 0, 0, "show");
     return /** @type {const} */ ([
       ["tasks.json", "tasks"],
       ["holds.json", "holds"],

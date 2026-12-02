@@ -17,7 +17,10 @@ plays it by hand takes its place everywhere below that says "supervisor":
 `bin/agg-state.mjs` makes the directories, writes the four files and the
 tag lines, and moves an answer into `answers/handled/` when it closes a hold;
 that person moves files into `inbox/handled/`. Neither runs while the
-supervisor does (README, "Running without the supervisor"). The TypeScript
+supervisor does (README, "Running without the supervisor"). Each
+`agg-state.mjs` run that rewrites a whole file holds `agg/.agg-state.lock`
+(made with `wx`) while it reads and writes, so runs started together take
+turns; the name starts with `.`, so readers skip it. The TypeScript
 types for every format below are in `src/state-files.ts`.
 
 ## Layout and permissions
@@ -77,7 +80,9 @@ name that does.
 - `title`, `repo`, `session_id`, `worktree`, `branch`, `pr_url`, `model`
   (the model the worker's session named in its start message) and
   `cost_usd_estimate` are the supervisor's; the board program never reads
-  them and never reports them.
+  them and never reports them. They record the supervisor's own runs, and
+  it acts on `repo`, `session_id`, `worktree`, `branch` and `pr_url` when it
+  starts, so `agg-state.mjs` sets only `title` of them.
 
 ## `holds.json`
 

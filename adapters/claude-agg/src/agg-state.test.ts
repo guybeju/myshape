@@ -6,7 +6,7 @@
  * program the board runs (feed and deliver), so the formats are checked
  * against that program, not only against the spec.
  */
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -16,14 +16,15 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { PACKAGE_DIR, type Run, runProgram } from "./test-home.js";
+import { PACKAGE_DIR, type Run, runProgram, snapshot } from "./test-home.js";
 
 const AGG_STATE = join(PACKAGE_DIR, "bin", "agg-state.mjs");
 const WATCH = join(PACKAGE_DIR, "bin", "agg-watch-inbox.mjs");
@@ -48,6 +49,31 @@ function envWith(myshapeHome: string | null): NodeJS.ProcessEnv {
 
 function run(args: string[], myshapeHome: string | null = home): Run {
   return runProgram(home, args, "", AGG_STATE, envWith(myshapeHome));
+}
+
+/** Runs agg-state without waiting for it, so several runs overlap. */
+function runAsync(args: string[]): Promise<Run> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [AGG_STATE, ...args], {
+      env: envWith(home),
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => {
+      stdout += chunk;
+    });
+    child.stderr.on("data", (chunk: string) => {
+      stderr += chunk;
+    });
+    child.on("error", reject);
+    child.on("close", (status) => {
+      resolve({ status, stdout, stderr });
+    });
+  });
 }
 
 function ok(args: string[]): string {
@@ -128,6 +154,36 @@ describe("agg-state.mjs: the home and exit codes", SPAWNS, () => {
     }
     expect(existsSync(agg())).toBe(false);
   });
+
+  it("refuses with exit 2 more or fewer arguments than a command takes, and writes nothing", () => {
+    expect(fails(["init", "extra"], 2)).toMatch(/usage: agg-state\.mjs init\n$/);
+    expect(existsSync(agg())).toBe(false);
+    ok(["init"]);
+    ok(["task", "a", "kind=ship", "state=working"]);
+    ok(["task", "b", "kind=ship", "state=working"]);
+    ok(["hold", "a", "title", "question"]);
+    const before = snapshot(agg());
+    for (const args of [
+      ["init", "extra"],
+      ["task"],
+      ["drop-task"],
+      ["drop-task", "a", "b"],
+      ["tag", "a"],
+      ["tag", "a", "topic-a", "extra"],
+      ["ledger", "task.dispatched"],
+      ["hold", "b", "title"],
+      ["hold", "b", "title", "question", "release", "extra"],
+      ["close-hold"],
+      ["close-hold", "a", "b"],
+      ["show", "extra"],
+    ]) {
+      const stderr = fails(args, 2);
+      expect(stderr).toMatch(
+        new RegExp(`argument\\(s\\) given; usage: agg-state\\.mjs ${args[0]}`),
+      );
+    }
+    expect(snapshot(agg())).toEqual(before);
+  });
 });
 
 describe("agg-state.mjs init", SPAWNS, () => {
@@ -167,24 +223,23 @@ describe("agg-state.mjs task", SPAWNS, () => {
 
   it("merges later fields into the task and keeps the rest", () => {
     ok(["task", "t1", "kind=ship", "state=working", "detail=first"]);
-    ok(["task", "t1", "detail=second", "pr_url=https://example.invalid/pull/1"]);
+    ok(["task", "t1", "detail=second", "title=Second title"]);
     const task = tasksOf()["t1"];
     expect(task?.["kind"]).toBe("ship");
     expect(task?.["detail"]).toBe("second");
-    expect(task?.["pr_url"]).toBe("https://example.invalid/pull/1");
+    expect(task?.["title"]).toBe("Second title");
   });
 
   it("keeps a text field as text, reads another value as JSON when it is JSON, and keeps '='", () => {
-    ok(["task", "t1", "kind=ship", "state=working", "detail=42", "title=true", "model=null"]);
-    ok(["task", "t1", "unstarted=true", "cost_usd_estimate=0.42", "pr_url=null", "repo=a=b"]);
+    ok(["task", "t1", "kind=ship", "state=working", "detail=42", "title=true"]);
+    expect(tasksOf()["t1"]).toMatchObject({ detail: "42", title: "true" });
+    ok(["task", "t1", "unstarted=true", "weight=0.42", "note=null", "title=a=b"]);
     expect(tasksOf()["t1"]).toMatchObject({
       detail: "42",
-      title: "true",
-      model: "null",
+      title: "a=b",
       unstarted: true,
-      cost_usd_estimate: 0.42,
-      pr_url: null,
-      repo: "a=b",
+      weight: 0.42,
+      note: null,
     });
   });
 
@@ -206,12 +261,14 @@ describe("agg-state.mjs task", SPAWNS, () => {
     expect(readJson("tasks.json")).toEqual({ v: 1, tasks: {} });
   });
 
-  it("refuses with exit 2 every entry agg-board.mjs feed would refuse, and writes nothing", () => {
+  it("refuses with exit 2 every entry the board could not show as given, and writes nothing", () => {
     const refused: [string[], RegExp][] = [
       [["state=working"], /kind must be a non-empty word/],
-      [["kind=ship"], /state must be a non-empty word/],
+      [["kind=ship"], /state must be one of working, paused, blocked, failed, done/],
       [["kind=", "state=working"], /kind must be a non-empty word/],
-      [["kind=ship", "state="], /state must be a non-empty word/],
+      [["kind=ship", "state="], /state must be one of/],
+      [["kind=ship", "state=running"], /state must be one of/],
+      [["kind=ship", "state=Working"], /state must be one of/],
       [["kind=secondmate", "state=working"], /kind cannot be secondmate/],
       [["kind=ship", "state=working", "unstarted=yes"], /unstarted must be true or false/],
       [["kind=ship", "state=working", "unstarted=null"], /unstarted must be true or false/],
@@ -220,13 +277,41 @@ describe("agg-state.mjs task", SPAWNS, () => {
     for (const [given, message] of refused) {
       const stderr = fails(["task", "t1", ...given], 2);
       expect(stderr).toMatch(message);
-      expect(stderr).toMatch(/feed would refuse it, so nothing was written/);
+      expect(stderr).toMatch(/could not show it as given, so nothing was written/);
     }
     expect(readJson("tasks.json")).toEqual({ v: 1, tasks: {} });
     ok(["task", "t1", "kind=ship", "state=working"]);
     const before = readFileSync(agg("tasks.json"), "utf8");
     fails(["task", "t1", "kind="], 2);
     fails(["task", "t1", "state="], 2);
+    fails(["task", "t1", "state=stuck"], 2);
+    expect(readFileSync(agg("tasks.json"), "utf8")).toBe(before);
+    for (const state of ["paused", "blocked", "failed", "done"]) {
+      ok(["task", "t1", `state=${state}`]);
+      expect(tasksOf()["t1"]?.["state"]).toBe(state);
+    }
+  });
+
+  it("refuses with exit 2 each field only the supervisor sets, new task or not, and writes nothing", () => {
+    ok(["task", "t1", "kind=ship", "state=working"]);
+    const before = readFileSync(agg("tasks.json"), "utf8");
+    for (const pair of [
+      "repo=owner/name",
+      "session_id=abc",
+      "worktree=/tmp/t1",
+      "branch=agg/t1",
+      "pr_url=https://example.invalid/pull/1",
+      "pr_url=null",
+      "model=opus",
+      "cost_usd_estimate=0.42",
+    ]) {
+      const field = pair.slice(0, pair.indexOf("="));
+      for (const id of ["t1", "t2"]) {
+        const stderr = fails(["task", id, "kind=ship", "state=working", pair], 2);
+        expect(stderr).toMatch(new RegExp(`${field} is the supervisor's`));
+        expect(stderr).toMatch(/a task made by hand cannot set it, so nothing was written/);
+      }
+    }
     expect(readFileSync(agg("tasks.json"), "utf8")).toBe(before);
   });
 
@@ -249,6 +334,7 @@ describe("agg-state.mjs task", SPAWNS, () => {
     const before = readFileSync(agg("tasks.json"), "utf8");
     expect(fails(["drop-task", "t2"], 2)).toMatch(/no task t2/);
     expect(readFileSync(agg("tasks.json"), "utf8")).toBe(before);
+    expect(existsSync(agg(".agg-state.lock"))).toBe(false);
   });
 });
 
@@ -275,6 +361,7 @@ describe("agg-state.mjs: a state file that is not the spec's format", SPAWNS, ()
   });
 
   it("refuses a holds.json that is not a v 1 object or not valid JSON", () => {
+    ok(["task", "t1", "kind=ship", "state=working"]);
     refusesBroken("holds.json", "{}", ["hold", "t1", "title", "question"], /is not a v 1 object/);
     refusesBroken("holds.json", '{"v":1,"holds":{', ["close-hold", "t1"], /is not valid JSON/);
   });
@@ -284,6 +371,7 @@ describe("agg-state.mjs: a state file that is not the spec's format", SPAWNS, ()
   });
 
   it("close-hold refuses an answer file with no write id and leaves the hold open", () => {
+    ok(["task", "t1", "kind=ship", "state=working"]);
     ok(["hold", "t1", "title", "question"]);
     writeFileSync(agg("answers", "t1.json"), '{"v":1,"record":{}}\n');
     const stderr = fails(["close-hold", "t1"], 1);
@@ -348,11 +436,30 @@ describe("agg-state.mjs ledger", SPAWNS, () => {
     fails(["ledger", "", "t1"], 2);
     expect(existsSync(agg("ledger.jsonl"))).toBe(false);
   });
+
+  it("refuses with exit 2 an event the board does not know, and a state it does not know", () => {
+    for (const event of ["task.started", "Task.status", "stall.nudge", "x"]) {
+      expect(fails(["ledger", event, "t1"], 2)).toMatch(/the board knows no ledger event/);
+    }
+    expect(fails(["ledger", "task.status", "t1", "text=hi"], 2)).toMatch(
+      /task\.status needs state=/,
+    );
+    for (const event of ["task.status", "task.dispatched"]) {
+      expect(fails(["ledger", event, "t1", "state=running", "text=hi"], 2)).toMatch(
+        /state must be one of working, paused, blocked, failed, done/,
+      );
+    }
+    expect(existsSync(agg("ledger.jsonl"))).toBe(false);
+    ok(["ledger", "task.cleaned_up", "t1"]);
+    ok(["ledger", "task.status", "t1", "state=done"]);
+    expect(lines(agg("ledger.jsonl"))).toHaveLength(2);
+  });
 });
 
 describe("agg-state.mjs hold and close-hold", SPAWNS, () => {
   beforeEach(() => {
     ok(["init"]);
+    for (const id of ["t1", "t2", "t3"]) ok(["task", id, "kind=ship", "state=working"]);
   });
 
   it("opens a hold with the board's defaults and prints its question's SHA-256", () => {
@@ -399,6 +506,19 @@ describe("agg-state.mjs hold and close-hold", SPAWNS, () => {
     expect(readJson("holds.json")).toEqual({ v: 1, holds: {} });
   });
 
+  it("refuses with exit 2 a task not in tasks.json, and a blank title or question", () => {
+    expect(fails(["hold", "t9", "title", "question"], 2)).toMatch(
+      /no task t9 in tasks\.json: run task t9 .* first/,
+    );
+    for (const title of ["", "  "]) {
+      expect(fails(["hold", "t1", title, "question"], 2)).toMatch(/a title that is not blank/);
+    }
+    for (const question of ["", " \n "]) {
+      expect(fails(["hold", "t1", "title", question], 2)).toMatch(/a question that is not blank/);
+    }
+    expect(readJson("holds.json")).toEqual({ v: 1, holds: {} });
+  });
+
   it("replaces the task's open hold with a new one", () => {
     ok(["hold", "t1", "first", "first question"]);
     ok(["hold", "t1", "second", "second question"]);
@@ -434,11 +554,109 @@ describe("agg-state.mjs hold and close-hold", SPAWNS, () => {
     expect(readFileSync(agg("answers", "handled", "t1.w-a-1.json"), "utf8")).toBe(answer);
   });
 
+  it("close-hold sets aside an answer to an earlier question and leaves the hold open", () => {
+    ok(["hold", "t1", "title", "question two"]);
+    const stale = landAnswer("t1", "w-a-1", "question one");
+    expect(ok(["close-hold", "t1"])).toBe(
+      "moved answers/t1.json to answers/handled/t1.w-a-1.json: it answers an earlier question, not the one the hold asks now; the hold stays open\n",
+    );
+    expect(holdsOf()["t1"]?.["state"]).toBe("open");
+    expect(existsSync(agg("answers", "t1.json"))).toBe(false);
+    expect(readFileSync(agg("answers", "handled", "t1.w-a-1.json"), "utf8")).toBe(stale);
+
+    writeFileSync(agg("answers", "t1.json"), '{"v":1,"record":{"v":1,"id":"w-a-2"}}\n');
+    expect(ok(["close-hold", "t1"])).toMatch(/t1\.w-a-2\.json: it answers an earlier question/);
+    expect(holdsOf()["t1"]?.["state"]).toBe("open");
+
+    landAnswer("t1", "w-a-3", "question two");
+    expect(ok(["close-hold", "t1"])).toBe(
+      "moved answers/t1.json to answers/handled/t1.w-a-3.json\n",
+    );
+    expect(holdsOf()["t1"]?.["state"]).toBe("closed");
+  });
+
   it("close-hold refuses a task with no hold with exit 2 and writes nothing", () => {
     ok(["hold", "t1", "title", "question"]);
     const before = readFileSync(agg("holds.json"), "utf8");
     expect(fails(["close-hold", "t2"], 2)).toMatch(/no hold for task t2/);
     expect(readFileSync(agg("holds.json"), "utf8")).toBe(before);
+  });
+});
+
+describe("agg-state.mjs: the lock", SPAWNS, () => {
+  const lock = (): string => agg(".agg-state.lock");
+  const LOCKED = `${process.pid} ${hostname()} 0123456789abcdef\n`;
+
+  beforeEach(() => {
+    ok(["init"]);
+  });
+
+  it(
+    "lets runs started together take turns, so none loses another's write",
+    {
+      timeout: 120_000,
+    },
+    async () => {
+      const ids = Array.from({ length: 16 }, (_, index) => `p${index}`);
+      const tasks = await Promise.all(
+        ids.map((id) => runAsync(["task", id, "kind=ship", "state=working"])),
+      );
+      const holds = await Promise.all(
+        ids.map((id) => runAsync(["hold", id, `title ${id}`, `question ${id}`])),
+      );
+      for (const result of [...tasks, ...holds]) {
+        expect(result.stderr).toBe("");
+        expect(result.status).toBe(0);
+      }
+      expect(Object.keys(tasksOf()).toSorted()).toEqual(ids.toSorted());
+      expect(Object.keys(holdsOf()).toSorted()).toEqual(ids.toSorted());
+      expect(existsSync(lock())).toBe(false);
+    },
+  );
+
+  it("waits while another run holds the lock, and goes on once it is gone", async () => {
+    writeFileSync(lock(), LOCKED);
+    const waiting = runAsync(["task", "t1", "kind=ship", "state=working"]);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(tasksOf()).toEqual({});
+    rmSync(lock());
+    const result = await waiting;
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+    expect(Object.keys(tasksOf())).toEqual(["t1"]);
+  });
+
+  it("exits 2 with a retry hint and writes nothing when the lock stays taken", () => {
+    writeFileSync(lock(), LOCKED);
+    const before = readFileSync(agg("tasks.json"), "utf8");
+    const started = Date.now();
+    expect(fails(["task", "t1", "kind=ship", "state=working"], 2)).toMatch(
+      new RegExp(
+        `is held by another agg-state run \\(pid ${process.pid}\\); nothing was written: run the command again`,
+      ),
+    );
+    expect(Date.now() - started).toBeGreaterThanOrEqual(4000);
+    expect(readFileSync(agg("tasks.json"), "utf8")).toBe(before);
+    expect(readFileSync(lock(), "utf8")).toBe(LOCKED);
+    ok(["ledger", "task.dispatched", "t1"]);
+    ok(["tag", "t1", "topic-a"]);
+  });
+
+  it("takes over a lock whose run was killed", () => {
+    const dead = spawnSync(process.execPath, ["-e", ""]).pid;
+    writeFileSync(lock(), `${dead} ${hostname()} 0123456789abcdef\n`);
+    ok(["task", "t1", "kind=ship", "state=working"]);
+    expect(Object.keys(tasksOf())).toEqual(["t1"]);
+    expect(existsSync(lock())).toBe(false);
+  });
+
+  it("takes over a lock older than 60 seconds, even when its pid runs", () => {
+    writeFileSync(lock(), LOCKED);
+    const old = new Date(Date.now() - 120_000);
+    utimesSync(lock(), old, old);
+    ok(["task", "t1", "kind=ship", "state=working"]);
+    expect(Object.keys(tasksOf())).toEqual(["t1"]);
+    expect(existsSync(lock())).toBe(false);
   });
 });
 
