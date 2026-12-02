@@ -36,16 +36,29 @@ export const GIT_CONFIG_NAME = ".gitconfig";
 const CONTROL = /[\p{Cc}\u2028\u2029]/u;
 const EMAIL = /^[^\s@<>"\\]+@[^\s@<>"\\.]+(?:\.[^\s@<>"\\.]+)+$/u;
 
-/** What is wrong with `value` as `key`, or undefined when nothing is. */
-function problem(key: "name" | "email", value: string): string | undefined {
+/** What is wrong with `value` as any one-line git value of at most `max` code points. */
+function lineProblem(value: string, max: number): string | undefined {
   if (value.trim() === "") return "is not set";
   if (/[\n\r]/u.test(value)) return "has more than one line";
   if (CONTROL.test(value)) return "holds a control character";
-  const max = key === "name" ? NAME_MAX : EMAIL_MAX;
   if ([...value].length > max) return `is longer than ${max} characters`;
-  if (key === "name" && /[<>]/u.test(value)) return "holds < or >";
-  if (key === "email" && !EMAIL.test(value)) return "is not an address like you@example.com";
   return undefined;
+}
+
+/** Each key's length limit and the shape its value must have besides. */
+const RULES = {
+  name: { max: NAME_MAX, fits: (value: string) => !/[<>]/u.test(value), else: "holds < or >" },
+  email: {
+    max: EMAIL_MAX,
+    fits: (value: string) => EMAIL.test(value),
+    else: "is not an address like you@example.com",
+  },
+} as const;
+
+/** What is wrong with `value` as `key`, or undefined when nothing is. */
+function problem(key: "name" | "email", value: string): string | undefined {
+  const rule = RULES[key];
+  return lineProblem(value, rule.max) ?? (rule.fits(value) ? undefined : rule.else);
 }
 
 /** The one-line refusal for `key`, naming the two ways to set it; never the value itself. */
