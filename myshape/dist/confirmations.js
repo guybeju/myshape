@@ -1,3 +1,9 @@
+// The captain's confirmations that the board may run a program it cannot
+// vouch for (contracts section 7): each one binds the program's path to the
+// SHA-256 of its bytes and of the binding file's bytes when it was confirmed,
+// so a change to either asks again. Written only by the page's confirm action,
+// through store.ts commitChange, into data/myshape/confirmations.json.
+import path from "node:path";
 export function emptyConfirmations() {
     return { v: 1, entries: [] };
 }
@@ -7,7 +13,7 @@ export function isConfirmed(store, program, sha256, bindingSha256) {
 }
 /** Records the captain's confirmation of one program's bytes under one binding. */
 export function confirmProgram(store, input, now) {
-    if (!input.path.startsWith("/") || !SHA.test(input.sha256) || !SHA.test(input.binding_sha256))
+    if (!path.isAbsolute(input.path) || !SHA.test(input.sha256) || !SHA.test(input.binding_sha256))
         return { ok: false, code: "usage", line: "確認需要程式的完整路徑與兩個 SHA-256。" };
     if (isConfirmed(store, input.path, input.sha256, input.binding_sha256))
         return { ok: true, changed: false, store, line: `ok 已經確認過 ${input.path}` };

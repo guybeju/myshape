@@ -6,6 +6,7 @@
 // outbox record the journal still lacks. The one change without a record is
 // the board's memory of what it saw (lifecycle.ts LifecycleMemory).
 import fs from "node:fs";
+import path from "node:path";
 import { isRecord, readJsonFile, stringField, stringRecord, textField, writeFileAtomic, } from "./files.js";
 import { OPTIONAL_TEXT_FIELDS, stampRecord } from "./records.js";
 import { GOAL_MAX, HISTORY_ACTORS, HISTORY_KINDS, QUEUES, QUEUE_LABEL, TODO_STATES, emptyState, isQueue, oneLine, } from "./topics.js";
@@ -621,7 +622,7 @@ function parseConfirmation(raw) {
     const program = stringField(raw, "path");
     const sha256 = stringField(raw, "sha256");
     const bindingSha256 = stringField(raw, "binding_sha256");
-    if (program === null || !program.startsWith("/"))
+    if (program === null || !path.isAbsolute(program))
         return null;
     if (sha256 === null || !SHA256.test(sha256))
         return null;

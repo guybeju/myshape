@@ -3,6 +3,7 @@
 // SHA-256 of its bytes and of the binding file's bytes when it was confirmed,
 // so a change to either asks again. Written only by the page's confirm action,
 // through store.ts commitChange, into data/myshape/confirmations.json.
+import path from "node:path";
 import type { Frozen, Records } from "./records.js";
 
 export interface Confirmation {
@@ -61,7 +62,7 @@ export function confirmProgram(
   input: ConfirmInput,
   now: string,
 ): ConfirmResult {
-  if (!input.path.startsWith("/") || !SHA.test(input.sha256) || !SHA.test(input.binding_sha256))
+  if (!path.isAbsolute(input.path) || !SHA.test(input.sha256) || !SHA.test(input.binding_sha256))
     return { ok: false, code: "usage", line: "確認需要程式的完整路徑與兩個 SHA-256。" };
   if (isConfirmed(store, input.path, input.sha256, input.binding_sha256))
     return { ok: true, changed: false, store, line: `ok 已經確認過 ${input.path}` };
