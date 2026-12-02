@@ -129,6 +129,20 @@ export function launchFor(program, args, platform = process.platform) {
     }
     return { file: program, args };
 }
+/**
+ * How every program runs: the fixed environment, a timeout, bounded output,
+ * and no window. The service has no console of its own, so on Windows each
+ * child would otherwise open a console window that flashes for every feed.
+ */
+export function programOptions(home, timeoutMs) {
+    return {
+        env: programEnv(process.env, home),
+        timeout: timeoutMs,
+        maxBuffer: MAX_OUTPUT_BYTES,
+        encoding: "utf8",
+        windowsHide: true,
+    };
+}
 export function commandRunner(config, gate) {
     return (command, timeoutMs) => new Promise((resolve) => {
         let role;
@@ -147,12 +161,7 @@ export function commandRunner(config, gate) {
             return;
         }
         const launch = launchFor(allowed.program, invocation.args);
-        const child = execFile(launch.file, launch.args, {
-            env: programEnv(process.env, config.home),
-            timeout: timeoutMs,
-            maxBuffer: MAX_OUTPUT_BYTES,
-            encoding: "utf8",
-        }, (error, stdout, stderr) => {
+        const child = execFile(launch.file, launch.args, programOptions(config.home, timeoutMs), (error, stdout, stderr) => {
             const code = error === null ? 0 : typeof error.code === "number" ? error.code : null;
             resolve({
                 code,

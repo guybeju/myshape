@@ -10,6 +10,7 @@ import {
   directTextProblem,
   invocationFor,
   launchFor,
+  programOptions,
   programEnv,
   roleFor,
 } from "./commands.js";
@@ -288,5 +289,16 @@ describe("commandRunner", () => {
     program("sleep 5");
     const slow = await run({ kind: "feed", home: "main", offset: 0, sha: "-" }, 200);
     expect(slow.code).toBeNull();
+  });
+});
+
+describe("programOptions", () => {
+  it("runs every program with no window, the fixed environment and the limits", () => {
+    const options = programOptions("/the/home", 5000);
+    expect(options.windowsHide).toBe(true);
+    expect(options.env["MYSHAPE_HOME"]).toBe("/the/home");
+    expect(options.timeout).toBe(5000);
+    expect(options.maxBuffer).toBe(4 * 1024 * 1024);
+    expect(options.encoding).toBe("utf8");
   });
 });

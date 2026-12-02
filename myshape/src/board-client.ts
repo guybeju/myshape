@@ -139,7 +139,8 @@ async function start(config: BoardConfig, paths: BoardPaths): Promise<HealthData
       "--port",
       String(config.port),
     ],
-    { detached: true, stdio: ["ignore", logFd, logFd], cwd: paths.runtimeDir },
+    // windowsHide: on Windows a detached child gets a console window of its own.
+    { detached: true, stdio: ["ignore", logFd, logFd], cwd: paths.runtimeDir, windowsHide: true },
   );
   child.unref();
   fs.closeSync(logFd);

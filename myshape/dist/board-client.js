@@ -122,7 +122,9 @@ async function start(config, paths) {
         config.exempt.length === 0 ? "-" : config.exempt.join(","),
         "--port",
         String(config.port),
-    ], { detached: true, stdio: ["ignore", logFd, logFd], cwd: paths.runtimeDir });
+    ], 
+    // windowsHide: on Windows a detached child gets a console window of its own.
+    { detached: true, stdio: ["ignore", logFd, logFd], cwd: paths.runtimeDir, windowsHide: true });
     child.unref();
     fs.closeSync(logFd);
     const deadline = Date.now() + READY_TIMEOUT_MS;
