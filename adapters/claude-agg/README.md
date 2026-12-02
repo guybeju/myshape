@@ -225,10 +225,10 @@ order new work is handed out in (`dispatch-order.ts`), and then:
   that for a linked worktree) and the session's own temporary directory,
   which the supervisor makes for each session alone (`/tmp/cagg-…`, its
   `TMPDIR` and `CLAUDE_CODE_TMPDIR`) and removes when the session ends. A
-  worker's also holds its git identity file, `.gitconfig`, named by
-  `GIT_CONFIG_GLOBAL` (with `GIT_CONFIG_NOSYSTEM=1`; `gitIdentity`, below),
-  which neither its commands (`denyWrite`) nor its file tools (deny rules)
-  may write. Its
+  worker's commands may also read the folder of its git identity file
+  (`gitIdentity`, below), which lies outside every path they may write; the
+  file is named in `denyWrite` too, and its file tools have deny rules for
+  it. Its
   file tools cannot write outside the worktree
   (`blockWritesOutsideWorkingDirectories`), have no read allow rule, so a
   read outside the worktree waits for an approval nobody gives, and are
@@ -538,9 +538,11 @@ as a repository cannot run it. Clone this repository once more for that.
      which value and from where, and the two ways to set it: `gitIdentity`
      here, or `git config --global user.name "Your Name"` (or `user.email`).
      Each worker session gets its own git configuration file holding only
-     that `[user]` name and email, mode 0600, in the session's temporary
-     directory, removed when the session ends. The worker cannot change,
-     remove or replace it. Workers' git reads it in
+     that `[user]` name and email, mode 0400, named by `GIT_CONFIG_GLOBAL`
+     (with `GIT_CONFIG_NOSYSTEM=1`), in a folder of its own, mode 0700, under
+     `.claude-agg-identity` in `worktreeRoot`, beside the worktrees and
+     outside every path a worker may write. The folder is removed when the
+     session ends. The worker cannot change, remove or replace it. Workers' git reads it in
      place of your global configuration and reads no system configuration,
      so a credential helper, `commit.gpgsign` or any other setting of your
      global or system git configuration does not apply to their commits. A

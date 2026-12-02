@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir as systemTmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { afterAll, describe, expect, it, vi } from "vitest";
 
@@ -195,7 +195,7 @@ describe("one worker end to end", () => {
     supervisor.close();
   });
 
-  it("gives a worker its own git identity file, kept from its writes and removed with its temporary directory", async () => {
+  it("gives a worker its own git identity file, in a folder of its own outside every path it may write, removed after", async () => {
     const gate = new Gate();
     const world = new World({ normal: ["build"] });
     world.query.planner.push({ messages: [init("p1", "default"), result(BUILD_PLAN, 0.01)] });
@@ -203,22 +203,34 @@ describe("one worker end to end", () => {
     const supervisor = await world.start();
     supervisor.tick();
     await vi.waitFor(() => expect(world.query.calls).toHaveLength(2));
-    const env = world.query.calls[1]?.options.env ?? {};
-    const file = join(env["TMPDIR"] ?? "", ".gitconfig");
-    expect(env["GIT_CONFIG_GLOBAL"]).toBe(file);
+    const options = world.query.calls[1]?.options;
+    if (options === undefined) throw new Error("no worker session");
+    const env = options.env;
+    const file = env["GIT_CONFIG_GLOBAL"] ?? "";
+    const folder = dirname(file);
+    expect(dirname(folder)).toBe(join(world.root, ".claude-agg-identity"));
     expect(env["GIT_CONFIG_NOSYSTEM"]).toBe("1");
     expect(readFileSync(file, "utf8")).toBe(
       '[user]\n\tname = "claude-agg test"\n\temail = "agg-test@example.invalid"\n',
     );
-    expect(statSync(file).mode & 0o777).toBe(0o600);
-    const options = world.query.calls[1]?.options;
-    expect(options?.settings).toMatchObject({ sandbox: { filesystem: { denyWrite: [file] } } });
-    expect(options?.disallowedTools).toEqual(
+    expect(statSync(file).mode & 0o777).toBe(0o400);
+    expect(statSync(folder).mode & 0o777).toBe(0o700);
+    const filesystem = (options.settings as { sandbox: { filesystem: Record<string, string[]> } })
+      .sandbox.filesystem;
+    const writable = [...(filesystem["allowWrite"] ?? []), options.cwd ?? "", env["TMPDIR"] ?? ""];
+    for (const path of [file, folder]) {
+      for (const dir of writable) {
+        expect(path === dir || path.startsWith(`${dir}/`), `${path} in ${dir}`).toBe(false);
+      }
+    }
+    expect(filesystem["allowRead"]).toContain(folder);
+    expect(filesystem["denyWrite"]).toEqual([file]);
+    expect(options.disallowedTools).toEqual(
       expect.arrayContaining([`Edit(/${file})`, `Write(/${file})`]),
     );
     gate.open();
     await supervisor.idle();
-    expect(existsSync(file), "removed with the session's directory").toBe(false);
+    expect(existsSync(folder), "removed when the session ended").toBe(false);
     for (const call of world.commands.calls)
       expect(call.env).not.toHaveProperty("GIT_CONFIG_GLOBAL");
     supervisor.close();

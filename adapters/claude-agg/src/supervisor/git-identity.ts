@@ -1,12 +1,15 @@
 // The author a worker's commits carry. The supervisor finds it once, at
 // start, outside any sandbox: the settings' gitIdentity, else its own
 // `git config --global` (user.name and user.email, nothing else). Each worker
-// session gets a git config file holding only that identity, in the
-// session's own temporary directory, named by GIT_CONFIG_GLOBAL in the
-// session's environment (session-options.ts). Workers so need no read of the
-// user's ~/.gitconfig, and nothing else of it reaches them.
+// session gets a git config file holding only that identity, named by
+// GIT_CONFIG_GLOBAL in the session's environment (session-options.ts). Workers
+// so need no read of the user's ~/.gitconfig, and nothing else of it reaches
+// them. git outside the sandbox (Claude Code's own) reads that file too, so
+// it lies in a folder of its own under the worktree root, outside every path
+// the worker's commands may write: not its worktree, not its temporary
+// directory, not the sandbox's default write paths.
 
-import { writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { PlainEnv, RunCommand } from "./commands.js";
@@ -26,7 +29,7 @@ export type CheckedIdentity = GitIdentity & { readonly [checked]: true };
 export const NAME_MAX = 128;
 export const EMAIL_MAX = 254;
 
-/** The file's name in the session's temporary directory. */
+/** The file's name in the session's identity folder. */
 export const GIT_CONFIG_NAME = ".gitconfig";
 
 /** Control characters (C0, DEL, C1) and the Unicode line and paragraph separators. */
@@ -133,20 +136,34 @@ export function gitConfigText(identity: CheckedIdentity): string {
   return `[user]\n\tname = ${quoted(identity.name)}\n\temail = ${quoted(identity.email)}\n`;
 }
 
-/** The identity file's path in the session's temporary directory `dir`. */
+/** The folder in the worktree root that holds each worker session's identity folder. */
+export const IDENTITY_ROOT = ".claude-agg-identity";
+
+/**
+ * A new folder for one worker session's identity file, mode 0700, in
+ * IDENTITY_ROOT of `worktreeRoot` (made 0700 when missing). The supervisor
+ * removes it when the session ends.
+ */
+export function makeIdentityDir(worktreeRoot: string): string {
+  const parent = join(worktreeRoot, IDENTITY_ROOT);
+  mkdirSync(parent, { recursive: true, mode: 0o700 });
+  return mkdtempSync(join(parent, "s-"));
+}
+
+/** The identity file's path in the session's identity folder `dir`. */
 export function gitConfigPath(dir: string): string {
   return join(dir, GIT_CONFIG_NAME);
 }
 
 /**
- * Writes the identity file in the session's temporary directory `dir`, mode
- * 0600, refusing one already there; it goes when the directory does.
+ * Writes the identity file in the session's identity folder `dir`, mode 0400,
+ * refusing one already there; it goes when the folder does.
  *
  * Returns:
  *   The file's path.
  */
 export function writeGitConfig(dir: string, identity: CheckedIdentity): string {
   const path = gitConfigPath(dir);
-  writeFileSync(path, gitConfigText(identity), { mode: 0o600, flag: "wx" });
+  writeFileSync(path, gitConfigText(identity), { mode: 0o400, flag: "wx" });
   return path;
 }

@@ -101,7 +101,7 @@ import { checkSettings, takeLock, type RepoSetting, type Settings } from "./sett
 import { StateStore, type PlannedTask } from "./state-store.js";
 import { boardTodos, todoOps, type TodoOp } from "./todos.js";
 import { AUTH_SOURCE, redactor, type Credential } from "./credential.js";
-import { writeGitConfig, type CheckedIdentity } from "./git-identity.js";
+import { makeIdentityDir, writeGitConfig, type CheckedIdentity } from "./git-identity.js";
 
 export interface Deps {
   query: QueryFn;
@@ -1425,9 +1425,10 @@ export class Supervisor {
     const abort = this.sessionAbort();
     const prompt = new PromptStream(text);
     const tmpdir = sessionTmpdir(this.deps.tmpRoot);
-    writeGitConfig(tmpdir, this.deps.gitIdentity);
+    const identityDir = makeIdentityDir(this.settings.worktreeRoot);
+    const identityFile = writeGitConfig(identityDir, this.deps.gitIdentity);
     const options = workerOptions(
-      { worktree: task.worktree ?? "", mainCheckout: repo.path, resume, forge },
+      { worktree: task.worktree ?? "", mainCheckout: repo.path, resume, forge, identityFile },
       this.sessionContext(repo.defaultBranch, abort, tmpdir),
     );
     const run = this.deps.query({ prompt, options });
@@ -1444,6 +1445,7 @@ export class Supervisor {
       },
     });
     rmSync(tmpdir, { recursive: true, force: true });
+    rmSync(identityDir, { recursive: true, force: true });
     this.aborts.delete(abort);
     this.streams.delete(id);
     this.releasePushed(id);

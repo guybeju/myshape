@@ -48,11 +48,13 @@ const FORGE = new Forge(new Git(failing, ENV), failing, ENV, {
   defaultBranch: "main",
   pushRepo: "/work/.claude-agg-push/app.git",
 });
+const IDENTITY_FILE = "/work/.claude-agg-identity/s-1/.gitconfig";
 const SESSION = {
   worktree: "/work/t-1",
   mainCheckout: "/repos/app",
   resume: undefined,
   forge: FORGE,
+  identityFile: IDENTITY_FILE,
 };
 
 const ENV_ALL = {
@@ -70,7 +72,7 @@ const ENV_ALL = {
 /** A worker's: git reads only the identity file in its temporary directory, and no system file. */
 const WORKER_ENV = {
   ...ENV_ALL,
-  GIT_CONFIG_GLOBAL: "/tmp/cagg-test/.gitconfig",
+  GIT_CONFIG_GLOBAL: IDENTITY_FILE,
   GIT_CONFIG_NOSYSTEM: "1",
 };
 
@@ -135,9 +137,15 @@ const SANDBOX_SETTINGS = {
         "/run/user",
         "/var/log",
       ],
-      allowRead: ["/work/t-1", "/repos/app/.git", "/tmp/cagg-test", "/opt/toolchain"],
+      allowRead: [
+        "/work/t-1",
+        "/repos/app/.git",
+        "/tmp/cagg-test",
+        "/work/.claude-agg-identity/s-1",
+        "/opt/toolchain",
+      ],
       allowWrite: ["/tmp/cagg-test"],
-      denyWrite: ["/tmp/cagg-test/.gitconfig"],
+      denyWrite: [IDENTITY_FILE],
     },
   },
 };
@@ -160,10 +168,7 @@ const WORKTREE_GIT_RULES = [
 ];
 
 /** The worker's git identity file: the file tools never change it either. */
-const IDENTITY_FILE_RULES = [
-  "Edit(//tmp/cagg-test/.gitconfig)",
-  "Write(//tmp/cagg-test/.gitconfig)",
-];
+const IDENTITY_FILE_RULES = [`Edit(/${IDENTITY_FILE})`, `Write(/${IDENTITY_FILE})`];
 
 /** A forge tool, called the way Claude Code calls it: over MCP, by its name. */
 async function callTool(
@@ -195,6 +200,38 @@ const WORKER_BUILTINS = [
   "Skill",
   "StructuredOutput",
 ];
+
+/**
+ * Where the sandbox lets a worker's commands write without being told
+ * (claude 2.1.332): its working directory, which is the worktree, and these.
+ */
+const SANDBOX_DEFAULT_WRITES = ["/tmp/claude", "/private/tmp/claude", "/dev/null", "/dev/tty"];
+
+function within(path: string, dir: string): boolean {
+  return path === dir || path.startsWith(`${dir}/`);
+}
+
+describe("the git identity file's place", () => {
+  it("is in a folder of its own under no path the worker's commands may write, and readable", () => {
+    const options = workerOptions(SESSION, CTX);
+    const file = options.env["GIT_CONFIG_GLOBAL"] ?? "";
+    const folder = file.slice(0, file.lastIndexOf("/"));
+    expect(file).toBe(SESSION.identityFile);
+    const settings = options.settings as typeof SANDBOX_SETTINGS;
+    const writable = [
+      ...settings.sandbox.filesystem.allowWrite,
+      SESSION.worktree,
+      CTX.tmpdir,
+      ...SANDBOX_DEFAULT_WRITES,
+    ];
+    for (const path of [file, folder]) {
+      for (const dir of writable) expect(within(path, dir), `${path} in ${dir}`).toBe(false);
+    }
+    expect(settings.sandbox.filesystem.allowRead).toContain(folder);
+    expect(settings.sandbox.filesystem.denyWrite).toEqual([file]);
+    expect(options.disallowedTools).toEqual(expect.arrayContaining(IDENTITY_FILE_RULES));
+  });
+});
 
 describe("workerOptions", () => {
   it("is exactly the object of plan sections 4.3 and 5.3 and option A", () => {

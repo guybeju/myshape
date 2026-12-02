@@ -12,6 +12,7 @@ import {
   EMAIL_MAX,
   gitConfigText,
   GLOBAL_SOURCE,
+  makeIdentityDir,
   NAME_MAX,
   resolveGitIdentity,
   writeGitConfig,
@@ -160,12 +161,17 @@ describe("the identity file", () => {
     );
   });
 
-  it("is written mode 0600 in the given directory, and never over a file already there", () => {
-    const dir = mkdtempSync(join(scratch, "session-"));
+  it("is written mode 0400 in a 0700 folder of its own under the worktree root, never over a file already there", () => {
+    const root = mkdtempSync(join(scratch, "root-"));
+    const dir = makeIdentityDir(root);
+    expect(dir.startsWith(join(root, ".claude-agg-identity", "s-"))).toBe(true);
+    expect(statSync(join(root, ".claude-agg-identity")).mode & 0o777).toBe(0o700);
+    expect(statSync(dir).mode & 0o777).toBe(0o700);
+    expect(makeIdentityDir(root), "each session gets its own folder").not.toBe(dir);
     const identity = checkGitIdentity(GOOD, "x");
     const path = writeGitConfig(dir, identity);
     expect(path).toBe(join(dir, ".gitconfig"));
-    expect(statSync(path).mode & 0o777).toBe(0o600);
+    expect(statSync(path).mode & 0o777).toBe(0o400);
     expect(readFileSync(path, "utf8")).toBe(gitConfigText(identity));
     expect(() => writeGitConfig(dir, identity)).toThrow(/EEXIST/u);
   });
