@@ -8,12 +8,19 @@ export function emptyConfirmations() {
     return { v: 1, entries: [] };
 }
 const SHA = /^[0-9a-f]{64}$/;
+/**
+ * Whether a confirmation's program path is a whole one: absolute by the
+ * platform's own rule, so a Windows path such as C:/agg/feed.mjs counts.
+ */
+export function isProgramPath(program, platform = process.platform) {
+    return (platform === "win32" ? path.win32 : path.posix).isAbsolute(program);
+}
 export function isConfirmed(store, program, sha256, bindingSha256) {
     return store.entries.some((entry) => entry.path === program && entry.sha256 === sha256 && entry.binding_sha256 === bindingSha256);
 }
 /** Records the captain's confirmation of one program's bytes under one binding. */
 export function confirmProgram(store, input, now) {
-    if (!path.isAbsolute(input.path) || !SHA.test(input.sha256) || !SHA.test(input.binding_sha256))
+    if (!isProgramPath(input.path) || !SHA.test(input.sha256) || !SHA.test(input.binding_sha256))
         return { ok: false, code: "usage", line: "確認需要程式的完整路徑與兩個 SHA-256。" };
     if (isConfirmed(store, input.path, input.sha256, input.binding_sha256))
         return { ok: true, changed: false, store, line: `ok 已經確認過 ${input.path}` };

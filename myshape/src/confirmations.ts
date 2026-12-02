@@ -25,6 +25,17 @@ export function emptyConfirmations(): ConfirmationStore {
 
 const SHA = /^[0-9a-f]{64}$/;
 
+/**
+ * Whether a confirmation's program path is a whole one: absolute by the
+ * platform's own rule, so a Windows path such as C:/agg/feed.mjs counts.
+ */
+export function isProgramPath(
+  program: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  return (platform === "win32" ? path.win32 : path.posix).isAbsolute(program);
+}
+
 export function isConfirmed(
   store: Frozen<ConfirmationStore>,
   program: string,
@@ -62,7 +73,7 @@ export function confirmProgram(
   input: ConfirmInput,
   now: string,
 ): ConfirmResult {
-  if (!path.isAbsolute(input.path) || !SHA.test(input.sha256) || !SHA.test(input.binding_sha256))
+  if (!isProgramPath(input.path) || !SHA.test(input.sha256) || !SHA.test(input.binding_sha256))
     return { ok: false, code: "usage", line: "確認需要程式的完整路徑與兩個 SHA-256。" };
   if (isConfirmed(store, input.path, input.sha256, input.binding_sha256))
     return { ok: true, changed: false, store, line: `ok 已經確認過 ${input.path}` };
