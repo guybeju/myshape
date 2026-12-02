@@ -644,10 +644,10 @@ C67 把左欄搬進「佇列」分頁時，左欄的東西全部跟著進去：�
 - 延後的卡列在「待辦」裡「之後再決定」正上方的「已延後（N）」：預設收合，開或收在 5 秒的重畫之後留著、不存；每一張和原來一樣可以作答，寫「<日期 時間> 回來」與「取消延後」；沒有就不顯示。
 - 數字：延後中的卡不算進「待辦」的數字，也不算進「這個篩選之外還有」。時間到了自己回到原來的位置，照那裡的排列，沒有標記；頁面自己重畫，不等看板有新東西。
 - 卡的身分：決定是 home、task 加問題的雜湊；要你動手是 id；提議關閉與看板的兩種卡是種類加議題。問題換了，延後就不算了；卡離開了「待辦」，下一次寫檔時拿掉。只在寫的時候丟，所以卡離開之後、下一次寫之前又以同一個身分回來（做完了被退回、提議關閉又提一次），到期之前還在「已延後」。
-- 存在 `data/myshape/snoozes.json`（0600），只有 `myshape/src/snoozes.ts` 經頁面才有的 `POST /api/cards/snooze` 寫；socket 的 `card-snooze` 和 `lifecycle-settings` 一樣拒絕，token、`Host` 與 `Origin` 的檢查照舊，body 上限 64 KiB。不進 `events.jsonl`、`outbox`、讀取或寫入；aggregator 讀的檔（`topics.json`、`topics-archive.json`、`hashtags.json`、`schedules.json`、`todos.json`、`summaries.jsonl`、`events.jsonl`）一個都沒改。每次寫之前丟掉到期的。檔不在或讀不懂就是沒有延後，不是錯誤。
+- 存在 `data/myshape/snoozes.json`（0600），只有 `myshape/src/snoozes.ts` 經頁面才有的 `POST /api/cards/snooze` 寫；socket 的 `card-snooze` 和 `lifecycle-settings` 一樣拒絕，token、`Host` 與 `Origin` 的檢查照舊，body 上限 64 KiB。還沒回來的卡放進頁面的 `GET /api/state`；不進 `events.jsonl`、`outbox`、讀取或寫入，從不交給 aggregator；aggregator 讀的檔（`topics.json`、`topics-archive.json`、`hashtags.json`、`schedules.json`、`todos.json`、`summaries.jsonl`、`events.jsonl`）一個都沒改。每次寫之前丟掉到期的。檔不在或讀不懂就是沒有延後，不是錯誤。
 - 生命週期不變：延後中的卡照樣計時、照樣提醒、照樣交給船長。
 - 議題頁不變：它的待決佇列用的是另一組卡（`queueCards`），沒有延後的按鈕。
-- 不改的：指令表、程式的環境變數、引數的形狀、確認與 SHA-256 的綁定、看板什麼時候交什麼給 aggregator；規則範本不用寫延後（aggregator 看不到它）。
+- 不改的：指令表、程式的環境變數、引數的形狀、確認與 SHA-256 的綁定、看板什麼時候交什麼給 aggregator；規則範本不用寫延後（延後從不交給 aggregator）。
 - 防呆：`snoozes.test.ts`（24、72 小時的前一毫秒、那一刻與之後；取消；再延一次；問題換了、卡不在了、到期的都丟掉；已做完的與不在的卡拒絕；body 的檢查與 512、513 字；檔不在、讀不懂、部分讀得懂；0600；沒改就不寫；寫失敗；其他檔一個位元組都沒變、`events.jsonl` 沒有多一行）、`ops.test.ts`（socket 拒絕，什麼都不改）、`api.test.ts`（路由只交給延後，400、409，GET 是 404）、`page/snooze.test.ts`、`page/wait.test.ts`、`page/filter.test.ts`、`page/cards.test.ts`、`page/home.test.ts`（每種卡都有按鈕、做完了的與「之後再決定」沒有；按下送的內容；段落的順序、收合；「回來」的時間與「取消延後」；延後的卡照樣作答；到期回來；篩選；數字）；`fm-board/test/stage-5-http.sh` 打一次路由並看 `snoozes.json`；`myshape/test/state-writers.mjs` 釘住只有 `snoozes.ts` 寫它。
 
 ### C28　使用者的 ub-mode 與全域規範裡沒有做到的

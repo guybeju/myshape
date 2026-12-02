@@ -137,7 +137,7 @@ interface Service extends Boot {
   goLive: number | null;
   /** The missing summaries the page was last told of, to tell it when they change. */
   gapsShown: string;
-  /** The captain's 延後 on 待辦's cards (data/myshape/snoozes.json), which only the page reads. */
+  /** The captain's 延後 (data/myshape/snoozes.json): in GET /api/state, never sent to the aggregator. */
   snoozes: Snoozes;
 }
 
