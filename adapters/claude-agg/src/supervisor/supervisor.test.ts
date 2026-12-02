@@ -195,7 +195,7 @@ describe("one worker end to end", () => {
     supervisor.close();
   });
 
-  it("gives a worker its own git identity file, removed with its temporary directory", async () => {
+  it("gives a worker its own git identity file, kept from its writes and removed with its temporary directory", async () => {
     const gate = new Gate();
     const world = new World({ normal: ["build"] });
     world.query.planner.push({ messages: [init("p1", "default"), result(BUILD_PLAN, 0.01)] });
@@ -211,6 +211,11 @@ describe("one worker end to end", () => {
       '[user]\n\tname = "claude-agg test"\n\temail = "agg-test@example.invalid"\n',
     );
     expect(statSync(file).mode & 0o777).toBe(0o600);
+    const options = world.query.calls[1]?.options;
+    expect(options?.settings).toMatchObject({ sandbox: { filesystem: { denyWrite: [file] } } });
+    expect(options?.disallowedTools).toEqual(
+      expect.arrayContaining([`Edit(/${file})`, `Write(/${file})`]),
+    );
     gate.open();
     await supervisor.idle();
     expect(existsSync(file), "removed with the session's directory").toBe(false);

@@ -336,7 +336,9 @@ export function credentialReadRules(credentialFile: string): string[] {
  * checkout is also listed in workingDirectoriesExclude; the SDK documents
  * that a listed path that is itself a working directory is still let
  * through, so whether `projectConfigRoot` makes it one is what real-binary
- * check 7 settles. Its .git stays readable for the worktree's git.
+ * check 7 settles. Its .git stays readable for the worktree's git. Its
+ * commands write its temporary directory but not the git identity file in
+ * it, which git outside the sandbox (Claude Code's own) reads too.
  */
 export function workerSettings(session: WorkerSession, ctx: SessionContext): Settings {
   return {
@@ -365,6 +367,7 @@ export function workerSettings(session: WorkerSession, ctx: SessionContext): Set
         ],
         allowRead: [session.worktree, `${session.mainCheckout}/.git`, ctx.tmpdir, ...ctx.readPaths],
         allowWrite: [ctx.tmpdir],
+        denyWrite: [gitConfigPath(ctx.tmpdir)],
       },
     },
   } satisfies Settings;
@@ -424,6 +427,16 @@ export function worktreeGitRules(worktree: string): string[] {
   return [`Edit(${git})`, `Edit(${git}/**)`, `Write(${git})`, `Write(${git}/**)`];
 }
 
+/**
+ * The worker's git identity file in its temporary directory `tmpdir`: the
+ * file tools never change it, as the sandbox's denyWrite keeps its commands
+ * from it.
+ */
+export function identityFileRules(tmpdir: string): string[] {
+  const file = `/${gitConfigPath(tmpdir)}`;
+  return [`Edit(${file})`, `Write(${file})`];
+}
+
 /** The project settings files of a main checkout that could hold sandbox settings. */
 const PROJECT_SETTINGS = [".claude/settings.json", ".claude/settings.local.json"];
 
@@ -465,6 +478,7 @@ export function workerOptions(session: WorkerSession, ctx: SessionContext): Quer
     ...denyRules(guard.home, guard.port, guard.defaultBranch),
     ...credentialReadRules(ctx.credentialFile),
     ...worktreeGitRules(session.worktree),
+    ...identityFileRules(ctx.tmpdir),
     "WebFetch",
     "WebSearch",
   ];

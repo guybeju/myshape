@@ -137,6 +137,7 @@ const SANDBOX_SETTINGS = {
       ],
       allowRead: ["/work/t-1", "/repos/app/.git", "/tmp/cagg-test", "/opt/toolchain"],
       allowWrite: ["/tmp/cagg-test"],
+      denyWrite: ["/tmp/cagg-test/.gitconfig"],
     },
   },
 };
@@ -156,6 +157,12 @@ const WORKTREE_GIT_RULES = [
   "Edit(//work/t-1/.git/**)",
   "Write(//work/t-1/.git)",
   "Write(//work/t-1/.git/**)",
+];
+
+/** The worker's git identity file: the file tools never change it either. */
+const IDENTITY_FILE_RULES = [
+  "Edit(//tmp/cagg-test/.gitconfig)",
+  "Write(//tmp/cagg-test/.gitconfig)",
 ];
 
 /** A forge tool, called the way Claude Code calls it: over MCP, by its name. */
@@ -209,6 +216,7 @@ describe("workerOptions", () => {
         ...RULES,
         ...CREDENTIAL_RULES,
         ...WORKTREE_GIT_RULES,
+        ...IDENTITY_FILE_RULES,
         "WebFetch",
         "WebSearch",
       ],
@@ -295,6 +303,7 @@ describe("workerOptions", () => {
       ...rest.slice(5),
       ...CREDENTIAL_RULES,
       ...WORKTREE_GIT_RULES,
+      ...IDENTITY_FILE_RULES,
       "WebFetch",
       "WebSearch",
       "Agent",

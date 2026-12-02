@@ -674,8 +674,9 @@ runs only when `AGG_REAL_CLAUDE=1` is set and skips otherwise; see that file
 for what it needs. Its plugin cases alone run with `-t "plugin skill"`, and
 the cases for a worker's tools and skills (exactly the listed tools, the
 forge tools called directly, the status skill refused) with
-`-t "explicit tools"`, and the case for a worker's commit author (the
-session's identity file) with `-t "git identity"`.
+`-t "explicit tools"`, and the cases for a worker's commit author and its
+identity file (the author it gives, and that neither sandboxed commands nor
+the file tools can change or replace it) with `-t "git identity"`.
 
 The `Claude aggregator` job in `.github/workflows/tests.yml` runs the same
 checks, plus the guards on the top-level `bin/`, the vendor lists and imports.
