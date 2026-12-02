@@ -244,6 +244,15 @@ order new work is handed out in (`dispatch-order.ts`), and then:
     delivered its work (`ready` or `landed`), then `close`. A page answer to a
     `release` hold resumes the worker's session with the answer; one to a
     `close` hold only closes it;
+  - the planner never asks you itself: when a topic's goal needs your input
+    first, it plans a task whose first step is to ask you. If it asks anyway,
+    the supervisor plans one task that asks first (the planner's first task
+    for a listed repository; else a ship task in the listed repository the
+    topic names; else a scout task in the first listed repository). Its
+    worker hands the planner's question back as its own, so it shows under
+    等你決定 like any other question; after your answer the worker carries on,
+    or reports that the topic needs a new plan. A topic (or an occurrence)
+    gets at most one such task per run;
   - a `message` for a topic goes into the topic's running worker session, or
     else to the planner together with the topic's tasks, which may plan a new
     task; a `direct` goes into the running session, or resumes a stopped
@@ -257,9 +266,10 @@ order new work is handed out in (`dispatch-order.ts`), and then:
     no longer needed or left when the task ends;
   - a `stall.nudge` resumes the recorded session of each `main/<task>` it
     names that is `paused` with no open hold, with a fixed note that the
-    board found it stalled, and hands each topic it names as having no open
-    work to the planner when the topic is dispatchable and nothing plans or
-    works it; any other card (a task in another state, a 要你動手 item, a
+    board found it stalled (until the task's state next changes, its detail
+    reads 「worker 在做（看板提醒後接著做；模型：…）」), and hands each topic it
+    names as having no open work to the planner when the topic is
+    dispatchable and nothing plans or works it; any other card (a task in another state, a 要你動手 item, a
     schedule) is only logged. Only the card keys are read from its text, each
     a plain name, and none of the text is passed on; the file stays in the
     inbox until every card it names is settled;

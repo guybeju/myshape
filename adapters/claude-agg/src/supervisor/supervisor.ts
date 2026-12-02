@@ -21,6 +21,7 @@ import { join } from "node:path";
 
 import type { HoldEntry, TaskEntry } from "#agg/state-files.js";
 
+import { askFirst, type AskedWork } from "./ask-first.js";
 import {
   hasSummary,
   readBoard,
@@ -76,7 +77,7 @@ import {
   type ScheduleWork,
   type WorkRef,
 } from "./occurrences.js";
-import { parsePlannerOutput, type HashtagAsk, type PlannedWork, type Todo } from "./outputs.js";
+import { parsePlannerOutput, type HashtagAsk, type PlannerOutput, type Todo } from "./outputs.js";
 import {
   livePrompt,
   plannerPrompt,
@@ -126,7 +127,8 @@ export const PUSH_DIR = ".claude-agg-push";
 
 export const DETAIL = {
   preparing: "準備 worktree",
-  started: "worker 在做",
+  started: (model: string, why?: string) =>
+    `worker 在做（${why === undefined ? "" : `${why}；`}模型：${model}）`,
   restarted: "supervisor 重啟時這個 worker 已經不在了，等使用者決定接著做或結束",
   resumed: "額度恢復，接著做",
   unpushed: "worktree 還有沒推的提交",
@@ -140,6 +142,8 @@ export const DETAIL = {
   directed: "接著做：使用者直送了話",
   verifying: "回來確認使用者做完的要你動手的事",
   nudged: "接著做：看板提醒這個 task 停著沒有人接手",
+  /** Why a nudged worker works, in its working detail until its next state change. */
+  afterNudge: "看板提醒後接著做",
 } as const;
 
 /** The summary of a task whose PR merged. */
@@ -222,6 +226,8 @@ interface PlanWhy {
 interface Resume {
   input: ResumeInput;
   detail: string;
+  /** Why the session works again, kept in its working detail; undefined says only the model. */
+  why: string | undefined;
   files: InboxItem[];
   /** The write id of the answer to the task's hold, when an answer resumes it. */
   answerId: string | undefined;
@@ -295,6 +301,8 @@ export class Supervisor {
   private readonly chores = new Set<Promise<void>>();
   /** The summary text written for each task and kind this run, keyed `<task> <kind>`. */
   private readonly summaryTexts = new Map<string, string>();
+  /** The topics and occurrences given a task that asks the planner's question first, this run. */
+  private readonly asked = new Set<string>();
 
   private constructor(settings: Settings, deps: Deps, release: () => void, plugin: string) {
     this.settings = settings;
@@ -874,7 +882,9 @@ export class Supervisor {
     if (answer !== undefined) input.answer = answer.text;
     if (todos !== undefined) input.todos = todos;
     const detail = resumeDetail(input);
-    return detail === undefined ? undefined : { input, detail, files, answerId: answer?.id };
+    if (detail === undefined) return undefined;
+    const why = detail === DETAIL.nudged ? DETAIL.afterNudge : undefined;
+    return { input, detail, why, files, answerId: answer?.id };
   }
 
   /**
@@ -1153,7 +1163,7 @@ export class Supervisor {
       for (const item of messages) this.offered.delete(item.file);
       return;
     }
-    await this.retag(entry.topic, this.takePlan(entry.topic, report, purpose?.ref));
+    await this.retag(entry.topic, this.takePlan(entry, report, purpose?.ref));
     if (report.end.kind === "quota") {
       for (const item of messages) this.offered.delete(item.file);
       return;
@@ -1188,10 +1198,11 @@ export class Supervisor {
    *   The hashtag changes of a usable plan; none for any other ending.
    */
   private takePlan(
-    topic: string,
+    entry: OrderEntry,
     report: SessionReport,
     ref: WorkRef | undefined,
   ): readonly HashtagAsk[] {
+    const { topic } = entry;
     const { end } = report;
     if (end.kind === "quota") {
       this.planned.delete(topic);
@@ -1206,13 +1217,30 @@ export class Supervisor {
       this.notePlanned(ref, "failed");
       return [];
     }
-    if (output.question !== null) {
-      this.log(
-        `planner for ${topic} asked: ${output.question.title}; questions come in a later step`,
-      );
-    }
-    if (this.queuePlanned(topic, output.tasks, ref) === 0) this.notePlanned(ref, "nothing");
+    const tasks = this.withAsk(entry, output, ref);
+    if (this.queuePlanned(topic, tasks, ref) === 0) this.notePlanned(ref, "nothing");
     return output.hashtags;
+  }
+
+  /**
+   * The planner's tasks, one of them asking its question first, if it asked
+   * one (ask-first.ts): once per topic, or per occurrence, this run.
+   */
+  private withAsk(
+    entry: OrderEntry,
+    output: PlannerOutput,
+    ref: WorkRef | undefined,
+  ): readonly AskedWork[] {
+    const { question } = output;
+    if (question === null) return output.tasks;
+    const key = ref === undefined ? `topic ${entry.topic}` : `occurrence ${ref.key}`;
+    if (this.asked.has(key)) {
+      const why = "a task that asks first was planned this run";
+      this.log(`planner for ${entry.topic} asked again: ${question.title}; ${why}`);
+      return output.tasks;
+    }
+    this.asked.add(key);
+    return askFirst(question, output.tasks, entry, Object.keys(this.settings.repos));
   }
 
   /**
@@ -1269,7 +1297,7 @@ export class Supervisor {
    * Returns:
    *   How many it queued.
    */
-  private queuePlanned(topic: string, tasks: readonly PlannedWork[], ref?: WorkRef): number {
+  private queuePlanned(topic: string, tasks: readonly AskedWork[], ref?: WorkRef): number {
     let queued = 0;
     for (const work of tasks) {
       if (this.settings.repos[work.repo] === undefined) {
@@ -1279,8 +1307,11 @@ export class Supervisor {
         continue;
       }
       queued += 1;
+      const id = ref === undefined ? this.nextId(topic) : this.nextWorkId(ref);
+      if (work.ask !== undefined)
+        this.log(`planner for ${topic} asked: ${work.ask.title}; ${id} asks it first`);
       this.queued.push({
-        id: ref === undefined ? this.nextId(topic) : this.nextWorkId(ref),
+        id,
         kind: work.kind,
         title: work.title,
         hold: null,
@@ -1289,6 +1320,7 @@ export class Supervisor {
         topic_hint: topic,
         repo: work.repo,
         prompt: work.prompt,
+        ...(work.ask === undefined ? {} : { ask: work.ask }),
       });
     }
     this.store.writeQueued(this.queued);
@@ -1360,7 +1392,11 @@ export class Supervisor {
       scout: planned.kind === "scout",
       topic: { id: topic, name: entry.name, goal: entry.goal },
     };
-    await this.work(id, workerPrompt({ ...brief, title: planned.title, prompt: planned.prompt }));
+    const ask = planned.ask === undefined ? {} : { ask: planned.ask };
+    await this.work(
+      id,
+      workerPrompt({ ...brief, ...ask, title: planned.title, prompt: planned.prompt }),
+    );
   }
 
   /**
@@ -1383,7 +1419,7 @@ export class Supervisor {
       await this.end(id, endingFailed(DETAIL.noSession), 0);
       return;
     }
-    await this.work(id, resumePrompt(resume.input), session);
+    await this.work(id, resumePrompt(resume.input), session, resume.why);
   }
 
   /**
@@ -1406,7 +1442,7 @@ export class Supervisor {
     });
   }
 
-  private async work(id: string, text: string, resume?: string): Promise<void> {
+  private async work(id: string, text: string, resume?: string, why?: string): Promise<void> {
     const task = this.task(id);
     const repo = this.repoOf(task);
     const problem = projectSandboxProblem(repo.path, readIfThere);
@@ -1436,7 +1472,7 @@ export class Supervisor {
         task.session_id = init.session_id;
         if (init.model !== undefined) task.model = init.model;
         task.unstarted = false;
-        this.setState(id, "working", `${DETAIL.started}（模型：${init.model ?? "沒寫"}）`);
+        this.setState(id, "working", DETAIL.started(init.model ?? "沒寫", why));
       },
     });
     rmSync(tmpdir, { recursive: true, force: true });

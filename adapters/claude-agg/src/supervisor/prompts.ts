@@ -9,6 +9,7 @@
 // what is this task's own.
 
 import type { HashtagList } from "./hashtags.js";
+import type { Question } from "./outputs.js";
 import { WORKER_SKILL } from "./plugin.js";
 
 export interface FramedData {
@@ -33,12 +34,18 @@ export interface WorkerBrief {
   topic: { id: string; name: string; goal: string };
   title: string;
   prompt: string;
+  /** The planner's question this task asks the user first, as data in the planner's frame. */
+  ask?: Question;
 }
 
 /** The line that has a worker load its rules before anything else. */
 export const SKILL_RULE = `先用 Skill 工具載入 ${WORKER_SKILL}，再做別的事：那是你在這裡工作的規矩（檔案、Bash、交出改動、找使用者、交回的 JSON），每一條都照做。`;
 
 const SCOUT_RULE = "這個 task 只交報告：不推任何分支、不開 PR。";
+
+/** The line that has a task that asks first hand the planner's question back before anything. */
+export const ASK_RULE =
+  "這個 task 要先問使用者：第一件事是把「規劃員給這個 task 的說明」裡的 question 交回成你自己的 question（title、text、options 照抄），outcome 寫 report，summary 寫你在等使用者回答，先不做別的事。使用者回答後，照回答與議題的目標接著做；回答讓這個議題要重新規劃時，交回 report，summary 寫明這個議題要重新規劃。";
 
 /** How a ship task hands its work over: through the supervisor's two forge tools. */
 function shipRule(branch: string): string {
@@ -51,11 +58,16 @@ export function workerPrompt(brief: WorkerBrief): string {
     `你是 claude-agg 的 worker，負責 task ${brief.task}。你在自己的 git worktree 裡工作，分支是 ${brief.branch}。`,
     SKILL_RULE,
     brief.scout ? SCOUT_RULE : shipRule(brief.branch),
+    ...(brief.ask === undefined ? [] : [ASK_RULE]),
     DATA_RULE,
     frame({ source: "看板上的議題", data: brief.topic }),
     frame({
       source: "規劃員給這個 task 的說明",
-      data: { title: brief.title, prompt: brief.prompt },
+      data: {
+        title: brief.title,
+        prompt: brief.prompt,
+        ...(brief.ask === undefined ? {} : { question: brief.ask }),
+      },
     }),
   ].join("\n");
 }
@@ -162,7 +174,8 @@ export function plannerPrompt(brief: PlannerBrief): string {
     "你是 claude-agg 的規劃員。讀下面這個議題，決定要開哪些 task、它的 hashtag 要不要改；每個 task 由一個 worker 在一個 repo 裡做。",
     "- repo 只能是下面列的名字之一。",
     "- kind 用 ship（要開 PR）或 scout（只交報告）。",
-    "- 不需要做任何事就回 nothing: true；要使用者先決定的事寫進 question。",
+    "- 不需要做任何事就回 nothing: true。",
+    "- 不要問使用者：question 一律寫 null。議題要先問過使用者才能做時，開一個 task，在它的 prompt 寫明它的第一步就是問使用者這件事（問題與選項寫清楚），等使用者回答後再照回答做。",
     "- 這個議題已經有的 task 不要再開一次；使用者寫給議題的話，照它的意思決定要不要開新的 task。",
     "- 你只讀，不寫檔、不跑指令。",
     HASHTAG_RULE,

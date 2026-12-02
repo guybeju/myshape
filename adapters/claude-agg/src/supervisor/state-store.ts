@@ -31,6 +31,8 @@ import type {
   TasksFile,
 } from "#agg/state-files.js";
 
+import type { Question } from "./outputs.js";
+
 /** A queued entry with the supervisor's own fields; the board reads only QueuedEntry's. */
 export interface PlannedTask extends QueuedEntry {
   /** The topic the task was planned for. */
@@ -39,6 +41,8 @@ export interface PlannedTask extends QueuedEntry {
   repo: string;
   /** What the planner asked the worker to do. */
   prompt: string;
+  /** The planner's question the worker asks the user first (ask-first.ts), when there is one. */
+  ask?: Question;
 }
 
 /** A ledger event as written, without `v` and `ts`, which the store adds. */

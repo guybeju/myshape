@@ -116,6 +116,44 @@ describe("stall.nudge on a task", () => {
     supervisor.close();
   });
 
+  it("keeps the reminder in the working detail until the session ends", async () => {
+    const world = new World({ normal: ["build"] });
+    paused(world, "build-1");
+    const gate = new Gate();
+    finishing(world, "s-build-1", gate);
+    const supervisor = await world.start();
+    nudge(world, [taskCard("build-1")]);
+    supervisor.tick();
+    await settle();
+
+    const working = "worker 在做（看板提醒後接著做；模型：test-model）";
+    expect(world.tasks()["build-1"]?.detail).toBe(working);
+    expect(world.events("build-1").slice(-2)).toEqual([
+      `status working ${DETAIL.nudged}`,
+      `status working ${working}`,
+    ]);
+    gate.open();
+    await supervisor.idle();
+    expect(world.tasks()["build-1"]?.detail).toMatch(new RegExp(`^${TEXT.reported}`));
+    supervisor.close();
+  });
+
+  it("says only the model while a task resumed by a direct works", async () => {
+    const world = new World({ normal: ["build"] });
+    paused(world, "build-1");
+    const gate = new Gate();
+    finishing(world, "s-build-1", gate);
+    const supervisor = await world.start();
+    world.deliver({ kind: "direct", home: "main", task: "build-1", text: "接著做" });
+    supervisor.tick();
+    await settle();
+
+    expect(world.tasks()["build-1"]?.detail).toBe("worker 在做（模型：test-model）");
+    gate.open();
+    await supervisor.idle();
+    supervisor.close();
+  });
+
   it.each(["blocked", "failed", "done"] as const)(
     "does nothing for a %s task but log it",
     async (state) => {
