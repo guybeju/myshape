@@ -684,10 +684,10 @@ page.
 | Command | What it does |
 | --- | --- |
 | `agg-state.mjs init` | Makes `agg/`, its directories and empty `tasks.json`, `holds.json` and `queued.json`; leaves files that exist alone. Every other command needs `agg/` |
-| `agg-state.mjs task <task> <field>=<value>...` | Makes or updates the task in `tasks.json`, with `detail` `""` and `unstarted` `false` unless given. Refuses, and writes nothing, an entry the board could not show as given: `kind` a non-empty word other than `secondmate`, `state` one of `working`, `paused`, `blocked`, `failed`, `done`, `unstarted` `true` or `false`. Also refuses the fields only the supervisor sets: `repo`, `session_id`, `worktree`, `branch`, `pr_url`, `model`, `cost_usd_estimate` |
-| `agg-state.mjs drop-task <task>` | Takes the task out of `tasks.json`; refuses a task that is not there |
+| `agg-state.mjs task <task> <field>=<value>...` | Makes or updates the task in `tasks.json`, with `detail` `""` and `unstarted` `false` unless given. Refuses, and writes nothing, an entry the board could not show as given: `kind` non-empty text other than `secondmate`, `state` one of `working`, `paused`, `blocked`, `failed`, `done`, `unstarted` `true` or `false`. Also refuses the fields only the supervisor sets: `repo`, `session_id`, `worktree`, `branch`, `pr_url`, `model`, `cost_usd_estimate` |
+| `agg-state.mjs drop-task <task>` | Takes the task out of `tasks.json`; refuses a task that is not there, and one whose hold is open or whose answer is still in `answers/` (`close-hold` first) |
 | `agg-state.mjs tag <task> <topic>` | Appends `<topic> <UTC time>` to `tags/<task>` |
-| `agg-state.mjs ledger <event> <task> [<field>=<value>...]` | Appends one line to `ledger.jsonl`, with `v`, `ts`, `event` and `task` set by the script (a field of those names is refused). `<event>` is one the board knows: `task.dispatched`, `task.status`, `task.pr_ready`, `task.merged` or `task.cleaned_up`; `task.status` needs `state=`, and a `state` must be one of the five task states |
+| `agg-state.mjs ledger <event> <task> [<field>=<value>...]` | Appends one line to `ledger.jsonl`, with `v`, `ts`, `event` and `task` set by the script (a field of those names is refused). `<event>` is one the board knows: `task.dispatched`, `task.status`, `task.pr_ready`, `task.merged` or `task.cleaned_up`; `task.status` needs `state=`, a `state` must be one of the five task states, and `kind` cannot be `secondmate` |
 | `agg-state.mjs hold <task> <title> <question> [release\|close]` | Opens the task's hold in `holds.json`, replacing an earlier one, and prints `question_sha256 <hex>`. The task must be in `tasks.json`, and the title and question must not be blank. Options go on the question's last line as 「選項：A \| B」 (two or more), as the board reads them; other options are refused. Refused while `answers/<task>.json` is there: `close-hold` first |
 | `agg-state.mjs close-hold <task>` | Does what the supervisor does with the task's answer: when there is none, or it answers the question the hold asks now, marks the hold `closed` and moves the answer from `answers/<task>.json` to `answers/handled/<task>.<write-id>.json`; when it answers an earlier question, only moves it there, leaves the hold as it is, and says so. Refuses a task with no hold |
 | `agg-state.mjs show` | Prints `tasks.json`, `holds.json` and `queued.json` |
@@ -698,8 +698,8 @@ text (for `task`: `kind`, `state`, `detail`, `title`; for `ledger`: `kind`,
 `state`, `text`, `pr`), so `detail=42` stores `"42"`. Any other value is read
 as JSON when it parses (`unstarted=true`) and kept as text otherwise. Give
 `ledger`'s `pr` the pull request's URL: the board shows the PR link only from
-a URL. Each command takes exactly the arguments its form above shows; more or
-fewer are refused.
+a URL. Each command takes the arguments its form above shows (`...` is one
+or more, `[...]` may be left out); more or fewer are refused.
 
 `agg-state.mjs` writes the formats of
 [`spec/state-files.markdown`](spec/state-files.markdown), each whole file the
@@ -708,20 +708,27 @@ old one), checks each file it reads as the supervisor does (a `v` 1 object of
 the right shape), and refuses a task or topic id outside the board's grammar.
 `init`, `task`, `drop-task`, `hold` and `close-hold` read and rewrite whole
 files, so each holds the lock file `agg/.agg-state.lock` (made with `wx`,
-holding `<pid> <host> <nonce>`) while it does and removes it after: runs
-started together, as an agent session's parallel tool calls are, take turns
-instead of losing each other's writes. A run that finds the lock taken tries
-again for up to 5 seconds, then exits 2; run the command again. A lock whose
-pid no longer runs on this host (its run was killed) or that is older than 60
-seconds is stale, and the next run takes it over. `tag` and `ledger` append
-one line in one write and take no lock; `show` only reads. Readers skip the
-lock, as they skip every name that starts with `.`.
+holding `<pid> <host>/<platform> <nonce>`) while it does and removes it after:
+runs started together, as an agent session's parallel tool calls are, take
+turns instead of losing each other's writes. A run that finds the lock taken
+tries again for up to 5 seconds, then exits 2; run the command again. A lock
+whose pid no longer runs on this host and platform (its run was killed) or
+that is older than 60 seconds is stale; the platform keeps a WSL run, which
+shares the Windows host name, from judging a Windows run's pid. One run at a
+time takes a stale lock over, holding `agg/.agg-state.lock.break` (made with
+`wx`) while it checks the lock is still the stale one and removes it, so two
+runs never both take it over; a guard a killed run left is removed once it
+is older than 60 seconds. `tag` and `ledger` append one line in one write
+and take no lock; `show` only reads. Readers skip both files, as they skip
+every name that starts with `.`.
 
 Its exit codes match `agg-board.mjs`'s: 0 done; 1 a state file could not be
-read or written, or is not the spec's format (stderr names the file); 2 a bad
-argument (too many or too few included), an unknown command or id, a step
-the state does not allow yet (stderr says what to run first), the lock still
-taken after 5 seconds, or no absolute `MYSHAPE_HOME`. Nothing is written on 2.
+read or written, or is not the spec's format (stderr names the file), or the
+lock could not be made though no run holds it (check `agg/`'s permissions);
+2 a bad argument (too many or too few included), an unknown command or id, a
+step the state does not allow yet (stderr says what to run first), the lock
+still held by another run after 5 seconds, or no absolute `MYSHAPE_HOME`.
+Nothing is written on 2.
 The watcher exits 2 on a bad argument.
 
 Whoever plays the supervisor reads each file the watcher prints, acts on it,
@@ -740,9 +747,14 @@ start the tasks made by hand, and `task` refuses the fields that record its
 own runs (`repo`, `session_id`, `worktree`, `branch`, `pr_url`, `model`,
 `cost_usd_estimate`), so such a task has no worktree for it to clean up and
 no session for it to resume. On start it sets a `working` one to `paused`
-and leaves the others as they are; when an answer or a direct message
-reaches one, it ends it as `failed` (no session) instead of resuming it. So
-before you start the supervisor again, handle or move
+and leaves the others as they are; when anything would resume one (an
+answer, a direct message, a stall nudge, a 要你動手 item it waited on, or the
+end of a quota stop), it ends it as `failed` (no session). A task the
+supervisor made keeps its own fields when you change it by hand: setting one
+to `state=failed`, or to `state=done` with no `pr_url`, lets the supervisor
+remove its worktree on start, as it does for its own ended tasks (when the
+branch is pushed and the worktree clean). So before you start the supervisor
+again, handle or move
 what is in `inbox/`, `close-hold` each hold you opened, and `drop-task` each
 task you made by hand, or set it to `state=done` to keep it on the board as
 ended. Its tag file and ledger lines stay.

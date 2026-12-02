@@ -15,6 +15,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  chmodSync,
   statSync,
   utimesSync,
   writeFileSync,
@@ -166,6 +167,7 @@ describe("agg-state.mjs: the home and exit codes", SPAWNS, () => {
     for (const args of [
       ["init", "extra"],
       ["task"],
+      ["task", "a"],
       ["drop-task"],
       ["drop-task", "a", "b"],
       ["tag", "a"],
@@ -263,9 +265,9 @@ describe("agg-state.mjs task", SPAWNS, () => {
 
   it("refuses with exit 2 every entry the board could not show as given, and writes nothing", () => {
     const refused: [string[], RegExp][] = [
-      [["state=working"], /kind must be a non-empty word/],
+      [["state=working"], /kind must be non-empty text/],
       [["kind=ship"], /state must be one of working, paused, blocked, failed, done/],
-      [["kind=", "state=working"], /kind must be a non-empty word/],
+      [["kind=", "state=working"], /kind must be non-empty text/],
       [["kind=ship", "state="], /state must be one of/],
       [["kind=ship", "state=running"], /state must be one of/],
       [["kind=ship", "state=Working"], /state must be one of/],
@@ -327,6 +329,21 @@ describe("agg-state.mjs task", SPAWNS, () => {
     ok(["task", "t2", "kind=ship", "state=paused"]);
     ok(["drop-task", "t1"]);
     expect(Object.keys(tasksOf())).toEqual(["t2"]);
+  });
+
+  it("drop-task refuses with exit 2 a task whose hold is open or whose answer waits", () => {
+    ok(["task", "t1", "kind=ship", "state=working"]);
+    ok(["hold", "t1", "title", "question"]);
+    const before = snapshot(agg());
+    expect(fails(["drop-task", "t1"], 2)).toMatch(/has an open hold: run close-hold t1 first/);
+    expect(snapshot(agg())).toEqual(before);
+    landAnswer("t1", "w-a-1", "question");
+    writeFileSync(agg("holds.json"), '{"v":1,"holds":{}}\n');
+    expect(fails(["drop-task", "t1"], 2)).toMatch(/answers\/t1\.json is still there/);
+    expect(Object.keys(tasksOf())).toEqual(["t1"]);
+    rmSync(agg("answers", "t1.json"));
+    ok(["drop-task", "t1"]);
+    expect(tasksOf()).toEqual({});
   });
 
   it("drop-task refuses an unknown task with exit 2 and writes nothing", () => {
@@ -449,6 +466,10 @@ describe("agg-state.mjs ledger", SPAWNS, () => {
         /state must be one of working, paused, blocked, failed, done/,
       );
     }
+    expect(existsSync(agg("ledger.jsonl"))).toBe(false);
+    expect(fails(["ledger", "task.dispatched", "t1", "kind=secondmate"], 2)).toMatch(
+      /kind cannot be secondmate/,
+    );
     expect(existsSync(agg("ledger.jsonl"))).toBe(false);
     ok(["ledger", "task.cleaned_up", "t1"]);
     ok(["ledger", "task.status", "t1", "state=done"]);
@@ -585,7 +606,9 @@ describe("agg-state.mjs hold and close-hold", SPAWNS, () => {
 
 describe("agg-state.mjs: the lock", SPAWNS, () => {
   const lock = (): string => agg(".agg-state.lock");
-  const LOCKED = `${process.pid} ${hostname()} 0123456789abcdef\n`;
+  const HOST = `${hostname()}/${process.platform}`;
+  const LOCKED = `${process.pid} ${HOST} 0123456789abcdef\n`;
+  const deadPid = (): number | undefined => spawnSync(process.execPath, ["-e", ""]).pid;
 
   beforeEach(() => {
     ok(["init"]);
@@ -614,10 +637,44 @@ describe("agg-state.mjs: the lock", SPAWNS, () => {
     },
   );
 
+  it(
+    "takes over a killed run's lock once when several runs find it at the same time",
+    {
+      timeout: 120_000,
+    },
+    async () => {
+      writeFileSync(lock(), `${deadPid()} ${HOST} 0123456789abcdef\n`);
+      const ids = Array.from({ length: 8 }, (_, index) => `s${index}`);
+      const results = await Promise.all(
+        ids.map((id) => runAsync(["task", id, "kind=ship", "state=working"])),
+      );
+      for (const result of results) {
+        expect(result.stderr).toBe("");
+        expect(result.status).toBe(0);
+      }
+      expect(Object.keys(tasksOf()).toSorted()).toEqual(ids.toSorted());
+      expect(readdirSync(agg()).filter((name) => name.startsWith("."))).toEqual([]);
+    },
+  );
+
+  it("keeps what init and task do when they run at the same time", async () => {
+    rmSync(agg("tasks.json"));
+    const results = await Promise.all([
+      runAsync(["init"]),
+      runAsync(["task", "t1", "kind=ship", "state=working"]),
+    ]);
+    for (const result of results) expect(result.status).toBe(0);
+    expect(Object.keys(tasksOf())).toEqual(["t1"]);
+  });
+
   it("waits while another run holds the lock, and goes on once it is gone", async () => {
     writeFileSync(lock(), LOCKED);
-    const waiting = runAsync(["task", "t1", "kind=ship", "state=working"]);
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    let exited = false;
+    const waiting = runAsync(["task", "t1", "kind=ship", "state=working"]).finally(() => {
+      exited = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(exited).toBe(false);
     expect(tasksOf()).toEqual({});
     rmSync(lock());
     const result = await waiting;
@@ -642,9 +699,18 @@ describe("agg-state.mjs: the lock", SPAWNS, () => {
     ok(["tag", "t1", "topic-a"]);
   });
 
+  it("does not take over a fresh lock from another host or platform", () => {
+    for (const host of ["other-host/linux", `${hostname()}/other-platform`]) {
+      const text = `${deadPid()} ${host} 0123456789abcdef\n`;
+      writeFileSync(lock(), text);
+      expect(fails(["task", "t1", "kind=ship", "state=working"], 2)).toMatch(/is held by another/);
+      expect(readFileSync(lock(), "utf8")).toBe(text);
+    }
+    expect(tasksOf()).toEqual({});
+  });
+
   it("takes over a lock whose run was killed", () => {
-    const dead = spawnSync(process.execPath, ["-e", ""]).pid;
-    writeFileSync(lock(), `${dead} ${hostname()} 0123456789abcdef\n`);
+    writeFileSync(lock(), `${deadPid()} ${HOST} 0123456789abcdef\n`);
     ok(["task", "t1", "kind=ship", "state=working"]);
     expect(Object.keys(tasksOf())).toEqual(["t1"]);
     expect(existsSync(lock())).toBe(false);
@@ -658,6 +724,31 @@ describe("agg-state.mjs: the lock", SPAWNS, () => {
     expect(Object.keys(tasksOf())).toEqual(["t1"]);
     expect(existsSync(lock())).toBe(false);
   });
+
+  it("removes a takeover guard a killed run left once it is older than 60 seconds", () => {
+    writeFileSync(lock(), `${deadPid()} ${HOST} 0123456789abcdef\n`);
+    writeFileSync(`${lock()}.break`, `${deadPid()} ${HOST} fedcba9876543210\n`);
+    const old = new Date(Date.now() - 120_000);
+    utimesSync(`${lock()}.break`, old, old);
+    ok(["task", "t1", "kind=ship", "state=working"]);
+    expect(Object.keys(tasksOf())).toEqual(["t1"]);
+    expect(readdirSync(agg()).filter((name) => name.startsWith("."))).toEqual([]);
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "exits 1 naming the lock when agg/ does not let it be made",
+    () => {
+      chmodSync(agg(), 0o500);
+      try {
+        expect(fails(["task", "t1", "kind=ship", "state=working"], 1)).toMatch(
+          /cannot make .*\.agg-state\.lock/,
+        );
+      } finally {
+        chmodSync(agg(), 0o700);
+      }
+      expect(tasksOf()).toEqual({});
+    },
+  );
 });
 
 describe("agg-state.mjs show", SPAWNS, () => {
