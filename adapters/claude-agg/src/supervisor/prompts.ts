@@ -65,6 +65,9 @@ export const RESUME_PROMPT = "額度恢復了。從上次停下的地方接著�
 
 const GO_ON = "從上次停下的地方接著做；做完照同樣的 JSON 格式交回結果。";
 
+/** What the board's nudge says, in the supervisor's own words: its text never reaches a session. */
+const NUDGE_NOTE = { event: "stall.nudge", state: "paused", note: "這個 task 停著，沒有人接手" };
+
 /** What the captain did that resumes a worker's session. */
 export interface ResumeInput {
   /** Whether the quota or rate limit stopped the session. */
@@ -75,6 +78,8 @@ export interface ResumeInput {
   directs: readonly string[];
   /** 要你動手 items the captain says are done, and those they dropped. */
   todos?: { claimed: readonly TodoNote[]; dropped: readonly TodoNote[] };
+  /** Whether the board's `stall.nudge` named this task as stalled. */
+  nudged?: boolean;
 }
 
 export interface TodoNote {
@@ -97,6 +102,10 @@ function resumeFrames(input: ResumeInput): string[] {
       "使用者在看板上處理了要你動手的事。claimed 是使用者說做完了的：先確認真的好了；還沒好的再列進 todos，好了的不要再列。dropped 是使用者說不做的：照沒有它來做。",
     );
     lines.push(frame({ source: "看板上要你動手的事", data: input.todos }));
+  }
+  if (input.nudged === true) {
+    lines.push("看板提醒：這個 task 停著，沒有人接手；期限到了就交給使用者決定。");
+    lines.push(frame({ source: "看板的提醒", data: NUDGE_NOTE }));
   }
   return lines;
 }
@@ -129,6 +138,8 @@ export interface PlannerBrief {
   occurrence?: { key: string; at: string; makeUp: boolean };
   /** The board's hashtags and the captain's hashtag settings. */
   vocabulary: HashtagList;
+  /** Whether the board's `stall.nudge` named this topic as having no open work. */
+  nudged?: boolean;
 }
 
 const HASHTAG_RULE = [
@@ -141,6 +152,9 @@ const HASHTAG_RULE = [
 
 const OCCURRENCE_RULE =
   "- 這次是為議題排程的一場規劃（補做錯過的一場時也一樣）：照議題的目標開這一場要做的 task。之前場次的 task 不算這一場已經有的 task。";
+
+const NUDGE_RULE =
+  "- 看板提醒：這個議題現在沒有任何開著的工作，期限到了會交給使用者。照議題的目標與已經有的 task 決定要不要開新的 task；沒有要做的就回 nothing: true。";
 
 /** The planner's prompt for one topic that has no task yet. */
 export function plannerPrompt(brief: PlannerBrief): string {
@@ -161,5 +175,6 @@ export function plannerPrompt(brief: PlannerBrief): string {
     ...(brief.occurrence === undefined
       ? []
       : [OCCURRENCE_RULE, frame({ source: "看板排程的這一場", data: brief.occurrence })]),
+    ...(brief.nudged === true ? [NUDGE_RULE] : []),
   ].join("\n");
 }

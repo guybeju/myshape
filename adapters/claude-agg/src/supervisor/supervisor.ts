@@ -9,7 +9,9 @@
 // takes off the hashtags a topic's planner asks for (hashtags.ts). For the
 // board's schedules it takes an occurrence, keeps a place free for it, starts
 // its work at its time, closes it when the work ends, and answers a missed one
-// by its rt (schedule-step.ts, occurrences.ts). It is the only writer of the
+// by its rt (schedule-step.ts, occurrences.ts). On the board's stall.nudge it
+// resumes a paused worker or plans an idle topic, and on summary.missing it
+// writes the missing summary again (nudge.ts). It is the only writer of the
 // agent's state and the only one that runs the board's command; workers never
 // write the board.
 
@@ -53,8 +55,17 @@ import {
   type Ending,
   type HoldRequest,
 } from "./ending.js";
-import { parseInboxFile, sortInbox, type InboxItem, type Sorted } from "./inbox.js";
+import { parseInboxFile, sortInbox, type GapItem, type InboxItem, type Sorted } from "./inbox.js";
 import { closeReason } from "./landing.js";
+import {
+  NO_NUDGES,
+  NUDGE_WHY,
+  Nudges,
+  taskBlock,
+  type GapKind,
+  type NudgePass,
+  type SummaryGap,
+} from "./nudge.js";
 import {
   NOTE,
   occurrencePhase,
@@ -128,7 +139,15 @@ export const DETAIL = {
   answered: (label: string) => `接著做：使用者回答了「${label}」`,
   directed: "接著做：使用者直送了話",
   verifying: "回來確認使用者做完的要你動手的事",
+  nudged: "接著做：看板提醒這個 task 停著沒有人接手",
 } as const;
+
+/** The summary of a task whose PR merged. */
+function landedText(pr: string): string {
+  return `${DETAIL.merged}：${pr}`;
+}
+
+const ENDED_STATES = new Set(["done", "failed"]);
 
 export const QUOTA_HOLD = {
   title: "額度用盡或被限流",
@@ -157,6 +176,8 @@ const NOTHING_SORTED: Sorted = {
   messages: new Map(),
   inputs: new Map(),
   schedule: [],
+  nudges: [],
+  gaps: [],
 };
 
 const NO_SCHEDULES: SchedulesFile = { series: new Map(), occurrences: new Map() };
@@ -189,6 +210,12 @@ interface PlanFor {
   at: string;
   /** The missed notice a make-up answers, retired once the planner has run. */
   makeUp: MakeUp | undefined;
+}
+
+/** Why a planner runs: what it plans for, and whether the board's nudge named its topic. */
+interface PlanWhy {
+  purpose: PlanFor | undefined;
+  nudged: boolean;
 }
 
 /** A resume: what the captain did, and the inbox files it consumes. */
@@ -259,6 +286,15 @@ export class Supervisor {
   private readonly plannedFor = new Map<string, "nothing" | "failed">();
   /** Missed soft-rt occurrences waiting for their planner this pass, by topic. */
   private makeUps: ReadonlyMap<string, MakeUp> = new Map();
+  /** The board's nudges waiting in the inbox, and what this pass does about them. */
+  private readonly nudges = new Nudges();
+  private nudgePass: NudgePass = NO_NUDGES;
+  /** summary.missing files already taken this run: each gap is written once. */
+  private readonly gapsTaken = new Set<string>();
+  /** Writes that run outside any session (missing summaries); idle() waits for them. */
+  private readonly chores = new Set<Promise<void>>();
+  /** The summary text written for each task and kind this run, keyed `<task> <kind>`. */
+  private readonly summaryTexts = new Map<string, string>();
 
   private constructor(settings: Settings, deps: Deps, release: () => void, plugin: string) {
     this.settings = settings;
@@ -351,8 +387,8 @@ export class Supervisor {
 
   /** Resolves once no session runs and none is left to start. */
   async idle(): Promise<void> {
-    while (this.live.size > 0) {
-      await Promise.all([...this.live.values()].map((entry) => entry.done));
+    while (this.live.size > 0 || this.chores.size > 0) {
+      await Promise.all([...[...this.live.values()].map((entry) => entry.done), ...this.chores]);
     }
   }
 
@@ -468,8 +504,9 @@ export class Supervisor {
     this.step.close(work.close);
     this.dropQueued(work.drop);
     const order = dispatchOrder(board, this.deps.nowMs());
-    const candidates = this.candidates(order.order, (id) => followMerges(board.topics.merged, id));
     const entries = new Map(order.order.map((entry) => [entry.topic, entry]));
+    this.nudgePass = this.takeNudges(entries);
+    const candidates = this.candidates(order.order, (id) => followMerges(board.topics.merged, id));
     const decision = schedule({
       running: this.slots(),
       candidates,
@@ -683,6 +720,85 @@ export class Supervisor {
     }
     for (const item of this.sorted.close) this.closeAnswered(item);
     for (const { task, item } of this.sorted.push) this.pushInput(task, item);
+    for (const item of this.sorted.gaps) this.fillGap(item);
+  }
+
+  // --- the board's nudges and missing summaries --------------------------------
+
+  /** Judges the nudges' cards: logs those that need nothing, retires settled files. */
+  private takeNudges(entries: ReadonlyMap<string, OrderEntry>): NudgePass {
+    const pass = this.nudges.pass(this.sorted.nudges, {
+      task: (id) => taskBlock(this.tasks.get(id), this.holds.get(id), this.live.has(id)),
+      topic: (id) => this.topicBlock(this.current(id), entries),
+    });
+    for (const line of pass.logs) this.log(line);
+    for (const file of pass.retire) this.retireLogged(file);
+    return pass;
+  }
+
+  /** Why a nudged topic is not handed to the planner, or undefined when it is. */
+  private topicBlock(topic: string, entries: ReadonlyMap<string, OrderEntry>): string | undefined {
+    const entry = entries.get(topic);
+    if (entry === undefined) return NUDGE_WHY.notDispatchable;
+    if (entry.occurrence !== null) return NUDGE_WHY.occurrence;
+    if ([...this.live.values()].some((slot) => slot.topic === topic)) return NUDGE_WHY.busy;
+    const open = this.topicTasks(topic).some((task) => !ENDED_STATES.has(task.state));
+    return open ? NUDGE_WHY.openWork : undefined;
+  }
+
+  /** Whether a nudge hands `topic` (merges followed) to the planner this pass. */
+  private nudgedTopic(topic: string): boolean {
+    return [...this.nudgePass.plan].some((id) => this.current(id) === topic);
+  }
+
+  /** Settles the nudges that named `topic`, now that its planner starts; whether there were any. */
+  private settleTopicNudges(topic: string): boolean {
+    const ids = [...this.nudgePass.plan].filter((id) => this.current(id) === topic);
+    for (const id of ids) {
+      this.nudges.settle({ kind: "topic", id });
+      this.log(`stall.nudge: topic ${id}: handed to the planner`);
+    }
+    return ids.length > 0;
+  }
+
+  /** Writes a summary the board says it never got, once per notice; then its file goes. */
+  private fillGap(item: GapItem): void {
+    if (this.gapsTaken.has(item.file)) return;
+    this.gapsTaken.add(item.file);
+    const chore = this.writeGap(item.gap)
+      .catch((error: unknown) =>
+        this.log(`summary.missing: task ${item.gap.task}: ${(error as Error).message}`),
+      )
+      .finally(() => {
+        this.retireLogged(item.file);
+        this.chores.delete(chore);
+      });
+    this.chores.add(chore);
+  }
+
+  private async writeGap({ task, kind }: SummaryGap): Promise<void> {
+    const text = this.gapText(task, kind);
+    if (typeof text !== "string") {
+      this.log(`summary.missing: task ${task}: ${text.why}; not written`);
+      return;
+    }
+    const problem = await this.board.summary(task, kind, this.redact(text));
+    this.log(
+      problem === undefined
+        ? `summary.missing: task ${task}: its ${kind} summary was written again`
+        : `summary.missing: task ${task}: the ${kind} summary was not stored: ${problem}`,
+    );
+  }
+
+  /** The text the gap gets: the one written this run, else one built from tasks.json. */
+  private gapText(task: string, kind: GapKind): string | { why: string } {
+    const entry = this.tasks.get(task);
+    if (entry === undefined) return { why: NUDGE_WHY.unknown };
+    const written = this.summaryTexts.get(`${task} ${kind}`);
+    if (written !== undefined) return written;
+    const pr = entry.pr_url ?? "";
+    if (pr === "") return { why: "no summary text this run and no PR in tasks.json" };
+    return kind === "ready" ? `${TEXT.ready}：${pr}` : landedText(pr);
   }
 
   /** The captain answered a hold that was a question only: it closes, and nothing resumes. */
@@ -737,7 +853,11 @@ export class Supervisor {
     const answer = this.answerOf(id, files);
     if (answer === undefined && this.waitsForAnswer(id)) return undefined;
     const directs = files.flatMap((item) => (item.kind === "direct" ? [item.text] : []));
-    const input: ResumeInput = { quota: this.resumable(id), directs };
+    const input: ResumeInput = {
+      quota: this.resumable(id),
+      directs,
+      nudged: this.nudgePass.resume.has(id),
+    };
     const todos = this.todoInput(id, task, files);
     if (answer !== undefined) input.answer = answer.text;
     if (todos !== undefined) input.todos = todos;
@@ -832,7 +952,7 @@ export class Supervisor {
       ...planned.map((entry) => entry.topic),
       ...this.planned,
     ]);
-    const asked = (topic: string) => this.sorted.messages.has(topic);
+    const asked = (topic: string) => this.sorted.messages.has(topic) || this.nudgedTopic(topic);
     const due = order.flatMap((entry) =>
       entry.occurrence !== null && this.needsPlan(entry.occurrence.key)
         ? [{ id: planId(entry.topic), topic: entry.topic, occurrence: entry.occurrence.key }]
@@ -919,10 +1039,14 @@ export class Supervisor {
   /** Starts a planner; for an occurrence, takes it first if nothing took it yet. */
   private startPlan(candidate: Candidate, entry: OrderEntry): Promise<void> {
     const purpose = this.planFor(candidate);
-    if (purpose === undefined) this.planned.add(candidate.topic);
-    else if (!purpose.ref.makeUp)
+    let nudged = false;
+    if (purpose === undefined) {
+      this.planned.add(candidate.topic);
+      nudged = this.settleTopicNudges(candidate.topic);
+    } else if (!purpose.ref.makeUp)
       this.step.takeIfOpen(purpose.ref.key, this.schedules, NOTE.takeDue);
-    return this.plan(entry, this.sorted.messages.get(candidate.topic) ?? [], purpose);
+    const messages = this.sorted.messages.get(candidate.topic) ?? [];
+    return this.plan(entry, messages, { purpose, nudged });
   }
 
   /** What a plan candidate plans for: its occurrence, the topic's make-up, or undefined. */
@@ -995,11 +1119,12 @@ export class Supervisor {
   private async plan(
     entry: OrderEntry,
     messages: readonly (InboxItem & { kind: "message" })[],
-    purpose: PlanFor | undefined,
+    why: PlanWhy,
   ): Promise<void> {
+    const { purpose } = why;
     for (const item of messages) this.offered.add(item.file);
     const abort = this.sessionAbort();
-    const prompt = new PromptStream(plannerPrompt(this.plannerBrief(entry, messages, purpose)));
+    const prompt = new PromptStream(plannerPrompt(this.plannerBrief(entry, messages, why)));
     const repos = Object.values(this.settings.repos).map((repo) => repo.path);
     const cwd = join(this.settings.worktreeRoot, PLANNER_DIR);
     const tmpdir = sessionTmpdir(this.deps.tmpRoot);
@@ -1028,7 +1153,7 @@ export class Supervisor {
   private plannerBrief(
     entry: OrderEntry,
     messages: readonly (InboxItem & { kind: "message" })[],
-    purpose: PlanFor | undefined,
+    { purpose, nudged }: PlanWhy,
   ): PlannerBrief {
     const brief: PlannerBrief = {
       topic: { id: entry.topic, name: entry.name, goal: entry.goal, hashtags: entry.hashtags },
@@ -1040,6 +1165,7 @@ export class Supervisor {
     if (purpose !== undefined) {
       brief.occurrence = { key: purpose.ref.key, at: purpose.at, makeUp: purpose.ref.makeUp };
     }
+    if (nudged) brief.nudged = true;
     return brief;
   }
 
@@ -1237,6 +1363,10 @@ export class Supervisor {
     if (session !== undefined) this.setState(id, "working", resume.detail);
     if (resume.answerId !== undefined) this.closeHold(id, resume.answerId);
     for (const item of resume.files) this.store.retireInbox(item.file);
+    if (resume.input.nudged === true) {
+      this.nudges.settle({ kind: "task", id });
+      this.log(`stall.nudge: main/${id}: its session resumes`);
+    }
     if (session === undefined) {
       await this.end(id, endingFailed(DETAIL.noSession), 0);
       return;
@@ -1433,6 +1563,7 @@ export class Supervisor {
   }
 
   private async summary(id: string, kind: SummaryKind, text: string): Promise<void> {
+    this.summaryTexts.set(`${id} ${kind}`, text);
     const problem = await this.board.summary(id, kind, this.redact(text));
     if (problem !== undefined) this.log(`task ${id}: the summary was not stored: ${problem}`);
   }
@@ -1466,7 +1597,7 @@ export class Supervisor {
       if (state === "MERGED") {
         this.store.appendLedger({ event: "task.merged", task: id, pr: task.pr_url });
         this.setState(id, "done", DETAIL.merged);
-        await this.summary(id, "landed", `已合併：${task.pr_url}`);
+        await this.summary(id, "landed", landedText(task.pr_url));
         await this.cleanUp(id);
         await this.proposeClose(id);
       } else if (state === "CLOSED") {
@@ -1543,6 +1674,7 @@ function resumeDetail(input: ResumeInput): string | undefined {
   if (input.answer !== undefined) return DETAIL.answered(input.answer.label || input.answer.answer);
   if (input.directs.length > 0) return DETAIL.directed;
   if (input.todos !== undefined) return DETAIL.verifying;
+  if (input.nudged === true) return DETAIL.nudged;
   return input.quota ? DETAIL.resumed : undefined;
 }
 
