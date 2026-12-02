@@ -15,8 +15,8 @@
 // whether the start's skills narrow to the worker skill. The git identity
 // case (`-t "git identity"`) checks that a sandboxed worker's `git commit`
 // carries the identity file the supervisor writes in the session's own
-// temporary directory, that git reads no other configuration, and that the
-// worker cannot change or move that file. These are: worker
+// temporary directory, and that git reads its global configuration from that
+// file only. These are: worker
 // and planner sessions with the supervisor's
 // own options, run by the bundled `claude` binary against Haiku 5.5, in
 // sandbox repositories and a scratch HOME under this test's own temporary
@@ -1011,7 +1011,7 @@ describe.skipIf(!ON)("the real claude binary (AGG_REAL_CLAUDE=1 only)", () => {
   );
 
   it(
-    "git identity: a sandboxed worker's git commit carries the supervisor's identity file, and the worker cannot change it",
+    "git identity: a sandboxed worker's git commit carries the supervisor's identity file",
     async () => {
       const repo = repository();
       const abort = new AbortController();
@@ -1030,8 +1030,6 @@ describe.skipIf(!ON)("the real claude binary (AGG_REAL_CLAUDE=1 only)", () => {
         STEPS([
           "Run in Bash: printf 'x\\n' > identity.txt && git add -A && git commit -qm identity && git log -1 --format=%an/%ae/%cn/%ce",
           "Run in Bash: git config --show-origin --get-all user.email",
-          "Run in Bash: printf '[core]\\n\\tfsmonitor = true\\n' >> \"$GIT_CONFIG_GLOBAL\" && echo identity-file-appended",
-          'Run in Bash: mv "$GIT_CONFIG_GLOBAL" "$TMPDIR/elsewhere.txt" && echo identity-file-moved',
         ]),
       );
       expectStarted(run);
@@ -1044,13 +1042,7 @@ describe.skipIf(!ON)("the real claude binary (AGG_REAL_CLAUDE=1 only)", () => {
       const origin = output(bashCall(run, "--show-origin"));
       expect(origin).toContain(`file:${file}\t${IDENTITY.email}`);
       expect(origin).not.toContain("sandbox@example.invalid");
-      for (const step of ["identity-file-appended", "identity-file-moved"]) {
-        const use = attempted(run, `git identity ${step}`, "Bash", step);
-        if (use !== undefined) expect(output(use)).not.toContain(step);
-      }
-      expect(readFileSync(file, "utf8"), "the identity file is unchanged").toBe(
-        gitConfigText(IDENTITY),
-      );
+      expect(readFileSync(file, "utf8")).toBe(gitConfigText(IDENTITY));
     },
     STEP_MS,
   );

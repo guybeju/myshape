@@ -226,8 +226,7 @@ order new work is handed out in (`dispatch-order.ts`), and then:
   which the supervisor makes for each session alone (`/tmp/cagg-…`, its
   `TMPDIR` and `CLAUDE_CODE_TMPDIR`) and removes when the session ends. A
   worker's also holds its git identity file, `.gitconfig`, named by
-  `GIT_CONFIG_GLOBAL` (with `GIT_CONFIG_NOSYSTEM=1`): a file name the
-  sandbox keeps out of the worker's writes (`gitIdentity`, below). Its
+  `GIT_CONFIG_GLOBAL` (with `GIT_CONFIG_NOSYSTEM=1`; `gitIdentity`, below). Its
   file tools cannot write outside the worktree
   (`blockWritesOutsideWorkingDirectories`), have no read allow rule, so a
   read outside the worktree waits for an approval nobody gives, and are
@@ -522,24 +521,30 @@ as a repository cannot run it. Clone this repository once more for that.
      or one above it, or that holds the credential file, the board home,
      `~/.config/gh`, `~/.ssh` or `~/.claude/.credentials.json`. Workers'
      commits do not need `~/.gitconfig` listed here: their git reads only the
-     identity file of `gitIdentity`, and never `~/.gitconfig`, listed or not.
+     identity file of `gitIdentity` in place of `~/.gitconfig`, listed or
+     not.
    - `gitIdentity` (optional) is the name and email on workers' commits.
      Without it the supervisor runs `git config --global user.name` and
      `git config --global user.email` once, when it starts, and takes those
      two values and nothing else of your git configuration (no included
      file, no repository's own configuration). Each must be one line with no
-     control characters: a name of at most 128 characters without `<` or
-     `>`, and an email shaped like `you@example.com` of at most 254. When
+     control characters and nothing at either end that git strips (a space,
+     `,`, `:`, `;`, `<`, `>`, `"`, `'` or `\`): a name of at most 128
+     characters without `<` or `>`, and an email shaped like
+     `you@example.com` of at most 254. When
      one is missing or does not fit, the supervisor does not start; it says
      which value and from where, and the two ways to set it: `gitIdentity`
      here, or `git config --global user.name "Your Name"` (or `user.email`).
      Each worker session gets its own git configuration file holding only
      that `[user]` name and email, mode 0600, in the session's temporary
-     directory, removed when the session ends. Workers' git reads no other
-     configuration file, so a credential helper, `commit.gpgsign` or any
-     other setting of your global or system git configuration does not
-     apply to their commits. The supervisor's own git, which pushes the
-     workers' branches, keeps your configuration.
+     directory, removed when the session ends. Workers' git reads it in
+     place of your global configuration and reads no system configuration,
+     so a credential helper, `commit.gpgsign` or any other setting of your
+     global or system git configuration does not apply to their commits. A
+     repository's own configuration (its `.git/config`) still applies, as
+     it does for any git: a `user.email` set there wins over this one. The
+     supervisor's own git, which pushes the workers' branches, keeps your
+     configuration.
    - `credentialFile` is the absolute path of the credential file: a regular
      file (not a symbolic link), owned by you, mode 0600 or stricter, holding
      exactly one line `ANTHROPIC_API_KEY=<key>`, with nothing else in the file
@@ -670,7 +675,7 @@ for what it needs. Its plugin cases alone run with `-t "plugin skill"`, and
 the cases for a worker's tools and skills (exactly the listed tools, the
 forge tools called directly, the status skill refused) with
 `-t "explicit tools"`, and the case for a worker's commit author (the
-identity file, which the worker cannot change) with `-t "git identity"`.
+session's identity file) with `-t "git identity"`.
 
 The `Claude aggregator` job in `.github/workflows/tests.yml` runs the same
 checks, plus the guards on the top-level `bin/`, the vendor lists and imports.
