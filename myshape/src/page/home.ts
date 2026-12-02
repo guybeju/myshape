@@ -3,7 +3,7 @@
 // and board.css shows the one the tab calls for. 用量 is in the header, which
 // every tab shows (frame.ts).
 import type { CardOrder } from "#board/hashtags.js";
-import type { AgentView, SummaryView } from "#board/view.js";
+import type { AgentView, HoldView, SummaryView } from "#board/view.js";
 import { h } from "./dom.js";
 import type { Child } from "./dom.js";
 import {
@@ -30,7 +30,7 @@ import { schedulesPart } from "./schedule-parts.js";
 import { lifecycleSettings, queueCards, undelivered, waitingCount } from "./cards.js";
 import { queuePart, queueTopics } from "./queues.js";
 import type { Shown } from "./queues.js";
-import { waitLists } from "./wait.js";
+import { laterHolds, waitLists } from "./wait.js";
 
 function shownOf(page: Page, view: View): Shown {
   return shownTopics(view, resolveFilter(page.filter, view.hashtags.hashtags));
@@ -124,18 +124,16 @@ function summariesOf(view: View, agents: AgentView[]): SummaryView[] {
 }
 
 /**
- * Work, decisions, and questions that still need a topic, and below them,
- * folded, finished work that never got one: it waits for nothing.
+ * Work and questions that still need a topic, and below them, folded,
+ * finished work that never got one: it waits for nothing. A decision with no
+ * topic is on 待辦, in 等你決定 or 之後再決定.
  */
-function unsorted(page: Page, view: View, actions: Actions): Child {
+function unsorted(view: View, actions: Actions): Child {
   const { open, finished } = untaggedAgents(view);
   return section(
     "未分類",
     open.map((agent) => unsortedRow(view, actions, agent)),
     summariesOf(view, open).map((summary) => summaryRow(view, actions, summary, false)),
-    view.holds
-      .filter((hold) => hold.topic === null && !hold.live)
-      .map((hold) => holdCard(page, view, actions, hold, false)),
     view.questions
       .filter((question) => question.topic === null)
       .map((question) => questionRow(view, actions, question, false)),
@@ -207,9 +205,36 @@ function orderButtons(page: Page, view: View, actions: Actions, order: CardOrder
   );
 }
 
+/** The 待辦 tab's own fold key for 之後再決定; the 5-second redraw keeps it open or closed. */
+export const LATER_KEY = "later-decisions";
+
+/**
+ * 之後再決定: the decisions not yet due, folded at the very bottom of 待辦,
+ * each with the card and answer buttons it has once due. Nothing when there are none.
+ */
+function laterPart(page: Page, view: View, actions: Actions, holds: HoldView[]): Child {
+  if (holds.length === 0) return null;
+  return h(
+    "section",
+    { class: "later" },
+    h(
+      "details",
+      { "data-key": LATER_KEY },
+      h("summary", {}, h("h2", {}, `之後再決定（${holds.length}）`)),
+      h(
+        "p",
+        { class: "note" },
+        "日期到了、或不再等別的事時，就移到上面的「等你決定」，才算進「待辦」的數字；現在就答也可以。",
+      ),
+      holds.map((hold) => holdCard(page, view, actions, hold, true)),
+    ),
+  );
+}
+
 /**
  * 待辦: what waits on the captain, under the buttons that choose the order its
- * cards and the 佇列 tab's lanes are listed in.
+ * cards and the 佇列 tab's lanes are listed in, and at the bottom, folded, the
+ * decisions that come due later.
  */
 export function waitPart(page: Page, view: View, actions: Actions, shown: Shown): Child {
   const lists = waitLists(page, view, (topic) => isShown(shown, topic));
@@ -225,11 +250,24 @@ export function waitPart(page: Page, view: View, actions: Actions, shown: Shown)
     shown === null ? noTopic(view) : null,
     section("等你決定", queueCards(page, view, actions, lists.turns)),
     undelivered(page, actions),
+    laterPart(page, view, actions, lists.later),
   ];
 }
 
-/** 動態: what came back and what is under way. */
-export function activityPart(page: Page, view: View, actions: Actions, shown: Shown): Child {
+/** Where 排定的 sends the captain for the decisions put off: 待辦's 之後再決定. */
+function laterNote(actions: Actions, count: number): Child {
+  if (count === 0) return null;
+  return h(
+    "p",
+    { class: "note" },
+    `延後的決定 ${count} 個，列在`,
+    h("button", { class: "link", onclick: () => actions.setTab("wait") }, "「待辦」分頁"),
+    "最下面的「之後再決定」",
+  );
+}
+
+/** 動態: what came back and what is under way; no decision card, those are all on 待辦. */
+export function activityPart(view: View, actions: Actions, shown: Shown): Child {
   const active = ["working", "stuck", "unknown", "decide"];
   const mine = <T extends { topic: string | null }>(items: T[]): T[] =>
     items.filter((item) => isShown(shown, item.topic));
@@ -256,11 +294,9 @@ export function activityPart(page: Page, view: View, actions: Actions, shown: Sh
           h("span", { class: "note" }, `${QUEUE_LABEL.later}，不自動開工`),
         ),
       ),
-      mine(view.holds)
-        .filter((hold) => !hold.live && hold.topic !== null)
-        .map((hold) => holdCard(page, view, actions, hold, true)),
+      laterNote(actions, laterHolds(view, (topic) => isShown(shown, topic)).length),
     ),
-    shown === null ? unsorted(page, view, actions) : null,
+    shown === null ? unsorted(view, actions) : null,
   ];
 }
 
@@ -368,7 +404,7 @@ export function home(page: Page, view: View, actions: Actions, confirms: Child):
       pane("wait", waitPart(page, view, actions, shown)),
       pane("queue", queuePart(page, view, actions, shown)),
       pane("schedules", schedulesPart(page, view, actions, shown)),
-      pane("activity", activityPart(page, view, actions, shown)),
+      pane("activity", activityPart(view, actions, shown)),
       pane("more", morePart(page, view, actions, confirms, shown)),
     ),
   ];

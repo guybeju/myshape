@@ -1,9 +1,11 @@
 // The order of the 待辦 tab's cards: the hands-on items and every card of
 // 等你決定. They follow the queues' chosen order; the board shows them all, so
-// the order only changes their places. Pure, so it is tested on its own. The
-// reasons are in spec/card-sort.markdown, decisions 8 to 12.
+// the order only changes their places. Below them, 之後再決定 lists the
+// decisions not yet the captain's turn, the earliest date first, whatever the
+// order. Pure, so it is tested on its own. The reasons are in
+// spec/card-sort.markdown, decisions 8 to 13.
 import type { CardOrder } from "#board/hashtags.js";
-import type { TodoView, TurnView } from "#board/view.js";
+import type { HoldView, TodoView, TurnView } from "#board/view.js";
 import { liveTodos } from "./parts.js";
 import { cardOrder, sortCards } from "./sort.js";
 import type { Page, View } from "./state.js";
@@ -38,12 +40,40 @@ export function shownTurns(
   return sortCards(turns, order, (turn) => turnCreatedAt(view, turn));
 }
 
-/** The 待辦 tab's two sorted lists, in the order the page shows them now. */
+/** When a deferred decision's wait ends, in epoch milliseconds, or null when it names no time. */
+function laterAt(hold: HoldView): number | null {
+  const at = hold.hold_until === null ? Number.NaN : Date.parse(hold.hold_until);
+  return Number.isNaN(at) ? null : at;
+}
+
+/** Earliest date first; a decision with no date after every dated one, in the board's order. */
+function byLaterDate(a: HoldView, b: HoldView): number {
+  const left = laterAt(a);
+  const right = laterAt(b);
+  if (left === null || right === null) return Number(left === null) - Number(right === null);
+  return left - right;
+}
+
+/**
+ * The decisions that are not the captain's turn yet (dated to a day still
+ * ahead, or waiting on other work) that `shows` lets through, the earliest
+ * date first whatever the order. They count nowhere until they come due.
+ */
+export function laterHolds(
+  view: Pick<WaitSource, "holds">,
+  shows: (topic: string | null) => boolean,
+): HoldView[] {
+  return view.holds.filter((hold) => !hold.live && shows(hold.topic)).toSorted(byLaterDate);
+}
+
+/** The 待辦 tab's sorted lists, in the order the page shows them now. */
 export interface WaitLists {
   order: CardOrder;
   /** The hands-on items, the ones waiting on the captain before the claimed ones. */
   todos: TodoView[];
   turns: TurnView[];
+  /** 之後再決定: the decisions not yet due, the earliest date first. */
+  later: HoldView[];
 }
 
 /** The 待辦 tab's cards that `shows` lets through, in the queues' chosen order. */
@@ -58,5 +88,10 @@ export function waitLists(
     order,
     (todo) => todo.created_at,
   );
-  return { order, todos: liveTodos({ todos }), turns: shownTurns(view, shows, order) };
+  return {
+    order,
+    todos: liveTodos({ todos }),
+    turns: shownTurns(view, shows, order),
+    later: laterHolds(view, shows),
+  };
 }

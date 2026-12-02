@@ -176,6 +176,17 @@ describe("the filter", () => {
     expect(owedOutside(source(), null)).toEqual({ decide: 0, handsOn: 0 });
   });
 
+  it("leaves out of that count a decision that is not due yet, with a topic or without", () => {
+    const later = source();
+    later.holds = later.holds.map((hold) => ({
+      ...hold,
+      live: false,
+      deferred_reason: "延到 2099-12-31",
+    }));
+    const shown = shownTopics(later, filter({ any: ["AI_INFRA"] }));
+    expect(owedOutside(later, shown)).toEqual({ decide: 1, handsOn: 1 });
+  });
+
   it("cycles a hashtag button through 有, 沒有 and off, leaving any saved view", () => {
     const on = cycleHashtag(filter({ view: "w" }), "A");
     expect(on).toEqual(filter({ any: ["A"] }));

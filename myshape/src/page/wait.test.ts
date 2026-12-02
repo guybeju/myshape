@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { CardOrder } from "#board/hashtags.js";
 import { generator } from "#board/seeded-random.test-helper.js";
-import type { TodoView, TurnView } from "#board/view.js";
+import type { HoldView, TodoView, TurnView } from "#board/view.js";
 import type { Page } from "./state.js";
-import { shownTurns, turnCreatedAt, waitLists } from "./wait.js";
+import { laterHolds, shownTurns, turnCreatedAt, waitLists } from "./wait.js";
 import type { WaitSource } from "./wait.js";
 
 const ORDERS: CardOrder[] = ["priority", "newest", "oldest"];
@@ -28,9 +28,9 @@ function board(): WaitSource {
       turn("hold", "main\th-late", "web"),
     ],
     holds: [
-      { home: "main", task: "h-old", hold_set: "2026-11-01T00:00:00Z" },
-      { home: "main", task: "h-new", hold_set: "2026-11-05T00:00:00Z" },
-      { home: "main", task: "h-late", hold_set: "2026-11-09T00:00:00Z" },
+      { home: "main", task: "h-old", hold_set: "2026-11-01T00:00:00Z", live: true },
+      { home: "main", task: "h-new", hold_set: "2026-11-05T00:00:00Z", live: true },
+      { home: "main", task: "h-late", hold_set: "2026-11-09T00:00:00Z", live: true },
     ],
     topics: { gpu: { close_at: "2026-11-03T00:00:00Z" }, web: { close_at: null } },
     idle: [{ topic: "web", since: "2026-11-04T00:00:00Z" }],
@@ -242,6 +242,53 @@ describe("the 待辦 lists", () => {
       order: "newest",
       todos: [],
       turns: [],
+      later: [],
     });
+  });
+});
+
+describe("之後再決定's list", () => {
+  const put = (task: string, until: string | null, topic: string | null = "gpu"): HoldView =>
+    ({ home: "main", task, topic, live: false, hold_until: until }) as unknown as HoldView;
+  const tasks = (holds: HoldView[]): string[] => holds.map((hold) => hold.task);
+
+  it("takes only the decisions that are not due, the earliest date or time first", () => {
+    const holds = [
+      put("jan", "2027-01-15"),
+      { ...put("due", "2026-11-30"), live: true },
+      put("dec-time", "2026-12-31T05:00:00+08:00"),
+      put("dec", "2026-12-31"),
+      put("nov", "2026-12-01"),
+    ];
+    expect(tasks(laterHolds({ holds }, everything))).toEqual(["nov", "dec-time", "dec", "jan"]);
+  });
+
+  it("puts the ones with no date, or one it cannot read, after every dated one, in the board's order", () => {
+    const holds = [
+      put("none-a", null),
+      put("bad", "someday"),
+      put("dated", "2099-01-01"),
+      put("none-b", null),
+    ];
+    expect(tasks(laterHolds({ holds }, everything))).toEqual(["dated", "none-a", "bad", "none-b"]);
+  });
+
+  it("keeps only the ones the filter lets through", () => {
+    const holds = [
+      put("gpu", "2027-01-01"),
+      put("web", "2026-12-01", "web"),
+      put("loose", "2026-12-02", null),
+    ];
+    expect(tasks(laterHolds({ holds }, (topic) => topic === "gpu"))).toEqual(["gpu"]);
+    expect(tasks(laterHolds({ holds: [] }, everything))).toEqual([]);
+  });
+
+  it("is in the 待辦 lists the same whatever the order", () => {
+    const view = {
+      ...board(),
+      holds: [put("b", "2027-01-02"), put("a", "2027-01-01")],
+    } as WaitSource;
+    for (const order of ORDERS)
+      expect(tasks(waitLists(page(null, order), view, everything).later)).toEqual(["a", "b"]);
   });
 });

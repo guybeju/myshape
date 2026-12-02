@@ -16,9 +16,35 @@ export function shownTurns(view, shows, order) {
     const turns = view.turns.filter((turn) => shows(turn.topic));
     return sortCards(turns, order, (turn) => turnCreatedAt(view, turn));
 }
+/** When a deferred decision's wait ends, in epoch milliseconds, or null when it names no time. */
+function laterAt(hold) {
+    const at = hold.hold_until === null ? Number.NaN : Date.parse(hold.hold_until);
+    return Number.isNaN(at) ? null : at;
+}
+/** Earliest date first; a decision with no date after every dated one, in the board's order. */
+function byLaterDate(a, b) {
+    const left = laterAt(a);
+    const right = laterAt(b);
+    if (left === null || right === null)
+        return Number(left === null) - Number(right === null);
+    return left - right;
+}
+/**
+ * The decisions that are not the captain's turn yet (dated to a day still
+ * ahead, or waiting on other work) that `shows` lets through, the earliest
+ * date first whatever the order. They count nowhere until they come due.
+ */
+export function laterHolds(view, shows) {
+    return view.holds.filter((hold) => !hold.live && shows(hold.topic)).toSorted(byLaterDate);
+}
 /** The 待辦 tab's cards that `shows` lets through, in the queues' chosen order. */
 export function waitLists(page, view, shows) {
     const order = cardOrder(page, view.hashtags.views);
     const todos = sortCards(view.todos.filter((todo) => shows(todo.topic)), order, (todo) => todo.created_at);
-    return { order, todos: liveTodos({ todos }), turns: shownTurns(view, shows, order) };
+    return {
+        order,
+        todos: liveTodos({ todos }),
+        turns: shownTurns(view, shows, order),
+        later: laterHolds(view, shows),
+    };
 }
