@@ -153,6 +153,8 @@ export interface HoldView {
   on_answer_recorded: boolean;
   live: boolean;
   deferred_reason: string | null;
+  /** When a dated decision's wait ends, as the home reported it (a date or a time), or null. */
+  hold_until: string | null;
   /** Why a decision is in the queue though the home defers it: aged, dated and due, or overdue (D5). */
   note: string | null;
   bucket: HoldBucket;
@@ -623,6 +625,7 @@ function holdsOf(home: HomeSnapshot, stale: boolean, placer: Placer, nowMs: numb
         on_answer: outcome.on_answer,
         on_answer_recorded: outcome.recorded,
         ...holdTiming(hold, nowMs),
+        hold_until: hold.hold_until,
         bucket: hold.hold_bucket,
         blockers: [...hold.unresolved_blocker_ids],
         topic: placement.topic,

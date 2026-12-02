@@ -7,7 +7,7 @@ import { FILTER_PANEL, filterPanel, hashtagBar, mergeTagNote, owedLine } from ".
 import { schedulesPart } from "./schedule-parts.js";
 import { lifecycleSettings, queueCards, undelivered, waitingCount } from "./cards.js";
 import { queuePart, queueTopics } from "./queues.js";
-import { waitLists } from "./wait.js";
+import { laterHolds, waitLists } from "./wait.js";
 function shownOf(page, view) {
     return shownTopics(view, resolveFilter(page.filter, view.hashtags.hashtags));
 }
@@ -58,14 +58,13 @@ function summariesOf(view, agents) {
     return view.summaries.filter((summary) => summary.topic === null && tasks.has(`${summary.home}/${summary.task}`));
 }
 /**
- * Work, decisions, and questions that still need a topic, and below them,
- * folded, finished work that never got one: it waits for nothing.
+ * Work and questions that still need a topic, and below them, folded,
+ * finished work that never got one: it waits for nothing. A decision with no
+ * topic is on 待辦, in 等你決定 or 之後再決定.
  */
-function unsorted(page, view, actions) {
+function unsorted(view, actions) {
     const { open, finished } = untaggedAgents(view);
-    return section("未分類", open.map((agent) => unsortedRow(view, actions, agent)), summariesOf(view, open).map((summary) => summaryRow(view, actions, summary, false)), view.holds
-        .filter((hold) => hold.topic === null && !hold.live)
-        .map((hold) => holdCard(page, view, actions, hold, false)), view.questions
+    return section("未分類", open.map((agent) => unsortedRow(view, actions, agent)), summariesOf(view, open).map((summary) => summaryRow(view, actions, summary, false)), view.questions
         .filter((question) => question.topic === null)
         .map((question) => questionRow(view, actions, question, false)), untaggedList(view), finishedList(view, actions, finished));
 }
@@ -96,9 +95,21 @@ function orderButtons(page, view, actions, order) {
         ? null
         : h("p", { class: "note" }, "照建立時間排列只改顯示的順序，優先順序、派工與哪些決定在前面都不變；「佇列」分頁的三個佇列也一起換，拖到別的佇列會排在那裡的最後。"), saved === undefined ? null : h("p", { class: "note" }, `排列記在視圖「${saved.name}」`));
 }
+/** The 待辦 tab's own fold key for 之後再決定; the 5-second redraw keeps it open or closed. */
+export const LATER_KEY = "later-decisions";
+/**
+ * 之後再決定: the decisions not yet due, folded at the very bottom of 待辦,
+ * each with the card and answer buttons it has once due. Nothing when there are none.
+ */
+function laterPart(page, view, actions, holds) {
+    if (holds.length === 0)
+        return null;
+    return h("section", { class: "later" }, h("details", { "data-key": LATER_KEY }, h("summary", {}, h("h2", {}, `之後再決定（${holds.length}）`)), h("p", { class: "note" }, "日期到了就移到上面的「等你決定」，才算進「待辦」的數字；現在就答也可以。"), holds.map((hold) => holdCard(page, view, actions, hold, true))));
+}
 /**
  * 待辦: what waits on the captain, under the buttons that choose the order its
- * cards and the 佇列 tab's lanes are listed in.
+ * cards and the 佇列 tab's lanes are listed in, and at the bottom, folded, the
+ * decisions that come due later.
  */
 export function waitPart(page, view, actions, shown) {
     const lists = waitLists(page, view, (topic) => isShown(shown, topic));
@@ -111,10 +122,17 @@ export function waitPart(page, view, actions, shown) {
         shown === null ? noTopic(view) : null,
         section("等你決定", queueCards(page, view, actions, lists.turns)),
         undelivered(page, actions),
+        laterPart(page, view, actions, lists.later),
     ];
 }
-/** 動態: what came back and what is under way. */
-export function activityPart(page, view, actions, shown) {
+/** Where 排定的 sends the captain for the decisions put off: 待辦's 之後再決定. */
+function laterNote(actions, count) {
+    if (count === 0)
+        return null;
+    return h("p", { class: "note" }, `延後的決定 ${count} 個，列在`, h("button", { class: "link", onclick: () => actions.setTab("wait") }, "「待辦」分頁"), "最下面的「之後再決定」");
+}
+/** 動態: what came back and what is under way; no decision card, those are all on 待辦. */
+export function activityPart(view, actions, shown) {
     const active = ["working", "stuck", "unknown", "decide"];
     const mine = (items) => items.filter((item) => isShown(shown, item.topic));
     return [
@@ -124,10 +142,8 @@ export function activityPart(page, view, actions, shown) {
         section("進行中", mine(view.agents)
             .filter((agent) => agent.topic !== null && active.includes(agent.light))
             .map((agent) => agentRow(view, actions, agent))),
-        section("排定的", queueTopics(view, "later", shown).map((id) => h("div", { class: "row" }, topicLink(view, id, actions), h("span", { class: "note" }, `${QUEUE_LABEL.later}，不自動開工`))), mine(view.holds)
-            .filter((hold) => !hold.live && hold.topic !== null)
-            .map((hold) => holdCard(page, view, actions, hold, true))),
-        shown === null ? unsorted(page, view, actions) : null,
+        section("排定的", queueTopics(view, "later", shown).map((id) => h("div", { class: "row" }, topicLink(view, id, actions), h("span", { class: "note" }, `${QUEUE_LABEL.later}，不自動開工`))), laterNote(actions, laterHolds(view, (topic) => isShown(shown, topic)).length)),
+        shown === null ? unsorted(view, actions) : null,
     ];
 }
 /** The archived topics the filter shows, folded; each can be reopened into 一般. */
@@ -189,6 +205,6 @@ export function home(page, view, actions, confirms) {
     const shown = shownOf(page, view);
     return [
         page.open.has(FILTER_PANEL) ? filterPanel(page, view, actions) : null,
-        h("div", { class: "home", "data-tab": page.tab }, tabBar(page, view, actions), owedLine(view, actions, shown), pane("wait", waitPart(page, view, actions, shown)), pane("queue", queuePart(page, view, actions, shown)), pane("schedules", schedulesPart(page, view, actions, shown)), pane("activity", activityPart(page, view, actions, shown)), pane("more", morePart(page, view, actions, confirms, shown))),
+        h("div", { class: "home", "data-tab": page.tab }, tabBar(page, view, actions), owedLine(view, actions, shown), pane("wait", waitPart(page, view, actions, shown)), pane("queue", queuePart(page, view, actions, shown)), pane("schedules", schedulesPart(page, view, actions, shown)), pane("activity", activityPart(view, actions, shown)), pane("more", morePart(page, view, actions, confirms, shown))),
     ];
 }

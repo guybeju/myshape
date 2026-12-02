@@ -253,6 +253,19 @@ export default async function run(page) {
   const held = "(hold: 要合併嗎？ 選項：合併 | 先不要) (hold-kind: captain)";
   fs.writeFileSync(backlog, fs.readFileSync(backlog, "utf8").replace(held, `${held} (hold-until: 2099-12-01)`));
   await page.waitFor("the answered call put off", `!${has("要合併嗎？")} && ${has("這個要不要做？")}`, 15000);
+  // The put-off call waits folded at the very bottom of 待辦, still answerable; 動態 holds no decision card.
+  const laterFold = `document.querySelector('details[data-key="later-decisions"]')`;
+  const waitPane = `document.querySelector('.pane[data-pane="wait"]')`;
+  await page.waitFor("之後再決定 folded at the bottom of 待辦", `${laterFold}?.querySelector("summary").textContent === "之後再決定（1）" && !${laterFold}.open && ${laterFold}.closest("section") === ${waitPane}.lastElementChild`);
+  if ((await page.evaluate(`document.querySelectorAll('.pane[data-pane="activity"] .card').length`)) !== 0)
+    throw new Error("動態 must hold no decision card");
+  await page.click('details[data-key="later-decisions"] summary', "之後再決定");
+  await page.waitFor("the put-off call, opened", `${laterFold}.open && ${laterFold}.innerText.includes("要合併嗎？") && ${laterFold}.innerText.includes("暫緩：延到 2099-12-01")`);
+  await new Promise((resolve) => setTimeout(resolve, 6000));
+  if (!(await page.evaluate(`${laterFold}.open && ${laterFold}.innerText.includes("合併")`)))
+    throw new Error("之後再決定 must stay open, its answer buttons there, through the 5-second redraw");
+  await page.click('details[data-key="later-decisions"] summary', "之後再決定");
+  await page.waitFor("之後再決定 folded again", `!${laterFold}.open && !${has("要合併嗎？")}`);
   // A decision that records no outcome: a typed answer says it will be released by default.
   const looseCard = `[...document.querySelectorAll(".card")].find((card) => card.innerText.includes("這個要不要做？"))`;
   await page.evaluate(`(() => { const input = ${looseCard}.querySelector("input"); input.value = "先給我更多資訊"; input.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
