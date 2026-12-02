@@ -1,6 +1,6 @@
 // The node half of myshape.sh: makes sure the board service is running, sends
-// it one request over the Unix socket, prints the answer, and exits with the
-// code myshape.sh documents (0, 1, 2, 3, or 69).
+// it one request over the Unix socket (a named pipe on Windows), prints the
+// answer, and exits with the code myshape.sh documents (0, 1, 2, 3, or 69).
 //
 // Usage (called only by myshape.sh):
 //   board-client.js --home <dir> --root <dir> --commit <sha> --port <n>
@@ -11,7 +11,7 @@ import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CodedError, fileSize, isAlive, isRecord, readPidFile } from "./files.js";
-import { boardPaths, parseConfigArgs } from "./layout.js";
+import { boardPaths, parseConfigArgs, socketIsFile } from "./layout.js";
 import { REQUEST_TIMEOUT_MS } from "./protocol.js";
 const EXIT_REFUSED = 1;
 const EXIT_USAGE = 2;
@@ -164,7 +164,13 @@ async function killHung(config, paths) {
     if (pid === null ||
         !commandLine.includes("board-server.js") ||
         !commandLine.includes(config.state)) {
-        throw unavailable("看板服務沒有回應，而且找不到它的程序", `確認沒有別的程式佔著 ${paths.socket} 之後刪掉它再試`);
+        // A named pipe is no file to delete, and Git Bash's ps cannot show a
+        // command line, so on Windows the way out is ending the process itself.
+        const socket = paths.socket;
+        const fix = socketIsFile(socket)
+            ? `確認沒有別的程式佔著 ${socket} 之後刪掉它再試`
+            : `在工作管理員結束執行 board-server.js 的 node 程序（pid 記在 ${paths.pid}）之後再試`;
+        throw unavailable("看板服務沒有回應，而且找不到它的程序", fix);
     }
     await terminate(pid);
 }

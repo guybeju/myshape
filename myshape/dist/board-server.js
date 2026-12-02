@@ -1,5 +1,6 @@
 // The topic board service. It runs in the main home, is the only writer of the
-// topic files, and answers myshape.sh over a Unix socket.
+// topic files, and answers myshape.sh over a Unix socket (a named pipe on
+// Windows).
 //
 // Started by board-client.js with the flags parseConfigArgs reads. Binding the
 // TCP port decides which process is the board: only the process that holds the
@@ -689,13 +690,13 @@ function shutdown(service) {
     service.notifier?.stop();
     service.ipc?.close();
     service.web.close();
-    for (const file of [service.paths.socket, service.paths.pid]) {
-        if (socketIsFile(file))
-            fs.rmSync(file, { force: true });
-    }
+    // A named pipe goes away with the process; only a Unix socket leaves a file.
+    if (socketIsFile(service.paths.socket))
+        fs.rmSync(service.paths.socket, { force: true });
+    fs.rmSync(service.paths.pid, { force: true });
     // Only the board that listened owns the key; a run that never bound leaves it.
     if (process.platform === "win32" && service.ipc !== undefined) {
-        removePipeKey(service.paths.runtimeDir);
+        removePipeKey(service.paths.pipeKey);
     }
     process.exit(0);
 }
@@ -1191,14 +1192,16 @@ function serveBrowser(service) {
         },
     });
 }
-function bindSocket(service) {
+/** Listens for myshape.sh on `socket`, the one name this run worked out (a path, or a pipe). */
+function bindSocket(service, socket) {
     const { paths } = service;
-    if (socketIsFile(paths.socket))
-        fs.rmSync(paths.socket, { force: true });
+    const isFile = socketIsFile(socket);
+    if (isFile)
+        fs.rmSync(socket, { force: true });
     const ipc = net.createServer((connection) => serveConnection(service, connection));
-    ipc.on("error", (error) => failStartup(paths, `socket 綁不起來（${error.message}）`, "檢查 state/myshape 的權限"));
+    ipc.on("error", (error) => failStartup(paths, `${isFile ? "socket" : "named pipe"} 綁不起來（${error.message}）`, "檢查 state/myshape 的權限"));
     const previousMask = process.umask(0o177);
-    ipc.listen(paths.socket, () => {
+    ipc.listen(socket, () => {
         process.umask(previousMask);
         service.ipc = ipc;
         serveBrowser(service);
@@ -1224,16 +1227,18 @@ function becomeTheBoard(boot) {
     writeFileAtomic(paths.port, `${config.port}\n`, PRIVATE_FILE);
     process.removeAllListeners("SIGTERM").on("SIGTERM", () => shutdown(service));
     process.removeAllListeners("SIGINT").on("SIGINT", () => shutdown(service));
+    let socket = paths.socket;
     if (process.platform === "win32") {
-        // This run holds the port, so it is the board: give its pipe a fresh name.
+        // This run holds the port, so it is the board: give its pipe a fresh name,
+        // and listen on exactly that name, whatever the key file says later.
         try {
-            newPipeKey(paths.runtimeDir);
+            socket = newPipeKey(paths.pipeKey);
         }
         catch (error) {
             failStartup(paths, `pipe-key 寫不進去（${error.message}）`, "檢查 state/myshape 的權限");
         }
     }
-    bindSocket(service);
+    bindSocket(service, socket);
 }
 /** The port is taken: exit quietly if a board already answers, else report who holds it. */
 function yieldOrFail(boot) {
@@ -1260,8 +1265,9 @@ function yieldOrFail(boot) {
 function main() {
     const { config } = parseConfigArgs(process.argv.slice(2));
     const paths = boardPaths(config);
-    const socketBytes = Buffer.byteLength(paths.socket);
-    if (socketIsFile(paths.socket) && socketBytes > SOCKET_PATH_MAX) {
+    const socket = paths.socket;
+    const socketBytes = Buffer.byteLength(socket);
+    if (socketIsFile(socket) && socketBytes > SOCKET_PATH_MAX) {
         failStartup(paths, `socket 路徑太長（${socketBytes} 位元組，上限 ${SOCKET_PATH_MAX}）`, "home 的路徑太深，請把 home 搬到較短的路徑");
     }
     const web = http.createServer((_request, response) => {

@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   CommandRefused,
+  MAX_OUTPUT_BYTES,
   PROGRAM_ENV_NAMES,
   absolutePath,
   commandRunner,
@@ -128,13 +129,18 @@ describe("programEnv", () => {
     expect(PROGRAM_ENV_NAMES).toEqual(["PATH", "HOME", "LANG", "TMPDIR"]);
   });
 
-  it.skipIf(process.platform === "win32")(
-    "drops empty and relative PATH entries and keeps the rest in order",
-    () => {
-      expect(programEnv({ PATH: ":/usr/bin::.:bin:/bin:" }, "/h")["PATH"]).toBe("/usr/bin:/bin");
-      expect(programEnv({ PATH: "" }, "/h")["PATH"]).toBe("");
-    },
-  );
+  it("drops empty and relative PATH entries and keeps the rest in order", () => {
+    expect(programEnv({ PATH: ":/usr/bin::.:bin:/bin:" }, "/h", "linux")["PATH"]).toBe(
+      "/usr/bin:/bin",
+    );
+    expect(programEnv({ PATH: "" }, "/h", "linux")["PATH"]).toBe("");
+  });
+
+  it("splits a Windows PATH on ';' and keeps only its absolute entries", () => {
+    expect(programEnv({ PATH: "C:/Windows;;.;bin;D:/tools;" }, "/h", "win32")["PATH"]).toBe(
+      "C:/Windows;D:/tools",
+    );
+  });
 
   it("does not let the starter's MYSHAPE_HOME through", () => {
     expect(programEnv({ MYSHAPE_HOME: "/other" }, "/the/home")).toEqual({
@@ -207,6 +213,18 @@ describe("commandRunner", () => {
   };
   const run = commandRunner(config, gate);
   afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  it("runs a JavaScript program: by its shebang off Windows, under node on Windows", async () => {
+    const script = path.join(root, "bin", "agg.mjs");
+    fs.writeFileSync(
+      script,
+      '#!/usr/bin/env node\nprocess.stdout.write(process.argv.slice(2).join("|"));\n',
+      { mode: 0o755 },
+    );
+    const node = commandRunner(config, () => ({ program: script }));
+    const result = await node({ kind: "feed", home: "main", offset: 0, sha: "-" }, 10000);
+    expect(result).toEqual({ code: 0, stdout: "feed|main|0|-", stderr: "" });
+  });
 
   it("runs the program the gate names with MYSHAPE_HOME, the arguments, and stdin", async () => {
     program('printf "%s|" "$MYSHAPE_HOME" "$@"; cat');
@@ -296,9 +314,9 @@ describe("programOptions", () => {
   it("runs every program with no window, the fixed environment and the limits", () => {
     const options = programOptions("/the/home", 5000);
     expect(options.windowsHide).toBe(true);
-    expect(options.env["MYSHAPE_HOME"]).toBe("/the/home");
+    expect(options.env?.["MYSHAPE_HOME"]).toBe("/the/home");
     expect(options.timeout).toBe(5000);
-    expect(options.maxBuffer).toBe(4 * 1024 * 1024);
+    expect(options.maxBuffer).toBe(MAX_OUTPUT_BYTES);
     expect(options.encoding).toBe("utf8");
   });
 });

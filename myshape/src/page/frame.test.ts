@@ -337,3 +337,36 @@ describe("the header's 篩選", () => {
     ).toEqual([]);
   });
 });
+
+describe("a program waiting for confirmation", () => {
+  beforeEach(() => {
+    stubDocument();
+    vi.spyOn(Date, "now").mockReturnValue(NOW);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const reasonFor = (program: string): string => {
+    const view = board();
+    const sha256 = "a".repeat(64);
+    view.aggregator = {
+      ...view.aggregator,
+      confirm: [{ path: program, sha256, roles: ["feed", "deliver"] }],
+    };
+    vi.stubGlobal("location", { hash: "", hostname: "127.0.0.1" });
+    return textOf(byClass(frame(page("more", view), actions), "program-confirm")[0]!);
+  };
+
+  it("says why: not the commit's bin/ file, or on Windows that every program is confirmed", () => {
+    expect(reasonFor("/opt/agg/feed")).toContain(
+      "這支程式不是看板程式目錄 bin/ 裡、和 commit 相同的檔，要你確認一次才會執行。",
+    );
+    for (const program of ["C:/agg/feed.mjs", "D:\\agg\\feed.exe"]) {
+      const reason = reasonFor(program);
+      expect(reason).toContain("Windows 上看板執行的每一支程式都要你確認一次才會執行。");
+      expect(reason).not.toContain("bin/");
+    }
+  });
+});

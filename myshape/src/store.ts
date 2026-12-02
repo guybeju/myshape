@@ -671,9 +671,14 @@ export interface ReadBoard {
  * live copy wins (an interrupted archive is simply redone, an interrupted
  * reopen is already complete). topics.json's marks are rebuilt from
  * todos.json when it exists. Hashtags follow merges and are dropped from
- * topics the board no longer has (hashtags.ts reconcile).
+ * topics the board no longer has (hashtags.ts reconcile). A stored
+ * confirmation counts only when its program path is absolute by `platform`'s
+ * rule (confirmations.ts isProgramPath).
  */
-export function readBoard(paths: BoardPaths): ReadBoard {
+export function readBoard(
+  paths: BoardPaths,
+  platform: NodeJS.Platform = process.platform,
+): ReadBoard {
   const empty = emptyState();
   const rawTopics = readFile(paths.topics);
   const rawArchive = readFile(paths.archive);
@@ -698,7 +703,7 @@ export function readBoard(paths: BoardPaths): ReadBoard {
   const confirmations = parseOr(
     paths.confirmations,
     rawConfirmations,
-    parseConfirmations,
+    (raw) => parseConfirmations(raw, platform),
     emptyConfirmations,
   );
   const schedules = parseOr(paths.schedules, rawSchedules, parseSchedules, emptySchedules);
@@ -861,24 +866,24 @@ function parseTodoStore(raw: unknown): TodoStore {
 const SHA256 = /^[0-9a-f]{64}$/;
 
 /** One stored confirmation, or null when it is not a whole one: then it confirms nothing. */
-function parseConfirmation(raw: unknown): Confirmation | null {
+function parseConfirmation(raw: unknown, platform: NodeJS.Platform): Confirmation | null {
   if (!isRecord(raw)) return null;
   const program = stringField(raw, "path");
   const sha256 = stringField(raw, "sha256");
   const bindingSha256 = stringField(raw, "binding_sha256");
-  if (program === null || !isProgramPath(program)) return null;
+  if (program === null || !isProgramPath(program, platform)) return null;
   if (sha256 === null || !SHA256.test(sha256)) return null;
   if (bindingSha256 === null || !SHA256.test(bindingSha256)) return null;
   return { path: program, sha256, binding_sha256: bindingSha256, at: textField(raw, "at") };
 }
 
-function parseConfirmations(raw: unknown): ConfirmationStore {
+function parseConfirmations(raw: unknown, platform: NodeJS.Platform): ConfirmationStore {
   if (!isRecord(raw) || raw["v"] !== 1) throw new Error("expected an object with v: 1");
   const entries = Array.isArray(raw["entries"]) ? raw["entries"] : [];
   return {
     v: 1,
     entries: entries.flatMap((entry: unknown) => {
-      const parsed = parseConfirmation(entry);
+      const parsed = parseConfirmation(entry, platform);
       return parsed === null ? [] : [parsed];
     }),
   };

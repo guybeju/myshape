@@ -19,8 +19,10 @@ export function isConfirmed(store, program, sha256, bindingSha256) {
     return store.entries.some((entry) => entry.path === program && entry.sha256 === sha256 && entry.binding_sha256 === bindingSha256);
 }
 /** Records the captain's confirmation of one program's bytes under one binding. */
-export function confirmProgram(store, input, now) {
-    if (!isProgramPath(input.path) || !SHA.test(input.sha256) || !SHA.test(input.binding_sha256))
+export function confirmProgram(store, input, now, platform = process.platform) {
+    if (!isProgramPath(input.path, platform) ||
+        !SHA.test(input.sha256) ||
+        !SHA.test(input.binding_sha256))
         return { ok: false, code: "usage", line: "確認需要程式的完整路徑與兩個 SHA-256。" };
     if (isConfirmed(store, input.path, input.sha256, input.binding_sha256))
         return { ok: true, changed: false, store, line: `ok 已經確認過 ${input.path}` };

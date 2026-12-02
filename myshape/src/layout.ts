@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { BINDING_NAME } from "./binding.js";
+import { writeFileAtomic } from "./files.js";
 
 export const DEFAULT_PORT = 47819;
 
@@ -33,7 +34,15 @@ export interface BoardConfig {
 
 export interface BoardPaths {
   runtimeDir: string;
-  socket: string;
+  /**
+   * Where myshape.sh reaches the service, worked out on every read:
+   * board.sock, or on Windows the pipe the current pipe key names (a fresh
+   * random name each read while there is no key). Read it once and keep the
+   * value when one name must be used throughout.
+   */
+  readonly socket: string;
+  /** Windows only: the secret that names the pipe, made at each start and removed at stop. */
+  pipeKey: string;
   token: string;
   port: string;
   pid: string;
@@ -75,29 +84,32 @@ export interface BoardPaths {
 /** The file in the runtime directory whose secret names the home's pipe on Windows. */
 export const PIPE_KEY_NAME = "pipe-key";
 const PIPE_KEY = /^[0-9a-f]{64}$/;
+/** What every Windows named pipe's name starts with. */
+const PIPE_PREFIX = "\\\\.\\pipe\\";
 
 /**
- * Gives the home a fresh pipe key: 32 random bytes in hex, readable by the
- * owner only, written whole (a temporary file and a rename). Only Windows uses
- * it. The service calls it each time it starts as the board, so a pipe name
- * another account saw while an earlier run listened is never used again.
+ * Gives the home a fresh pipe key and returns the pipe it names: 32 random
+ * bytes in hex, readable by the owner only, written whole (writeFileAtomic's
+ * temporary file and rename, which the next start sweeps up if a crash leaves
+ * it). Only Windows uses it. The service calls it each time it starts as the
+ * board and listens on the name it returns, so a pipe name another account
+ * saw while an earlier run listened is never used again.
  */
-export function newPipeKey(runtimeDir: string): void {
-  const file = path.join(runtimeDir, PIPE_KEY_NAME);
-  const temporary = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temporary, `${crypto.randomBytes(32).toString("hex")}\n`, { mode: 0o600 });
-  fs.renameSync(temporary, file);
+export function newPipeKey(file: string): string {
+  const key = crypto.randomBytes(32).toString("hex");
+  writeFileAtomic(file, `${key}\n`, 0o600);
+  return pipeName(key);
 }
 
 /** Takes the pipe key away when the service stops, so no client looks for a pipe nobody owns. */
-export function removePipeKey(runtimeDir: string): void {
-  fs.rmSync(path.join(runtimeDir, PIPE_KEY_NAME), { force: true });
+export function removePipeKey(file: string): void {
+  fs.rmSync(file, { force: true });
 }
 
 /** The pipe a home's key names: a hash of the secret, so the key itself never shows. */
 export function pipeName(key: string): string {
   const digest = crypto.createHash("sha256").update(`myshape-board-pipe\n${key}`).digest("hex");
-  return `\\\\.\\pipe\\myshape-board-${digest.slice(0, 32)}`;
+  return `${PIPE_PREFIX}myshape-board-${digest.slice(0, 32)}`;
 }
 
 function readPipeKey(runtimeDir: string): string | null {
@@ -132,7 +144,7 @@ export function socketPath(
 
 /** Whether the socket is a file that a stale run can leave behind (a named pipe is not). */
 export function socketIsFile(socket: string): boolean {
-  return !socket.startsWith("\\\\.\\pipe\\");
+  return !socket.startsWith(PIPE_PREFIX);
 }
 
 export function boardPaths(config: Pick<BoardConfig, "state" | "data" | "config">): BoardPaths {
@@ -144,6 +156,7 @@ export function boardPaths(config: Pick<BoardConfig, "state" | "data" | "config"
     get socket() {
       return socketPath(runtimeDir);
     },
+    pipeKey: path.join(runtimeDir, PIPE_KEY_NAME),
     token: path.join(runtimeDir, "token"),
     port: path.join(runtimeDir, "port"),
     pid: path.join(runtimeDir, "pid"),

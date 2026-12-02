@@ -1,5 +1,6 @@
-// The line-delimited JSON spoken over the Unix socket: one request line in, one
-// response line out, then the connection closes.
+// The line-delimited JSON spoken over the Unix socket (a named pipe on
+// Windows): one request line in, one response line out, then the connection
+// closes.
 
 export interface BoardRequest {
   v: 1;

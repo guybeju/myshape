@@ -14,22 +14,18 @@ describe("confirmProgram", () => {
     expect(result.ok).toBe(false);
   });
 
-  it.runIf(process.platform !== "win32")("confirms an absolute POSIX path", () => {
-    const result = confirmProgram(
-      emptyConfirmations(),
-      input("/x/agg.mjs"),
-      "2026-12-02T00:00:00Z",
-    );
-    expect(result.ok).toBe(true);
+  it("confirms an absolute POSIX path off Windows, and refuses a drive-letter one", () => {
+    const at = "2026-12-02T00:00:00Z";
+    expect(confirmProgram(emptyConfirmations(), input("/x/agg.mjs"), at, "linux").ok).toBe(true);
+    expect(confirmProgram(emptyConfirmations(), input("C:/x/agg.mjs"), at, "linux").ok).toBe(false);
   });
 
-  it.runIf(process.platform === "win32")("confirms a drive-letter path on Windows", () => {
-    const result = confirmProgram(
-      emptyConfirmations(),
-      input("C:/x/agg.mjs"),
-      "2026-12-02T00:00:00Z",
+  it("confirms a drive-letter path on Windows", () => {
+    const at = "2026-12-02T00:00:00Z";
+    expect(confirmProgram(emptyConfirmations(), input("C:/x/agg.mjs"), at, "win32").ok).toBe(true);
+    expect(confirmProgram(emptyConfirmations(), input("C:\\x\\agg.mjs"), at, "win32").ok).toBe(
+      true,
     );
-    expect(result.ok).toBe(true);
   });
 });
 

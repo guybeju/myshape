@@ -1,9 +1,11 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { removeStaleTemps } from "./files.js";
 import {
   PIPE_KEY_NAME,
+  boardPaths,
   newPipeKey,
   pipeName,
   removePipeKey,
@@ -13,6 +15,17 @@ import {
 
 const PIPE = /^\\\\\.\\pipe\\myshape-board-[0-9a-f]{32}$/;
 
+let dirs: string[] = [];
+function tempDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tb-layout-"));
+  dirs.push(dir);
+  return dir;
+}
+afterEach(() => {
+  for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
+  dirs = [];
+});
+
 describe("socketPath", () => {
   it("is board.sock in the runtime directory off Windows", () => {
     expect(socketPath("/h/state/myshape", "linux")).toBe("/h/state/myshape/board.sock");
@@ -20,17 +33,18 @@ describe("socketPath", () => {
   });
 
   it("is the named pipe of the home's key on Windows", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tb-layout-"));
-    newPipeKey(dir);
+    const dir = tempDir();
+    const pipe = newPipeKey(path.join(dir, PIPE_KEY_NAME));
     const key = fs.readFileSync(path.join(dir, PIPE_KEY_NAME), "utf8").trim();
     expect(key).toMatch(/^[0-9a-f]{64}$/);
-    expect(socketPath(dir, "win32")).toBe(pipeName(key));
+    expect(pipe).toBe(pipeName(key));
+    expect(socketPath(dir, "win32")).toBe(pipe);
     expect(socketPath(dir, "win32")).toMatch(PIPE);
     expect(socketPath(dir, "win32")).not.toContain(key);
   });
 
   it("names a pipe nobody listens on while the home has no key", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tb-layout-"));
+    const dir = tempDir();
     const one = socketPath(dir, "win32");
     expect(one).toMatch(PIPE);
     expect(socketPath(dir, "win32")).not.toBe(one);
@@ -39,15 +53,29 @@ describe("socketPath", () => {
 
 describe("newPipeKey and removePipeKey", () => {
   it("give each start a new pipe and leave no key or temporary file at stop", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tb-layout-"));
-    newPipeKey(dir);
-    const first = socketPath(dir, "win32");
+    const dir = tempDir();
+    const file = path.join(dir, PIPE_KEY_NAME);
+    const first = newPipeKey(file);
     expect(socketPath(dir, "win32")).toBe(first);
-    newPipeKey(dir);
+    expect(newPipeKey(file)).not.toBe(first);
     expect(socketPath(dir, "win32")).not.toBe(first);
-    removePipeKey(dir);
+    removePipeKey(file);
     expect(fs.readdirSync(dir)).toEqual([]);
-    removePipeKey(dir);
+    removePipeKey(file);
+  });
+
+  it("writes through the temporary file a start sweeps up after a crash", () => {
+    const dir = tempDir();
+    const file = path.join(dir, PIPE_KEY_NAME);
+    fs.writeFileSync(`${file}.tmp-4242`, "half a key");
+    newPipeKey(file);
+    expect(removeStaleTemps(dir)).toEqual([`${PIPE_KEY_NAME}.tmp-4242`]);
+    expect(fs.readdirSync(dir)).toEqual([PIPE_KEY_NAME]);
+  });
+
+  it("is the file boardPaths names in the runtime directory", () => {
+    const paths = boardPaths({ state: "/s", data: "/d", config: "/c" });
+    expect(paths.pipeKey).toBe(path.join(paths.runtimeDir, PIPE_KEY_NAME));
   });
 });
 
@@ -62,5 +90,6 @@ describe("socketIsFile", () => {
   it("says a Unix socket path is a file and a named pipe is not", () => {
     expect(socketIsFile("/h/state/myshape/board.sock")).toBe(true);
     expect(socketIsFile("\\\\.\\pipe\\myshape-board-0123")).toBe(false);
+    expect(socketIsFile(pipeName("a".repeat(64)))).toBe(false);
   });
 });

@@ -26,13 +26,21 @@ const EXEMPT_CANDIDATE = /^bin\/(?:[A-Za-z0-9_][A-Za-z0-9._-]*\/)*[A-Za-z0-9_][A
 // board has no uid of its own. There the owner and mode checks are skipped,
 // and to make up for them nothing runs unconfirmed: no program is exempt, so
 // every run needs the page's confirmation of the program's current SHA-256.
-function posixPermissions(platform) {
+function usesPosixPermissions(platform) {
     return platform !== "win32";
 }
-// The programs Windows can start as written: an .exe itself, a JavaScript
-// file under node (commands.ts launchFor). Anything else is refused, so
-// Windows never picks a file by extension that the board did not check.
-const WINDOWS_PROGRAM = /\.(?:exe|[cm]?js)$/i;
+/**
+ * A JavaScript program, which Windows runs under the board's own node
+ * (commands.ts launchFor). One definition for both, so the files the checks
+ * accept and the files launchFor hands to node can never drift apart.
+ */
+export const NODE_PROGRAM = /\.[cm]?js$/i;
+// The programs Windows can start as written: an .exe itself, or a JavaScript
+// file under node. Anything else is refused, so Windows never picks a file by
+// extension that the board did not check.
+function isWindowsProgram(program) {
+    return /\.exe$/i.test(program) || NODE_PROGRAM.test(program);
+}
 export const ROLES = ["feed", "deliver"];
 export function sha256Of(bytes) {
     return crypto.createHash("sha256").update(bytes).digest("hex");
@@ -87,7 +95,7 @@ function bindingBytes(file) {
 }
 /** Why the binding file itself may not be trusted, or null. */
 function bindingFileProblem(file, uid, platform) {
-    const posix = posixPermissions(platform);
+    const posix = usesPosixPermissions(platform);
     const stat = fs.lstatSync(file);
     if (stat.isSymbolicLink())
         return "是符號連結";
@@ -143,8 +151,8 @@ function fileProblem(program, stat, uid, platform) {
         return `${program} 是符號連結，看板不執行符號連結`;
     if (!stat.isFile())
         return `${program} 不是一般檔案`;
-    if (!posixPermissions(platform)) {
-        return WINDOWS_PROGRAM.test(program)
+    if (!usesPosixPermissions(platform)) {
+        return isWindowsProgram(program)
             ? null
             : `${program} 在 Windows 上只能是 .exe、.js、.mjs 或 .cjs`;
     }
@@ -167,7 +175,7 @@ export function checkProgram(written, input) {
         return { ok: false, path: program, reason: `找不到 ${program}`, confirm: null };
     }
     const platform = input.platform ?? process.platform;
-    const posix = posixPermissions(platform);
+    const posix = usesPosixPermissions(platform);
     const problem = fileProblem(program, stat, input.uid, platform);
     if (problem !== null)
         return { ok: false, path: program, reason: problem, confirm: null };

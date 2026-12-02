@@ -4,9 +4,11 @@
 // here: the board adds "feed", "topics" or "deliver" and its own validated
 // arguments; "topics" runs the feed's program.
 // Every run is an argument array for execFile (no shell), with captain text
-// only on stdin, and gets a short fixed environment, never the starter's.
+// only on stdin, and gets a short fixed environment, never the starter's
+// (on Windows, Node adds the few names a Windows process needs; see programEnv).
 import { execFile } from "node:child_process";
 import path from "node:path";
+import { NODE_PROGRAM } from "./binding.js";
 /**
  * The only names the board copies from its own environment into each
  * program's, when set; MYSHAPE_HOME is the board's own (contracts section 7).
@@ -18,7 +20,7 @@ const HOME_ID = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/;
 /** A task id as every lookup checks it. */
 export const TASK_ID = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/;
 const SHA = /^(-|[0-9a-f]{64})$/;
-const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
+export const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 export class CommandRefused extends Error {
 }
 function refuse(reason) {
@@ -104,19 +106,21 @@ export function absolutePath(value, platform = process.platform) {
 /**
  * The environment every program gets: the listed names the board has, with
  * the values whoever started the board gave them (PATH without empty or
- * relative entries), and MYSHAPE_HOME. Nothing else of the starter's passes.
+ * relative entries), and MYSHAPE_HOME. Nothing else of the starter's passes,
+ * except on Windows, where Node's spawner adds the names a Windows process
+ * needs to start at all (SYSTEMROOT, WINDIR, TEMP, USERPROFILE and the like)
+ * from the board's own environment.
  */
-export function programEnv(own, home) {
+export function programEnv(own, home, platform = process.platform) {
     const env = {};
     for (const name of PROGRAM_ENV_NAMES) {
         const value = own[name];
         if (value !== undefined)
-            env[name] = name === "PATH" ? absolutePath(value) : value;
+            env[name] = name === "PATH" ? absolutePath(value, platform) : value;
     }
     env["MYSHAPE_HOME"] = home;
     return env;
 }
-/** Builds the runner bound to one home, whose programs `gate` allows. */
 /**
  * The file and arguments that start `program`. Windows runs no script by its
  * shebang line, so there a JavaScript program (.js, .mjs, .cjs) runs under
@@ -124,7 +128,7 @@ export function programEnv(own, home) {
  * program itself is started.
  */
 export function launchFor(program, args, platform = process.platform) {
-    if (platform === "win32" && /\.[cm]?js$/i.test(program)) {
+    if (platform === "win32" && NODE_PROGRAM.test(program)) {
         return { file: process.execPath, args: [program, ...args] };
     }
     return { file: program, args };
@@ -143,6 +147,7 @@ export function programOptions(home, timeoutMs) {
         windowsHide: true,
     };
 }
+/** Builds the runner bound to one home, whose programs `gate` allows. */
 export function commandRunner(config, gate) {
     return (command, timeoutMs) => new Promise((resolve) => {
         let role;

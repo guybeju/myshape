@@ -72,8 +72,13 @@ export function confirmProgram(
   store: Frozen<ConfirmationStore>,
   input: ConfirmInput,
   now: string,
+  platform: NodeJS.Platform = process.platform,
 ): ConfirmResult {
-  if (!isProgramPath(input.path) || !SHA.test(input.sha256) || !SHA.test(input.binding_sha256))
+  if (
+    !isProgramPath(input.path, platform) ||
+    !SHA.test(input.sha256) ||
+    !SHA.test(input.binding_sha256)
+  )
     return { ok: false, code: "usage", line: "確認需要程式的完整路徑與兩個 SHA-256。" };
   if (isConfirmed(store, input.path, input.sha256, input.binding_sha256))
     return { ok: true, changed: false, store, line: `ok 已經確認過 ${input.path}` };

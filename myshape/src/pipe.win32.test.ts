@@ -1,8 +1,9 @@
 // The Windows pipe's life with the real service (dist/board-server.js): the
 // service makes a fresh pipe key when it starts as the board, answers on the
 // pipe that key names, and removes the key when it stops, so a name seen
-// during one run is never listened on again. Windows only: elsewhere the
-// service listens on board.sock and the stage-7 suites cover it.
+// during one run is never listened on again. Windows only (the describe.runIf
+// below): elsewhere the service listens on board.sock, which
+// test/stage-2-service.sh covers.
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
@@ -17,9 +18,19 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", ".
 const SERVER = path.join(ROOT, "myshape", "dist", "board-server.js");
 
 let children: ChildProcess[] = [];
-afterEach(() => {
-  for (const child of children) if (child.exitCode === null) child.kill();
+let homes: string[] = [];
+afterEach(async () => {
+  const exits = children
+    .filter((child) => child.exitCode === null && child.signalCode === null)
+    .map((child) => {
+      const exited = new Promise((resolve) => child.once("exit", resolve));
+      child.kill();
+      return exited;
+    });
+  await Promise.all(exits);
   children = [];
+  for (const home of homes) fs.rmSync(home, { recursive: true, force: true });
+  homes = [];
 });
 
 function freePort(): Promise<number> {
@@ -72,18 +83,19 @@ async function start(home: string, port: number): Promise<{ child: ChildProcess;
   const runtimeDir = path.join(home, "state", "myshape");
   fs.mkdirSync(runtimeDir, { recursive: true });
   fs.mkdirSync(path.join(home, "config"), { recursive: true });
+  const config = {
+    home,
+    root: ROOT,
+    commit: "test",
+    state: path.join(home, "state"),
+    data: path.join(home, "data"),
+    config: path.join(home, "config"),
+  };
   const args = [
     SERVER,
-    ...["home", "root", "commit", "state", "data", "config"].flatMap((name) => [
+    ...(["home", "root", "commit", "state", "data", "config"] as const).flatMap((name) => [
       `--${name}`,
-      {
-        home,
-        root: ROOT,
-        commit: "test",
-        state: path.join(home, "state"),
-        data: path.join(home, "data"),
-        config: path.join(home, "config"),
-      }[name] as string,
+      config[name],
     ]),
     "--binding",
     "-",
@@ -116,6 +128,7 @@ async function stop(child: ChildProcess, pipe: string): Promise<void> {
 describe.runIf(process.platform === "win32")("the Windows pipe", () => {
   it("is named afresh at each start and its key is gone after a stop", async () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "tb-pipe-"));
+    homes.push(home);
     const runtimeDir = path.join(home, "state", "myshape");
     const port = await freePort();
 
