@@ -23,9 +23,14 @@ const EXEMPT_CANDIDATE = /^bin\/(?:[A-Za-z0-9_][A-Za-z0-9._-]*\/)*[A-Za-z0-9_][A
 // Whether a file's owner and permission bits say who may run and write it. On
 // Windows they do not: NTFS keeps access in ACLs, Node reports every file as
 // mode 0666 (0444 when read-only) with no execute bits and uid 0, and the
-// board has no uid of its own. There the owner and mode checks are skipped;
-// the page's confirmation of the program's SHA-256 still holds every run.
+// board has no uid of its own. There the owner and mode checks are skipped,
+// and to make up for them nothing runs unconfirmed: no program is exempt, so
+// every run needs the page's confirmation of the program's current SHA-256.
 const POSIX_PERMISSIONS = process.platform !== "win32";
+// The programs Windows can start as written: an .exe itself, a JavaScript
+// file under node (commands.ts launchFor). Anything else is refused, so
+// Windows never picks a file by extension that the board did not check.
+const WINDOWS_PROGRAM = /\.(?:exe|[cm]?js)$/i;
 export const ROLES = ["feed", "deliver"];
 export function sha256Of(bytes) {
     return crypto.createHash("sha256").update(bytes).digest("hex");
@@ -135,8 +140,11 @@ function fileProblem(program, stat, uid) {
         return `${program} 是符號連結，看板不執行符號連結`;
     if (!stat.isFile())
         return `${program} 不是一般檔案`;
-    if (!POSIX_PERMISSIONS)
-        return null;
+    if (!POSIX_PERMISSIONS) {
+        return WINDOWS_PROGRAM.test(program)
+            ? null
+            : `${program} 在 Windows 上只能是 .exe、.js、.mjs 或 .cjs`;
+    }
     if ((stat.mode & 0o111) === 0)
         return `${program} 不能執行（權限 ${modeText(stat.mode)}）`;
     if (stat.uid !== uid)
@@ -158,7 +166,7 @@ export function checkProgram(written, input) {
     const problem = fileProblem(program, stat, input.uid);
     if (problem !== null)
         return { ok: false, path: program, reason: problem, confirm: null };
-    if (input.exempt(written))
+    if (POSIX_PERMISSIONS && input.exempt(written))
         return { ok: true, path: program };
     if (POSIX_PERMISSIONS && (stat.mode & 0o020) !== 0) {
         const reason = `${program} 的群組也能寫（權限 ${modeText(stat.mode)}）；需要確認的程式不能讓群組寫，` +

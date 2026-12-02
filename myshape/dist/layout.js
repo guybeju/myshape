@@ -1,25 +1,54 @@
 // Where the board keeps its files. One place, so the service and the client
 // can never disagree about a path.
 import crypto from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 import { BINDING_NAME } from "./binding.js";
 export const DEFAULT_PORT = 47819;
+/** The file in the runtime directory whose secret names the home's pipe on Windows. */
+export const PIPE_KEY_NAME = "pipe-key";
+const PIPE_KEY = /^[0-9a-f]{64}$/;
+/**
+ * Makes the home's pipe key once, if it is missing: 32 random bytes in hex,
+ * readable by the owner only, never rewritten. Only Windows uses it.
+ */
+export function ensurePipeKey(runtimeDir) {
+    try {
+        fs.writeFileSync(path.join(runtimeDir, PIPE_KEY_NAME), `${crypto.randomBytes(32).toString("hex")}\n`, { mode: 0o600, flag: "wx" });
+    }
+    catch (error) {
+        if (error.code !== "EEXIST")
+            throw error;
+    }
+}
+/** The pipe a home's key names: a hash of the secret, so the key itself never shows. */
+export function pipeName(key) {
+    const digest = crypto.createHash("sha256").update(`myshape-board-pipe\n${key}`).digest("hex");
+    return `\\\\.\\pipe\\myshape-board-${digest.slice(0, 32)}`;
+}
+function readPipeKey(runtimeDir) {
+    try {
+        const key = fs.readFileSync(path.join(runtimeDir, PIPE_KEY_NAME), "utf8").trim();
+        return PIPE_KEY.test(key) ? key : null;
+    }
+    catch {
+        return null;
+    }
+}
 /**
  * Where the service listens for myshape.sh. A Unix socket in the runtime
- * directory, except on Windows, where Node cannot bind a socket at a file path
- * (listen fails with EACCES) and listens on a named pipe instead. Pipe names
- * share one machine-wide namespace, so the name carries a hash of the runtime
- * directory: each home still gets a pipe of its own.
+ * directory, whose mode keeps other accounts out, except on Windows, where
+ * Node cannot bind a socket at a file path (listen fails with EACCES) and
+ * listens on a named pipe instead. Pipe names share one machine-wide namespace
+ * that any account can read and create in, so a name worked out from the
+ * home's path could be taken first by another account. The name comes from
+ * the home's pipe key instead, a secret only the owner can read; with no key
+ * yet it is a name nobody listens on, so nothing is sent to a stranger.
  */
 export function socketPath(runtimeDir, platform = process.platform) {
     if (platform !== "win32")
         return path.posix.join(runtimeDir, "board.sock");
-    const key = crypto
-        .createHash("sha256")
-        .update(path.win32.resolve(runtimeDir).toLowerCase())
-        .digest("hex")
-        .slice(0, 32);
-    return `\\\\.\\pipe\\myshape-board-${key}`;
+    return pipeName(readPipeKey(runtimeDir) ?? crypto.randomBytes(32).toString("hex"));
 }
 /** Whether the socket is a file that a stale run can leave behind (a named pipe is not). */
 export function socketIsFile(socket) {
@@ -30,7 +59,10 @@ export function boardPaths(config) {
     const boardDataDir = path.join(config.data, "myshape");
     return {
         runtimeDir,
-        socket: socketPath(runtimeDir),
+        // Read each time: on Windows the pipe key may be made after these paths are.
+        get socket() {
+            return socketPath(runtimeDir);
+        },
         token: path.join(runtimeDir, "token"),
         port: path.join(runtimeDir, "port"),
         pid: path.join(runtimeDir, "pid"),

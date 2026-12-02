@@ -34,7 +34,7 @@ import type { ProgramGate } from "./commands.js";
 import { isConfirmed } from "./confirmations.js";
 import { Journal, MAIN_HOME, Offsets, SUMMARY_KINDS, SUMMARY_MAX, Summaries } from "./journal.js";
 import type { Summary } from "./journal.js";
-import { boardPaths, parseConfigArgs, socketIsFile } from "./layout.js";
+import { boardPaths, ensurePipeKey, parseConfigArgs, socketIsFile } from "./layout.js";
 import type { BoardConfig, BoardPaths } from "./layout.js";
 import { MAX_REQUEST_BYTES } from "./protocol.js";
 import type { BoardRequest, BoardResponse, HealthData } from "./protocol.js";
@@ -1477,6 +1477,17 @@ function yieldOrFail(boot: Boot): void {
 function main(): void {
   const { config } = parseConfigArgs(process.argv.slice(2));
   const paths = boardPaths(config);
+  if (process.platform === "win32") {
+    try {
+      ensurePipeKey(paths.runtimeDir);
+    } catch (error) {
+      failStartup(
+        paths,
+        `pipe-key 寫不進去（${(error as Error).message}）`,
+        "檢查 state/myshape 的權限",
+      );
+    }
+  }
   const socketBytes = Buffer.byteLength(paths.socket);
   if (socketIsFile(paths.socket) && socketBytes > SOCKET_PATH_MAX) {
     failStartup(

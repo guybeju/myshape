@@ -11,7 +11,7 @@ import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CodedError, fileSize, isAlive, isRecord, readPidFile } from "./files.js";
-import { boardPaths, parseConfigArgs } from "./layout.js";
+import { boardPaths, ensurePipeKey, parseConfigArgs } from "./layout.js";
 import type { BoardConfig, BoardPaths } from "./layout.js";
 import { REQUEST_TIMEOUT_MS } from "./protocol.js";
 import type { BoardRequest, BoardResponse, HealthData } from "./protocol.js";
@@ -103,6 +103,7 @@ function prepareRuntimeDir(paths: BoardPaths): number {
   try {
     fs.mkdirSync(paths.runtimeDir, { recursive: true, mode: 0o700 });
     fs.chmodSync(paths.runtimeDir, 0o700);
+    if (process.platform === "win32") ensurePipeKey(paths.runtimeDir);
     if (fileSize(paths.log) > LOG_ROTATE_BYTES) fs.renameSync(paths.log, `${paths.log}.1`);
     fs.rmSync(paths.startupError, { force: true });
     return fs.openSync(paths.log, "a", 0o600);

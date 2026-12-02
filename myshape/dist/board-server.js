@@ -20,7 +20,7 @@ import { ROLES, checkRole, readBinding, roleReason } from "./binding.js";
 import { TASK_ID, commandRunner } from "./commands.js";
 import { isConfirmed } from "./confirmations.js";
 import { Journal, MAIN_HOME, Offsets, SUMMARY_KINDS, SUMMARY_MAX, Summaries } from "./journal.js";
-import { boardPaths, parseConfigArgs, socketIsFile } from "./layout.js";
+import { boardPaths, ensurePipeKey, parseConfigArgs, socketIsFile } from "./layout.js";
 import { MAX_REQUEST_BYTES } from "./protocol.js";
 import { DispatchNotifier, fileStore } from "./notifier.js";
 import { DEFAULT_TIMINGS, Poller } from "./poller.js";
@@ -1247,6 +1247,14 @@ function yieldOrFail(boot) {
 function main() {
     const { config } = parseConfigArgs(process.argv.slice(2));
     const paths = boardPaths(config);
+    if (process.platform === "win32") {
+        try {
+            ensurePipeKey(paths.runtimeDir);
+        }
+        catch (error) {
+            failStartup(paths, `pipe-key 寫不進去（${error.message}）`, "檢查 state/myshape 的權限");
+        }
+    }
     const socketBytes = Buffer.byteLength(paths.socket);
     if (socketIsFile(paths.socket) && socketBytes > SOCKET_PATH_MAX) {
         failStartup(paths, `socket 路徑太長（${socketBytes} 位元組，上限 ${SOCKET_PATH_MAX}）`, "home 的路徑太深，請把 home 搬到較短的路徑");
