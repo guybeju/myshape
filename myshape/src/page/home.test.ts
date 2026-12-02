@@ -71,19 +71,21 @@ describe("the home page's tabs", () => {
     expect(buttons.map((button) => button.className)).toEqual(["", "on", "", "", ""]);
   });
 
+  /** Each tab button's marks: its tab, the mark's class and text. */
+  const marks = (view: View): [string | null, string, string][] =>
+    elements(tabBar(page("priority"), view, {} as Actions))
+      .filter((element) => element.tagName === "button")
+      .flatMap((button) =>
+        elements(button)
+          .filter((element) => element !== button && element.tagName === "span")
+          .map((element): [string | null, string, string] => [
+            attr(button, "data-tab"),
+            element.className,
+            textOf(element),
+          ]),
+      );
+
   it("mark 待辦's count red while something waits, and 排程 with how many schedules wait for 啟用", () => {
-    const marks = (view: View): [string | null, string, string][] =>
-      elements(tabBar(page("priority"), view, {} as Actions))
-        .filter((element) => element.tagName === "button")
-        .flatMap((button) =>
-          elements(button)
-            .filter((element) => element !== button && element.tagName === "span")
-            .map((element): [string | null, string, string] => [
-              attr(button, "data-tab"),
-              element.className,
-              textOf(element),
-            ]),
-        );
     expect(marks(board())).toEqual([["wait", "count", "0"]]);
     const waiting = {
       ...board(),
@@ -96,6 +98,29 @@ describe("the home page's tabs", () => {
       ["wait", "count red", "1"],
       ["schedules", "count red", "2"],
     ]);
+    const pill = elements(tabBar(page("priority"), waiting, {} as Actions)).find(
+      (element) => element.tagName === "span" && textOf(element) === "2",
+    );
+    expect(attr(pill, "title")).toBe("等你按啟用的排程");
+  });
+
+  it("leave out of 排程's count a schedule waiting for 啟用 on an archived topic, which 排程 does not list", () => {
+    const view = (status: string): View =>
+      ({
+        ...board(),
+        topics: { live: { status: "confirmed" }, old: { status } },
+        schedules: {
+          series: [
+            { topic: "live", awaiting_enable: false },
+            { topic: "old", awaiting_enable: true },
+          ],
+        },
+      }) as unknown as View;
+    expect(marks(view("confirmed"))).toEqual([
+      ["wait", "count", "0"],
+      ["schedules", "count red", "1"],
+    ]);
+    expect(marks(view("archived"))).toEqual([["wait", "count", "0"]]);
   });
 
   it("put no mark on 更多 while a program waits for confirmation: that is below the not-connected note", () => {

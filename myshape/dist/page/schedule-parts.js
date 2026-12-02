@@ -1,6 +1,6 @@
 import { h } from "./dom.js";
 import { draftInput, recentCard, settingsTable, topicLink } from "./parts.js";
-import { FORM_DAYS, STATE_LABEL, awaitingEnable, enableLabel, flipDay, formBody, formDays, formHints, lastMissed, lockLabel, listedSeries, liveNow, nextLine, outcomeLabel, rtHint, scheduleOn, settingWords, silentReason, } from "./schedules.js";
+import { FORM_DAYS, STATE_LABEL, awaitingEnableCount, enableLabel, flipDay, formBody, formDays, formHints, lastMissed, lockLabel, listedSeries, liveNow, nextLine, outcomeLabel, rtHint, scheduleOn, settingWords, silentReason, } from "./schedules.js";
 import { agentName } from "./state.js";
 function rtPill(rt) {
     return rt === "none" ? null : h("span", { class: `pill rt ${rt}` }, rt);
@@ -53,7 +53,9 @@ function marks(view, card) {
  * the topic page's 啟用 button too.
  */
 function scheduleColumn(view, actions, cards) {
-    return h("div", { class: "schedules", "data-column": "schedules" }, h("h3", {}, "排程（照時間進「現在」）"), cards.length === 0 ? h("div", { class: "note" }, "沒有排程。") : null, cards.map((card) => h("div", { class: "card", "data-schedule": card.id }, topicLink(view, card.topic, actions), h("div", { class: "note" }, nextLine(card)), h("div", { class: "meta" }, marks(view, card)), card.awaiting_enable
+    return h("div", { class: "schedules", "data-column": "schedules" }, h("h3", {}, "排程（照時間進「現在」）"), cards.length === 0 ? h("div", { class: "note" }, "沒有排程。") : null, cards.map((card) => h("div", { class: "card", "data-schedule": card.id }, topicLink(view, card.topic, actions), h("div", { class: "note" }, nextLine(card)), h("div", { class: "meta" }, marks(view, card)), 
+    // checked here too, so a card that does not wait has no empty .btns row
+    card.awaiting_enable
         ? h("div", { class: "btns" }, enableButton(view, actions, card))
         : null)));
 }
@@ -202,7 +204,7 @@ function lockButton(actions, card, lock) {
 function enableButton(view, actions, card) {
     if (!card.awaiting_enable)
         return null;
-    return h("button", { class: "primary", onclick: () => actions.send("schedules/seen", {}) }, enableLabel(awaitingEnable(view.schedules), agentName()));
+    return h("button", { class: "primary", onclick: () => actions.send("schedules/seen", {}) }, enableLabel(awaitingEnableCount(view.schedules), agentName()));
 }
 function deleteControl(page, actions, card) {
     const key = `schedule-delete:${card.topic}`;

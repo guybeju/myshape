@@ -87,8 +87,8 @@ function confirmStart(actions: Actions, key: string, role: ProgramView["roles"][
  * steps that show its full path; the board checks both steps against the
  * program and binding as they are then.
  */
-function programConfirm(page: Page, actions: Actions, program: ProgramView): Child {
-  const name = page.view?.aggregator.binding?.name ?? "aggregator";
+function programConfirm(page: Page, view: View, actions: Actions, program: ProgramView): Child {
+  const name = view.aggregator.binding?.name ?? "aggregator";
   const roles = program.roles.map((role) => ROLE_WORD[role]).join("與");
   const key = `program:${program.path}`;
   const role = program.roles[0] ?? "deliver";
@@ -120,12 +120,13 @@ function programConfirm(page: Page, actions: Actions, program: ProgramView): Chi
 /**
  * The not-connected note and, right below it, each program waiting for the
  * captain's confirmation: the note says why nothing is connected, the
- * confirmation is how to connect. Both are notes, not banners.
+ * confirmation is how to connect. Both are notes, not banners, though drawn
+ * among them, first.
  */
-function connection(page: Page, view: View, actions: Actions): Child {
+function connectionNotes(page: Page, view: View, actions: Actions): Child {
   return [
     notConnectedNote(view),
-    view.aggregator.confirm.map((program) => programConfirm(page, actions, program)),
+    view.aggregator.confirm.map((program) => programConfirm(page, view, actions, program)),
   ];
 }
 
@@ -151,7 +152,7 @@ function banners(page: Page, actions: Actions): Child {
     view === null
       ? null
       : [
-          connection(page, view, actions),
+          connectionNotes(page, view, actions),
           staleBanner(view),
           versionBanner(view),
           ledgerBanner(view),

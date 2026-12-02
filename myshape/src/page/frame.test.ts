@@ -232,8 +232,18 @@ describe("a program waiting for the captain's confirmation", () => {
   const PROGRAM = { path: "/opt/agg/plain", sha256: "ab".repeat(32), roles: ["feed", "deliver"] };
   const KEY = `program:${PROGRAM.path}`;
 
-  /** A page on `tab` with nothing connected and one program to confirm, by `hostname`. */
-  function waiting(tab: Tab, hash = "", hostname = "127.0.0.1", asked = false): Page {
+  /**
+   * A page on `tab` at `hash` with nothing connected and one program to
+   * confirm, opened by `hostname`; `asked` when its first step was pressed.
+   */
+  function waiting(
+    tab: Tab,
+    {
+      hash = "",
+      hostname = "127.0.0.1",
+      asked = false,
+    }: { hash?: string; hostname?: string; asked?: boolean } = {},
+  ): Page {
     vi.stubGlobal("location", { hash, hostname });
     const at = page(tab);
     at.view!.aggregator = {
@@ -263,7 +273,7 @@ describe("a program waiting for the captain's confirmation", () => {
       expect(byClass(all, "banner")).toEqual([]);
       for (const pane of TABS) expect(byClass(paneOf(all, pane), "program-confirm")).toEqual([]);
     }
-    expect(shapes(frame(waiting("wait", "#/topic/web"), actions))).toEqual(expected);
+    expect(shapes(frame(waiting("wait", { hash: "#/topic/web" }), actions))).toEqual(expected);
   });
 
   it("asks the board for the first step, then shows the second in the same place", () => {
@@ -274,9 +284,7 @@ describe("a program waiting for the captain's confirmation", () => {
       ?.click();
     expect(ask).toHaveBeenCalledWith(KEY, "programs/confirm", { role: "feed" });
     const confirm = vi.fn();
-    const second = top(
-      frame(waiting("queue", "", "127.0.0.1", true), { confirm } as unknown as Actions),
-    );
+    const second = top(frame(waiting("queue", { asked: true }), { confirm } as unknown as Actions));
     expect(second.map((element) => element.className)).toEqual([
       "",
       "note not-connected",
@@ -293,7 +301,7 @@ describe("a program waiting for the captain's confirmation", () => {
   });
 
   it("by the remote name says where to confirm instead of offering 確認…", () => {
-    const all = frame(waiting("more", "", "board.example"), actions);
+    const all = frame(waiting("more", { hostname: "board.example" }), actions);
     const [offer] = byClass(all, "program-confirm");
     expect(textOf(offer!)).toBe(`${OFFER}只能在 PC 上確認：在 PC 的瀏覽器打開看板再按「確認…」。`);
     expect(
@@ -338,6 +346,49 @@ describe("the 排程 tab's line and list", () => {
     expect(textOf(named(none, "data-column", "schedules")[0]!)).toContain("沒有排程。");
     const one = schedulesPane(() => undefined);
     expect(textOf(named(one, "data-column", "schedules")[0]!)).not.toContain("沒有排程。");
+  });
+
+  /** The 排程 pane's schedule cards when `waiting` of the schedules on `topics` wait for 啟用. */
+  function scheduleCards(topics: string[], waiting: string[], with_: Actions = actions) {
+    const pane = schedulesPane((view) => {
+      const [first] = view.schedules.series;
+      view.schedules.series = topics.map((topic) => ({
+        ...first!,
+        id: topic,
+        topic,
+        rings: !waiting.includes(topic),
+        awaiting_enable: waiting.includes(topic),
+      }));
+    }, with_);
+    return elements(pane).filter((element) => element.getAttribute("data-schedule") !== null);
+  }
+
+  it("has the topic page's 啟用 on a card waiting for it, and sends the same", () => {
+    const send = vi.fn();
+    const [waiting, other] = scheduleCards(["weekly", "parked"], ["weekly"], {
+      send,
+    } as unknown as Actions);
+    expect(textOf(waiting!)).toContain("等你按啟用");
+    expect(buttons(waiting!).map(textOf)).toEqual(["Weekly", "啟用（並把它標成看過）"]);
+    buttons(waiting!)
+      .find((button) => textOf(button) === "啟用（並把它標成看過）")
+      ?.click();
+    expect(send).toHaveBeenCalledWith("schedules/seen", {});
+    expect(buttons(other!).map(textOf)).toEqual(["Parked"]);
+    expect(byClass(other!, "btns")).toEqual([]);
+  });
+
+  it("says 啟用 enables every waiting schedule, an archived topic's too, which has no card", () => {
+    const both = scheduleCards(["weekly", "parked"], ["weekly", "parked"]);
+    for (const card of both)
+      expect(buttons(card).map(textOf).slice(1)).toEqual([
+        "啟用（aggregator 建的 2 筆新排程會一起啟用，並標成看過）",
+      ]);
+    const archived = scheduleCards(["weekly", "old"], ["weekly", "old"]);
+    expect(archived.map((card) => card.getAttribute("data-schedule"))).toEqual(["weekly"]);
+    expect(buttons(archived[0]!).map(textOf).slice(1)).toEqual([
+      "啟用（aggregator 建的 2 筆新排程會一起啟用，並標成看過）",
+    ]);
   });
 
   it("offers the agent's recent changes only when there are some, and opens or closes them", () => {

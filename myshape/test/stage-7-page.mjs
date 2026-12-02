@@ -32,14 +32,16 @@ async function noFirstmate(page, where) {
 
 /**
  * Every tab of the home page: the 待辦 count is on screen on each, and none
- * names Firstmate (only the tab on screen is in the page's text). Ends on 待辦.
+ * names Firstmate (only the tab on screen is in the page's text); `also`,
+ * when given, checks more on each tab by its label. Ends on 待辦.
  */
-async function everyTab(page, where) {
+async function everyTab(page, where, also = async () => {}) {
   for (const label of TABS) {
     await showTab(page, label);
     if (!(await page.evaluate(`${visible('.tabs button[data-tab="wait"] .count')} && /^\\d+$/.test(document.querySelector('.tabs button[data-tab="wait"] .count').textContent)`)))
       throw new Error(`the 待辦 count must be on screen on the ${label} tab`);
     await noFirstmate(page, `${where}, ${label} tab`);
+    await also(label);
   }
   await showTab(page, "待辦");
 }
@@ -206,25 +208,33 @@ const offerBelowNote = `${visible(".program-confirm")} && document.querySelector
  * in no tab's pane, and no tab carries a mark for it. Ends on 待辦.
  */
 async function offerOnEveryTab(page, where) {
-  for (const label of TABS) {
-    await showTab(page, label);
+  await everyTab(page, where, async (label) => {
     if (!(await page.evaluate(offerBelowNote)))
       throw new Error(`${where}: the offer to confirm must be right below the not-connected note on the ${label} tab`);
-  }
-  await showTab(page, "待辦");
+  });
   if (await page.evaluate(`document.querySelector(".pane .program-confirm") !== null || document.querySelector('.tabs button[data-tab="more"] span') !== null`))
-    throw new Error(`${where}: the offer to confirm is in no tab, and 更多 carries no mark`);
+    throw new Error(`${where}: the offer to confirm must be in no tab's pane, and 更多 must carry no mark`);
+}
+
+/** The offer to confirm is right below the not-connected note on `topic`'s page too; back home on 待辦. */
+async function offerOnTopicPage(page, topic) {
+  await page.evaluate(`void (location.hash = ${JSON.stringify(`#/topic/${topic}`)})`);
+  await page.waitFor(`the offer to confirm right below the not-connected note on ${topic}'s page`, `${has("關聯 agent")} && document.querySelector(".tabs") === null && ${offerBelowNote}`);
+  await page.click("button.link", "回首頁");
+  await page.waitFor("the home page back on 待辦", `document.querySelector(".tabs button.on")?.textContent.startsWith("待辦") === true`);
 }
 
 /**
  * The program bound outside the root runs only after the captain confirms it
  * on the page in two steps that show its full path; both steps' texts are
- * pinned here. The offer is right below the not-connected note, on every tab.
+ * pinned here. The offer is right below the not-connected note, on every tab
+ * and on a topic page.
  */
 async function confirmTheProgram(page) {
   const program = process.env.TB_PROGRAM;
   await page.waitFor("the offer to confirm the program, right below the not-connected note", offerBelowNote, 15000);
   await offerOnEveryTab(page, "the home page");
+  await offerOnTopicPage(page, "solo");
   const offer = await page.evaluate(`document.querySelector(".program-confirm").innerText`);
   const expected = `要接上 plain，看板得在讀取與送出時執行 ${program}。這支程式不是看板程式目錄 bin/ 裡、和 commit 相同的檔，要你確認一次才會執行。`;
   if (!offer.startsWith(expected)) throw new Error(`the first step must read:\n${expected}\ngot:\n${offer}`);
@@ -410,7 +420,6 @@ async function remote(page) {
     await page.evaluate(`void location.assign(${JSON.stringify(process.env.TB_REMOTE_URL)})`);
     await page.waitFor("the page by its remote name", `location.hostname === ${JSON.stringify(process.env.TB_REMOTE_HOST)} && document.querySelector(".tabs") !== null`, 20000);
     await page.waitFor("the confirmation's note right below the not-connected note", offerBelowNote, 15000);
-    await everyTab(page, "the page by its remote name");
     await offerOnEveryTab(page, "the page by its remote name");
     const note = await page.evaluate(`document.querySelector(".program-confirm").innerText`);
     if (!note.startsWith("要接上 plain，") || !note.endsWith("只能在 PC 上確認：在 PC 的瀏覽器打開看板再按「確認…」。"))

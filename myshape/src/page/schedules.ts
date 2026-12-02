@@ -37,11 +37,12 @@ export function listedSeries(
 }
 
 /**
- * How many schedules the aggregator made wait for the captain's 啟用, filter
- * or not: one press enables them all, so the 排程 tab and the button count
- * the same.
+ * How many of `schedules` the aggregator made wait for the captain's 啟用.
+ * One press enables every one of them, archived topics' too, so 啟用's words
+ * count all the board sends; the 排程 tab counts only those it can list
+ * with no filter (home.ts).
  */
-export function awaitingEnable(schedules: Pick<ScheduleView, "series">): number {
+export function awaitingEnableCount(schedules: Pick<ScheduleView, "series">): number {
   return schedules.series.filter((card) => card.awaiting_enable).length;
 }
 

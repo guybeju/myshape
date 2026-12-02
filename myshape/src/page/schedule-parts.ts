@@ -13,7 +13,7 @@ import type { SettingRow } from "./parts.js";
 import {
   FORM_DAYS,
   STATE_LABEL,
-  awaitingEnable,
+  awaitingEnableCount,
   enableLabel,
   flipDay,
   formBody,
@@ -139,6 +139,7 @@ function scheduleColumn(view: View, actions: Actions, cards: ScheduleCard[]): Ch
         topicLink(view, card.topic, actions),
         h("div", { class: "note" }, nextLine(card)),
         h("div", { class: "meta" }, marks(view, card)),
+        // checked here too, so a card that does not wait has no empty .btns row
         card.awaiting_enable
           ? h("div", { class: "btns" }, enableButton(view, actions, card))
           : null,
@@ -415,7 +416,7 @@ function enableButton(view: View, actions: Actions, card: ScheduleCard): Child {
   return h(
     "button",
     { class: "primary", onclick: () => actions.send("schedules/seen", {}) },
-    enableLabel(awaitingEnable(view.schedules), agentName()),
+    enableLabel(awaitingEnableCount(view.schedules), agentName()),
   );
 }
 
