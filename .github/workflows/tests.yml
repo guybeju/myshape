@@ -79,7 +79,7 @@ jobs:
             firstmate: false
             stages: |
               bash board/myshape/test/check-dist.sh
-              pnpm --dir board/myshape test src/pipe.win32.test.ts src/pipe-proof.test.ts src/request-line.test.ts src/layout.test.ts src/confirmations.test.ts src/checkout.test.ts src/page/frame.test.ts
+              pnpm --dir board/myshape test src/pipe.win32.test.ts src/pipe-proof.test.ts src/request-line.test.ts src/health-probe.test.ts src/pipe.test.ts src/confirmations.test.ts src/checkout.test.ts src/page/frame.test.ts
               pnpm --dir board/myshape test src/binding.test.ts -t on.Windows
               pnpm --dir board/myshape test src/commands.test.ts -t programEnv|absolutePath|launchFor|programOptions|runs.a.JavaScript.program
               pnpm --dir board/myshape test src/storage.test.ts -t keeps.a.stored.confirmation

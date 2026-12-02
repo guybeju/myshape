@@ -3,22 +3,23 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { removeStaleTemps } from "./files.js";
+import { boardPaths } from "./layout.js";
 import {
   PIPE_KEY_NAME,
-  boardPaths,
   endpointOf,
   newPipeKey,
   pipeName,
+  readPipeKey,
   removePipeKey,
   socketIsFile,
   socketPath,
-} from "./layout.js";
+} from "./pipe.js";
 
 const PIPE = /^\\\\\.\\pipe\\myshape-board-[0-9a-f]{32}$/;
 
 let dirs: string[] = [];
 function tempDir(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tb-layout-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tb-pipe-"));
   dirs.push(dir);
   return dir;
 }
@@ -85,6 +86,16 @@ describe("newPipeKey and removePipeKey", () => {
     newPipeKey(file);
     expect(removeStaleTemps(dir)).toEqual([`${PIPE_KEY_NAME}.tmp-4242`]);
     expect(fs.readdirSync(dir)).toEqual([PIPE_KEY_NAME]);
+  });
+
+  it("reads back only a key of 64 hex characters", () => {
+    const dir = tempDir();
+    const file = path.join(dir, PIPE_KEY_NAME);
+    expect(readPipeKey(dir)).toBeNull();
+    const { key } = newPipeKey(file);
+    expect(readPipeKey(dir)).toBe(key);
+    fs.writeFileSync(file, "not a key\n");
+    expect(readPipeKey(dir)).toBeNull();
   });
 
   it("is the file boardPaths names in the runtime directory", () => {

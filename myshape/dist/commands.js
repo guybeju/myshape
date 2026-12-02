@@ -8,7 +8,7 @@
 // (on Windows, Node adds the few names a Windows process needs; see programEnv).
 import { execFile } from "node:child_process";
 import path from "node:path";
-import { NODE_PROGRAM } from "./binding.js";
+import { NODE_PROGRAM, WINDOWS_PATH, isWindows } from "./binding.js";
 /**
  * The only names the board copies from its own environment into each
  * program's, when set; MYSHAPE_HOME is the board's own (contracts section 7).
@@ -95,13 +95,17 @@ export function roleFor(command) {
         }
     }
 }
-/** PATH without its empty and relative entries, which would search the working directory. */
+/**
+ * PATH without its empty and relative entries, which would search the
+ * working directory. On Windows an entry must be a whole path by the board's
+ * rule (binding.ts WINDOWS_PATH): a drive letter, a colon and a slash, so a
+ * UNC entry or one rooted on the current drive is dropped too.
+ */
 export function absolutePath(value, platform = process.platform) {
-    const paths = platform === "win32" ? path.win32 : path.posix;
-    return value
-        .split(paths.delimiter)
-        .filter((entry) => paths.isAbsolute(entry))
-        .join(paths.delimiter);
+    const windows = isWindows(platform);
+    const delimiter = windows ? path.win32.delimiter : path.posix.delimiter;
+    const whole = (entry) => windows ? WINDOWS_PATH.test(entry) : path.posix.isAbsolute(entry);
+    return value.split(delimiter).filter(whole).join(delimiter);
 }
 /**
  * The environment every program gets: the listed names the board has, with
@@ -128,7 +132,7 @@ export function programEnv(own, home, platform = process.platform) {
  * program itself is started.
  */
 export function launchFor(program, args, platform = process.platform) {
-    if (platform === "win32" && NODE_PROGRAM.test(program)) {
+    if (isWindows(platform) && NODE_PROGRAM.test(program)) {
         return { file: process.execPath, args: [program, ...args] };
     }
     return { file: program, args };

@@ -11,9 +11,10 @@ import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CodedError, fileSize, isAlive, isRecord, readPidFile } from "./files.js";
-import { boardPaths, endpointOf, parseConfigArgs, socketIsFile } from "./layout.js";
+import { probeHealth } from "./health-probe.js";
+import { boardPaths, parseConfigArgs } from "./layout.js";
 import type { BoardConfig, BoardPaths } from "./layout.js";
-import { newNonce, provesKey } from "./pipe-proof.js";
+import { endpointOf, socketPath } from "./pipe.js";
 import { REQUEST_TIMEOUT_MS } from "./protocol.js";
 import type { BoardRequest, BoardResponse, HealthData } from "./protocol.js";
 
@@ -43,9 +44,9 @@ type Outcome =
   | { kind: "silent"; sent: boolean };
 
 /** Sends one request. "silent" means the service accepted the connection but never answered. */
-function exchange(socketPath: string, message: BoardRequest, timeoutMs: number): Promise<Outcome> {
+function exchange(socket: string, message: BoardRequest, timeoutMs: number): Promise<Outcome> {
   return new Promise((resolve) => {
-    const connection = net.connect(socketPath);
+    const connection = net.connect(socket);
     let received = "";
     let sent = false;
     let settled = false;
@@ -97,25 +98,17 @@ type Health =
   | { kind: "unproven" };
 
 /**
- * Asks the board for its health. On Windows the request carries a fresh
- * nonce and the answer must carry its HMAC under the pipe key read with the
- * pipe's name (pipe-proof.ts); on Linux and macOS there is no key and the
+ * Asks the board for its health (health-probe.ts). On Windows the answer
+ * must carry the proof of the pipe key read with the pipe's name, checked
+ * before anything else it says, so an answer of ok:false from someone else
+ * is "unproven", not a hung board; on Linux and macOS there is no key and the
  * socket's directory is the proof.
  */
 async function health(paths: BoardPaths): Promise<Health> {
-  const { socket, key } = endpointOf(paths.runtimeDir);
-  const nonce = key === null ? null : newNonce();
-  const outcome = await exchange(
-    socket,
-    request("health", nonce === null ? {} : { nonce }),
-    HEALTH_TIMEOUT_MS,
-  );
-  if (outcome.kind === "absent") return { kind: "absent" };
-  if (outcome.kind === "silent" || !outcome.response.ok) return { kind: "hung" };
-  const data = outcome.response.data ?? {};
-  if (key !== null && nonce !== null && !provesKey(key, nonce, data["proof"]))
-    return { kind: "unproven" };
-  return { kind: "running", data: data as unknown as HealthData };
+  const probe = await probeHealth(endpointOf(paths.runtimeDir), HEALTH_TIMEOUT_MS);
+  if (probe.kind === "absent" || probe.kind === "unproven") return { kind: probe.kind };
+  if (probe.kind === "silent" || !probe.response.ok) return { kind: "hung" };
+  return { kind: "running", data: probe.response.data as unknown as HealthData };
 }
 
 /** Why a client stops when the Windows pipe's name answers without this home's key. */
@@ -223,19 +216,20 @@ async function killHung(config: BoardConfig, paths: BoardPaths): Promise<void> {
     !commandLine.includes("board-server.js") ||
     !commandLine.includes(config.state)
   ) {
-    // A named pipe is no file to delete, and Git Bash's ps cannot show a
-    // command line, so on Windows the way out is ending the process itself.
-    const socket = paths.socket;
-    const fix = socketIsFile(socket)
-      ? `確認沒有別的程式佔著 ${socket} 之後刪掉它再試`
-      : `在工作管理員結束執行 board-server.js 的 node 程序（pid 記在 ${paths.pid}）之後再試`;
+    // A named pipe is no file to delete, and the client reads no command
+    // line on Windows, so there the way out is ending the process itself, or,
+    // when no board runs, the left-behind key whose pipe someone else holds.
+    const fix =
+      process.platform === "win32"
+        ? `在工作管理員結束執行 board-server.js 的 node 程序（pid 記在 ${paths.pid}）之後再試；沒有這樣的 node 程序時，別的程式佔著舊的 pipe 名稱，刪掉 ${paths.pipeKey} 再試`
+        : `確認沒有別的程式佔著 ${socketPath(paths.runtimeDir)} 之後刪掉它再試`;
     throw unavailable("看板服務沒有回應，而且找不到它的程序", fix);
   }
   await terminate(pid);
 }
 
 async function stopAndWait(paths: BoardPaths): Promise<void> {
-  await exchange(paths.socket, request("stop"), HEALTH_TIMEOUT_MS);
+  await exchange(socketPath(paths.runtimeDir), request("stop"), HEALTH_TIMEOUT_MS);
   const deadline = Date.now() + KILL_GRACE_MS;
   while (Date.now() < deadline) {
     if ((await health(paths)).kind === "absent") return;
@@ -452,11 +446,11 @@ async function send(
   paths: BoardPaths,
   message: BoardRequest,
 ): Promise<BoardResponse> {
-  let outcome = await exchange(paths.socket, message, REQUEST_TIMEOUT_MS);
+  let outcome = await exchange(socketPath(paths.runtimeDir), message, REQUEST_TIMEOUT_MS);
   if (outcome.kind === "absent") {
     // The board went away between the health check and the request; nothing was sent.
     await ensureRunning(config, paths);
-    outcome = await exchange(paths.socket, message, REQUEST_TIMEOUT_MS);
+    outcome = await exchange(socketPath(paths.runtimeDir), message, REQUEST_TIMEOUT_MS);
   }
   if (outcome.kind === "answer") return outcome.response;
   if (outcome.kind === "silent" && outcome.sent) {
@@ -522,7 +516,11 @@ async function status(config: BoardConfig, paths: BoardPaths): Promise<never> {
   const state = await health(paths);
   const lines: string[] = [];
   if (state.kind === "running") {
-    const outcome = await exchange(paths.socket, request("status"), HEALTH_TIMEOUT_MS);
+    const outcome = await exchange(
+      socketPath(paths.runtimeDir),
+      request("status"),
+      HEALTH_TIMEOUT_MS,
+    );
     const data = outcome.kind === "answer" ? (outcome.response.data ?? {}) : {};
     lines.push(
       "看板服務：在跑",
@@ -556,7 +554,7 @@ async function stop(paths: BoardPaths): Promise<never> {
   const state = await health(paths);
   if (state.kind === "absent") finish({ ok: true, line: "ok stop 看板服務本來就沒在跑" });
   if (state.kind === "unproven") throw impostor(paths);
-  const outcome = await exchange(paths.socket, request("stop"), HEALTH_TIMEOUT_MS);
+  const outcome = await exchange(socketPath(paths.runtimeDir), request("stop"), HEALTH_TIMEOUT_MS);
   if (outcome.kind === "answer") finish(outcome.response);
   throw new Exit(EXIT_REFUSED, "看板服務沒有回應 stop。跑 myshape.sh restart 會把它換掉。");
 }

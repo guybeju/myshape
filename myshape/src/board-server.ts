@@ -35,16 +35,18 @@ import type { ProgramGate } from "./commands.js";
 import { isConfirmed } from "./confirmations.js";
 import { Journal, MAIN_HOME, Offsets, SUMMARY_KINDS, SUMMARY_MAX, Summaries } from "./journal.js";
 import type { Summary } from "./journal.js";
+import { probeHealth } from "./health-probe.js";
+import { boardPaths, parseConfigArgs } from "./layout.js";
+import type { BoardConfig, BoardPaths } from "./layout.js";
 import {
-  boardPaths,
   endpointOf,
   newPipeKey,
-  parseConfigArgs,
+  readPipeKey,
   removePipeKey,
   socketIsFile,
-} from "./layout.js";
-import type { BoardConfig, BoardPaths } from "./layout.js";
-import { newNonce, proofFor, provesKey } from "./pipe-proof.js";
+  socketPath,
+} from "./pipe.js";
+import { proofFor } from "./pipe-proof.js";
 import { MAX_REQUEST_BYTES, REQUEST_TIMEOUT_MS } from "./protocol.js";
 import { takeRequestLine } from "./request-line.js";
 import type { BoardRequest, BoardResponse, HealthData } from "./protocol.js";
@@ -874,7 +876,8 @@ function parseRequest(line: string): BoardRequest | null {
 }
 
 function shutdown(
-  service: Boot & Partial<Pick<Service, "ipc" | "poller" | "writes" | "notifier" | "clock">>,
+  service: Boot &
+    Partial<Pick<Service, "ipc" | "poller" | "writes" | "notifier" | "clock" | "pipeKey">>,
 ): void {
   log("stopping");
   if (service.clock !== undefined && service.clock !== null) clearInterval(service.clock);
@@ -884,10 +887,13 @@ function shutdown(
   service.ipc?.close();
   service.web.close();
   // A named pipe goes away with the process; only a Unix socket leaves a file.
-  if (socketIsFile(service.paths.socket)) fs.rmSync(service.paths.socket, { force: true });
+  const socket = socketPath(service.paths.runtimeDir);
+  if (socketIsFile(socket)) fs.rmSync(socket, { force: true });
   fs.rmSync(service.paths.pid, { force: true });
-  // Only the board that listened owns the key; a run that never bound leaves it.
-  if (process.platform === "win32" && service.ipc !== undefined) {
+  // Remove the key only while it is still the one this run made: a run that
+  // never became the board made none, and a later board's key is not ours.
+  const ownKey = service.pipeKey;
+  if (ownKey !== undefined && ownKey !== null && readPipeKey(service.paths.runtimeDir) === ownKey) {
     removePipeKey(service.paths.pipeKey);
   }
   process.exit(0);
@@ -1475,7 +1481,7 @@ function becomeTheBoard(boot: Boot): void {
   writeFileAtomic(paths.port, `${config.port}\n`, PRIVATE_FILE);
   process.removeAllListeners("SIGTERM").on("SIGTERM", () => shutdown(service));
   process.removeAllListeners("SIGINT").on("SIGINT", () => shutdown(service));
-  let socket = paths.socket;
+  let socket = socketPath(paths.runtimeDir);
   if (process.platform === "win32") {
     // This run holds the port, so it is the board: give its pipe a fresh name,
     // and listen on exactly that name, whatever the key file says later.
@@ -1494,18 +1500,12 @@ function becomeTheBoard(boot: Boot): void {
   bindSocket(service, socket);
 }
 
-/** The proof in a health answer's first line, if it has one. */
-function proofIn(answer: string): unknown {
-  try {
-    const response = JSON.parse(answer.split("\n")[0] ?? "") as unknown;
-    const data = isRecord(response) ? response["data"] : undefined;
-    return isRecord(data) ? data["proof"] : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/** The port is taken: exit quietly if a board already answers, else report who holds it. */
+/**
+ * The port is taken: exit quietly if this home's board already answers, else
+ * report who holds it. On Windows the answer must prove the pipe key
+ * (health-probe.ts): the name of a key left behind may be held by another
+ * account.
+ */
 function yieldOrFail(boot: Boot): void {
   const { paths, config } = boot;
   const holderIsNotBoard = (): never =>
@@ -1515,41 +1515,18 @@ function yieldOrFail(boot: Boot): void {
     log(`board ${holder} already holds the port; exiting`);
     process.exit(0);
   }
-  // On Windows the pipe is this home's board only if it proves the key
-  // (pipe-proof.ts): the name of a key left behind may be held by another account.
-  const { socket, key } = endpointOf(paths.runtimeDir);
-  const nonce = key === null ? null : newNonce();
-  const probe = net.connect(socket);
-  const timer = setTimeout(holderIsNotBoard, HEALTH_PROBE_MS);
-  let answer = "";
-  probe.setEncoding("utf8");
-  probe.on("connect", () =>
-    probe.write(
-      `${JSON.stringify({ v: 1, op: "health", args: nonce === null ? {} : { nonce } })}\n`,
-    ),
-  );
-  probe.on("data", (chunk: string) => {
-    answer += chunk;
-    if (nonce !== null && !answer.includes("\n")) return;
-    clearTimeout(timer);
-    probe.destroy();
-    if (key !== null && nonce !== null && !provesKey(key, nonce, proofIn(answer))) {
-      log("the pipe answered without proving this home's pipe key");
-      holderIsNotBoard();
-    }
+  void probeHealth(endpointOf(paths.runtimeDir), HEALTH_PROBE_MS).then((probe) => {
+    if (probe.kind === "unproven") log("the pipe answered without proving this home's pipe key");
+    if (probe.kind !== "answer") holderIsNotBoard();
     log("another board already holds the port; exiting");
     process.exit(0);
-  });
-  probe.on("error", () => {
-    clearTimeout(timer);
-    holderIsNotBoard();
   });
 }
 
 function main(): void {
   const { config } = parseConfigArgs(process.argv.slice(2));
   const paths = boardPaths(config);
-  const socket = paths.socket;
+  const socket = socketPath(paths.runtimeDir);
   const socketBytes = Buffer.byteLength(socket);
   if (socketIsFile(socket) && socketBytes > SOCKET_PATH_MAX) {
     failStartup(

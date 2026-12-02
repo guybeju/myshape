@@ -1,0 +1,123 @@
+// probeHealth against small servers on a Unix socket (a named pipe on
+// Windows), so the judging of an answer runs on every platform.
+import crypto from "node:crypto";
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { probeHealth } from "./health-probe.js";
+import type { Endpoint } from "./health-probe.js";
+import { pipeName } from "./pipe.js";
+import { pipeProof } from "./pipe-proof.js";
+
+const KEY = "1f".repeat(32);
+
+let servers: net.Server[] = [];
+let dirs: string[] = [];
+afterEach(async () => {
+  await Promise.all(
+    servers.map((server) => new Promise((resolve) => server.close(() => resolve(null)))),
+  );
+  servers = [];
+  for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
+  dirs = [];
+});
+
+/** A fresh place to listen: a named pipe on Windows, a socket in a temporary directory elsewhere. */
+function freshSocket(): string {
+  if (process.platform === "win32") return pipeName(crypto.randomBytes(32).toString("hex"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tb-probe-"));
+  dirs.push(dir);
+  return path.join(dir, "s.sock");
+}
+
+/**
+ * A server that answers each health request with `answer(nonce)`, or never
+ * answers when `answer` is null. Resolves with the socket it listens on.
+ */
+function serve(answer: ((nonce: string | undefined) => unknown) | null): Promise<string> {
+  const socket = freshSocket();
+  const server = net.createServer((connection) => {
+    let line = "";
+    connection.setEncoding("utf8");
+    connection.on("error", () => {});
+    connection.on("data", (chunk: string) => {
+      line += chunk;
+      if (answer === null || !line.includes("\n")) return;
+      const request = JSON.parse(line.split("\n")[0] ?? "{}") as { args: { nonce?: string } };
+      connection.end(`${JSON.stringify(answer(request.args.nonce))}\n`);
+    });
+  });
+  servers.push(server);
+  return new Promise((resolve) => server.listen(socket, () => resolve(socket)));
+}
+
+const healthy = { pid: 1, port: 47819, code_commit: "c", binding_sha256: "-" };
+const at = (socket: string, key: string | null = KEY): Endpoint => ({ socket, key });
+
+describe("probeHealth", () => {
+  it("takes an answer that proves the key", async () => {
+    const socket = await serve((nonce) => ({
+      ok: true,
+      line: "ok",
+      data: { ...healthy, proof: pipeProof(KEY, nonce ?? "") },
+    }));
+    const probe = await probeHealth(at(socket), 3000);
+    expect(probe.kind).toBe("answer");
+  });
+
+  it("sends a fresh 64-hex nonce each time, and none without a key", async () => {
+    const seen: (string | undefined)[] = [];
+    const socket = await serve((nonce) => {
+      seen.push(nonce);
+      return { ok: true, line: "ok", data: healthy };
+    });
+    await probeHealth(at(socket), 3000);
+    await probeHealth(at(socket), 3000);
+    await probeHealth(at(socket, null), 3000);
+    expect(seen[0]).toMatch(/^[0-9a-f]{64}$/);
+    expect(seen[1]).toMatch(/^[0-9a-f]{64}$/);
+    expect(seen[1]).not.toBe(seen[0]);
+    expect(seen[2]).toBeUndefined();
+  });
+
+  it("calls an answer without the proof unproven, ok or not", async () => {
+    for (const ok of [true, false]) {
+      const socket = await serve(() => ({ ok, line: "ok", data: healthy }));
+      expect(await probeHealth(at(socket), 3000)).toEqual({ kind: "unproven" });
+    }
+    const bare = await serve(() => ({ ok: false, line: "refused" }));
+    expect(await probeHealth(at(bare), 3000)).toEqual({ kind: "unproven" });
+  });
+
+  it("calls a proof made with another key or for another nonce unproven", async () => {
+    const otherKey = await serve((nonce) => ({
+      ok: true,
+      line: "ok",
+      data: { ...healthy, proof: pipeProof("2e".repeat(32), nonce ?? "") },
+    }));
+    expect(await probeHealth(at(otherKey), 3000)).toEqual({ kind: "unproven" });
+    const replay = await serve(() => ({
+      ok: true,
+      line: "ok",
+      data: { ...healthy, proof: pipeProof(KEY, "ab".repeat(32)) },
+    }));
+    expect(await probeHealth(at(replay), 3000)).toEqual({ kind: "unproven" });
+  });
+
+  it("takes any answer without a key, as on Linux and macOS", async () => {
+    const socket = await serve(() => ({ ok: false, line: "no", data: healthy }));
+    const probe = await probeHealth(at(socket, null), 3000);
+    expect(probe).toMatchObject({ kind: "answer", response: { ok: false } });
+  });
+
+  it("is absent where nothing listens, and silent where nothing answers", async () => {
+    expect(await probeHealth(at(freshSocket()), 3000)).toEqual({ kind: "absent" });
+    const quiet = await serve(null);
+    const probe = probeHealth(at(quiet), 300);
+    expect(await probe).toEqual({ kind: "silent" });
+    const garbage = await serve(() => "not a response");
+    expect(await probeHealth(at(garbage), 3000)).toEqual({ kind: "silent" });
+  });
+});

@@ -9,7 +9,7 @@
 import { execFile } from "node:child_process";
 import type { ExecFileOptionsWithStringEncoding } from "node:child_process";
 import path from "node:path";
-import { NODE_PROGRAM } from "./binding.js";
+import { NODE_PROGRAM, WINDOWS_PATH, isWindows } from "./binding.js";
 import type { Role } from "./binding.js";
 import type { BoardConfig } from "./layout.js";
 
@@ -122,13 +122,18 @@ export function roleFor(command: AllowedCommand): Role {
   }
 }
 
-/** PATH without its empty and relative entries, which would search the working directory. */
+/**
+ * PATH without its empty and relative entries, which would search the
+ * working directory. On Windows an entry must be a whole path by the board's
+ * rule (binding.ts WINDOWS_PATH): a drive letter, a colon and a slash, so a
+ * UNC entry or one rooted on the current drive is dropped too.
+ */
 export function absolutePath(value: string, platform: NodeJS.Platform = process.platform): string {
-  const paths = platform === "win32" ? path.win32 : path.posix;
-  return value
-    .split(paths.delimiter)
-    .filter((entry) => paths.isAbsolute(entry))
-    .join(paths.delimiter);
+  const windows = isWindows(platform);
+  const delimiter = windows ? path.win32.delimiter : path.posix.delimiter;
+  const whole = (entry: string): boolean =>
+    windows ? WINDOWS_PATH.test(entry) : path.posix.isAbsolute(entry);
+  return value.split(delimiter).filter(whole).join(delimiter);
 }
 
 /**
@@ -169,7 +174,7 @@ export function launchFor(
   args: string[],
   platform: NodeJS.Platform = process.platform,
 ): { file: string; args: string[] } {
-  if (platform === "win32" && NODE_PROGRAM.test(program)) {
+  if (isWindows(platform) && NODE_PROGRAM.test(program)) {
     return { file: process.execPath, args: [program, ...args] };
   }
   return { file: program, args };

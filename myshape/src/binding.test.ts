@@ -22,6 +22,8 @@ const WINDOWS_ROOTED_ELSEWHERE = [
   "/opt/agg/feed.mjs",
   "C:feed.mjs",
 ];
+/** A code root on a network share, as a checkout opened from one has. */
+const UNC_ROOT = "\\\\host\\share\\co";
 let dir: string;
 
 beforeEach(() => {
@@ -212,11 +214,13 @@ describe("checkProgram", () => {
   describe("on Windows", () => {
     const win = (extra: Partial<CheckInput> = {}): CheckInput =>
       input({ uid: 4242, platform: "win32", ...extra });
-    // The programs are written relative to the code root (the temporary
-    // directory), so these run the same on a Linux host, whose absolute paths
-    // a Windows board refuses.
+    // A Windows board runs only files under a drive-letter path, which a
+    // Linux host's temporary directory is not, so the tests that run a real
+    // file there run on a Windows host only (CI's "Board on Windows" job);
+    // the path rules below run everywhere.
+    const onWindowsHost = it.runIf(process.platform === "win32");
 
-    it("ignores the owner and the mode bits, which NTFS does not keep", () => {
+    onWindowsHost("ignores the owner and the mode bits, which NTFS does not keep", () => {
       const file = program("agg.mjs", 0o666);
       expect(checkProgram("agg.mjs", win({ confirmed: () => true }))).toEqual({
         ok: true,
@@ -227,7 +231,7 @@ describe("checkProgram", () => {
       ).toBe(false);
     });
 
-    it("asks for the page's confirmation even for an exempt program", () => {
+    onWindowsHost("asks for the page's confirmation even for an exempt program", () => {
       const file = program("bin/agg.mjs", 0o666);
       const check = checkProgram("bin/agg.mjs", win({ exempt: () => true }));
       expect(check).toEqual({
@@ -238,21 +242,32 @@ describe("checkProgram", () => {
       });
     });
 
-    it("runs only an .exe or a JavaScript file, so Windows never picks an extension", () => {
-      for (const name of ["agg.exe", "agg.js", "agg.cjs", "agg.MJS"]) {
-        program(name, 0o666);
-        expect(checkProgram(name, win({ confirmed: () => true })).ok).toBe(true);
-      }
-      for (const name of ["agg", "agg.sh", "agg.bat", "agg.cmd", "agg.ps1", "agg.ts", "agg.mts"]) {
-        const file = program(name, 0o666);
-        expect(checkProgram(name, win({ confirmed: () => true }))).toEqual({
-          ok: false,
-          path: file,
-          reason: `${file} 在 Windows 上只能是 .exe、.js、.mjs 或 .cjs`,
-          confirm: null,
-        });
-      }
-    });
+    onWindowsHost(
+      "runs only an .exe or a JavaScript file, so Windows never picks an extension",
+      () => {
+        for (const name of ["agg.exe", "agg.js", "agg.cjs", "agg.MJS"]) {
+          program(name, 0o666);
+          expect(checkProgram(name, win({ confirmed: () => true })).ok).toBe(true);
+        }
+        for (const name of [
+          "agg",
+          "agg.sh",
+          "agg.bat",
+          "agg.cmd",
+          "agg.ps1",
+          "agg.ts",
+          "agg.mts",
+        ]) {
+          const file = program(name, 0o666);
+          expect(checkProgram(name, win({ confirmed: () => true }))).toEqual({
+            ok: false,
+            path: file,
+            reason: `${file} 在 Windows 上只能是 .exe、.js、.mjs 或 .cjs`,
+            confirm: null,
+          });
+        }
+      },
+    );
 
     it("takes a whole path only with a drive letter, never one rooted elsewhere", () => {
       // A drive-letter path is looked up as written (here it does not exist).
@@ -267,6 +282,27 @@ describe("checkProgram", () => {
           ok: false,
           path: written,
           reason: `${written} 在 Windows 上要寫成以磁碟機代號開頭的完整路徑（例如 C:/agg/feed.mjs），或 code root 裡的相對路徑`,
+          confirm: null,
+        });
+      }
+    });
+
+    it("refuses a relative path that a code root off any drive turns into a network path", () => {
+      const joined = path.win32.join(UNC_ROOT, "bin/agg.mjs");
+      expect(checkProgram("bin/agg.mjs", win({ root: UNC_ROOT, confirmed: () => true }))).toEqual({
+        ok: false,
+        path: "bin/agg.mjs",
+        reason: `${joined} 不是以磁碟機代號開頭的完整路徑：Windows 上 code root 要在磁碟機上（例如 C:/Users/<帳號>/），不能在網路路徑上`,
+        confirm: null,
+      });
+    });
+
+    it("refuses a ':' past the drive letter, which names an alternate data stream", () => {
+      for (const written of ["C:/agg/notes.txt:x.exe", "bin/agg.mjs:y.mjs"]) {
+        expect(checkProgram(written, win({ confirmed: () => true }))).toEqual({
+          ok: false,
+          path: written,
+          reason: `${written} 在 Windows 上不能在磁碟機代號之外再有「:」（那是 NTFS 的替代資料流）`,
           confirm: null,
         });
       }

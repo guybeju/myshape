@@ -124,6 +124,7 @@ describe("programEnv", () => {
     const env = programEnv(
       { PATH: "/usr/bin", HOME: "/h", SSH_AUTH_SOCK: "/decoy", FM_DATA_OVERRIDE: "/decoy" },
       "/the/home",
+      "linux",
     );
     expect(env).toEqual({ PATH: "/usr/bin", HOME: "/h", MYSHAPE_HOME: "/the/home" });
     expect(PROGRAM_ENV_NAMES).toEqual(["PATH", "HOME", "LANG", "TMPDIR"]);
@@ -158,6 +159,15 @@ describe("absolutePath", () => {
     expect(absolutePath("C:\\Windows;;.;bin;D:\\tools\\bin;", "win32")).toBe(
       "C:\\Windows;D:\\tools\\bin",
     );
+  });
+
+  it("drops a Windows entry that is UNC or rooted on the current drive", () => {
+    expect(
+      absolutePath(
+        "C:\\Windows;\\tools;/usr/bin;\\\\host\\share\\bin;//host/share;C:tools",
+        "win32",
+      ),
+    ).toBe("C:\\Windows");
   });
 });
 

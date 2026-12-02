@@ -77,8 +77,12 @@ These things differ there:
   `#!` line).
 - A program's path is either relative to the checkout or starts with a drive
   letter, a colon and a slash (`C:/agg/feed.mjs` or `C:\agg\feed.mjs`). A UNC
-  path (`\\host\share\...`) and one rooted on the current drive (`\agg\...`,
-  `/opt/...`) are refused, and the page confirms only drive-letter paths.
+  path (`\\host\share\...`), one rooted on the current drive (`\agg\...`,
+  `/opt/...`) and one with another `:` after the drive letter (an NTFS
+  alternate data stream, which Explorer does not show) are refused, and the
+  page confirms only drive-letter paths. A relative path must also come out
+  as a drive-letter path, so the checkout cannot be opened from a network
+  share. `PATH` entries for the programs follow the same rule.
 - Write the programs' paths without spaces. The board refuses a path with
   whitespace on every platform, which on Windows rules out an absolute path
   under `C:/Program Files` or under a user folder whose name has a space; use
@@ -97,7 +101,8 @@ Known limits on Windows:
 - A board that ends without its `stop` (logoff, reboot, Task Manager) leaves
   its last `pipe-key` behind. Node cannot set the pipe's ACL, so another
   account that saw the pipe's name while the board ran can create that pipe
-  afterwards. It cannot answer `health` with the key's HMAC, so
+  afterwards. It cannot answer `health` with the key's HMAC (whatever else
+  its answer says, `ok:false` included), so
   `bin/myshape.sh` sends it nothing but `health` and `stop` (in case it is an
   older board of this home), prints no token or answer of its, and exits 69:
   make sure no `node` process runs `board-server.js` for this home, delete
@@ -119,8 +124,10 @@ Known limits on Windows:
 - A hung board is not killed automatically: telling whether the pid is this
   home's board needs its command line, and on Windows `bin/myshape.sh` does
   not run `ps` for it. End the `node` process whose pid is in
-  `state/myshape/pid` (Task Manager) and run the command again. A normal
-  `stop` or `restart` works.
+  `state/myshape/pid` (Task Manager) and run the command again; if there is
+  no such process, what does not answer is someone else on the old pipe
+  name, so delete `state/myshape/pipe-key` instead. A normal `stop` or
+  `restart` works.
 - The `claude-agg` supervisor's worker sandbox needs Linux or macOS; run it in
   WSL if you need it on a Windows machine.
 

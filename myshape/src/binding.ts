@@ -27,8 +27,10 @@ const EXEMPT_CANDIDATE = /^bin\/(?:[A-Za-z0-9_][A-Za-z0-9._-]*\/)*[A-Za-z0-9_][A
 // board has no uid of its own. There the owner and mode checks are skipped,
 // and to make up for them nothing runs unconfirmed: no program is exempt, so
 // every run needs the page's confirmation of the program's current SHA-256.
-function usesPosixPermissions(platform: NodeJS.Platform): boolean {
-  return platform !== "win32";
+// Paths and launching differ there too; every such branch asks isWindows.
+/** Whether `platform` is Windows, whose path, permission and launch rules differ. */
+export function isWindows(platform: NodeJS.Platform): boolean {
+  return platform === "win32";
 }
 /**
  * A JavaScript program, which Windows runs under the board's own node
@@ -41,10 +43,13 @@ export const NODE_PROGRAM = /\.[cm]?js$/i;
  * (C:/agg/feed.mjs or C:\agg\feed.mjs). Windows' own rule also takes a UNC
  * path (\\host\share\feed.exe) and a path rooted on whatever the current
  * drive is (\agg\feed.exe, /opt/feed.exe); the board takes neither, nor a
- * drive-relative C:feed.exe. The checks here and confirmations.ts
- * isProgramPath use it; page/frame.ts confirmReason carries the same pattern.
+ * drive-relative C:feed.exe. No other ":" may follow: C:/agg/notes.txt:x.exe
+ * names an NTFS alternate data stream, which Explorer does not show. The
+ * checks here, confirmations.ts isProgramPath and commands.ts absolutePath
+ * use it; page/frame.ts confirmReason carries the same pattern, and its test
+ * compares the two.
  */
-export const WINDOWS_PATH = /^[A-Za-z]:[\\/]/;
+export const WINDOWS_PATH = /^[A-Za-z]:[\\/][^:]*$/;
 // How a Windows path that is neither whole nor plainly relative starts.
 const WINDOWS_ROOTED = /^(?:[\\/]|[A-Za-z]:)/;
 // The programs Windows can start as written: an .exe itself, or a JavaScript
@@ -116,7 +121,7 @@ function bindingBytes(file: string): Buffer | null {
 
 /** Why the binding file itself may not be trusted, or null. */
 function bindingFileProblem(file: string, uid: number, platform: NodeJS.Platform): string | null {
-  const posix = usesPosixPermissions(platform);
+  const posix = !isWindows(platform);
   const stat = fs.lstatSync(file);
   if (stat.isSymbolicLink()) return "是符號連結";
   if (!stat.isFile()) return "不是一般檔案";
@@ -194,7 +199,7 @@ function fileProblem(
 ): string | null {
   if (stat.isSymbolicLink()) return `${program} 是符號連結，看板不執行符號連結`;
   if (!stat.isFile()) return `${program} 不是一般檔案`;
-  if (!usesPosixPermissions(platform)) {
+  if (isWindows(platform)) {
     return isWindowsProgram(program)
       ? null
       : `${program} 在 Windows 上只能是 .exe、.js、.mjs 或 .cjs`;
@@ -208,30 +213,49 @@ function fileProblem(
 
 /**
  * The file a written program path names: absolute as written, else under the
- * code root. Null on Windows for a path that is rooted but not whole
- * (WINDOWS_PATH), which the board does not run.
+ * code root; or, on Windows, why the board does not run it. There the file,
+ * as written or as joined to the code root, must be a whole path
+ * (WINDOWS_PATH): a code root on a UNC share would otherwise turn a relative
+ * path into a UNC one.
  */
-function programFile(written: string, root: string, platform: NodeJS.Platform): string | null {
-  if (platform !== "win32") return path.isAbsolute(written) ? written : path.join(root, written);
-  if (WINDOWS_PATH.test(written)) return written;
-  return WINDOWS_ROOTED.test(written) ? null : path.join(root, written);
+function programFile(
+  written: string,
+  root: string,
+  platform: NodeJS.Platform,
+): { file: string } | { problem: string } {
+  if (!isWindows(platform))
+    return { file: path.isAbsolute(written) ? written : path.join(root, written) };
+  if (written.slice(2).includes(":"))
+    return {
+      problem: `${written} 在 Windows 上不能在磁碟機代號之外再有「:」（那是 NTFS 的替代資料流）`,
+    };
+  if (WINDOWS_PATH.test(written)) return { file: written };
+  if (WINDOWS_ROOTED.test(written))
+    return {
+      problem: `${written} 在 Windows 上要寫成以磁碟機代號開頭的完整路徑（例如 C:/agg/feed.mjs），或 code root 裡的相對路徑`,
+    };
+  const joined = path.win32.join(root, written);
+  return WINDOWS_PATH.test(joined)
+    ? { file: joined }
+    : {
+        problem: `${joined} 不是以磁碟機代號開頭的完整路徑：Windows 上 code root 要在磁碟機上（例如 C:/Users/<帳號>/），不能在網路路徑上`,
+      };
 }
 
 /** Checks one program of the binding as it is on disk now. */
 export function checkProgram(written: string, input: CheckInput): ProgramCheck {
   const platform = input.platform ?? process.platform;
-  const program = programFile(written, input.root, platform);
-  if (program === null) {
-    const reason = `${written} 在 Windows 上要寫成以磁碟機代號開頭的完整路徑（例如 C:/agg/feed.mjs），或 code root 裡的相對路徑`;
-    return { ok: false, path: written, reason, confirm: null };
-  }
+  const resolved = programFile(written, input.root, platform);
+  if ("problem" in resolved)
+    return { ok: false, path: written, reason: resolved.problem, confirm: null };
+  const program = resolved.file;
   let stat: fs.Stats;
   try {
     stat = fs.lstatSync(program);
   } catch {
     return { ok: false, path: program, reason: `找不到 ${program}`, confirm: null };
   }
-  const posix = usesPosixPermissions(platform);
+  const posix = !isWindows(platform);
   const problem = fileProblem(program, stat, input.uid, platform);
   if (problem !== null) return { ok: false, path: program, reason: problem, confirm: null };
   if (posix && input.exempt(written)) return { ok: true, path: program };

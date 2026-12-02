@@ -52,4 +52,9 @@ describe("isProgramPath", () => {
     ])
       expect(isProgramPath(program, "win32")).toBe(false);
   });
+
+  it("refuses on Windows a ':' past the drive letter (an alternate data stream)", () => {
+    expect(isProgramPath("C:/agg/notes.txt:x.exe", "win32")).toBe(false);
+    expect(isProgramPath("C:\\agg\\feed.mjs:s", "win32")).toBe(false);
+  });
 });

@@ -14,12 +14,14 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { PIPE_KEY_NAME, pipeName } from "./layout.js";
+import { PIPE_KEY_NAME, pipeName } from "./pipe.js";
 import { newNonce, pipeProof, provesKey } from "./pipe-proof.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SERVER = path.join(ROOT, "myshape", "dist", "board-server.js");
 const CLIENT = path.join(ROOT, "myshape", "dist", "board-client.js");
+/** What a fake board says when it answers ok:false: never to be printed as the board's. */
+const FAKE_LINE = "FAKE stopped nothing";
 
 let children: ChildProcess[] = [];
 let homes: string[] = [];
@@ -163,10 +165,11 @@ function client(
 
 /**
  * Another account's pipe on the name a left-behind key names: it saw the
- * name, not the key, so it answers every request "ok" with a healthy-looking
- * reply whose proof is made with a key of its own.
+ * name, not the key, so it answers every request with a healthy-looking "ok"
+ * reply whose proof is made with a key of its own, or ("refused") with
+ * ok:false and its own text, no proof at all.
  */
-function fakeBoard(pipe: string, port: number): Promise<string[]> {
+function fakeBoard(pipe: string, port: number, answer: "ok" | "refused" = "ok"): Promise<string[]> {
   const ops: string[] = [];
   const ownKey = "5a".repeat(32);
   return new Promise((resolve, reject) => {
@@ -192,7 +195,11 @@ function fakeBoard(pipe: string, port: number): Promise<string[]> {
           started_at: "2026-12-01T00:00:00Z",
           proof: pipeProof(ownKey, request.args.nonce ?? newNonce()),
         };
-        connection.end(`${JSON.stringify({ ok: true, line: "ok", data })}\n`);
+        const reply =
+          answer === "ok"
+            ? { ok: true, line: "ok", data }
+            : { ok: false, code: "refused", line: FAKE_LINE };
+        connection.end(`${JSON.stringify(reply)}\n`);
       });
     });
     fakes.push(fake);
@@ -240,26 +247,62 @@ describe.runIf(process.platform === "win32")("the Windows pipe", () => {
     await stop(board.child, board.pipe);
   }, 60000);
 
-  it("is refused by the client when it answers without the key, and the token is not printed", async () => {
+  for (const answer of ["ok", "refused"] as const) {
+    it(`is refused by the client when it answers ${answer === "ok" ? "ok" : "ok:false"} without the key, and the token is not printed`, async () => {
+      const { home, runtimeDir } = makeHome();
+      const port = await freePort();
+      // A board that ended without its stop (logoff, Task Manager) left its key.
+      const staleKey = "3c".repeat(32);
+      fs.writeFileSync(path.join(runtimeDir, PIPE_KEY_NAME), `${staleKey}\n`);
+      const token = "7d".repeat(32);
+      fs.writeFileSync(path.join(runtimeDir, "token"), `${token}\n`);
+      const ops = await fakeBoard(pipeName(staleKey), port, answer);
+
+      for (const sub of ["open", "stop", "restart"]) {
+        const result = await client(home, port, sub);
+        expect(result.code, sub).toBe(69);
+        expect(result.stdout, sub).toBe("");
+        expect(result.stdout + result.stderr, sub).not.toContain(token);
+        expect(result.stderr, sub).not.toContain(FAKE_LINE);
+        expect(result.stderr, sub).toContain("證明不了自己有 pipe-key");
+        expect(result.stderr, sub).toContain(path.join(runtimeDir, PIPE_KEY_NAME));
+      }
+      const status = await client(home, port, "status");
+      expect(status.code).toBe(0);
+      expect(status.stdout).toContain(
+        "看板服務：named pipe 上回答的不是這個 home 的看板（證明不了 pipe-key）",
+      );
+      expect(status.stdout + status.stderr).not.toContain(token);
+      expect(status.stdout + status.stderr).not.toContain(FAKE_LINE);
+      // open and restart asked for health and tried stop, in case it was this
+      // home's old board; no request carrying the captain's data reached it.
+      expect(new Set(ops)).toEqual(new Set(["health", "stop"]));
+      expect(readKey(runtimeDir)).toBe(staleKey);
+    }, 60000);
+  }
+
+  it("is not yielded to by a new service when the port is taken and the pipe cannot prove the key", async () => {
     const { home, runtimeDir } = makeHome();
-    const port = await freePort();
-    // A board that ended without its stop (logoff, Task Manager) left its key.
-    const staleKey = "3c".repeat(32);
+    const holder = net.createServer();
+    fakes.push(holder);
+    await new Promise<void>((resolve) => holder.listen(0, "127.0.0.1", () => resolve()));
+    const port = (holder.address() as net.AddressInfo).port;
+    const staleKey = "6f".repeat(32);
     fs.writeFileSync(path.join(runtimeDir, PIPE_KEY_NAME), `${staleKey}\n`);
-    const token = "7d".repeat(32);
-    fs.writeFileSync(path.join(runtimeDir, "token"), `${token}\n`);
     const ops = await fakeBoard(pipeName(staleKey), port);
 
-    for (const sub of ["open", "stop"]) {
-      const result = await client(home, port, sub);
-      expect(result.code).toBe(69);
-      expect(result.stdout).toBe("");
-      expect(result.stdout + result.stderr).not.toContain(token);
-      expect(result.stderr).toContain("證明不了自己有 pipe-key");
-    }
-    // open asked for health and tried stop, in case it was this home's old
-    // board; no request carrying the captain's data reached it.
-    expect(new Set(ops)).toEqual(new Set(["health", "stop"]));
+    const child = spawn(process.execPath, [SERVER, ...configArgs(home, port)], {
+      cwd: runtimeDir,
+      stdio: "ignore",
+      windowsHide: true,
+    });
+    children.push(child);
+    const code = await new Promise((resolve) => child.once("exit", resolve));
+    expect(code).toBe(1);
+    expect(fs.readFileSync(path.join(runtimeDir, "startup-error"), "utf8")).toContain(
+      `埠 ${port} 被別的程式佔用`,
+    );
+    expect(ops).toEqual(["health"]);
     expect(readKey(runtimeDir)).toBe(staleKey);
   }, 60000);
 
@@ -284,5 +327,6 @@ describe.runIf(process.platform === "win32")("the Windows pipe", () => {
     expect(result.stdout).toBe("");
     expect(result.stderr).toContain("看板服務沒有回應，而且找不到它的程序");
     expect(result.stderr).toContain("在工作管理員結束執行 board-server.js 的 node 程序");
+    expect(result.stderr).toContain(`刪掉 ${path.join(runtimeDir, PIPE_KEY_NAME)} 再試`);
   }, 60000);
 });
