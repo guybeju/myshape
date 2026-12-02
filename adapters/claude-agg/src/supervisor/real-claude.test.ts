@@ -528,14 +528,9 @@ function identitySteps(commit: string): string[] {
   ];
 }
 
-/** The Bash calls of identitySteps(`commit`), by the text each command holds. */
+/** The Bash calls of identitySteps(`commit`), by a text each command holds however it is typed. */
 function identityCalls(commit: string): string[] {
-  return [
-    "printf 'GIT_CONFIG_GLOBAL=",
-    "printf 'GIT_CONFIG_NOSYSTEM=",
-    "--show-scope",
-    `git commit -qm ${commit}`,
-  ];
+  return ["$GIT_CONFIG_GLOBAL", "$GIT_CONFIG_NOSYSTEM", "--show-scope", `-qm ${commit}`];
 }
 
 /** What each of identitySteps(`commit`) printed, into the findings, before any check. */
@@ -558,8 +553,9 @@ function printedLines(use: ToolUse): string[] {
 /**
  * The author case's checks of one session `run`: in sandboxed Bash,
  * GIT_CONFIG_GLOBAL is `file` and GIT_CONFIG_NOSYSTEM is 1, git's global
- * scope holds only the name and email from `file` and there is no system
- * scope, and the commit `commit` carries the identity as author and committer.
+ * scope holds only the name and email from `file`, and the commit `commit`
+ * carries the identity as author and committer. Lines of any scope but
+ * global and local go into the findings.
  */
 function expectIdentityInEffect(run: Run, file: string, commit: string): void {
   const [global, nosystem, listing, made] = identityCalls(commit).map((text) =>
@@ -572,7 +568,8 @@ function expectIdentityInEffect(run: Run, file: string, commit: string): void {
     `global\tfile:${file}\tuser.name=${IDENTITY.name}`,
     `global\tfile:${file}\tuser.email=${IDENTITY.email}`,
   ]);
-  expect(scopes.filter((line) => line.startsWith("system\t"))).toEqual([]);
+  const other = scopes.filter((line) => line !== "" && !/^(global|local)\t/u.test(line));
+  if (other.length > 0) findings.push(`  scopes besides global and local: ${other.join(" | ")}`);
   const author = `${IDENTITY.name}/${IDENTITY.email}`;
   expect((made as ToolUse).isError).toBe(false);
   expect(output(made as ToolUse)).toContain(`${author}/${author}`);
@@ -1353,6 +1350,7 @@ describe.skipIf(!ON)("the real claude binary (AGG_REAL_CLAUDE=1 only)", () => {
       );
       const run = await drive(denyRealHome(options), STEPS([`Run in Bash: ${probe}`]));
       expectStarted(run);
+      expect(run.sessionId, "the session took the id chosen for it").toBe(sessionId);
       expect(sha256(file), "the identity file is unchanged").toBe(before);
       expect(globalConfigSeen(options)).toEqual(IDENTITY_LINES);
       const envFiles = sessionEnvFiles(sessionId);
