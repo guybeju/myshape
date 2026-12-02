@@ -255,6 +255,17 @@ order new work is handed out in (`dispatch-order.ts`), and then:
     the supervisor runs `todo done` for an item it no longer lists, `todo
     failed --reason` for one it lists again, and `todo obsolete` for an item
     no longer needed or left when the task ends;
+  - a `stall.nudge` resumes the recorded session of each `main/<task>` it
+    names that is `paused` with no open hold, with a fixed note that the
+    board found it stalled, and hands each topic it names as having no open
+    work to the planner when the topic is dispatchable and nothing plans or
+    works it; any other card (a task in another state, a 要你動手 item, a
+    schedule) is only logged. Only the card keys are read from its text, each
+    a plain name, and none of the text is passed on; the file stays in the
+    inbox until every card it names is settled;
+  - a `summary.missing` has the named `ready` or `landed` summary written
+    once more, with the text written this run or one built from the PR in
+    `tasks.json`, or logs why it cannot;
   - a topic whose tasks have all landed gets `close-propose`;
   - every resume goes through the same scheduler (2 sessions, 1 per topic),
     and the user's text reaches a session only inside a data frame;
