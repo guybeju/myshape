@@ -31,6 +31,12 @@ const AGG_STATE = join(PACKAGE_DIR, "bin", "agg-state.mjs");
 const WATCH = join(PACKAGE_DIR, "bin", "agg-watch-inbox.mjs");
 /** Each test spawns node a few times, which is slow on a loaded Windows machine. */
 const SPAWNS = { timeout: 30_000 };
+/**
+ * A child agg-state run still running after this is killed, so a run that never ends fails its
+ * test instead of hanging the suite (vitest cannot interrupt a test blocked in spawnSync). Every
+ * run, the 5 s lock wait included, ends well before it.
+ */
+const RUN_TIMEOUT_MS = 20_000;
 
 let home = "";
 beforeEach(() => {
@@ -49,7 +55,7 @@ function envWith(myshapeHome: string | null): NodeJS.ProcessEnv {
 }
 
 function run(args: string[], myshapeHome: string | null = home): Run {
-  return runProgram(home, args, "", AGG_STATE, envWith(myshapeHome));
+  return runProgram(home, args, "", AGG_STATE, envWith(myshapeHome), RUN_TIMEOUT_MS);
 }
 
 /** Runs agg-state without waiting for it, so several runs overlap. */
@@ -59,6 +65,8 @@ function runAsync(args: string[]): Promise<Run> {
       env: envWith(home),
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
+      timeout: 60_000,
+      killSignal: "SIGKILL",
     });
     let stdout = "";
     let stderr = "";
@@ -612,7 +620,10 @@ describe("agg-state.mjs: the lock", SPAWNS, () => {
   const GUARDED = `${process.pid} ${HOST} fedcba9876543210\n`;
   const deadPid = (): number | undefined => spawnSync(process.execPath, ["-e", ""]).pid;
   const deadLock = (): string => `${deadPid()} ${HOST} 0123456789abcdef\n`;
-  /** A bound well under LOCK_STALE_MS: a run that waits for a 60 s stale rule fails it. */
+  /**
+   * The test's own bound. It does not stop a run that hangs (RUN_TIMEOUT_MS kills that); the
+   * elapsed-time checks against WAIT_BOUND_MS catch a run that waits too long.
+   */
   const BOUNDED = { timeout: 20_000 };
   /** LOCK_WAIT_MS plus room for node to start and one retry on a loaded machine. */
   const WAIT_BOUND_MS = 12_000;
@@ -735,18 +746,31 @@ describe("agg-state.mjs: the lock", SPAWNS, () => {
     expect(existsSync(lock())).toBe(false);
   });
 
-  it("takes over a lock more than 60 s old or ahead, even when its pid runs", () => {
-    for (const [id, offset] of [
-      ["t1", -120_000],
-      ["t2", 3_600_000],
-    ] as const) {
-      writeFileSync(lock(), LOCKED);
-      setTime(lock(), offset);
-      ok(["task", id, "kind=ship", "state=working"]);
-      expect(existsSync(lock())).toBe(false);
-    }
-    expect(Object.keys(tasksOf())).toEqual(["t1", "t2"]);
+  it("takes over a lock more than 60 s old, even when its pid runs", () => {
+    writeFileSync(lock(), LOCKED);
+    setTime(lock(), -120_000);
+    ok(["task", "t1", "kind=ship", "state=working"]);
+    expect(existsSync(lock())).toBe(false);
+    expect(Object.keys(tasksOf())).toEqual(["t1"]);
   });
+
+  it(
+    "leaves a running process's lock dated ahead, exiting 2 after about 5 s, and takes over a killed run's",
+    BOUNDED,
+    () => {
+      writeFileSync(lock(), LOCKED);
+      setTime(lock(), 3_600_000);
+      const { ms } = timed(["task", "t1", "kind=ship", "state=working"], 2);
+      expect(ms).toBeGreaterThanOrEqual(4000);
+      expect(ms).toBeLessThan(WAIT_BOUND_MS);
+      expect(readFileSync(lock(), "utf8")).toBe(LOCKED);
+      writeFileSync(lock(), deadLock());
+      setTime(lock(), 3_600_000);
+      expect(timed(["task", "t1", "kind=ship", "state=working"], 0).ms).toBeLessThan(4000);
+      expect(Object.keys(tasksOf())).toEqual(["t1"]);
+      expect(dotFiles()).toEqual([]);
+    },
+  );
 
   it(
     "takes a killed run's lock over at once when a killed run's fresh guard is left",
@@ -760,34 +784,47 @@ describe("agg-state.mjs: the lock", SPAWNS, () => {
     },
   );
 
-  it("takes over a guard more than 60 s old or ahead, even when its pid runs", BOUNDED, () => {
-    for (const [id, offset] of [
-      ["t1", -120_000],
-      ["t2", 3_600_000],
-    ] as const) {
-      writeFileSync(lock(), deadLock());
-      writeFileSync(guard(), GUARDED);
-      setTime(guard(), offset);
-      expect(timed(["task", id, "kind=ship", "state=working"], 0).ms).toBeLessThan(4000);
-      expect(dotFiles()).toEqual([]);
-    }
-    expect(Object.keys(tasksOf())).toEqual(["t1", "t2"]);
-  });
+  it(
+    "takes over a guard more than 60 s old even when its pid runs, and a killed run's dated ahead",
+    BOUNDED,
+    () => {
+      for (const [id, text, offset] of [
+        ["t1", GUARDED, -120_000],
+        ["t2", `${deadPid()} ${HOST} fedcba9876543210\n`, 3_600_000],
+      ] as const) {
+        writeFileSync(lock(), deadLock());
+        writeFileSync(guard(), text);
+        setTime(guard(), offset);
+        expect(timed(["task", id, "kind=ship", "state=working"], 0).ms).toBeLessThan(4000);
+        expect(dotFiles()).toEqual([]);
+      }
+      expect(Object.keys(tasksOf())).toEqual(["t1", "t2"]);
+    },
+  );
 
-  it("exits 2 after about 5 s while a running process holds a stale lock's guard", BOUNDED, () => {
-    const stale = deadLock();
-    writeFileSync(lock(), stale);
-    writeFileSync(guard(), GUARDED);
-    const { stderr, ms } = timed(["task", "t1", "kind=ship", "state=working"], 2);
-    expect(stderr).toMatch(
-      /is held by another agg-state run .*remove it and \.agg-state\.lock\.break/,
-    );
-    expect(ms).toBeGreaterThanOrEqual(4000);
-    expect(ms).toBeLessThan(WAIT_BOUND_MS);
-    expect(readFileSync(lock(), "utf8")).toBe(stale);
-    expect(readFileSync(guard(), "utf8")).toBe(GUARDED);
-    expect(tasksOf()).toEqual({});
-  });
+  it(
+    "exits 2 after about 5 s while a running process holds a stale lock's guard, dated now or ahead",
+    {
+      timeout: 40_000,
+    },
+    () => {
+      for (const offset of [0, 3_600_000]) {
+        const stale = deadLock();
+        writeFileSync(lock(), stale);
+        writeFileSync(guard(), GUARDED);
+        setTime(guard(), offset);
+        const { stderr, ms } = timed(["task", "t1", "kind=ship", "state=working"], 2);
+        expect(stderr).toMatch(
+          /is held by another agg-state run .*remove it and \.agg-state\.lock\.break/,
+        );
+        expect(ms).toBeGreaterThanOrEqual(4000);
+        expect(ms).toBeLessThan(WAIT_BOUND_MS);
+        expect(readFileSync(lock(), "utf8")).toBe(stale);
+        expect(readFileSync(guard(), "utf8")).toBe(GUARDED);
+      }
+      expect(tasksOf()).toEqual({});
+    },
+  );
 
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     "exits 1 at once naming what it cannot make when agg/ does not let files be made",
@@ -836,6 +873,7 @@ describe("agg-state.mjs: the lock", SPAWNS, () => {
           const { stderr, ms } = timed(["task", "t1", "kind=ship", "state=working"], 1);
           expect(stderr).toMatch(name);
           expect(stderr).toMatch(/nothing holds it \(check the permissions of /);
+          expect(ms).toBeGreaterThanOrEqual(4000);
           expect(ms).toBeLessThan(WAIT_BOUND_MS);
         } finally {
           icacls("/remove:d", user);

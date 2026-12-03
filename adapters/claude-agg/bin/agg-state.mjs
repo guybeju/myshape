@@ -49,26 +49,30 @@
 // each holds the lock file agg/.agg-state.lock (opened with `wx`, holding
 // `<pid> <host>/<platform> <nonce>`) while it does, and removes it after: runs
 // started together take turns instead of losing writes. A run waits for the
-// lock at most 5 seconds (plus one retry), whatever it finds, then exits 2
-// when another run holds it, or 1 when it cannot be made and nothing holds it.
-// A lock is stale when its pid does not run on this host and platform (its
-// run was killed; the platform tells a WSL run from a Windows one with the
-// same host name, but two WSL distros share both, so do not use one home from
-// two distros) or when its time is more than 60 seconds from now, either way.
-// A run takes a stale lock over while it holds agg/.agg-state.lock.break
-// (made the same way and judged stale by the same rule): it checks that the
-// lock still is the one it judged stale (same text and time) and removes it.
-// This keeps two runs from both taking one stale lock over, except in one
-// case: when the guard itself is stale too, two runs can both remove it and
-// both enter, if one of them pauses between its check and its removal while
-// the other removes and makes it. tag and ledger append one line in one write
-// and take no lock; show only reads.
+// lock at most 5 seconds (on a monotonic clock, plus one last pass), whatever
+// it finds, then exits 2 when another run holds it, or 1 when it cannot be
+// made and nothing holds it. A lock is stale when its pid does not run on
+// this host and platform (its run was killed; the platform tells a WSL run
+// from a Windows one with the same host name, but two WSL distros share both,
+// so do not use one home from two distros) or when its time is more than 60
+// seconds ago. A run takes a stale lock over while it holds
+// agg/.agg-state.lock.break (made the same way and judged stale by the same
+// rule): it checks that the lock still is the one it judged stale (same text
+// and time) and removes it. Two runs can still both enter in two cases: a
+// run that holds the lock (or the guard) for more than 60 seconds by the
+// reader's clock (paused, or its file times more than 60 seconds behind) is
+// taken over while it still runs; and when the guard is stale too, two runs
+// can both hold it, and both enter if one of them also pauses between
+// checking the stale lock and removing it while the other removes it and
+// makes its own. tag and ledger append one line in one write and take no
+// lock; show only reads.
 //
 // Exit codes: 0 done; 1 a state file could not be read or written, or is not
 // the spec's format (stderr names it), or the lock cannot be made though
-// nothing holds it (agg/'s permissions); 2 a bad argument, an unknown command or id, a step the state does
-// not allow yet (stderr says what to run first), the lock still held by
-// another run after 5 seconds (run the command again), or no absolute
+// nothing holds it (agg/'s permissions); 2 a bad argument, an unknown
+// command or id, a step the state does not allow yet (stderr says what to
+// run first), the lock still held by another run after 5 seconds (run the
+// command again), or no absolute
 // MYSHAPE_HOME. Nothing is written on 2, nor on 1 unless a write itself
 // failed.
 
@@ -88,6 +92,7 @@ import {
 } from "node:fs";
 import { hostname } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { performance } from "node:perf_hooks";
 
 // The board's id grammar and option marker, as bin/agg-board.mjs and the
 // board's view check them (that file is not imported: the board's
@@ -332,13 +337,13 @@ function readHeld(path) {
 
 /**
  * Whether a lock or guard is stale: its pid does not run on this host and platform (its run was
- * killed), or its time is more than LOCK_STALE_MS from now either way (no run holds one that
- * long; a time far ahead came from a clock step). One still being written (no pid yet), or one
- * from another host or platform, is stale only by its time.
+ * killed), or its time is more than LOCK_STALE_MS ago (no run holds one that long). One still
+ * being written (no pid yet), or one from another host or platform, is stale only by its time; one
+ * dated ahead is not stale by its time, and the deadline in withLock bounds the wait for it.
  * @param {Held} held
  */
 function isStale(held) {
-  if (Math.abs(Date.now() - held.mtimeMs) > LOCK_STALE_MS) return true;
+  if (Date.now() - held.mtimeMs > LOCK_STALE_MS) return true;
   const { pid, host } = parseHeld(held.text);
   const number = Number(pid);
   return host === HOST && Number.isInteger(number) && number > 0 && !isRunning(number);
@@ -405,12 +410,18 @@ function tryMake(path, text) {
 }
 
 /**
+ * The name a run could not make for a reason other than another run holding it (EEXIST), while
+ * nothing held it: agg/'s permissions, or a moment of a Windows removal.
+ * @typedef {{ path: string, error: NodeJS.ErrnoException }} Denial
+ */
+
+/**
  * Takes the stale lock `held` over, holding the guard `<lock>.break`, and never waits. Returns
- * null when it is done or another run is doing it, or the error that refused the guard when no
- * guard is there (on Windows: being removed, or agg/ denies making files).
+ * the Denial when the guard could not be made and no guard is there; else null (it took the lock
+ * over, or another run holds the guard).
  * @param {string} path
  * @param {Held} held
- * @returns {NodeJS.ErrnoException | null}
+ * @returns {Denial | null}
  */
 function takeOver(path, held) {
   const guard = `${path}.break`;
@@ -418,7 +429,8 @@ function takeOver(path, held) {
   let attempt = tryMake(guard, mine);
   if (!attempt.made) {
     const other = readHeld(guard);
-    if (other === null) return attempt.error.code === "EEXIST" ? null : attempt.error;
+    if (other === null)
+      return attempt.error.code === "EEXIST" ? null : { path: guard, error: attempt.error };
     if (!isStale(other)) return null;
     removeIfStill(guard, other.text, other.mtimeMs);
     attempt = tryMake(guard, mine);
@@ -433,10 +445,35 @@ function takeOver(path, held) {
 }
 
 /**
+ * One pass at the lock: tries to make it and, when a stale one is in the way, takes that over and
+ * tries again. Never waits. When it did not make the lock, says what holds it now (null: nothing
+ * does) and the Denial, if a name it needed was refused while nothing held it.
+ * @param {string} path
+ * @param {string} mine
+ * @returns {{ made: true } | { made: false, held: Held | null, denied: Denial | null }}
+ */
+function lockPass(path, mine) {
+  let attempt = tryMake(path, mine);
+  if (attempt.made) return attempt;
+  const held = readHeld(path);
+  if (held === null) {
+    const denied = attempt.error.code === "EEXIST" ? null : { path, error: attempt.error };
+    return { made: false, held, denied };
+  }
+  if (!isStale(held)) return { made: false, held, denied: null };
+  const denied = takeOver(path, held);
+  attempt = tryMake(path, mine);
+  if (attempt.made) return attempt;
+  const now = readHeld(path);
+  return { made: false, held: now, denied: now !== null && isStale(now) ? denied : null };
+}
+
+/**
  * Runs `step` holding agg/.agg-state.lock, so runs that read and rewrite the same files take
  * turns, and always removes the lock after. Takes a stale lock over. Waits at most LOCK_WAIT_MS
- * plus one retry, whatever it finds, then exits 2 when another run holds the lock, or 1 when it
- * cannot be made and nothing holds it.
+ * by the monotonic clock, whatever it finds, then makes one last pass (after a short pause when a
+ * name was denied, so a Windows removal can finish) and exits 2 when another run holds the lock,
+ * or 1 when a name it needs was denied on both passes and nothing holds it.
  * @template T
  * @param {string} agg
  * @param {() => T} step
@@ -445,35 +482,25 @@ function takeOver(path, held) {
 function withLock(agg, step) {
   const path = join(agg, LOCK);
   const mine = ownText();
-  const deadline = Date.now() + LOCK_WAIT_MS;
-  let attempt = tryMake(path, mine);
-  while (!attempt.made) {
-    const held = readHeld(path);
-    // What refused this run when nothing holds the name it needs: agg/'s permissions, or a moment
-    // of a Windows removal. The deadline decides with one more try.
-    /** @type {NodeJS.ErrnoException | null} */
-    let denied = null;
-    if (held === null) denied = attempt.error.code === "EEXIST" ? null : attempt.error;
-    else if (isStale(held)) {
-      denied = takeOver(path, held);
-      attempt = tryMake(path, mine);
-      if (attempt.made) break;
-    }
-    if (Date.now() >= deadline) {
-      attempt = tryMake(path, mine);
-      if (attempt.made) break;
-      const last = readHeld(path);
-      if (denied !== null && (last === null ? attempt.error.code !== "EEXIST" : isStale(last)))
+  const deadline = performance.now() + LOCK_WAIT_MS;
+  let pass = lockPass(path, mine);
+  while (!pass.made) {
+    if (performance.now() >= deadline) {
+      if (pass.denied !== null) sleep(LOCK_RETRY_MIN_MS);
+      const denied = pass.denied;
+      pass = lockPass(path, mine);
+      if (pass.made) break;
+      if (denied !== null && pass.denied !== null)
         throw broken(
-          `cannot make ${last === null ? path : `${path}.break`}: ${messageOf(last === null ? attempt.error : denied)}, and nothing holds it (check the permissions of ${agg})`,
+          `cannot make ${pass.denied.path}: ${messageOf(pass.denied.error)}, and nothing holds it (check the permissions of ${agg})`,
         );
-      const pid = last === null ? "" : ` (pid ${parseHeld(last.text).pid || "?"})`;
+      const pid = pass.held === null ? "" : ` (pid ${parseHeld(pass.held.text).pid || "?"})`;
       throw usage(
         `${path} is held by another agg-state run${pid}; nothing was written: run the command again (if no agg-state run is running, remove it and ${LOCK}.break)`,
       );
     }
     sleep(LOCK_RETRY_MIN_MS + Math.floor(Math.random() * LOCK_RETRY_JITTER_MS));
-    attempt = tryMake(path, mine);
+    pass = lockPass(path, mine);
   }
   try {
     return step();
@@ -687,9 +714,7 @@ const COMMANDS = {
       arity(args, 2, Infinity, "ledger <event> <task-id> [<field>=<value>...]")
     );
     if (!EVENTS.includes(event))
-      throw usage(
-        `the board knows no ledger event ${String(event)}: give one of ${EVENTS.join(", ")}`,
-      );
+      throw usage(`the board knows no ledger event ${event}: give one of ${EVENTS.join(", ")}`);
     const task = taskArg(id);
     const extra = fields(rest, LEDGER_TEXT);
     const own = LEDGER_OWN.find((name) => Object.hasOwn(extra, name));

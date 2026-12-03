@@ -88,7 +88,8 @@ export function boardEnv(home: string): Record<string, string> {
 
 /**
  * Runs `node bin/agg-board.mjs <args>` the way the board does, with `stdin` as its input; another
- * program or environment when given.
+ * program or environment when given. With `timeoutMs`, a child still running then is killed and
+ * the call throws (ETIMEDOUT): a test blocked in spawnSync cannot be stopped by vitest's timeout.
  */
 export function runProgram(
   home: string,
@@ -96,12 +97,14 @@ export function runProgram(
   stdin = "",
   program = PROGRAM,
   env: NodeJS.ProcessEnv = boardEnv(home),
+  timeoutMs?: number,
 ): Run {
   const result = spawnSync(process.execPath, [program, ...args], {
     env,
     input: stdin,
     encoding: "utf8",
     windowsHide: true,
+    ...(timeoutMs === undefined ? {} : { timeout: timeoutMs, killSignal: "SIGKILL" as const }),
   });
   if (result.error !== undefined) throw result.error;
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };

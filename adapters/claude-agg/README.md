@@ -711,20 +711,23 @@ files, so each holds the lock file `agg/.agg-state.lock` (made with `wx`,
 holding `<pid> <host>/<platform> <nonce>`) while it does and removes it after:
 runs started together, as an agent session's parallel tool calls are, take
 turns instead of losing each other's writes. A run waits for the lock at most
-5 seconds (plus one retry), whatever it finds: then it exits 2 when another
-run holds the lock (run the command again), or 1 when the lock cannot be made
-and nothing holds it (check `agg/`'s permissions). A lock is stale when its
-pid no longer runs on this host and platform (its run was killed), or when
-its time is more than 60 seconds from now, before or after (a clock step).
-The platform keeps a WSL run, which shares the Windows host name, from
-judging a Windows run's pid; two WSL distros share both, so do not use one
-board home from two distros. A run takes a stale lock over while it holds
+5 seconds by a monotonic clock (plus one last pass), whatever it finds: then
+it exits 2 when another run holds the lock (run the command again), or 1 when
+the lock cannot be made and nothing holds it (check `agg/`'s permissions). A
+lock is stale when its pid no longer runs on this host and platform (its run
+was killed), or when its time is more than 60 seconds ago; a lock dated
+ahead is judged by its pid, and the 5 seconds bound the wait for it. The
+platform keeps a WSL run, which shares the Windows host name, from judging a
+Windows run's pid; two WSL distros share both, so do not use one board home
+from two distros. A run takes a stale lock over while it holds
 `agg/.agg-state.lock.break`, made and judged stale the same way: it checks
 that the lock still is the one it judged stale (same text and time) and
-removes it. That keeps two runs from both taking one stale lock over, except
-in one case: when the guard is stale too (a run was killed while it held
-it), two runs can both remove it and both get in, if one of them pauses
-between its check and its removal while the other removes and makes it.
+removes it. Two runs can still both get in, in two cases: a run that holds
+the lock (or the guard) more than 60 seconds by the reader's clock (paused,
+or its file times more than 60 seconds behind) is taken over while it still
+runs; and when the guard is stale too, two runs can both hold it, and both
+get in if one of them also pauses between checking the stale lock and
+removing it while the other removes it and makes its own.
 `tag` and `ledger` append one line in one write and take no lock; `show`
 only reads. Readers skip both files, as they skip every name that starts
 with `.`.
