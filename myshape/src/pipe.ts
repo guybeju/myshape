@@ -6,8 +6,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { isWindows } from "./binding.js";
-import { writeFileAtomic } from "./files.js";
+import { isWindows, writeFileAtomic } from "./files.js";
 
 /** The file in the runtime directory whose secret names the home's pipe on Windows. */
 export const PIPE_KEY_NAME = "pipe-key";
@@ -30,9 +29,21 @@ export function newPipeKey(file: string): { key: string; pipe: string } {
   return { key, pipe: pipeName(key) };
 }
 
-/** Takes the pipe key away when the service stops, so no client looks for a pipe nobody owns. */
+/** Takes the pipe key away, so no client looks for a pipe nobody owns. */
 export function removePipeKey(file: string): void {
   fs.rmSync(file, { force: true });
+}
+
+/**
+ * Removes the home's pipe key when a board stops, but only while it is still
+ * `own`, the key that board made: a run that never became the board made
+ * none, and a key a later board wrote is not this one's to take. True when
+ * it removed the key.
+ */
+export function removeOwnPipeKey(runtimeDir: string, own: string | null | undefined): boolean {
+  if (own === null || own === undefined || readPipeKey(runtimeDir) !== own) return false;
+  removePipeKey(path.join(runtimeDir, PIPE_KEY_NAME));
+  return true;
 }
 
 /** The pipe a home's key names: a hash of the secret, so the key itself never shows. */
@@ -75,6 +86,12 @@ export function socketPath(
   return endpointOf(runtimeDir, platform).socket;
 }
 
+/** Where a client reaches the service, and on Windows the key that named the pipe. */
+export interface Endpoint {
+  socket: string;
+  key: string | null;
+}
+
 /**
  * Where to reach the service and, on Windows, the pipe key that named it,
  * read once, so the pipe and the key a health answer is checked with
@@ -84,13 +101,8 @@ export function socketPath(
 export function endpointOf(
   runtimeDir: string,
   platform: NodeJS.Platform = process.platform,
-): { socket: string; key: string | null } {
+): Endpoint {
   if (!isWindows(platform)) return { socket: path.posix.join(runtimeDir, "board.sock"), key: null };
   const key = readPipeKey(runtimeDir);
   return { socket: pipeName(key ?? crypto.randomBytes(32).toString("hex")), key };
-}
-
-/** Whether the socket is a file that a stale run can leave behind (a named pipe is not). */
-export function socketIsFile(socket: string): boolean {
-  return !socket.startsWith(PIPE_PREFIX);
 }

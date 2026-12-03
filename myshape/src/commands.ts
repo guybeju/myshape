@@ -9,7 +9,8 @@
 import { execFile } from "node:child_process";
 import type { ExecFileOptionsWithStringEncoding } from "node:child_process";
 import path from "node:path";
-import { NODE_PROGRAM, WINDOWS_PATH, isWindows } from "./binding.js";
+import { NODE_PROGRAM, WINDOWS_PATH } from "./binding.js";
+import { isWindows } from "./files.js";
 import type { Role } from "./binding.js";
 import type { BoardConfig } from "./layout.js";
 

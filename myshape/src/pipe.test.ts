@@ -10,8 +10,8 @@ import {
   newPipeKey,
   pipeName,
   readPipeKey,
+  removeOwnPipeKey,
   removePipeKey,
-  socketIsFile,
   socketPath,
 } from "./pipe.js";
 
@@ -98,6 +98,23 @@ describe("newPipeKey and removePipeKey", () => {
     expect(readPipeKey(dir)).toBeNull();
   });
 
+  it("removes at stop only the key the stopping board made", () => {
+    const dir = tempDir();
+    const file = path.join(dir, PIPE_KEY_NAME);
+    const own = newPipeKey(file).key;
+    // A board that never became the board made no key, so leaves the one there.
+    expect(removeOwnPipeKey(dir, null)).toBe(false);
+    expect(removeOwnPipeKey(dir, undefined)).toBe(false);
+    expect(readPipeKey(dir)).toBe(own);
+    // A later board's key is not this one's to take.
+    const later = newPipeKey(file).key;
+    expect(removeOwnPipeKey(dir, own)).toBe(false);
+    expect(readPipeKey(dir)).toBe(later);
+    expect(removeOwnPipeKey(dir, later)).toBe(true);
+    expect(fs.readdirSync(dir)).toEqual([]);
+    expect(removeOwnPipeKey(dir, later)).toBe(false);
+  });
+
   it("is the file boardPaths names in the runtime directory", () => {
     const paths = boardPaths({ state: "/s", data: "/d", config: "/c" });
     expect(paths.pipeKey).toBe(path.join(paths.runtimeDir, PIPE_KEY_NAME));
@@ -108,13 +125,5 @@ describe("pipeName", () => {
   it("gives each key its own pipe", () => {
     expect(pipeName("a".repeat(64))).not.toBe(pipeName("b".repeat(64)));
     expect(pipeName("a".repeat(64))).toBe(pipeName("a".repeat(64)));
-  });
-});
-
-describe("socketIsFile", () => {
-  it("says a Unix socket path is a file and a named pipe is not", () => {
-    expect(socketIsFile("/h/state/myshape/board.sock")).toBe(true);
-    expect(socketIsFile("\\\\.\\pipe\\myshape-board-0123")).toBe(false);
-    expect(socketIsFile(pipeName("a".repeat(64)))).toBe(false);
   });
 });

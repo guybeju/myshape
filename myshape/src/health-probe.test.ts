@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { probeHealth } from "./health-probe.js";
-import type { Endpoint } from "./health-probe.js";
+import type { Endpoint } from "./pipe.js";
 import { pipeName } from "./pipe.js";
 import { pipeProof } from "./pipe-proof.js";
 
@@ -32,9 +32,15 @@ function freshSocket(): string {
   return path.join(dir, "s.sock");
 }
 
+/** Bytes a server sends as they are, not as JSON. */
+class Raw {
+  constructor(readonly text: string) {}
+}
+
 /**
- * A server that answers each health request with `answer(nonce)`, or never
- * answers when `answer` is null. Resolves with the socket it listens on.
+ * A server that answers each health request with `answer(nonce)` as one JSON
+ * line (or as raw bytes for a Raw), or never answers when `answer` is null.
+ * Resolves with the socket it listens on.
  */
 function serve(answer: ((nonce: string | undefined) => unknown) | null): Promise<string> {
   const socket = freshSocket();
@@ -46,7 +52,8 @@ function serve(answer: ((nonce: string | undefined) => unknown) | null): Promise
       line += chunk;
       if (answer === null || !line.includes("\n")) return;
       const request = JSON.parse(line.split("\n")[0] ?? "{}") as { args: { nonce?: string } };
-      connection.end(`${JSON.stringify(answer(request.args.nonce))}\n`);
+      const reply = answer(request.args.nonce);
+      connection.end(reply instanceof Raw ? reply.text : `${JSON.stringify(reply)}\n`);
     });
   });
   servers.push(server);
@@ -112,12 +119,35 @@ describe("probeHealth", () => {
     expect(probe).toMatchObject({ kind: "answer", response: { ok: false } });
   });
 
-  it("is absent where nothing listens, and silent where nothing answers", async () => {
+  it("is absent where nothing listens, and silent where nothing comes back", async () => {
     expect(await probeHealth(at(freshSocket()), 3000)).toEqual({ kind: "absent" });
     const quiet = await serve(null);
-    const probe = probeHealth(at(quiet), 300);
-    expect(await probe).toEqual({ kind: "silent" });
-    const garbage = await serve(() => "not a response");
-    expect(await probeHealth(at(garbage), 3000)).toEqual({ kind: "silent" });
+    expect(await probeHealth(at(quiet), 300)).toEqual({ kind: "silent" });
+    const empty = await serve(() => new Raw(""));
+    expect(await probeHealth(at(empty), 3000)).toEqual({ kind: "silent" });
+  });
+
+  it("calls any bytes without the proof unproven under a key, whatever their shape", async () => {
+    for (const reply of [
+      new Raw("not json\n"),
+      new Raw("not json, and no newline"),
+      {},
+      { hello: 1 },
+      { ok: "yes" },
+      "a JSON string",
+      [true],
+    ]) {
+      const socket = await serve(() => reply);
+      expect(await probeHealth(at(socket), 3000), JSON.stringify(reply)).toEqual({
+        kind: "unproven",
+      });
+    }
+  });
+
+  it("calls bytes that are not a response silent without a key, as on Linux and macOS", async () => {
+    for (const reply of [new Raw("not json\n"), {}, { ok: "yes" }]) {
+      const socket = await serve(() => reply);
+      expect(await probeHealth(at(socket, null), 3000)).toEqual({ kind: "silent" });
+    }
   });
 });

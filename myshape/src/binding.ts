@@ -9,7 +9,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { isRecord } from "./files.js";
+import { isRecord, isWindows } from "./files.js";
 
 /** The binding file's name in the home's config directory. */
 export const BINDING_NAME = "myshape-aggregator.json";
@@ -21,17 +21,6 @@ const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 // A path relative to the code root under bin/, written plainly: every part
 // starts with a letter, a digit or "_", so "." and ".." never pass.
 const EXEMPT_CANDIDATE = /^bin\/(?:[A-Za-z0-9_][A-Za-z0-9._-]*\/)*[A-Za-z0-9_][A-Za-z0-9._-]*$/;
-// Whether a file's owner and permission bits say who may run and write it. On
-// Windows they do not: NTFS keeps access in ACLs, Node reports every file as
-// mode 0666 (0444 when read-only) with no execute bits and uid 0, and the
-// board has no uid of its own. There the owner and mode checks are skipped,
-// and to make up for them nothing runs unconfirmed: no program is exempt, so
-// every run needs the page's confirmation of the program's current SHA-256.
-// Paths and launching differ there too; every such branch asks isWindows.
-/** Whether `platform` is Windows, whose path, permission and launch rules differ. */
-export function isWindows(platform: NodeJS.Platform): boolean {
-  return platform === "win32";
-}
 /**
  * A JavaScript program, which Windows runs under the board's own node
  * (commands.ts launchFor). One definition for both, so the files the checks
@@ -190,7 +179,15 @@ export interface CheckInput {
   platform?: NodeJS.Platform;
 }
 
-/** The checks every program must pass, exempt or not; the reason, or null. */
+/**
+ * The checks every program must pass, exempt or not; the reason, or null.
+ * Whether a file's owner and permission bits say who may run and write it:
+ * on Windows they do not. NTFS keeps access in ACLs, Node reports every file
+ * as mode 0666 (0444 when read-only) with no execute bits and uid 0, and the
+ * board has no uid of its own. There the owner and mode checks are skipped,
+ * and to make up for them nothing runs unconfirmed: no program is exempt, so
+ * every run needs the page's confirmation of the program's current SHA-256.
+ */
 function fileProblem(
   program: string,
   stat: fs.Stats,
@@ -225,15 +222,18 @@ function programFile(
 ): { file: string } | { problem: string } {
   if (!isWindows(platform))
     return { file: path.isAbsolute(written) ? written : path.join(root, written) };
-  if (written.slice(2).includes(":"))
-    return {
-      problem: `${written} 在 Windows 上不能在磁碟機代號之外再有「:」（那是 NTFS 的替代資料流）`,
-    };
-  if (WINDOWS_PATH.test(written)) return { file: written };
+  const stream = {
+    problem: `${written} 在 Windows 上不能在磁碟機代號之外再有「:」（那是 NTFS 的替代資料流）`,
+  };
+  // A drive letter and a slash: whole, unless a stream follows.
+  if (/^[A-Za-z]:[\\/]/.test(written))
+    return WINDOWS_PATH.test(written) ? { file: written } : stream;
   if (WINDOWS_ROOTED.test(written))
     return {
       problem: `${written} 在 Windows 上要寫成以磁碟機代號開頭的完整路徑（例如 C:/agg/feed.mjs），或 code root 裡的相對路徑`,
     };
+  // A relative path: any ":" names a stream.
+  if (written.includes(":")) return stream;
   const joined = path.win32.join(root, written);
   return WINDOWS_PATH.test(joined)
     ? { file: joined }

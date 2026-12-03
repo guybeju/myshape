@@ -5,6 +5,7 @@
 // through store.ts commitChange, into data/myshape/confirmations.json.
 import path from "node:path";
 import { WINDOWS_PATH } from "./binding.js";
+import { isWindows } from "./files.js";
 import type { Frozen, Records } from "./records.js";
 
 export interface Confirmation {
@@ -36,7 +37,7 @@ export function isProgramPath(
   program: string,
   platform: NodeJS.Platform = process.platform,
 ): boolean {
-  return platform === "win32" ? WINDOWS_PATH.test(program) : path.posix.isAbsolute(program);
+  return isWindows(platform) ? WINDOWS_PATH.test(program) : path.posix.isAbsolute(program);
 }
 
 export function isConfirmed(

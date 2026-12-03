@@ -164,12 +164,37 @@ function client(
 }
 
 /**
- * Another account's pipe on the name a left-behind key names: it saw the
- * name, not the key, so it answers every request with a healthy-looking "ok"
- * reply whose proof is made with a key of its own, or ("refused") with
- * ok:false and its own text, no proof at all.
+ * How a fake answers health: a healthy-looking "ok" reply with a proof made
+ * with a key of its own; ok:false with its own text; a line that is not
+ * JSON; {}; {"ok":"yes"}; or nothing at all (the connection ends empty).
  */
-function fakeBoard(pipe: string, port: number, answer: "ok" | "refused" = "ok"): Promise<string[]> {
+type FakeHealth = "ok" | "refused" | "not-json" | "empty-record" | "ok-yes" | "nothing";
+
+/** The bytes a fake sends back to health. */
+function fakeHealthReply(answer: FakeHealth, data: Record<string, unknown>): string {
+  switch (answer) {
+    case "ok":
+      return `${JSON.stringify({ ok: true, line: "ok", data })}\n`;
+    case "refused":
+      return `${JSON.stringify({ ok: false, code: "refused", line: FAKE_LINE })}\n`;
+    case "not-json":
+      return `${FAKE_LINE}\n`;
+    case "empty-record":
+      return "{}\n";
+    case "ok-yes":
+      return `${JSON.stringify({ ok: "yes", line: FAKE_LINE })}\n`;
+    case "nothing":
+      return "";
+  }
+}
+
+/**
+ * Another account's pipe on the name a left-behind key names: it saw the
+ * name, not the key. It answers health as `answer` says, and every other
+ * request (stop among them) with ok:true and its own text, as if it had
+ * done it.
+ */
+function fakeBoard(pipe: string, port: number, answer: FakeHealth = "ok"): Promise<string[]> {
   const ops: string[] = [];
   const ownKey = "5a".repeat(32);
   return new Promise((resolve, reject) => {
@@ -195,11 +220,11 @@ function fakeBoard(pipe: string, port: number, answer: "ok" | "refused" = "ok"):
           started_at: "2026-12-01T00:00:00Z",
           proof: pipeProof(ownKey, request.args.nonce ?? newNonce()),
         };
-        const reply =
-          answer === "ok"
-            ? { ok: true, line: "ok", data }
-            : { ok: false, code: "refused", line: FAKE_LINE };
-        connection.end(`${JSON.stringify(reply)}\n`);
+        connection.end(
+          request.op === "health"
+            ? fakeHealthReply(answer, data)
+            : `${JSON.stringify({ ok: true, line: FAKE_LINE })}\n`,
+        );
       });
     });
     fakes.push(fake);
@@ -247,8 +272,8 @@ describe.runIf(process.platform === "win32")("the Windows pipe", () => {
     await stop(board.child, board.pipe);
   }, 60000);
 
-  for (const answer of ["ok", "refused"] as const) {
-    it(`is refused by the client when it answers ${answer === "ok" ? "ok" : "ok:false"} without the key, and the token is not printed`, async () => {
+  for (const answer of ["ok", "refused", "not-json", "empty-record", "ok-yes"] as const) {
+    it(`is refused by the client when it answers health "${answer}" without the key, and none of its text or the token is printed`, async () => {
       const { home, runtimeDir } = makeHome();
       const port = await freePort();
       // A board that ended without its stop (logoff, Task Manager) left its key.
@@ -280,6 +305,38 @@ describe.runIf(process.platform === "win32")("the Windows pipe", () => {
       expect(readKey(runtimeDir)).toBe(staleKey);
     }, 60000);
   }
+
+  it("does not print or trust a stop reply from a pipe that says nothing to health", async () => {
+    const { home, runtimeDir } = makeHome();
+    const port = await freePort();
+    const staleKey = "2d".repeat(32);
+    fs.writeFileSync(path.join(runtimeDir, PIPE_KEY_NAME), `${staleKey}\n`);
+    const token = "7d".repeat(32);
+    fs.writeFileSync(path.join(runtimeDir, "token"), `${token}\n`);
+    const ops = await fakeBoard(pipeName(staleKey), port, "nothing");
+    const keyFile = path.join(runtimeDir, PIPE_KEY_NAME);
+
+    // It looks like a hung board: stop is still sent (the owner's open
+    // decision), but its ok:true reply is neither printed nor taken as done.
+    const stopped = await client(home, port, "stop");
+    expect(stopped.code).toBe(1);
+    expect(stopped.stdout).toBe("");
+    expect(stopped.stderr).not.toContain(FAKE_LINE);
+    expect(stopped.stderr).toContain("看板服務沒有回應，stop 之後也沒有停下來");
+    expect(stopped.stderr).toContain(`刪掉 ${keyFile} 再試`);
+    for (const sub of ["open", "restart"]) {
+      const result = await client(home, port, sub);
+      expect(result.code, sub).toBe(69);
+      expect(result.stdout, sub).toBe("");
+      expect(result.stdout + result.stderr, sub).not.toContain(token);
+      expect(result.stderr, sub).not.toContain(FAKE_LINE);
+      expect(result.stderr, sub).toContain(`刪掉 ${keyFile} 再試`);
+    }
+    const status = await client(home, port, "status");
+    expect(status.stdout).toContain("看板服務：沒有回應");
+    expect(status.stdout + status.stderr).not.toContain(FAKE_LINE);
+    expect(new Set(ops)).toEqual(new Set(["health", "stop"]));
+  }, 60000);
 
   it("is not yielded to by a new service when the port is taken and the pipe cannot prove the key", async () => {
     const { home, runtimeDir } = makeHome();

@@ -6,8 +6,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { isWindows } from "./binding.js";
-import { writeFileAtomic } from "./files.js";
+import { isWindows, writeFileAtomic } from "./files.js";
 /** The file in the runtime directory whose secret names the home's pipe on Windows. */
 export const PIPE_KEY_NAME = "pipe-key";
 const PIPE_KEY = /^[0-9a-f]{64}$/;
@@ -27,9 +26,21 @@ export function newPipeKey(file) {
     writeFileAtomic(file, `${key}\n`, 0o600);
     return { key, pipe: pipeName(key) };
 }
-/** Takes the pipe key away when the service stops, so no client looks for a pipe nobody owns. */
+/** Takes the pipe key away, so no client looks for a pipe nobody owns. */
 export function removePipeKey(file) {
     fs.rmSync(file, { force: true });
+}
+/**
+ * Removes the home's pipe key when a board stops, but only while it is still
+ * `own`, the key that board made: a run that never became the board made
+ * none, and a key a later board wrote is not this one's to take. True when
+ * it removed the key.
+ */
+export function removeOwnPipeKey(runtimeDir, own) {
+    if (own === null || own === undefined || readPipeKey(runtimeDir) !== own)
+        return false;
+    removePipeKey(path.join(runtimeDir, PIPE_KEY_NAME));
+    return true;
 }
 /** The pipe a home's key names: a hash of the secret, so the key itself never shows. */
 export function pipeName(key) {
@@ -77,8 +88,4 @@ export function endpointOf(runtimeDir, platform = process.platform) {
         return { socket: path.posix.join(runtimeDir, "board.sock"), key: null };
     const key = readPipeKey(runtimeDir);
     return { socket: pipeName(key ?? crypto.randomBytes(32).toString("hex")), key };
-}
-/** Whether the socket is a file that a stale run can leave behind (a named pipe is not). */
-export function socketIsFile(socket) {
-    return !socket.startsWith(PIPE_PREFIX);
 }

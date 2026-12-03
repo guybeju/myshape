@@ -7,11 +7,11 @@
 //                   --state <dir> --data <dir> -- <subcommand> [args...]
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
-import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { CodedError, fileSize, isAlive, isRecord, readPidFile } from "./files.js";
+import { CodedError, fileSize, isAlive, isRecord, isWindows, readPidFile } from "./files.js";
 import { probeHealth } from "./health-probe.js";
+import { exchange, request } from "./ipc.js";
 import { boardPaths, parseConfigArgs } from "./layout.js";
 import type { BoardConfig, BoardPaths } from "./layout.js";
 import { endpointOf, socketPath } from "./pipe.js";
@@ -37,55 +37,6 @@ function unavailable(reason: string, fix: string): Exit {
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-
-type Outcome =
-  | { kind: "answer"; response: BoardResponse }
-  | { kind: "absent" }
-  | { kind: "silent"; sent: boolean };
-
-/** Sends one request. "silent" means the service accepted the connection but never answered. */
-function exchange(socket: string, message: BoardRequest, timeoutMs: number): Promise<Outcome> {
-  return new Promise((resolve) => {
-    const connection = net.connect(socket);
-    let received = "";
-    let sent = false;
-    let settled = false;
-    const settle = (outcome: Outcome): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      connection.destroy();
-      resolve(outcome);
-    };
-    const timer = setTimeout(() => settle({ kind: "silent", sent }), timeoutMs);
-    connection.setEncoding("utf8");
-    connection.on("connect", () => {
-      connection.write(`${JSON.stringify(message)}\n`, () => {
-        sent = true;
-      });
-    });
-    connection.on("data", (chunk: string) => {
-      received += chunk;
-    });
-    connection.on("end", () => {
-      const line = received.split("\n")[0] ?? "";
-      try {
-        settle({ kind: "answer", response: JSON.parse(line) as BoardResponse });
-      } catch {
-        settle({ kind: "silent", sent: true });
-      }
-    });
-    connection.on("error", (error: NodeJS.ErrnoException) => {
-      if (!sent && (error.code === "ENOENT" || error.code === "ECONNREFUSED"))
-        settle({ kind: "absent" });
-      else settle({ kind: "silent", sent });
-    });
-  });
-}
-
-function request(op: string, args: Record<string, unknown> = {}): BoardRequest {
-  return { v: 1, op, args };
-}
 
 /**
  * "unproven": something answers on the Windows pipe's name but cannot prove
@@ -191,7 +142,7 @@ async function start(config: BoardConfig, paths: BoardPaths): Promise<HealthData
  * current directory first.
  */
 function commandLineOf(pid: number): string {
-  if (process.platform === "win32") return "";
+  if (isWindows()) return "";
   try {
     return execFileSync("ps", ["-o", "args=", "-p", String(pid)], { encoding: "utf8" });
   } catch {
@@ -207,6 +158,15 @@ async function terminate(pid: number): Promise<void> {
   while (isAlive(pid)) await sleep(POLL_MS);
 }
 
+/**
+ * What to do on Windows about a pipe that does not answer: end the board's
+ * node process, or, when there is none, the one not answering is someone
+ * else on a left-behind key's pipe name, and the key goes.
+ */
+function endTheProcess(paths: BoardPaths): string {
+  return `在工作管理員結束執行 board-server.js 的 node 程序（pid 記在 ${paths.pid}）之後再試；沒有這樣的 node 程序時，別的程式佔著舊的 pipe 名稱，刪掉 ${paths.pipeKey} 再試`;
+}
+
 /** Kills the board recorded in the pid file, but only when that process really is this home's board. */
 async function killHung(config: BoardConfig, paths: BoardPaths): Promise<void> {
   const pid = readPidFile(paths.pid);
@@ -219,10 +179,9 @@ async function killHung(config: BoardConfig, paths: BoardPaths): Promise<void> {
     // A named pipe is no file to delete, and the client reads no command
     // line on Windows, so there the way out is ending the process itself, or,
     // when no board runs, the left-behind key whose pipe someone else holds.
-    const fix =
-      process.platform === "win32"
-        ? `在工作管理員結束執行 board-server.js 的 node 程序（pid 記在 ${paths.pid}）之後再試；沒有這樣的 node 程序時，別的程式佔著舊的 pipe 名稱，刪掉 ${paths.pipeKey} 再試`
-        : `確認沒有別的程式佔著 ${socketPath(paths.runtimeDir)} 之後刪掉它再試`;
+    const fix = isWindows()
+      ? endTheProcess(paths)
+      : `確認沒有別的程式佔著 ${socketPath(paths.runtimeDir)} 之後刪掉它再試`;
     throw unavailable("看板服務沒有回應，而且找不到它的程序", fix);
   }
   await terminate(pid);
@@ -555,8 +514,39 @@ async function stop(paths: BoardPaths): Promise<never> {
   if (state.kind === "absent") finish({ ok: true, line: "ok stop 看板服務本來就沒在跑" });
   if (state.kind === "unproven") throw impostor(paths);
   const outcome = await exchange(socketPath(paths.runtimeDir), request("stop"), HEALTH_TIMEOUT_MS);
-  if (outcome.kind === "answer") finish(outcome.response);
-  throw new Exit(EXIT_REFUSED, "看板服務沒有回應 stop。跑 myshape.sh restart 會把它換掉。");
+  if (!isWindows()) {
+    if (outcome.kind === "answer") finish(outcome.response);
+    throw new Exit(EXIT_REFUSED, "看板服務沒有回應 stop。跑 myshape.sh restart 會把它換掉。");
+  }
+  // On Windows the reply to stop carries no proof, so it is neither printed
+  // nor taken as success: only what health says afterwards counts.
+  const after = await healthAfterStop(paths);
+  if (after === "absent") finish({ ok: true, line: "ok stop 看板服務已停止" });
+  if (after === "unproven") throw impostor(paths);
+  if (after === "running")
+    throw new Exit(
+      EXIT_REFUSED,
+      "看板服務收到 stop 之後還在跑。跑 myshape.sh restart 會把它換掉。",
+    );
+  throw new Exit(
+    EXIT_REFUSED,
+    `看板服務沒有回應，stop 之後也沒有停下來。${endTheProcess(paths)}。`,
+  );
+}
+
+/**
+ * Asks health until nothing listens on the pipe, or until KILL_GRACE_MS has
+ * passed; the last answer's kind. Each answer is proven or counted as
+ * someone else's (health-probe.ts).
+ */
+async function healthAfterStop(paths: BoardPaths): Promise<Health["kind"]> {
+  const deadline = Date.now() + KILL_GRACE_MS;
+  let kind: Health["kind"] = (await health(paths)).kind;
+  while (kind !== "absent" && kind !== "unproven" && Date.now() < deadline) {
+    await sleep(POLL_MS);
+    kind = (await health(paths)).kind;
+  }
+  return kind;
 }
 
 async function restart(config: BoardConfig, paths: BoardPaths): Promise<never> {

@@ -18,6 +18,7 @@ import {
   isAlive,
   isRecord,
   readJsonFile,
+  isWindows,
   readPidFile,
   removeStaleTemps,
   stringField,
@@ -38,14 +39,7 @@ import type { Summary } from "./journal.js";
 import { probeHealth } from "./health-probe.js";
 import { boardPaths, parseConfigArgs } from "./layout.js";
 import type { BoardConfig, BoardPaths } from "./layout.js";
-import {
-  endpointOf,
-  newPipeKey,
-  readPipeKey,
-  removePipeKey,
-  socketIsFile,
-  socketPath,
-} from "./pipe.js";
+import { endpointOf, newPipeKey, removeOwnPipeKey, socketPath } from "./pipe.js";
 import { proofFor } from "./pipe-proof.js";
 import { MAX_REQUEST_BYTES, REQUEST_TIMEOUT_MS } from "./protocol.js";
 import { takeRequestLine } from "./request-line.js";
@@ -886,16 +880,11 @@ function shutdown(
   service.notifier?.stop();
   service.ipc?.close();
   service.web.close();
-  // A named pipe goes away with the process; only a Unix socket leaves a file.
-  const socket = socketPath(service.paths.runtimeDir);
-  if (socketIsFile(socket)) fs.rmSync(socket, { force: true });
+  // A named pipe goes away with the process and leaves no file; its key is
+  // removed only while it is still the one this run made (pipe.ts).
+  if (!isWindows()) fs.rmSync(socketPath(service.paths.runtimeDir), { force: true });
   fs.rmSync(service.paths.pid, { force: true });
-  // Remove the key only while it is still the one this run made: a run that
-  // never became the board made none, and a later board's key is not ours.
-  const ownKey = service.pipeKey;
-  if (ownKey !== undefined && ownKey !== null && readPipeKey(service.paths.runtimeDir) === ownKey) {
-    removePipeKey(service.paths.pipeKey);
-  }
+  removeOwnPipeKey(service.paths.runtimeDir, service.pipeKey);
   process.exit(0);
 }
 
@@ -1444,7 +1433,7 @@ function serveBrowser(service: Service): void {
 /** Listens for myshape.sh on `socket`, the one name this run worked out (a path, or a pipe). */
 function bindSocket(service: Service, socket: string): void {
   const { paths } = service;
-  const isFile = socketIsFile(socket);
+  const isFile = !isWindows();
   if (isFile) fs.rmSync(socket, { force: true });
   const ipc = net.createServer((connection) => serveConnection(service, connection));
   ipc.on("error", (error) =>
@@ -1481,23 +1470,24 @@ function becomeTheBoard(boot: Boot): void {
   writeFileAtomic(paths.port, `${config.port}\n`, PRIVATE_FILE);
   process.removeAllListeners("SIGTERM").on("SIGTERM", () => shutdown(service));
   process.removeAllListeners("SIGINT").on("SIGINT", () => shutdown(service));
-  let socket = socketPath(paths.runtimeDir);
-  if (process.platform === "win32") {
-    // This run holds the port, so it is the board: give its pipe a fresh name,
-    // and listen on exactly that name, whatever the key file says later.
-    try {
-      const made = newPipeKey(paths.pipeKey);
-      socket = made.pipe;
-      service.pipeKey = made.key;
-    } catch (error) {
-      failStartup(
-        paths,
-        `pipe-key 寫不進去（${(error as Error).message}）`,
-        "檢查 state/myshape 的權限",
-      );
-    }
+  if (!isWindows()) {
+    bindSocket(service, socketPath(paths.runtimeDir));
+    return;
   }
-  bindSocket(service, socket);
+  // This run holds the port, so it is the board: give its pipe a fresh name,
+  // and listen on exactly that name, whatever the key file says later.
+  let made: { key: string; pipe: string };
+  try {
+    made = newPipeKey(paths.pipeKey);
+  } catch (error) {
+    failStartup(
+      paths,
+      `pipe-key 寫不進去（${(error as Error).message}）`,
+      "檢查 state/myshape 的權限",
+    );
+  }
+  service.pipeKey = made.key;
+  bindSocket(service, made.pipe);
 }
 
 /**
@@ -1526,9 +1516,9 @@ function yieldOrFail(boot: Boot): void {
 function main(): void {
   const { config } = parseConfigArgs(process.argv.slice(2));
   const paths = boardPaths(config);
-  const socket = socketPath(paths.runtimeDir);
-  const socketBytes = Buffer.byteLength(socket);
-  if (socketIsFile(socket) && socketBytes > SOCKET_PATH_MAX) {
+  // A named pipe (Windows) has no path length limit to check.
+  const socketBytes = isWindows() ? 0 : Buffer.byteLength(socketPath(paths.runtimeDir));
+  if (socketBytes > SOCKET_PATH_MAX) {
     failStartup(
       paths,
       `socket 路徑太長（${socketBytes} 位元組，上限 ${SOCKET_PATH_MAX}）`,

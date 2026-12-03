@@ -102,7 +102,7 @@ Known limits on Windows:
   its last `pipe-key` behind. Node cannot set the pipe's ACL, so another
   account that saw the pipe's name while the board ran can create that pipe
   afterwards. It cannot answer `health` with the key's HMAC (whatever else
-  its answer says, `ok:false` included), so
+  its answer says: `ok:false`, a line that is not JSON or any other bytes), so
   `bin/myshape.sh` sends it nothing but `health` and `stop` (in case it is an
   older board of this home), prints no token or answer of its, and exits 69:
   make sure no `node` process runs `board-server.js` for this home, delete
@@ -112,7 +112,9 @@ Known limits on Windows:
 - Only `health` is proven. A request sent right after a proven `health`
   goes to the pipe's name again; if the board ended in that moment and another
   account created the pipe in between, that one request (topic text included)
-  reaches it and its reply is printed.
+  reaches it and its reply is printed. `stop` is the exception: on Windows
+  its reply is never printed, and it reports the board stopped only when
+  `health` then finds nothing on the pipe.
 - A pipe's default ACL gives every account read access (Microsoft's "Named
   Pipe Security and Access Rights"), so other accounts can open connections
   to the running board; the board closes any connection that sends no whole

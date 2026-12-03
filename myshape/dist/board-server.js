@@ -12,7 +12,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { appendLine, fileSize, isAlive, isRecord, readJsonFile, readPidFile, removeStaleTemps, stringField, writeFileAtomic, } from "./files.js";
+import { appendLine, fileSize, isAlive, isRecord, readJsonFile, isWindows, readPidFile, removeStaleTemps, stringField, writeFileAtomic, } from "./files.js";
 import * as actions from "./actions.js";
 import { createApi } from "./api.js";
 import { ConfirmStore } from "./confirm.js";
@@ -23,7 +23,7 @@ import { isConfirmed } from "./confirmations.js";
 import { Journal, MAIN_HOME, Offsets, SUMMARY_KINDS, SUMMARY_MAX, Summaries } from "./journal.js";
 import { probeHealth } from "./health-probe.js";
 import { boardPaths, parseConfigArgs } from "./layout.js";
-import { endpointOf, newPipeKey, readPipeKey, removePipeKey, socketIsFile, socketPath, } from "./pipe.js";
+import { endpointOf, newPipeKey, removeOwnPipeKey, socketPath } from "./pipe.js";
 import { proofFor } from "./pipe-proof.js";
 import { MAX_REQUEST_BYTES, REQUEST_TIMEOUT_MS } from "./protocol.js";
 import { takeRequestLine } from "./request-line.js";
@@ -701,17 +701,12 @@ function shutdown(service) {
     service.notifier?.stop();
     service.ipc?.close();
     service.web.close();
-    // A named pipe goes away with the process; only a Unix socket leaves a file.
-    const socket = socketPath(service.paths.runtimeDir);
-    if (socketIsFile(socket))
-        fs.rmSync(socket, { force: true });
+    // A named pipe goes away with the process and leaves no file; its key is
+    // removed only while it is still the one this run made (pipe.ts).
+    if (!isWindows())
+        fs.rmSync(socketPath(service.paths.runtimeDir), { force: true });
     fs.rmSync(service.paths.pid, { force: true });
-    // Remove the key only while it is still the one this run made: a run that
-    // never became the board made none, and a later board's key is not ours.
-    const ownKey = service.pipeKey;
-    if (ownKey !== undefined && ownKey !== null && readPipeKey(service.paths.runtimeDir) === ownKey) {
-        removePipeKey(service.paths.pipeKey);
-    }
+    removeOwnPipeKey(service.paths.runtimeDir, service.pipeKey);
     process.exit(0);
 }
 async function respond(service, connection, line) {
@@ -1204,7 +1199,7 @@ function serveBrowser(service) {
 /** Listens for myshape.sh on `socket`, the one name this run worked out (a path, or a pipe). */
 function bindSocket(service, socket) {
     const { paths } = service;
-    const isFile = socketIsFile(socket);
+    const isFile = !isWindows();
     if (isFile)
         fs.rmSync(socket, { force: true });
     const ipc = net.createServer((connection) => serveConnection(service, connection));
@@ -1236,20 +1231,21 @@ function becomeTheBoard(boot) {
     writeFileAtomic(paths.port, `${config.port}\n`, PRIVATE_FILE);
     process.removeAllListeners("SIGTERM").on("SIGTERM", () => shutdown(service));
     process.removeAllListeners("SIGINT").on("SIGINT", () => shutdown(service));
-    let socket = socketPath(paths.runtimeDir);
-    if (process.platform === "win32") {
-        // This run holds the port, so it is the board: give its pipe a fresh name,
-        // and listen on exactly that name, whatever the key file says later.
-        try {
-            const made = newPipeKey(paths.pipeKey);
-            socket = made.pipe;
-            service.pipeKey = made.key;
-        }
-        catch (error) {
-            failStartup(paths, `pipe-key 寫不進去（${error.message}）`, "檢查 state/myshape 的權限");
-        }
+    if (!isWindows()) {
+        bindSocket(service, socketPath(paths.runtimeDir));
+        return;
     }
-    bindSocket(service, socket);
+    // This run holds the port, so it is the board: give its pipe a fresh name,
+    // and listen on exactly that name, whatever the key file says later.
+    let made;
+    try {
+        made = newPipeKey(paths.pipeKey);
+    }
+    catch (error) {
+        failStartup(paths, `pipe-key 寫不進去（${error.message}）`, "檢查 state/myshape 的權限");
+    }
+    service.pipeKey = made.key;
+    bindSocket(service, made.pipe);
 }
 /**
  * The port is taken: exit quietly if this home's board already answers, else
@@ -1277,9 +1273,9 @@ function yieldOrFail(boot) {
 function main() {
     const { config } = parseConfigArgs(process.argv.slice(2));
     const paths = boardPaths(config);
-    const socket = socketPath(paths.runtimeDir);
-    const socketBytes = Buffer.byteLength(socket);
-    if (socketIsFile(socket) && socketBytes > SOCKET_PATH_MAX) {
+    // A named pipe (Windows) has no path length limit to check.
+    const socketBytes = isWindows() ? 0 : Buffer.byteLength(socketPath(paths.runtimeDir));
+    if (socketBytes > SOCKET_PATH_MAX) {
         failStartup(paths, `socket 路徑太長（${socketBytes} 位元組，上限 ${SOCKET_PATH_MAX}）`, "home 的路徑太深，請把 home 搬到較短的路徑");
     }
     const web = http.createServer((_request, response) => {

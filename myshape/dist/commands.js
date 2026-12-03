@@ -8,7 +8,8 @@
 // (on Windows, Node adds the few names a Windows process needs; see programEnv).
 import { execFile } from "node:child_process";
 import path from "node:path";
-import { NODE_PROGRAM, WINDOWS_PATH, isWindows } from "./binding.js";
+import { NODE_PROGRAM, WINDOWS_PATH } from "./binding.js";
+import { isWindows } from "./files.js";
 /**
  * The only names the board copies from its own environment into each
  * program's, when set; MYSHAPE_HOME is the board's own (contracts section 7).

@@ -21,6 +21,8 @@ const WINDOWS_ROOTED_ELSEWHERE = [
   "\\agg\\feed.exe",
   "/opt/agg/feed.mjs",
   "C:feed.mjs",
+  "\\\\?\\C:\\agg\\feed.exe",
+  "\\\\host\\share\\a:b.exe",
 ];
 /** A code root on a network share, as a checkout opened from one has. */
 const UNC_ROOT = "\\\\host\\share\\co";
@@ -298,7 +300,13 @@ describe("checkProgram", () => {
     });
 
     it("refuses a ':' past the drive letter, which names an alternate data stream", () => {
-      for (const written of ["C:/agg/notes.txt:x.exe", "bin/agg.mjs:y.mjs"]) {
+      for (const written of [
+        "C:/agg/notes.txt:x.exe",
+        "C:\\agg\\feed.mjs:s",
+        "bin/agg.mjs:y.mjs",
+        ":x.exe",
+        "1:x.exe",
+      ]) {
         expect(checkProgram(written, win({ confirmed: () => true }))).toEqual({
           ok: false,
           path: written,
@@ -306,6 +314,19 @@ describe("checkProgram", () => {
           confirm: null,
         });
       }
+    });
+
+    it("joins a relative program to a drive-letter code root", () => {
+      // The file does not exist here, so the reason shows the path the join made.
+      const root = "C:\\co";
+      const joined = path.win32.join(root, "bin/agg.mjs");
+      expect(joined).toBe("C:\\co\\bin\\agg.mjs");
+      expect(checkProgram("bin/agg.mjs", win({ root }))).toEqual({
+        ok: false,
+        path: joined,
+        reason: `找不到 ${joined}`,
+        confirm: null,
+      });
     });
   });
 });

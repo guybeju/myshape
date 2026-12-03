@@ -5,6 +5,7 @@
 // through store.ts commitChange, into data/myshape/confirmations.json.
 import path from "node:path";
 import { WINDOWS_PATH } from "./binding.js";
+import { isWindows } from "./files.js";
 export function emptyConfirmations() {
     return { v: 1, entries: [] };
 }
@@ -16,7 +17,7 @@ const SHA = /^[0-9a-f]{64}$/;
  * or one rooted on the current drive does not.
  */
 export function isProgramPath(program, platform = process.platform) {
-    return platform === "win32" ? WINDOWS_PATH.test(program) : path.posix.isAbsolute(program);
+    return isWindows(platform) ? WINDOWS_PATH.test(program) : path.posix.isAbsolute(program);
 }
 export function isConfirmed(store, program, sha256, bindingSha256) {
     return store.entries.some((entry) => entry.path === program && entry.sha256 === sha256 && entry.binding_sha256 === bindingSha256);
