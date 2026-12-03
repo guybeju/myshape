@@ -9,13 +9,15 @@ import type { BoardRequest, BoardResponse } from "./protocol.js";
  * answer: the first line is a response (a JSON record with a boolean `ok`).
  * absent: nothing listens there and nothing was sent. silent: the connection
  * was accepted but gave no response in time, or bytes that are not one.
- * `received` is every byte that came back, for a caller that must tell a
- * peer that said nothing from one that said something else.
+ * `received` is the text that came back and `bytes` how many bytes were
+ * read, for a caller that must tell a peer that sent nothing from one that
+ * sent anything at all (bytes, not text: an incomplete UTF-8 sequence
+ * decodes to no text yet).
  */
 export type Outcome =
-  | { kind: "answer"; response: BoardResponse; received: string }
+  | { kind: "answer"; response: BoardResponse; received: string; bytes: number }
   | { kind: "absent" }
-  | { kind: "silent"; sent: boolean; received: string };
+  | { kind: "silent"; sent: boolean; received: string; bytes: number };
 
 export function request(op: string, args: Record<string, unknown> = {}): BoardRequest {
   return { v: 1, op, args };
@@ -51,7 +53,10 @@ export function exchange(
       connection.destroy();
       resolve(outcome);
     };
-    const timer = setTimeout(() => settle({ kind: "silent", sent, received }), timeoutMs);
+    const timer = setTimeout(
+      () => settle({ kind: "silent", sent, received, bytes: connection.bytesRead }),
+      timeoutMs,
+    );
     connection.setEncoding("utf8");
     connection.on("connect", () => {
       connection.write(`${JSON.stringify(message)}\n`, () => {
@@ -63,16 +68,17 @@ export function exchange(
     });
     connection.on("end", () => {
       const response = responseIn(received);
+      const bytes = connection.bytesRead;
       settle(
         response === null
-          ? { kind: "silent", sent: true, received }
-          : { kind: "answer", response, received },
+          ? { kind: "silent", sent: true, received, bytes }
+          : { kind: "answer", response, received, bytes },
       );
     });
     connection.on("error", (error: NodeJS.ErrnoException) => {
       if (!sent && (error.code === "ENOENT" || error.code === "ECONNREFUSED"))
         settle({ kind: "absent" });
-      else settle({ kind: "silent", sent, received });
+      else settle({ kind: "silent", sent, received, bytes: connection.bytesRead });
     });
   });
 }

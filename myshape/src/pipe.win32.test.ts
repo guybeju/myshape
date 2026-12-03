@@ -7,6 +7,7 @@
 // below): elsewhere the service listens on board.sock, which
 // test/stage-2-service.sh covers.
 import { spawn } from "node:child_process";
+import crypto from "node:crypto";
 import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
@@ -16,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { PIPE_KEY_NAME, pipeName } from "./pipe.js";
 import { newNonce, pipeProof, provesKey } from "./pipe-proof.js";
+import { STOPPED_LINE } from "./protocol.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SERVER = path.join(ROOT, "myshape", "dist", "board-server.js");
@@ -240,8 +242,15 @@ describe.runIf(process.platform === "win32")("the Windows pipe", () => {
 
     const first = await start(home, port);
     expect(fs.existsSync(path.join(runtimeDir, "board.sock"))).toBe(false);
-    await stop(first.child, first.pipe);
+    // The client's own stop: on Windows it prints its line only once health
+    // finds nothing left on the pipe (board-client.ts stop).
+    const exited = new Promise((resolve) => first.child.once("exit", resolve));
+    const stopped = await client(home, port, "stop");
+    expect(stopped).toMatchObject({ code: 0, stdout: `${STOPPED_LINE}\n`, stderr: "" });
+    await exited;
     expect(readKey(runtimeDir)).toBeNull();
+    const again = await client(home, port, "stop");
+    expect(again).toMatchObject({ code: 0, stdout: "ok stop 看板服務本來就沒在跑\n" });
     expect(await ask(first.pipe, "health")).toMatch(/^error /);
 
     const second = await start(home, port);
@@ -277,7 +286,7 @@ describe.runIf(process.platform === "win32")("the Windows pipe", () => {
       const { home, runtimeDir } = makeHome();
       const port = await freePort();
       // A board that ended without its stop (logoff, Task Manager) left its key.
-      const staleKey = "3c".repeat(32);
+      const staleKey = crypto.randomBytes(32).toString("hex");
       fs.writeFileSync(path.join(runtimeDir, PIPE_KEY_NAME), `${staleKey}\n`);
       const token = "7d".repeat(32);
       fs.writeFileSync(path.join(runtimeDir, "token"), `${token}\n`);
@@ -309,7 +318,7 @@ describe.runIf(process.platform === "win32")("the Windows pipe", () => {
   it("does not print or trust a stop reply from a pipe that says nothing to health", async () => {
     const { home, runtimeDir } = makeHome();
     const port = await freePort();
-    const staleKey = "2d".repeat(32);
+    const staleKey = crypto.randomBytes(32).toString("hex");
     fs.writeFileSync(path.join(runtimeDir, PIPE_KEY_NAME), `${staleKey}\n`);
     const token = "7d".repeat(32);
     fs.writeFileSync(path.join(runtimeDir, "token"), `${token}\n`);
@@ -344,7 +353,7 @@ describe.runIf(process.platform === "win32")("the Windows pipe", () => {
     fakes.push(holder);
     await new Promise<void>((resolve) => holder.listen(0, "127.0.0.1", () => resolve()));
     const port = (holder.address() as net.AddressInfo).port;
-    const staleKey = "6f".repeat(32);
+    const staleKey = crypto.randomBytes(32).toString("hex");
     fs.writeFileSync(path.join(runtimeDir, PIPE_KEY_NAME), `${staleKey}\n`);
     const ops = await fakeBoard(pipeName(staleKey), port);
 
@@ -366,7 +375,7 @@ describe.runIf(process.platform === "win32")("the Windows pipe", () => {
   it("tells the captain to end the node process when the pipe hangs, without running ps", async () => {
     const { home, runtimeDir } = makeHome();
     const port = await freePort();
-    const key = "4b".repeat(32);
+    const key = crypto.randomBytes(32).toString("hex");
     fs.writeFileSync(path.join(runtimeDir, PIPE_KEY_NAME), `${key}\n`);
     // A live pid that is not the board: this test's own process.
     fs.writeFileSync(path.join(runtimeDir, "pid"), `${process.pid}\n`);

@@ -17,8 +17,8 @@ import {
   fileSize,
   isAlive,
   isRecord,
-  readJsonFile,
   isWindows,
+  readJsonFile,
   readPidFile,
   removeStaleTemps,
   stringField,
@@ -41,7 +41,7 @@ import { boardPaths, parseConfigArgs } from "./layout.js";
 import type { BoardConfig, BoardPaths } from "./layout.js";
 import { endpointOf, newPipeKey, removeOwnPipeKey, socketPath } from "./pipe.js";
 import { proofFor } from "./pipe-proof.js";
-import { MAX_REQUEST_BYTES, REQUEST_TIMEOUT_MS } from "./protocol.js";
+import { MAX_REQUEST_BYTES, REQUEST_TIMEOUT_MS, STOPPED_LINE } from "./protocol.js";
 import { takeRequestLine } from "./request-line.js";
 import type { BoardRequest, BoardResponse, HealthData } from "./protocol.js";
 import { DispatchNotifier, fileStore } from "./notifier.js";
@@ -829,7 +829,7 @@ const SERVICE_HANDLERS: Record<string, AsyncHandler> = {
     };
   },
   status: async (service) => ({ ok: true, line: "ok", data: statusData(service) }),
-  stop: async () => ({ ok: true, line: "ok stop 看板服務已停止" }),
+  stop: async () => ({ ok: true, line: STOPPED_LINE }),
   "reset-token": async (service) => resetToken(service),
   summary: logged("summary", summary),
   retract: logged("retract", retract),

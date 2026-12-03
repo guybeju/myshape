@@ -15,7 +15,7 @@ import { exchange, request } from "./ipc.js";
 import { boardPaths, parseConfigArgs } from "./layout.js";
 import type { BoardConfig, BoardPaths } from "./layout.js";
 import { endpointOf, socketPath } from "./pipe.js";
-import { REQUEST_TIMEOUT_MS } from "./protocol.js";
+import { REQUEST_TIMEOUT_MS, STOPPED_LINE } from "./protocol.js";
 import type { BoardRequest, BoardResponse, HealthData } from "./protocol.js";
 
 const EXIT_REFUSED = 1;
@@ -51,9 +51,10 @@ type Health =
 /**
  * Asks the board for its health (health-probe.ts). On Windows the answer
  * must carry the proof of the pipe key read with the pipe's name, checked
- * before anything else it says, so an answer of ok:false from someone else
- * is "unproven", not a hung board; on Linux and macOS there is no key and the
- * socket's directory is the proof.
+ * before anything else, so any bytes from someone else (ok:false, not JSON,
+ * {}) are "unproven", not a hung board; only a peer that sends nothing is
+ * "hung". On Linux and macOS there is no key and the socket's directory is
+ * the proof.
  */
 async function health(paths: BoardPaths): Promise<Health> {
   const probe = await probeHealth(endpointOf(paths.runtimeDir), HEALTH_TIMEOUT_MS);
@@ -159,11 +160,11 @@ async function terminate(pid: number): Promise<void> {
 }
 
 /**
- * What to do on Windows about a pipe that does not answer: end the board's
- * node process, or, when there is none, the one not answering is someone
- * else on a left-behind key's pipe name, and the key goes.
+ * The fix text for a pipe on Windows that does not answer: end the board's
+ * node process, or, when there is none, delete the key, since the one not
+ * answering is someone else on a left-behind key's pipe name.
  */
-function endTheProcess(paths: BoardPaths): string {
+function hungPipeFix(paths: BoardPaths): string {
   return `在工作管理員結束執行 board-server.js 的 node 程序（pid 記在 ${paths.pid}）之後再試；沒有這樣的 node 程序時，別的程式佔著舊的 pipe 名稱，刪掉 ${paths.pipeKey} 再試`;
 }
 
@@ -180,7 +181,7 @@ async function killHung(config: BoardConfig, paths: BoardPaths): Promise<void> {
     // line on Windows, so there the way out is ending the process itself, or,
     // when no board runs, the left-behind key whose pipe someone else holds.
     const fix = isWindows()
-      ? endTheProcess(paths)
+      ? hungPipeFix(paths)
       : `確認沒有別的程式佔著 ${socketPath(paths.runtimeDir)} 之後刪掉它再試`;
     throw unavailable("看板服務沒有回應，而且找不到它的程序", fix);
   }
@@ -521,23 +522,20 @@ async function stop(paths: BoardPaths): Promise<never> {
   // On Windows the reply to stop carries no proof, so it is neither printed
   // nor taken as success: only what health says afterwards counts.
   const after = await healthAfterStop(paths);
-  if (after === "absent") finish({ ok: true, line: "ok stop 看板服務已停止" });
+  if (after === "absent") finish({ ok: true, line: STOPPED_LINE });
   if (after === "unproven") throw impostor(paths);
   if (after === "running")
     throw new Exit(
       EXIT_REFUSED,
       "看板服務收到 stop 之後還在跑。跑 myshape.sh restart 會把它換掉。",
     );
-  throw new Exit(
-    EXIT_REFUSED,
-    `看板服務沒有回應，stop 之後也沒有停下來。${endTheProcess(paths)}。`,
-  );
+  throw new Exit(EXIT_REFUSED, `看板服務沒有回應，stop 之後也沒有停下來。${hungPipeFix(paths)}。`);
 }
 
 /**
- * Asks health until nothing listens on the pipe, or until KILL_GRACE_MS has
- * passed; the last answer's kind. Each answer is proven or counted as
- * someone else's (health-probe.ts).
+ * Asks health until nothing listens on the pipe or what answers cannot
+ * prove the key, or until KILL_GRACE_MS has passed; the last answer's kind.
+ * Each answer is proven or counted as someone else's (health-probe.ts).
  */
 async function healthAfterStop(paths: BoardPaths): Promise<Health["kind"]> {
   const deadline = Date.now() + KILL_GRACE_MS;

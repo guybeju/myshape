@@ -144,6 +144,26 @@ describe("probeHealth", () => {
     }
   });
 
+  it("calls bytes that never end unproven under a key, and silent without one", async () => {
+    // Text without a newline, and one byte of an unfinished UTF-8 sequence,
+    // which decodes to no text yet: bytes count, not text.
+    for (const sent of [Buffer.from("partial, no newline, no end"), Buffer.from([0xe4])]) {
+      const socket = freshSocket();
+      const server = net.createServer((connection) => {
+        connection.on("error", () => {});
+        connection.once("data", () => connection.write(sent));
+      });
+      servers.push(server);
+      await new Promise<void>((resolve) => server.listen(socket, () => resolve()));
+      expect(await probeHealth(at(socket), 300), sent.toString("hex")).toEqual({
+        kind: "unproven",
+      });
+      expect(await probeHealth(at(socket, null), 300), sent.toString("hex")).toEqual({
+        kind: "silent",
+      });
+    }
+  });
+
   it("calls bytes that are not a response silent without a key, as on Linux and macOS", async () => {
     for (const reply of [new Raw("not json\n"), {}, { ok: "yes" }]) {
       const socket = await serve(() => reply);

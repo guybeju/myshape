@@ -12,7 +12,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { appendLine, fileSize, isAlive, isRecord, readJsonFile, isWindows, readPidFile, removeStaleTemps, stringField, writeFileAtomic, } from "./files.js";
+import { appendLine, fileSize, isAlive, isRecord, isWindows, readJsonFile, readPidFile, removeStaleTemps, stringField, writeFileAtomic, } from "./files.js";
 import * as actions from "./actions.js";
 import { createApi } from "./api.js";
 import { ConfirmStore } from "./confirm.js";
@@ -25,7 +25,7 @@ import { probeHealth } from "./health-probe.js";
 import { boardPaths, parseConfigArgs } from "./layout.js";
 import { endpointOf, newPipeKey, removeOwnPipeKey, socketPath } from "./pipe.js";
 import { proofFor } from "./pipe-proof.js";
-import { MAX_REQUEST_BYTES, REQUEST_TIMEOUT_MS } from "./protocol.js";
+import { MAX_REQUEST_BYTES, REQUEST_TIMEOUT_MS, STOPPED_LINE } from "./protocol.js";
 import { takeRequestLine } from "./request-line.js";
 import { DispatchNotifier, fileStore } from "./notifier.js";
 import { DEFAULT_TIMINGS, Poller } from "./poller.js";
@@ -651,7 +651,7 @@ const SERVICE_HANDLERS = {
         };
     },
     status: async (service) => ({ ok: true, line: "ok", data: statusData(service) }),
-    stop: async () => ({ ok: true, line: "ok stop 看板服務已停止" }),
+    stop: async () => ({ ok: true, line: STOPPED_LINE }),
     "reset-token": async (service) => resetToken(service),
     summary: logged("summary", summary),
     retract: logged("retract", retract),

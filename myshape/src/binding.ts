@@ -39,6 +39,9 @@ export const NODE_PROGRAM = /\.[cm]?js$/i;
  * compares the two.
  */
 export const WINDOWS_PATH = /^[A-Za-z]:[\\/][^:]*$/;
+// How a whole Windows path starts: a drive letter, a colon and a slash
+// (WINDOWS_PATH without its rule about a later ":").
+const WINDOWS_DRIVE_ROOT = /^[A-Za-z]:[\\/]/;
 // How a Windows path that is neither whole nor plainly relative starts.
 const WINDOWS_ROOTED = /^(?:[\\/]|[A-Za-z]:)/;
 // The programs Windows can start as written: an .exe itself, or a JavaScript
@@ -226,7 +229,7 @@ function programFile(
     problem: `${written} 在 Windows 上不能在磁碟機代號之外再有「:」（那是 NTFS 的替代資料流）`,
   };
   // A drive letter and a slash: whole, unless a stream follows.
-  if (/^[A-Za-z]:[\\/]/.test(written))
+  if (WINDOWS_DRIVE_ROOT.test(written))
     return WINDOWS_PATH.test(written) ? { file: written } : stream;
   if (WINDOWS_ROOTED.test(written))
     return {

@@ -36,7 +36,7 @@ export async function probeHealth(endpoint: Endpoint, timeoutMs: number): Promis
     const data = outcome.kind === "answer" ? outcome.response.data : undefined;
     const proof = isRecord(data) ? data["proof"] : undefined;
     if (!provesKey(endpoint.key, nonce, proof))
-      return outcome.received === "" ? { kind: "silent" } : { kind: "unproven" };
+      return outcome.bytes === 0 ? { kind: "silent" } : { kind: "unproven" };
   }
   return outcome.kind === "answer"
     ? { kind: "answer", response: outcome.response }

@@ -105,7 +105,7 @@ client 的流程，除了 `status`、`stop` 之外的每個經 socket 的子命�
 ### `status`、`stop`、`restart`、`open`、`reset-token`
 
 - `status`：不自動啟動、不因版本或埠不符而重啟。服務在跑：印是否在跑、pid、埠、程式版本、啟動時間、輪詢是否進行中（這一段固定是「否」）、`events.jsonl`、`summaries.jsonl`、`audit.jsonl` 的大小。沒在跑：讀 `pid`、`port` 檔與檔案大小，印「沒在跑」。之後的段會往 `status` 加行（各 home 的版本、規則的狀態）。
-- `stop`：沒在跑就什麼都不做，回 0。
+- `stop`：沒在跑就什麼都不做，回 0。Windows 上不印 `stop` 的回答（它沒有證明），送出之後再問 `health`：pipe 上沒有人了才印「ok stop 看板服務已停止」並回 0；證明不了 key 的回 69，驗過的看板還在或一直沒有回應的回 1（[contracts](contracts.markdown) 第 6.1 節）。
 - `restart`：`stop` 之後照一般流程啟動。
 - `open`：確保服務在跑，讀 `port` 與 `token` 檔，印 `http://127.0.0.1:<埠>/#t=<token>`。它只印網址，不替使用者開瀏覽器，服務也不因此多執行任何指令。
 - `reset-token`：服務產生新 token、用暫存檔加 rename 換掉 token 檔。印 `ok reset-token 已重置，請重新跑 open`。

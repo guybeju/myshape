@@ -33,7 +33,7 @@ export function exchange(socket, message, timeoutMs) {
             connection.destroy();
             resolve(outcome);
         };
-        const timer = setTimeout(() => settle({ kind: "silent", sent, received }), timeoutMs);
+        const timer = setTimeout(() => settle({ kind: "silent", sent, received, bytes: connection.bytesRead }), timeoutMs);
         connection.setEncoding("utf8");
         connection.on("connect", () => {
             connection.write(`${JSON.stringify(message)}\n`, () => {
@@ -45,15 +45,16 @@ export function exchange(socket, message, timeoutMs) {
         });
         connection.on("end", () => {
             const response = responseIn(received);
+            const bytes = connection.bytesRead;
             settle(response === null
-                ? { kind: "silent", sent: true, received }
-                : { kind: "answer", response, received });
+                ? { kind: "silent", sent: true, received, bytes }
+                : { kind: "answer", response, received, bytes });
         });
         connection.on("error", (error) => {
             if (!sent && (error.code === "ENOENT" || error.code === "ECONNREFUSED"))
                 settle({ kind: "absent" });
             else
-                settle({ kind: "silent", sent, received });
+                settle({ kind: "silent", sent, received, bytes: connection.bytesRead });
         });
     });
 }
