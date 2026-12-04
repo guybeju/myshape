@@ -2,6 +2,7 @@
 // can never disagree about a path.
 import path from "node:path";
 import { BINDING_NAME } from "./binding.js";
+import { PIPE_KEY_NAME } from "./pipe.js";
 
 export const DEFAULT_PORT = 47819;
 
@@ -31,7 +32,8 @@ export interface BoardConfig {
 
 export interface BoardPaths {
   runtimeDir: string;
-  socket: string;
+  /** Windows only: the secret that names the pipe, made at each start and removed at stop. */
+  pipeKey: string;
   token: string;
   port: string;
   pid: string;
@@ -75,7 +77,7 @@ export function boardPaths(config: Pick<BoardConfig, "state" | "data" | "config"
   const boardDataDir = path.join(config.data, "myshape");
   return {
     runtimeDir,
-    socket: path.join(runtimeDir, "board.sock"),
+    pipeKey: path.join(runtimeDir, PIPE_KEY_NAME),
     token: path.join(runtimeDir, "token"),
     port: path.join(runtimeDir, "port"),
     pid: path.join(runtimeDir, "pid"),

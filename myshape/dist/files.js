@@ -96,6 +96,15 @@ export function isAlive(pid) {
         return false;
     }
 }
+/**
+ * Whether `platform` (the host's when not given) is Windows, whose path,
+ * permission, pipe and launch rules differ. Every Windows branch asks this;
+ * it lives here so the transport (pipe.ts) and the program rules
+ * (binding.ts, commands.ts) can share it without depending on each other.
+ */
+export function isWindows(platform = process.platform) {
+    return platform === "win32";
+}
 /** True for a plain JSON object: not null, not an array. */
 export function isRecord(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);

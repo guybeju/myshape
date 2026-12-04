@@ -83,6 +83,19 @@ function confirmStart(actions: Actions, key: string, role: ProgramView["roles"][
 }
 
 /**
+ * Why a program needs the captain's confirmation. A drive-letter path comes
+ * only from a board on Windows, where no program is exempt, so there the
+ * bin/ reason would be wrong. The pattern is binding.ts WINDOWS_PATH, the
+ * only whole path a Windows board runs or confirms; the page cannot import
+ * the service's modules, so it is repeated here (frame.test.ts compares them).
+ */
+function confirmReason(program: string): string {
+  return /^[A-Za-z]:[\\/][^:]*$/.test(program)
+    ? "。Windows 上看板執行的每一支程式都要你確認一次才會執行。"
+    : "。這支程式不是看板程式目錄 bin/ 裡、和 commit 相同的檔，要你確認一次才會執行。";
+}
+
+/**
  * A program the board may run only once the captain confirms it, in two
  * steps that show its full path; the board checks both steps against the
  * program and binding as they are then.
@@ -98,7 +111,7 @@ function programConfirm(page: Page, view: View, actions: Actions, program: Progr
       { class: "note program-confirm" },
       `要接上 ${name}，看板得在${roles}時執行 `,
       h("code", {}, program.path),
-      "。這支程式不是看板程式目錄 bin/ 裡、和 commit 相同的檔，要你確認一次才會執行。",
+      confirmReason(program.path),
       confirmStart(actions, key, role),
     );
   }

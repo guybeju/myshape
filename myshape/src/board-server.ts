@@ -1,5 +1,6 @@
 // The topic board service. It runs in the main home, is the only writer of the
-// topic files, and answers myshape.sh over a Unix socket.
+// topic files, and answers myshape.sh over a Unix socket (a named pipe on
+// Windows).
 //
 // Started by board-client.js with the flags parseConfigArgs reads. Binding the
 // TCP port decides which process is the board: only the process that holds the
@@ -16,6 +17,7 @@ import {
   fileSize,
   isAlive,
   isRecord,
+  isWindows,
   readJsonFile,
   readPidFile,
   removeStaleTemps,
@@ -34,9 +36,13 @@ import type { ProgramGate } from "./commands.js";
 import { isConfirmed } from "./confirmations.js";
 import { Journal, MAIN_HOME, Offsets, SUMMARY_KINDS, SUMMARY_MAX, Summaries } from "./journal.js";
 import type { Summary } from "./journal.js";
+import { probeHealth } from "./health-probe.js";
 import { boardPaths, parseConfigArgs } from "./layout.js";
 import type { BoardConfig, BoardPaths } from "./layout.js";
-import { MAX_REQUEST_BYTES } from "./protocol.js";
+import { endpointOf, newPipeKey, removeOwnPipeKey, socketPath } from "./pipe.js";
+import { proofFor } from "./pipe-proof.js";
+import { MAX_REQUEST_BYTES, REQUEST_TIMEOUT_MS, STOPPED_LINE } from "./protocol.js";
+import { takeRequestLine } from "./request-line.js";
 import type { BoardRequest, BoardResponse, HealthData } from "./protocol.js";
 import { DispatchNotifier, fileStore } from "./notifier.js";
 import type { Dispatchable } from "./notifier.js";
@@ -125,6 +131,12 @@ interface Service extends Boot {
   /** Bumped whenever anything a viewer could see changes. */
   version: number;
   ipc: net.Server | null;
+  /**
+   * Windows only: the pipe key this run made and listens under. A health
+   * request's nonce is answered with its HMAC, so the client can tell this
+   * board from anyone else on the pipe's name (pipe-proof.ts).
+   */
+  pipeKey: string | null;
   /** The last root report's aggregator block, kept across starts. */
   aggregator: Aggregator | null;
   /** What the last read of each home showed of its decisions (data/myshape/decisions.json). */
@@ -808,9 +820,16 @@ async function testIgnore(service: Service, args: Record<string, unknown>): Prom
 type AsyncHandler = (service: Service, args: Record<string, unknown>) => Promise<BoardResponse>;
 
 const SERVICE_HANDLERS: Record<string, AsyncHandler> = {
-  health: async (service) => ({ ok: true, line: "ok", data: { ...healthData(service) } }),
+  health: async (service, args) => {
+    const proof = proofFor(service.pipeKey, args["nonce"]);
+    return {
+      ok: true,
+      line: "ok",
+      data: { ...healthData(service), ...(proof === null ? {} : { proof }) },
+    };
+  },
   status: async (service) => ({ ok: true, line: "ok", data: statusData(service) }),
-  stop: async () => ({ ok: true, line: "ok stop 看板服務已停止" }),
+  stop: async () => ({ ok: true, line: STOPPED_LINE }),
   "reset-token": async (service) => resetToken(service),
   summary: logged("summary", summary),
   retract: logged("retract", retract),
@@ -851,7 +870,8 @@ function parseRequest(line: string): BoardRequest | null {
 }
 
 function shutdown(
-  service: Boot & Partial<Pick<Service, "ipc" | "poller" | "writes" | "notifier" | "clock">>,
+  service: Boot &
+    Partial<Pick<Service, "ipc" | "poller" | "writes" | "notifier" | "clock" | "pipeKey">>,
 ): void {
   log("stopping");
   if (service.clock !== undefined && service.clock !== null) clearInterval(service.clock);
@@ -860,9 +880,11 @@ function shutdown(
   service.notifier?.stop();
   service.ipc?.close();
   service.web.close();
-  for (const file of [service.paths.socket, service.paths.pid]) {
-    fs.rmSync(file, { force: true });
-  }
+  // A named pipe goes away with the process and leaves no file; its key is
+  // removed only while it is still the one this run made (pipe.ts).
+  if (!isWindows()) fs.rmSync(socketPath(service.paths.runtimeDir), { force: true });
+  fs.rmSync(service.paths.pid, { force: true });
+  removeOwnPipeKey(service.paths.runtimeDir, service.pipeKey);
   process.exit(0);
 }
 
@@ -880,22 +902,16 @@ async function respond(service: Service, connection: net.Socket, line: string): 
   });
 }
 
+/**
+ * Answers one request line. A connection that sends no whole line within
+ * REQUEST_TIMEOUT_MS is closed (request-line.ts), so nobody who can open the
+ * pipe can hold connections open.
+ */
 function serveConnection(service: Service, connection: net.Socket): void {
-  let buffered = "";
-  let answered = false;
-  connection.setEncoding("utf8");
   connection.on("error", (error) => log(`connection error: ${error.message}`));
-  connection.on("data", (chunk: string) => {
-    if (answered) return;
-    buffered += chunk;
-    const newline = buffered.indexOf("\n");
-    if (newline === -1 && Buffer.byteLength(buffered) <= MAX_REQUEST_BYTES) return;
-    answered = true;
-    if (newline === -1) {
-      connection.end(`${JSON.stringify(usage("要求太大。"))}\n`);
-      return;
-    }
-    void respond(service, connection, buffered.slice(0, newline));
+  takeRequestLine(connection, REQUEST_TIMEOUT_MS, MAX_REQUEST_BYTES, (request) => {
+    if (request.kind === "too-large") connection.end(`${JSON.stringify(usage("要求太大。"))}\n`);
+    else void respond(service, connection, request.line);
   });
 }
 
@@ -1226,6 +1242,7 @@ function loadService(boot: Boot): Service {
     timings,
     version: 1,
     ipc: null,
+    pipeKey: null,
     clock: null,
     lifecycleShown: "",
     goLive: goLive.since,
@@ -1413,15 +1430,21 @@ function serveBrowser(service: Service): void {
   });
 }
 
-function bindSocket(service: Service): void {
+/** Listens for myshape.sh on `socket`, the one name this run worked out (a path, or a pipe). */
+function bindSocket(service: Service, socket: string): void {
   const { paths } = service;
-  fs.rmSync(paths.socket, { force: true });
+  const isFile = !isWindows();
+  if (isFile) fs.rmSync(socket, { force: true });
   const ipc = net.createServer((connection) => serveConnection(service, connection));
   ipc.on("error", (error) =>
-    failStartup(paths, `socket 綁不起來（${error.message}）`, "檢查 state/myshape 的權限"),
+    failStartup(
+      paths,
+      `${isFile ? "socket" : "named pipe"} 綁不起來（${error.message}）`,
+      "檢查 state/myshape 的權限",
+    ),
   );
   const previousMask = process.umask(0o177);
-  ipc.listen(paths.socket, () => {
+  ipc.listen(socket, () => {
     process.umask(previousMask);
     service.ipc = ipc;
     serveBrowser(service);
@@ -1447,10 +1470,32 @@ function becomeTheBoard(boot: Boot): void {
   writeFileAtomic(paths.port, `${config.port}\n`, PRIVATE_FILE);
   process.removeAllListeners("SIGTERM").on("SIGTERM", () => shutdown(service));
   process.removeAllListeners("SIGINT").on("SIGINT", () => shutdown(service));
-  bindSocket(service);
+  if (!isWindows()) {
+    bindSocket(service, socketPath(paths.runtimeDir));
+    return;
+  }
+  // This run holds the port, so it is the board: give its pipe a fresh name,
+  // and listen on exactly that name, whatever the key file says later.
+  let made: { key: string; pipe: string };
+  try {
+    made = newPipeKey(paths.pipeKey);
+  } catch (error) {
+    failStartup(
+      paths,
+      `pipe-key 寫不進去（${(error as Error).message}）`,
+      "檢查 state/myshape 的權限",
+    );
+  }
+  service.pipeKey = made.key;
+  bindSocket(service, made.pipe);
 }
 
-/** The port is taken: exit quietly if a board already answers, else report who holds it. */
+/**
+ * The port is taken: exit quietly if this home's board already answers, else
+ * report who holds it. On Windows the answer must prove the pipe key
+ * (health-probe.ts): the name of a key left behind may be held by another
+ * account.
+ */
 function yieldOrFail(boot: Boot): void {
   const { paths, config } = boot;
   const holderIsNotBoard = (): never =>
@@ -1460,24 +1505,19 @@ function yieldOrFail(boot: Boot): void {
     log(`board ${holder} already holds the port; exiting`);
     process.exit(0);
   }
-  const probe = net.connect(paths.socket);
-  const timer = setTimeout(holderIsNotBoard, HEALTH_PROBE_MS);
-  probe.on("connect", () => probe.write(`${JSON.stringify({ v: 1, op: "health", args: {} })}\n`));
-  probe.on("data", () => {
-    clearTimeout(timer);
+  void probeHealth(endpointOf(paths.runtimeDir), HEALTH_PROBE_MS).then((probe) => {
+    if (probe.kind === "unproven") log("the pipe answered without proving this home's pipe key");
+    if (probe.kind !== "answer") holderIsNotBoard();
     log("another board already holds the port; exiting");
     process.exit(0);
-  });
-  probe.on("error", () => {
-    clearTimeout(timer);
-    holderIsNotBoard();
   });
 }
 
 function main(): void {
   const { config } = parseConfigArgs(process.argv.slice(2));
   const paths = boardPaths(config);
-  const socketBytes = Buffer.byteLength(paths.socket);
+  // A named pipe (Windows) has no path length limit to check.
+  const socketBytes = isWindows() ? 0 : Buffer.byteLength(socketPath(paths.runtimeDir));
   if (socketBytes > SOCKET_PATH_MAX) {
     failStartup(
       paths,

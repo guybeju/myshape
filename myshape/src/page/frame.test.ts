@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SETTINGS, MISSED_MODES, RANGES, RT_VALUES } from "#board/schedules.js";
+import { WINDOWS_PATH } from "#board/binding.js";
 import { FakeElement, byClass, elements, stubDocument, textOf } from "./fake-dom.test-helper.js";
 import { frame } from "./frame.js";
 import { TABS } from "./filter.js";
@@ -309,6 +310,36 @@ describe("a program waiting for the captain's confirmation", () => {
         (element) => element.tagName === "button" && textOf(element).startsWith("確認"),
       ),
     ).toEqual([]);
+  });
+
+  it("on Windows says every program is confirmed, not the bin/ reason", () => {
+    for (const path of ["C:/agg/feed.mjs", "D:\\agg\\feed.exe"]) {
+      const at = waiting("queue");
+      (at.view!.aggregator as unknown as { confirm: unknown[] }).confirm = [{ ...PROGRAM, path }];
+      const reason = textOf(byClass(frame(at, actions), "program-confirm")[0]!);
+      expect(reason).toContain(
+        `執行 ${path}。Windows 上看板執行的每一支程式都要你確認一次才會執行。`,
+      );
+      expect(reason).not.toContain("bin/");
+    }
+  });
+
+  it("gives the Windows reason exactly for the paths the board's WINDOWS_PATH takes", () => {
+    const samples = [
+      "C:/agg/feed.mjs",
+      "d:\\agg\\feed.exe",
+      "/opt/agg/feed",
+      "\\\\host\\share\\feed.exe",
+      "\\agg\\feed.exe",
+      "C:feed.mjs",
+      "C:/agg/notes.txt:x.exe",
+    ];
+    for (const path of samples) {
+      const at = waiting("queue");
+      (at.view!.aggregator as unknown as { confirm: unknown[] }).confirm = [{ ...PROGRAM, path }];
+      const reason = textOf(byClass(frame(at, actions), "program-confirm")[0]!);
+      expect(reason.includes("Windows 上看板執行的每一支程式"), path).toBe(WINDOWS_PATH.test(path));
+    }
   });
 
   it("is not there, nor the note, while connected with nothing to confirm", () => {

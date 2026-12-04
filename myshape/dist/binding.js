@@ -9,7 +9,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { isRecord } from "./files.js";
+import { isRecord, isWindows } from "./files.js";
 /** The binding file's name in the home's config directory. */
 export const BINDING_NAME = "myshape-aggregator.json";
 const BINDING_SHOWN = `config/${BINDING_NAME}`;
@@ -20,6 +20,35 @@ const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 // A path relative to the code root under bin/, written plainly: every part
 // starts with a letter, a digit or "_", so "." and ".." never pass.
 const EXEMPT_CANDIDATE = /^bin\/(?:[A-Za-z0-9_][A-Za-z0-9._-]*\/)*[A-Za-z0-9_][A-Za-z0-9._-]*$/;
+/**
+ * A JavaScript program, which Windows runs under the board's own node
+ * (commands.ts launchFor). One definition for both, so the files the checks
+ * accept and the files launchFor hands to node can never drift apart.
+ */
+export const NODE_PROGRAM = /\.[cm]?js$/i;
+/**
+ * A whole program path on Windows: a drive letter, a colon and a slash
+ * (C:/agg/feed.mjs or C:\agg\feed.mjs). Windows' own rule also takes a UNC
+ * path (\\host\share\feed.exe) and a path rooted on whatever the current
+ * drive is (\agg\feed.exe, /opt/feed.exe); the board takes neither, nor a
+ * drive-relative C:feed.exe. No other ":" may follow: C:/agg/notes.txt:x.exe
+ * names an NTFS alternate data stream, which Explorer does not show. The
+ * checks here, confirmations.ts isProgramPath and commands.ts absolutePath
+ * use it; page/frame.ts confirmReason carries the same pattern, and its test
+ * compares the two.
+ */
+export const WINDOWS_PATH = /^[A-Za-z]:[\\/][^:]*$/;
+// How a whole Windows path starts: a drive letter, a colon and a slash
+// (WINDOWS_PATH without its rule about a later ":").
+const WINDOWS_DRIVE_ROOT = /^[A-Za-z]:[\\/]/;
+// How a Windows path that is neither whole nor plainly relative starts.
+const WINDOWS_ROOTED = /^(?:[\\/]|[A-Za-z]:)/;
+// The programs Windows can start as written: an .exe itself, or a JavaScript
+// file under node. Anything else is refused, so Windows never picks a file by
+// extension that the board did not check.
+function isWindowsProgram(program) {
+    return /\.exe$/i.test(program) || NODE_PROGRAM.test(program);
+}
 export const ROLES = ["feed", "deliver"];
 export function sha256Of(bytes) {
     return crypto.createHash("sha256").update(bytes).digest("hex");
@@ -73,27 +102,28 @@ function bindingBytes(file) {
     }
 }
 /** Why the binding file itself may not be trusted, or null. */
-function bindingFileProblem(file, uid) {
+function bindingFileProblem(file, uid, platform) {
+    const posix = !isWindows(platform);
     const stat = fs.lstatSync(file);
     if (stat.isSymbolicLink())
         return "是符號連結";
     if (!stat.isFile())
         return "不是一般檔案";
-    if (stat.uid !== uid)
+    if (posix && stat.uid !== uid)
         return `擁有者不是執行看板的帳號（uid ${uid}）`;
-    if ((stat.mode & 0o002) !== 0)
+    if (posix && (stat.mode & 0o002) !== 0)
         return `別的帳號也能寫（權限 ${modeText(stat.mode)}）`;
     if (stat.size > BINDING_MAX_BYTES)
         return `超過 ${BINDING_MAX_BYTES} 位元組`;
     return null;
 }
 /** Reads and checks the binding file as it is now. */
-export function readBinding(file, uid) {
+export function readBinding(file, uid, platform = process.platform) {
     let bytes;
     let problem;
     try {
         bytes = bindingBytes(file);
-        problem = bytes === null ? null : bindingFileProblem(file, uid);
+        problem = bytes === null ? null : bindingFileProblem(file, uid, platform);
     }
     catch (error) {
         return { kind: "invalid", reason: `讀不到（${error.message}）`, sha256: null };
@@ -123,12 +153,25 @@ export function exemptCandidates(binding) {
 export function modeText(mode) {
     return (mode & 0o7777).toString(8).padStart(4, "0");
 }
-/** The checks every program must pass, exempt or not; the reason, or null. */
-function fileProblem(program, stat, uid) {
+/**
+ * The checks every program must pass, exempt or not; the reason, or null.
+ * Whether a file's owner and permission bits say who may run and write it:
+ * on Windows they do not. NTFS keeps access in ACLs, Node reports every file
+ * as mode 0666 (0444 when read-only) with no execute bits and uid 0, and the
+ * board has no uid of its own. There the owner and mode checks are skipped,
+ * and to make up for them nothing runs unconfirmed: no program is exempt, so
+ * every run needs the page's confirmation of the program's current SHA-256.
+ */
+function fileProblem(program, stat, uid, platform) {
     if (stat.isSymbolicLink())
         return `${program} 是符號連結，看板不執行符號連結`;
     if (!stat.isFile())
         return `${program} 不是一般檔案`;
+    if (isWindows(platform)) {
+        return isWindowsProgram(program)
+            ? null
+            : `${program} 在 Windows 上只能是 .exe、.js、.mjs 或 .cjs`;
+    }
     if ((stat.mode & 0o111) === 0)
         return `${program} 不能執行（權限 ${modeText(stat.mode)}）`;
     if (stat.uid !== uid)
@@ -137,9 +180,43 @@ function fileProblem(program, stat, uid) {
         return `${program} 別的帳號也能寫（權限 ${modeText(stat.mode)}），看板不執行`;
     return null;
 }
+/**
+ * The file a written program path names: absolute as written, else under the
+ * code root; or, on Windows, why the board does not run it. There the file,
+ * as written or as joined to the code root, must be a whole path
+ * (WINDOWS_PATH): a code root on a UNC share would otherwise turn a relative
+ * path into a UNC one.
+ */
+function programFile(written, root, platform) {
+    if (!isWindows(platform))
+        return { file: path.isAbsolute(written) ? written : path.join(root, written) };
+    const stream = {
+        problem: `${written} 在 Windows 上不能在磁碟機代號之外再有「:」（那是 NTFS 的替代資料流）`,
+    };
+    // A drive letter and a slash: whole, unless a stream follows.
+    if (WINDOWS_DRIVE_ROOT.test(written))
+        return WINDOWS_PATH.test(written) ? { file: written } : stream;
+    if (WINDOWS_ROOTED.test(written))
+        return {
+            problem: `${written} 在 Windows 上要寫成以磁碟機代號開頭的完整路徑（例如 C:/agg/feed.mjs），或 code root 裡的相對路徑`,
+        };
+    // A relative path: any ":" names a stream.
+    if (written.includes(":"))
+        return stream;
+    const joined = path.win32.join(root, written);
+    return WINDOWS_PATH.test(joined)
+        ? { file: joined }
+        : {
+            problem: `${joined} 不是以磁碟機代號開頭的完整路徑：Windows 上 code root 要在磁碟機上（例如 C:/Users/<帳號>/），不能在網路路徑上`,
+        };
+}
 /** Checks one program of the binding as it is on disk now. */
 export function checkProgram(written, input) {
-    const program = path.isAbsolute(written) ? written : path.join(input.root, written);
+    const platform = input.platform ?? process.platform;
+    const resolved = programFile(written, input.root, platform);
+    if ("problem" in resolved)
+        return { ok: false, path: written, reason: resolved.problem, confirm: null };
+    const program = resolved.file;
     let stat;
     try {
         stat = fs.lstatSync(program);
@@ -147,12 +224,13 @@ export function checkProgram(written, input) {
     catch {
         return { ok: false, path: program, reason: `找不到 ${program}`, confirm: null };
     }
-    const problem = fileProblem(program, stat, input.uid);
+    const posix = !isWindows(platform);
+    const problem = fileProblem(program, stat, input.uid, platform);
     if (problem !== null)
         return { ok: false, path: program, reason: problem, confirm: null };
-    if (input.exempt(written))
+    if (posix && input.exempt(written))
         return { ok: true, path: program };
-    if ((stat.mode & 0o020) !== 0) {
+    if (posix && (stat.mode & 0o020) !== 0) {
         const reason = `${program} 的群組也能寫（權限 ${modeText(stat.mode)}）；需要確認的程式不能讓群組寫，` +
             `確認了也不執行。要用它，只改這一個檔：chmod g-w ${program}`;
         return { ok: false, path: program, reason, confirm: null };

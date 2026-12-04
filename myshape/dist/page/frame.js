@@ -60,6 +60,18 @@ function confirmStart(actions, key, role) {
     return h("button", { onclick: () => actions.ask(key, "programs/confirm", { role }) }, "確認…");
 }
 /**
+ * Why a program needs the captain's confirmation. A drive-letter path comes
+ * only from a board on Windows, where no program is exempt, so there the
+ * bin/ reason would be wrong. The pattern is binding.ts WINDOWS_PATH, the
+ * only whole path a Windows board runs or confirms; the page cannot import
+ * the service's modules, so it is repeated here (frame.test.ts compares them).
+ */
+function confirmReason(program) {
+    return /^[A-Za-z]:[\\/][^:]*$/.test(program)
+        ? "。Windows 上看板執行的每一支程式都要你確認一次才會執行。"
+        : "。這支程式不是看板程式目錄 bin/ 裡、和 commit 相同的檔，要你確認一次才會執行。";
+}
+/**
  * A program the board may run only once the captain confirms it, in two
  * steps that show its full path; the board checks both steps against the
  * program and binding as they are then.
@@ -70,7 +82,7 @@ function programConfirm(page, view, actions, program) {
     const key = `program:${program.path}`;
     const role = program.roles[0] ?? "deliver";
     if (!page.pending.has(key)) {
-        return h("p", { class: "note program-confirm" }, `要接上 ${name}，看板得在${roles}時執行 `, h("code", {}, program.path), "。這支程式不是看板程式目錄 bin/ 裡、和 commit 相同的檔，要你確認一次才會執行。", confirmStart(actions, key, role));
+        return h("p", { class: "note program-confirm" }, `要接上 ${name}，看板得在${roles}時執行 `, h("code", {}, program.path), confirmReason(program.path), confirmStart(actions, key, role));
     }
     return h("div", { class: "confirm" }, `確定讓看板在每次${roles}時執行 `, h("code", {}, program.path), ` 嗎？確認的是它現在的內容（SHA-256 ${program.sha256}）與 config/myshape-aggregator.json 現在的內容；之後兩者有一個改了，看板就不執行，再問你一次。`, h("span", { class: "btns" }, h("button", { class: "danger", onclick: () => actions.confirm(key) }, "確定執行"), h("button", { onclick: () => actions.cancel(key) }, "取消")));
 }

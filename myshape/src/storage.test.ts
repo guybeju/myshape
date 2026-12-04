@@ -9,6 +9,7 @@ import * as files from "./files.js";
 import { Journal, Offsets, Summaries } from "./journal.js";
 import { boardPaths, parseConfigArgs } from "./layout.js";
 import type { BoardPaths } from "./layout.js";
+import { socketPath } from "./pipe.js";
 import type { StoredRecord } from "./records.js";
 import { commitChange, loadBoard, readBoard } from "./store.js";
 import type { CommitTarget, StoredBoard } from "./store.js";
@@ -164,7 +165,7 @@ describe("layout", () => {
     const result = boardPaths({ state: "/s", data: "/d", config: "/c" });
     expect(result).toEqual({
       runtimeDir: "/s/myshape",
-      socket: "/s/myshape/board.sock",
+      pipeKey: "/s/myshape/pipe-key",
       token: "/s/myshape/token",
       port: "/s/myshape/port",
       pid: "/s/myshape/pid",
@@ -190,6 +191,8 @@ describe("layout", () => {
       summaryGaps: "/d/myshape/summary-gaps.json",
       snoozes: "/d/myshape/snoozes.json",
     });
+    // Where a client reaches the service is pipe.ts's, read when it is needed.
+    expect(socketPath(result.runtimeDir, "linux")).toBe("/s/myshape/board.sock");
   });
 
   it("parses the shared flags and returns what follows the separator", () => {
@@ -588,6 +591,22 @@ describe("store", () => {
       fs.writeFileSync(paths.archive, text);
       expect(() => loadTopicState(paths)).toThrow(`${paths.archive} 讀不懂`);
     }
+  });
+
+  it("keeps a stored confirmation whose path is whole by the platform's rule", () => {
+    const sha = "a".repeat(64);
+    const entry = (program: string) => ({ path: program, sha256: sha, binding_sha256: sha });
+    fs.writeFileSync(
+      paths.confirmations,
+      JSON.stringify({
+        v: 1,
+        entries: [entry("C:/agg/feed.mjs"), entry("/opt/agg/feed"), entry("bin/feed")],
+      }),
+    );
+    const kept = (platform: NodeJS.Platform) =>
+      readBoard(paths, platform).board.confirmations.entries.map((stored) => stored.path);
+    expect(kept("win32")).toEqual(["C:/agg/feed.mjs"]);
+    expect(kept("linux")).toEqual(["/opt/agg/feed"]);
   });
 });
 

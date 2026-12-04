@@ -2,13 +2,14 @@
 // can never disagree about a path.
 import path from "node:path";
 import { BINDING_NAME } from "./binding.js";
+import { PIPE_KEY_NAME } from "./pipe.js";
 export const DEFAULT_PORT = 47819;
 export function boardPaths(config) {
     const runtimeDir = path.join(config.state, "myshape");
     const boardDataDir = path.join(config.data, "myshape");
     return {
         runtimeDir,
-        socket: path.join(runtimeDir, "board.sock"),
+        pipeKey: path.join(runtimeDir, PIPE_KEY_NAME),
         token: path.join(runtimeDir, "token"),
         port: path.join(runtimeDir, "port"),
         pid: path.join(runtimeDir, "pid"),

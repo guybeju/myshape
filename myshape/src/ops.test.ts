@@ -79,7 +79,8 @@ const FIXTURES = {
   "lifecycle-answer": { args: { card: "stall", key: "a", days: 7 }, fromPage: true },
   "program-confirm": {
     args: {
-      path: "/opt/agg/bin/feed",
+      // A whole path on the host: a Windows board confirms only C:/... (confirmations.ts).
+      path: process.platform === "win32" ? "C:/agg/bin/feed" : "/opt/agg/bin/feed",
       sha256: "b".repeat(64),
       binding_sha256: "c".repeat(64),
       roles: ["feed", "deliver"],

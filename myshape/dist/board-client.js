@@ -1,18 +1,20 @@
 // The node half of myshape.sh: makes sure the board service is running, sends
-// it one request over the Unix socket, prints the answer, and exits with the
-// code myshape.sh documents (0, 1, 2, 3, or 69).
+// it one request over the Unix socket (a named pipe on Windows), prints the
+// answer, and exits with the code myshape.sh documents (0, 1, 2, 3, or 69).
 //
 // Usage (called only by myshape.sh):
 //   board-client.js --home <dir> --root <dir> --commit <sha> --port <n>
 //                   --state <dir> --data <dir> -- <subcommand> [args...]
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
-import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { CodedError, fileSize, isAlive, isRecord, readPidFile } from "./files.js";
+import { CodedError, fileSize, isAlive, isRecord, isWindows, readPidFile } from "./files.js";
+import { probeHealth } from "./health-probe.js";
+import { exchange, request } from "./ipc.js";
 import { boardPaths, parseConfigArgs } from "./layout.js";
-import { REQUEST_TIMEOUT_MS } from "./protocol.js";
+import { endpointOf, socketPath } from "./pipe.js";
+import { REQUEST_TIMEOUT_MS, STOPPED_LINE } from "./protocol.js";
 const EXIT_REFUSED = 1;
 const EXIT_USAGE = 2;
 const EXIT_UNKNOWN_OUTCOME = 3;
@@ -30,58 +32,25 @@ function unavailable(reason, fix) {
     return new Exit(EXIT_UNAVAILABLE, `看板服務無法啟動：${reason}。${fix}。這次的要求沒有寫入。`);
 }
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-/** Sends one request. "silent" means the service accepted the connection but never answered. */
-function exchange(socketPath, message, timeoutMs) {
-    return new Promise((resolve) => {
-        const connection = net.connect(socketPath);
-        let received = "";
-        let sent = false;
-        let settled = false;
-        const settle = (outcome) => {
-            if (settled)
-                return;
-            settled = true;
-            clearTimeout(timer);
-            connection.destroy();
-            resolve(outcome);
-        };
-        const timer = setTimeout(() => settle({ kind: "silent", sent }), timeoutMs);
-        connection.setEncoding("utf8");
-        connection.on("connect", () => {
-            connection.write(`${JSON.stringify(message)}\n`, () => {
-                sent = true;
-            });
-        });
-        connection.on("data", (chunk) => {
-            received += chunk;
-        });
-        connection.on("end", () => {
-            const line = received.split("\n")[0] ?? "";
-            try {
-                settle({ kind: "answer", response: JSON.parse(line) });
-            }
-            catch {
-                settle({ kind: "silent", sent: true });
-            }
-        });
-        connection.on("error", (error) => {
-            if (!sent && (error.code === "ENOENT" || error.code === "ECONNREFUSED"))
-                settle({ kind: "absent" });
-            else
-                settle({ kind: "silent", sent });
-        });
-    });
-}
-function request(op, args = {}) {
-    return { v: 1, op, args };
-}
+/**
+ * Asks the board for its health (health-probe.ts). On Windows the answer
+ * must carry the proof of the pipe key read with the pipe's name, checked
+ * before anything else, so any bytes from someone else (ok:false, not JSON,
+ * {}) are "unproven", not a hung board; only a peer that sends nothing is
+ * "hung". On Linux and macOS there is no key and the socket's directory is
+ * the proof.
+ */
 async function health(paths) {
-    const outcome = await exchange(paths.socket, request("health"), HEALTH_TIMEOUT_MS);
-    if (outcome.kind === "absent")
-        return { kind: "absent" };
-    if (outcome.kind === "silent" || !outcome.response.ok)
+    const probe = await probeHealth(endpointOf(paths.runtimeDir), HEALTH_TIMEOUT_MS);
+    if (probe.kind === "absent" || probe.kind === "unproven")
+        return { kind: probe.kind };
+    if (probe.kind === "silent" || !probe.response.ok)
         return { kind: "hung" };
-    return { kind: "running", data: outcome.response.data };
+    return { kind: "running", data: probe.response.data };
+}
+/** Why a client stops when the Windows pipe's name answers without this home's key. */
+function impostor(paths) {
+    return unavailable("named pipe 上回答的不是這個 home 的看板（它證明不了自己有 pipe-key）", `看板沒有在跑時，別的帳號可能佔用了舊的 pipe 名稱。確認這個 home 的看板沒有在跑（工作管理員裡沒有執行 board-server.js 的 node 程序）之後，刪掉 ${paths.pipeKey} 再試`);
 }
 function lastLogLines(paths, count) {
     if (!fs.existsSync(paths.log))
@@ -122,7 +91,9 @@ async function start(config, paths) {
         config.exempt.length === 0 ? "-" : config.exempt.join(","),
         "--port",
         String(config.port),
-    ], { detached: true, stdio: ["ignore", logFd, logFd], cwd: paths.runtimeDir });
+    ], 
+    // windowsHide: on Windows a detached child gets a console window of its own.
+    { detached: true, stdio: ["ignore", logFd, logFd], cwd: paths.runtimeDir, windowsHide: true });
     child.unref();
     fs.closeSync(logFd);
     const deadline = Date.now() + READY_TIMEOUT_MS;
@@ -131,13 +102,22 @@ async function start(config, paths) {
         const failure = readStartupError(paths);
         if (failure !== null)
             throw failure;
+        // Only a proven answer: until the new board writes its key, the old
+        // key's name may answer for someone else.
         const state = await health(paths);
         if (state.kind === "running")
             return state.data;
     }
     throw unavailable("10 秒內沒有就緒", `看 ${paths.log} 找原因，最後幾行：\n${lastLogLines(paths, 20)}\n修好後再試`);
 }
+/**
+ * The process's command line, or "" when it cannot be read. Never on
+ * Windows: Git Bash's ps cannot show one, and Windows looks for ps in the
+ * current directory first.
+ */
 function commandLineOf(pid) {
+    if (isWindows())
+        return "";
     try {
         return execFileSync("ps", ["-o", "args=", "-p", String(pid)], { encoding: "utf8" });
     }
@@ -155,6 +135,14 @@ async function terminate(pid) {
     while (isAlive(pid))
         await sleep(POLL_MS);
 }
+/**
+ * The fix text for a pipe on Windows that does not answer: end the board's
+ * node process, or, when there is none, delete the key, since the one not
+ * answering is someone else on a left-behind key's pipe name.
+ */
+function hungPipeFix(paths) {
+    return `在工作管理員結束執行 board-server.js 的 node 程序（pid 記在 ${paths.pid}）之後再試；沒有這樣的 node 程序時，別的程式佔著舊的 pipe 名稱，刪掉 ${paths.pipeKey} 再試`;
+}
 /** Kills the board recorded in the pid file, but only when that process really is this home's board. */
 async function killHung(config, paths) {
     const pid = readPidFile(paths.pid);
@@ -162,12 +150,18 @@ async function killHung(config, paths) {
     if (pid === null ||
         !commandLine.includes("board-server.js") ||
         !commandLine.includes(config.state)) {
-        throw unavailable("看板服務沒有回應，而且找不到它的程序", `確認沒有別的程式佔著 ${paths.socket} 之後刪掉它再試`);
+        // A named pipe is no file to delete, and the client reads no command
+        // line on Windows, so there the way out is ending the process itself, or,
+        // when no board runs, the left-behind key whose pipe someone else holds.
+        const fix = isWindows()
+            ? hungPipeFix(paths)
+            : `確認沒有別的程式佔著 ${socketPath(paths.runtimeDir)} 之後刪掉它再試`;
+        throw unavailable("看板服務沒有回應，而且找不到它的程序", fix);
     }
     await terminate(pid);
 }
 async function stopAndWait(paths) {
-    await exchange(paths.socket, request("stop"), HEALTH_TIMEOUT_MS);
+    await exchange(socketPath(paths.runtimeDir), request("stop"), HEALTH_TIMEOUT_MS);
     const deadline = Date.now() + KILL_GRACE_MS;
     while (Date.now() < deadline) {
         if ((await health(paths)).kind === "absent")
@@ -231,8 +225,12 @@ async function ensureRunning(config, paths) {
             return state.data;
         if (state.kind === "hung")
             await killHung(config, paths);
-        if (state.kind === "running")
+        if (state.kind === "running" || state.kind === "unproven")
             await stopAndWait(paths);
+        // A board of this home from before the proof answers stop and goes;
+        // anyone else on the pipe's name is still there.
+        if (state.kind === "unproven" && (await health(paths)).kind === "unproven")
+            throw impostor(paths);
         return await start(config, paths);
     }
     finally {
@@ -344,11 +342,11 @@ function finish(response) {
 }
 /** Sends a request to a board known to be running and maps the outcome to an exit. */
 async function send(config, paths, message) {
-    let outcome = await exchange(paths.socket, message, REQUEST_TIMEOUT_MS);
+    let outcome = await exchange(socketPath(paths.runtimeDir), message, REQUEST_TIMEOUT_MS);
     if (outcome.kind === "absent") {
         // The board went away between the health check and the request; nothing was sent.
         await ensureRunning(config, paths);
-        outcome = await exchange(paths.socket, message, REQUEST_TIMEOUT_MS);
+        outcome = await exchange(socketPath(paths.runtimeDir), message, REQUEST_TIMEOUT_MS);
     }
     if (outcome.kind === "answer")
         return outcome.response;
@@ -394,11 +392,16 @@ function describeFiles(paths) {
 function readTrimmed(file) {
     return fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim() : "（沒有）";
 }
+const STATE_LINE = {
+    hung: "看板服務：沒有回應",
+    absent: "看板服務：沒在跑",
+    unproven: "看板服務：named pipe 上回答的不是這個 home 的看板（證明不了 pipe-key）",
+};
 async function status(config, paths) {
     const state = await health(paths);
     const lines = [];
     if (state.kind === "running") {
-        const outcome = await exchange(paths.socket, request("status"), HEALTH_TIMEOUT_MS);
+        const outcome = await exchange(socketPath(paths.runtimeDir), request("status"), HEALTH_TIMEOUT_MS);
         const data = outcome.kind === "answer" ? (outcome.response.data ?? {}) : {};
         lines.push("看板服務：在跑", `pid：${state.data.pid}`, `埠：${state.data.port}`, `程式版本：${state.data.code_commit}`, `程式目錄：${state.data.root}`, ...(state.data.code_commit === config.commit
             ? []
@@ -407,7 +410,7 @@ async function status(config, paths) {
             : [`config/myshape-aggregator.json 和看板啟動時不同；下一個指令或 restart 會換上它`]), `啟動時間：${state.data.started_at}`, `輪詢：${data["polling"] === true ? "進行中" : "沒在跑"}`, ...aggregatorLines(data["aggregator"]), ...homeLines(data["homes"]));
     }
     else {
-        lines.push(state.kind === "hung" ? "看板服務：沒有回應" : "看板服務：沒在跑", `上次的 pid：${readTrimmed(paths.pid)}`, `上次的埠：${readTrimmed(paths.port)}`);
+        lines.push(STATE_LINE[state.kind], `上次的 pid：${readTrimmed(paths.pid)}`, `上次的埠：${readTrimmed(paths.port)}`);
     }
     process.stdout.write(`${[...lines, ...describeFiles(paths)].join("\n")}\n`);
     process.exit(0);
@@ -416,10 +419,38 @@ async function stop(paths) {
     const state = await health(paths);
     if (state.kind === "absent")
         finish({ ok: true, line: "ok stop 看板服務本來就沒在跑" });
-    const outcome = await exchange(paths.socket, request("stop"), HEALTH_TIMEOUT_MS);
-    if (outcome.kind === "answer")
-        finish(outcome.response);
-    throw new Exit(EXIT_REFUSED, "看板服務沒有回應 stop。跑 myshape.sh restart 會把它換掉。");
+    if (state.kind === "unproven")
+        throw impostor(paths);
+    const outcome = await exchange(socketPath(paths.runtimeDir), request("stop"), HEALTH_TIMEOUT_MS);
+    if (!isWindows()) {
+        if (outcome.kind === "answer")
+            finish(outcome.response);
+        throw new Exit(EXIT_REFUSED, "看板服務沒有回應 stop。跑 myshape.sh restart 會把它換掉。");
+    }
+    // On Windows the reply to stop carries no proof, so it is neither printed
+    // nor taken as success: only what health says afterwards counts.
+    const after = await healthAfterStop(paths);
+    if (after === "absent")
+        finish({ ok: true, line: STOPPED_LINE });
+    if (after === "unproven")
+        throw impostor(paths);
+    if (after === "running")
+        throw new Exit(EXIT_REFUSED, "看板服務收到 stop 之後還在跑。跑 myshape.sh restart 會把它換掉。");
+    throw new Exit(EXIT_REFUSED, `看板服務沒有回應，stop 之後也沒有停下來。${hungPipeFix(paths)}。`);
+}
+/**
+ * Asks health until nothing listens on the pipe or what answers cannot
+ * prove the key, or until KILL_GRACE_MS has passed; the last answer's kind.
+ * Each answer is proven or counted as someone else's (health-probe.ts).
+ */
+async function healthAfterStop(paths) {
+    const deadline = Date.now() + KILL_GRACE_MS;
+    let kind = (await health(paths)).kind;
+    while (kind !== "absent" && kind !== "unproven" && Date.now() < deadline) {
+        await sleep(POLL_MS);
+        kind = (await health(paths)).kind;
+    }
+    return kind;
 }
 async function restart(config, paths) {
     if ((await health(paths)).kind === "running")
@@ -427,11 +458,12 @@ async function restart(config, paths) {
     await ensureRunning(config, paths);
     return finish({ ok: true, line: "ok restart 看板服務已重啟" });
 }
+/** The page's address: the configured port, never one a reply names. */
 async function open(config, paths) {
-    const running = await ensureRunning(config, paths);
+    await ensureRunning(config, paths);
     return finish({
         ok: true,
-        line: `http://127.0.0.1:${running.port}/#t=${readTrimmed(paths.token)}`,
+        line: `http://127.0.0.1:${config.port}/#t=${readTrimmed(paths.token)}`,
     });
 }
 /** summary and retract read their text from stdin: `<op> [--home <id>] <task-id> <kind> -`. */

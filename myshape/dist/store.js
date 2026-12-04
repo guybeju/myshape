@@ -9,7 +9,7 @@ import fs from "node:fs";
 import { isRecord, readJsonFile, stringField, stringRecord, textField, writeFileAtomic, } from "./files.js";
 import { OPTIONAL_TEXT_FIELDS, stampRecord } from "./records.js";
 import { GOAL_MAX, HISTORY_ACTORS, HISTORY_KINDS, QUEUES, QUEUE_LABEL, TODO_STATES, emptyState, isQueue, oneLine, } from "./topics.js";
-import { emptyConfirmations } from "./confirmations.js";
+import { emptyConfirmations, isProgramPath } from "./confirmations.js";
 import { carryMarks, emptyTodos, isValidItemId, parseSteps, withProjection } from "./todos.js";
 import { emptyHashtags, parseHashtags, reconcile } from "./hashtags.js";
 import { emptySchedules, parseSchedules } from "./schedules.js";
@@ -440,9 +440,11 @@ function readHashtags(paths, raw, state) {
  * live copy wins (an interrupted archive is simply redone, an interrupted
  * reopen is already complete). topics.json's marks are rebuilt from
  * todos.json when it exists. Hashtags follow merges and are dropped from
- * topics the board no longer has (hashtags.ts reconcile).
+ * topics the board no longer has (hashtags.ts reconcile). A stored
+ * confirmation counts only when its program path is absolute by `platform`'s
+ * rule (confirmations.ts isProgramPath).
  */
-export function readBoard(paths) {
+export function readBoard(paths, platform = process.platform) {
     const empty = emptyState();
     const rawTopics = readFile(paths.topics);
     const rawArchive = readFile(paths.archive);
@@ -463,7 +465,7 @@ export function readBoard(paths) {
     }
     const state = { doc: live.doc, archive: gone.archive };
     const store = rawTodos === null ? null : parseFile(paths.todos, rawTodos, parseTodoStore);
-    const confirmations = parseOr(paths.confirmations, rawConfirmations, parseConfirmations, emptyConfirmations);
+    const confirmations = parseOr(paths.confirmations, rawConfirmations, (raw) => parseConfirmations(raw, platform), emptyConfirmations);
     const schedules = parseOr(paths.schedules, rawSchedules, parseSchedules, emptySchedules);
     return {
         board: {
@@ -615,13 +617,13 @@ function parseTodoStore(raw) {
 }
 const SHA256 = /^[0-9a-f]{64}$/;
 /** One stored confirmation, or null when it is not a whole one: then it confirms nothing. */
-function parseConfirmation(raw) {
+function parseConfirmation(raw, platform) {
     if (!isRecord(raw))
         return null;
     const program = stringField(raw, "path");
     const sha256 = stringField(raw, "sha256");
     const bindingSha256 = stringField(raw, "binding_sha256");
-    if (program === null || !program.startsWith("/"))
+    if (program === null || !isProgramPath(program, platform))
         return null;
     if (sha256 === null || !SHA256.test(sha256))
         return null;
@@ -629,14 +631,14 @@ function parseConfirmation(raw) {
         return null;
     return { path: program, sha256, binding_sha256: bindingSha256, at: textField(raw, "at") };
 }
-function parseConfirmations(raw) {
+function parseConfirmations(raw, platform) {
     if (!isRecord(raw) || raw["v"] !== 1)
         throw new Error("expected an object with v: 1");
     const entries = Array.isArray(raw["entries"]) ? raw["entries"] : [];
     return {
         v: 1,
         entries: entries.flatMap((entry) => {
-            const parsed = parseConfirmation(entry);
+            const parsed = parseConfirmation(entry, platform);
             return parsed === null ? [] : [parsed];
         }),
     };

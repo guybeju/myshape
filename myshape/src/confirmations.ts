@@ -3,6 +3,9 @@
 // SHA-256 of its bytes and of the binding file's bytes when it was confirmed,
 // so a change to either asks again. Written only by the page's confirm action,
 // through store.ts commitChange, into data/myshape/confirmations.json.
+import path from "node:path";
+import { WINDOWS_PATH } from "./binding.js";
+import { isWindows } from "./files.js";
 import type { Frozen, Records } from "./records.js";
 
 export interface Confirmation {
@@ -23,6 +26,19 @@ export function emptyConfirmations(): ConfirmationStore {
 }
 
 const SHA = /^[0-9a-f]{64}$/;
+
+/**
+ * Whether a confirmation's program path is a whole one: absolute by POSIX's
+ * rule, or on Windows one that starts with a drive letter, a colon and a
+ * slash (binding.ts WINDOWS_PATH), so C:/agg/feed.mjs counts and a UNC path
+ * or one rooted on the current drive does not.
+ */
+export function isProgramPath(
+  program: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  return isWindows(platform) ? WINDOWS_PATH.test(program) : path.posix.isAbsolute(program);
+}
 
 export function isConfirmed(
   store: Frozen<ConfirmationStore>,
@@ -60,8 +76,13 @@ export function confirmProgram(
   store: Frozen<ConfirmationStore>,
   input: ConfirmInput,
   now: string,
+  platform: NodeJS.Platform = process.platform,
 ): ConfirmResult {
-  if (!input.path.startsWith("/") || !SHA.test(input.sha256) || !SHA.test(input.binding_sha256))
+  if (
+    !isProgramPath(input.path, platform) ||
+    !SHA.test(input.sha256) ||
+    !SHA.test(input.binding_sha256)
+  )
     return { ok: false, code: "usage", line: "確認需要程式的完整路徑與兩個 SHA-256。" };
   if (isConfirmed(store, input.path, input.sha256, input.binding_sha256))
     return { ok: true, changed: false, store, line: `ok 已經確認過 ${input.path}` };

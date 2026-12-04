@@ -4,8 +4,12 @@
 // here: the board adds "feed", "topics" or "deliver" and its own validated
 // arguments; "topics" runs the feed's program.
 // Every run is an argument array for execFile (no shell), with captain text
-// only on stdin, and gets a short fixed environment, never the starter's.
+// only on stdin, and gets a short fixed environment, never the starter's
+// (on Windows, Node adds the few names a Windows process needs; see programEnv).
 import { execFile } from "node:child_process";
+import path from "node:path";
+import { NODE_PROGRAM, WINDOWS_PATH } from "./binding.js";
+import { isWindows } from "./files.js";
 /**
  * The only names the board copies from its own environment into each
  * program's, when set; MYSHAPE_HOME is the board's own (contracts section 7).
@@ -17,7 +21,7 @@ const HOME_ID = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/;
 /** A task id as every lookup checks it. */
 export const TASK_ID = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/;
 const SHA = /^(-|[0-9a-f]{64})$/;
-const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
+export const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 export class CommandRefused extends Error {
 }
 function refuse(reason) {
@@ -92,27 +96,61 @@ export function roleFor(command) {
         }
     }
 }
-/** PATH without its empty and relative entries, which would search the working directory. */
-export function absolutePath(value) {
-    return value
-        .split(":")
-        .filter((entry) => entry.startsWith("/"))
-        .join(":");
+/**
+ * PATH without its empty and relative entries, which would search the
+ * working directory. On Windows an entry must be a whole path by the board's
+ * rule (binding.ts WINDOWS_PATH): a drive letter, a colon and a slash, so a
+ * UNC entry or one rooted on the current drive is dropped too.
+ */
+export function absolutePath(value, platform = process.platform) {
+    const windows = isWindows(platform);
+    const delimiter = windows ? path.win32.delimiter : path.posix.delimiter;
+    const whole = (entry) => windows ? WINDOWS_PATH.test(entry) : path.posix.isAbsolute(entry);
+    return value.split(delimiter).filter(whole).join(delimiter);
 }
 /**
  * The environment every program gets: the listed names the board has, with
  * the values whoever started the board gave them (PATH without empty or
- * relative entries), and MYSHAPE_HOME. Nothing else of the starter's passes.
+ * relative entries), and MYSHAPE_HOME. Nothing else of the starter's passes,
+ * except on Windows, where Node's spawner adds the names a Windows process
+ * needs to start at all (SYSTEMROOT, WINDIR, TEMP, USERPROFILE and the like)
+ * from the board's own environment.
  */
-export function programEnv(own, home) {
+export function programEnv(own, home, platform = process.platform) {
     const env = {};
     for (const name of PROGRAM_ENV_NAMES) {
         const value = own[name];
         if (value !== undefined)
-            env[name] = name === "PATH" ? absolutePath(value) : value;
+            env[name] = name === "PATH" ? absolutePath(value, platform) : value;
     }
     env["MYSHAPE_HOME"] = home;
     return env;
+}
+/**
+ * The file and arguments that start `program`. Windows runs no script by its
+ * shebang line, so there a JavaScript program (.js, .mjs, .cjs) runs under
+ * the node that runs the board; everywhere else, and for any other file, the
+ * program itself is started.
+ */
+export function launchFor(program, args, platform = process.platform) {
+    if (isWindows(platform) && NODE_PROGRAM.test(program)) {
+        return { file: process.execPath, args: [program, ...args] };
+    }
+    return { file: program, args };
+}
+/**
+ * How every program runs: the fixed environment, a timeout, bounded output,
+ * and no window. The service has no console of its own, so on Windows each
+ * child would otherwise open a console window that flashes for every feed.
+ */
+export function programOptions(home, timeoutMs) {
+    return {
+        env: programEnv(process.env, home),
+        timeout: timeoutMs,
+        maxBuffer: MAX_OUTPUT_BYTES,
+        encoding: "utf8",
+        windowsHide: true,
+    };
 }
 /** Builds the runner bound to one home, whose programs `gate` allows. */
 export function commandRunner(config, gate) {
@@ -132,12 +170,8 @@ export function commandRunner(config, gate) {
             resolve({ code: null, stdout: "", stderr: "", blocked: allowed.blocked });
             return;
         }
-        const child = execFile(allowed.program, invocation.args, {
-            env: programEnv(process.env, config.home),
-            timeout: timeoutMs,
-            maxBuffer: MAX_OUTPUT_BYTES,
-            encoding: "utf8",
-        }, (error, stdout, stderr) => {
+        const launch = launchFor(allowed.program, invocation.args);
+        const child = execFile(launch.file, launch.args, programOptions(config.home, timeoutMs), (error, stdout, stderr) => {
             const code = error === null ? 0 : typeof error.code === "number" ? error.code : null;
             resolve({
                 code,

@@ -115,6 +115,7 @@ trash "$H"                                        # 再把暫時的 home 丟進�
 | C70 | 完成：還沒到期的決定從「動態」搬到「待辦」最下面的「之後再決定」，收合、照日期排、可以作答、不算進「待辦」的數字；「動態」沒有決定的卡；同步進 `carry` 在下一步（FORK-SETUP 不用改） | 這一條進 `carry` 的 PR |
 | C71 | 完成：「待辦」每張等你的卡可以延後 1 天或 3 天，延後的列在「已延後」、不算進數字、到時自己回來；看板存在只有頁面寫的 `snoozes.json`、放進頁面的 `GET /api/state`，從不交給 aggregator；同步進 `carry` 在下一步（FORK-SETUP 第 7 節退版那一段補一行 `snoozes.json`） | 這一條進 `carry` 的 PR |
 | C72 | 完成：確認程式的說明緊接在「沒有接上 aggregator」那一行下面，首頁每一個分頁與議題頁都看得到，「更多」不再有它與紅點；「排程」分頁鈕帶等你按啟用的紅色數字（不算已封存議題的），等你按啟用的卡上有「啟用」鈕；同步進 `carry` 在下一步 | 這一條進 `carry` 的 PR |
+| C73 | 完成：看板在原生 Windows 的 Git Bash 上跑：`myshape.sh` 經 named pipe 連服務，名稱來自每次啟動換新的 `pipe-key`，`health` 要用它回 `nonce` 的 HMAC，驗不過的 client 不理；不查擁有者與權限位元，換成每一支程式都要確認、只收 `.exe` 與 JavaScript、完整路徑只認磁碟機代號開頭的；`.gitattributes` 讓 clone 是 LF；已知限制在第 4 節；同步進 `carry` 在下一步 | guybeju/myshape#68 |
 
 C19 在 2026-11-18 改定：作答時送 `done` 還是 `release`，照開 hold 時記下的處理方式，卡片只剩一個送出鈕（見 C19）。
 
@@ -185,6 +186,7 @@ C19 在 2026-11-18 改定：作答時送 `done` 還是 `release`，照開 hold �
 - 窄視窗與深色的版面，`stage-7-page.sh` 只量東西有沒有超出 390 px 的視窗、深色的背景是不是深的、有沒有留著白底，看不出好不好看；觸控尺寸（`pointer: coarse`）沒有自動測試。
 - 底部分頁、分段鈕與「更多」只有 `stage-7-page` 在 390 px 下的兩輪（沒有接上、遠端名稱）走過；底部分頁上方的「用量」那一行由 `stage-7-layout.mjs` 在 390 px 量位置與寬度。遠端名稱那一輪經 `test/kit/serve-stand-in.mjs` 這個替身打開頁面，不是真的 `tailscale serve`。
 - 頁面在佇列裡有上百個項目時的速度沒有量過。
+- Windows（C73）只跑過單元測試、只在 Windows 跑的 `pipe.win32.test.ts`（真的服務在 named pipe 上啟動兩次、證明 key、client 的 `open`；不知道 key 的假 pipe 與不回答的 pipe）與手動的一輪（`open`、`status`、`create`、`list`、`archive`、`restart`，頁面確認 `agg-board.mjs`、接上、讀取、重啟後確認還在；這一輪是加上 `health` 的證明之前跑的）。CI 的「Board on Windows」job 只跑 `check-dist.sh`、`pipe.win32.test.ts` 與 Windows 相關的單元測試（C73 的防呆）；Bash 的整合測試、頁面測試與其他單元測試只在 Linux 跑。Windows 上有些既有的單元測試照舊失敗（它們用 `#!/usr/bin/env bash` 的程式與 POSIX 的權限位元），`main` 上也一樣。
 - 遠端名稱（contracts 第 6.2 節）只用 `curl` 自己帶 header 測過，沒有經真的 `tailscale serve` 與手機跑過。tailscaled 會先刪掉用戶端自帶的 `Tailscale-User-Login`、`Tailscale-Funnel-Request`，Funnel 的請求帶 `Tailscale-Funnel-Request: ?1` 而不帶登入，每個轉送的請求都設 `X-Forwarded-Host`：這些讀自 tailscale 的原始碼 `ipn/ipnlocal/serve.go`（v1.104.7 的 `addTailscaleIdentityHeaders`、`addProxyForwardedHeaders`）與 Serve 的文件，Tailscale 改了這些行為，這裡的測試看不出來。Serve 有沒有原樣轉 `Origin` 也沒驗：沒轉的話手機上的改動會被 403 擋下（不會放寬）。
   這些只在 Serve 的 HTTP 轉送（`tailscale serve --bg <埠>`）成立：TCP 轉送（`--tcp`、`--tls-terminated-tcp`）不讀 HTTP，不刪也不加任何 header，用戶端可以自己帶 `Tailscale-User-Login` 或本機的 `Host`，看板分不出來。這個埠只能用 HTTP 的那一種。
 
@@ -192,6 +194,17 @@ C19 在 2026-11-18 改定：作答時送 `done` 還是 `release`，照開 hold �
 
 - 主 home 的 checkout 裡改了 `bin/fm-board.sh` 而沒提交，下一次看板啟動時它就不是「不用確認」的程式；這台 PC 的 checkout 群組能寫，要確認的程式會被拒絕，看板就接不上（寫入等著、不讀 home），直到那個改動提交或還原，再跑一個看板指令。
 - `MYSHAPE_ROOT_OVERRIDE` 指向 `bin/myshape.sh` 自己的位置以外的目錄時，沒有程式不用確認（contracts 第 7 節）；它擋不住把指令本身放在別處啟動的人。
+- Windows 上（C73，contracts 第 6.1、7 節，README 的「Running the board on Windows」）。使用者定這個本機、一個人用的看板不再為別的帳號另加防護；只有別的帳號冒充看板這一件，版本擁有者 2026-12-03 定為合併前要修，現在由 `health` 的證明擋住（C73）。下面這些只記下來：
+  - 看板沒經 `stop` 就結束時（登出、重開機、工作管理員、當掉）`pipe-key` 留著。Node 不能設 pipe 的 ACL，所以在看板跑著時看過那個名稱的別的帳號，之後可以建一個同名的 pipe。它回不出 `nonce` 的 HMAC，所以冒充不了（回 `ok:false`、不是 JSON 或任何別的位元組都一樣，證明在看回答之前驗）：`myshape.sh` 只對它送 `health` 與 `stop`，以 69 結束，不印 token 也不印它的回答；但在使用者確認沒有看板在跑、刪掉 `state/myshape/pipe-key` 之前，這個 home 的指令都用不了（擋得住冒充，擋不住它讓看板起不來）。
+  - 只有 `health` 有證明：驗過 `health` 之後送的那一個要求再照名稱連一次 pipe；看板正好在這中間結束、別的帳號又正好在這中間建了同名的 pipe，那一個要求（含議題的文字）會送到它那裡，它的回答會被印出來。
+  - pipe 預設的 ACL 讓每個帳號都能讀（Microsoft 的「Named Pipe Security and Access Rights」），所以別的帳號能對跑著的看板開連線；服務在 12 秒內沒收到一行要求就關掉那個連線，但不限制連線的數目。
+  - home、checkout 與每一支程式都要放在 `C:\Users\<你>\` 底下；直接建在 `C:\` 底下的資料夾預設讓 Authenticated Users 能改（README）。看板查不到這一點。
+  - 頁面的確認只綁程式那一個檔的 SHA-256：`.exe` 從自己的目錄載入的 DLL、`.js` import 的模組，與算 SHA-256 到執行之間的那段時間，只靠那個目錄的 NTFS ACL（POSIX 上 import 的模組也一樣，DLL 是 Windows 才有的）。
+  - 卡死的看板不會自動被殺：確認 pid 是這個 home 的看板要看它的指令列，Windows 上 client 不跑 `ps`（Git Bash 的 `ps` 不支援 `-o args=`，Windows 又先在目前目錄找它），回 69，請使用者在工作管理員結束那個 `node` 程序（pid 在 `state/myshape/pid`）；沒有這樣的程序時，不回答的是佔著舊名稱的別人，刪掉 `state/myshape/pipe-key`。一般的 `stop`、`restart` 照常。
+  - 程式的路徑不能有空白（每個平台都一樣），所以 `C:/Program Files` 底下或名字有空白的使用者資料夾底下的絕對路徑都會被拒絕；改用 checkout 裡的相對路徑，或沒有空白的絕對路徑。
+  - 加 `.gitattributes` 之前的 clone，pull 之後還是 CRLF（git 不重寫沒改的檔），`check-dist.sh` 會失敗、頁面確認的 SHA-256 和 repository 的不同；先提交或 stash，再 `git rm --cached -r . && git reset --hard`，或重新 clone。
+  - 每一支程式除了固定的五個名稱，還拿到 Node 為 Windows 程序補上的環境變數（contracts 第 7 節「固定的環境」）。
+  - `claude-agg` 的 supervisor 的 worker sandbox 仍要 Linux 或 macOS，在 Windows 上要放在 WSL 裡跑。
 - 手機經 `tailscale serve` 打開看板，要在 `config/myshape-remote.json` 寫遠端名稱與 Tailscale 登入，再 `bin/myshape.sh restart`（contracts 第 6.2 節）；服務只在啟動時讀它，`service.log` 記下讀到什麼。遠端名稱下不能確認程式（P-008 的確認只在 PC）。`open` 只印本機的網址，手機的網址要自己把前面換成 `https://<名稱>`。
 
 - aggregator 可以在每個 home 的回報裡帶狀態數字（例如 Claude 的用量與重置時間），首頁頁首的「用量」那一行（每一個分頁都看得到，按一下打開面板）照樣顯示，看板不因為它們做任何事；設計、first mate 這一側推什麼與已知限制（經看板只看得到一個 Claude 帳號、遠端的 home 不推）在 [狀態數字](status-metrics.markdown)，格式在 contracts 第 4.1 節。

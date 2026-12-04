@@ -1,0 +1,4 @@
+# Check out every text file with LF, on Windows too: the bash scripts, the
+# compiled dist/ that check-dist.sh compares, and the SHA-256 the board binds
+# when it confirms a program all need the bytes the repository holds.
+* text=auto eol=lf

@@ -5,6 +5,7 @@ name: Tests
 # every pull request reports.
 #
 # Board: the board's own checks at this repository's root.
+# Board on Windows: the named pipe and the Windows unit tests, on windows-latest.
 # Firstmate adapter: the adapter's suites source Firstmate's tests/lib.sh and
 #   run Firstmate's real scripts, so they run in a checkout of guybeju/firstmate
 #   (public, read without a token) at FIRSTMATE_COMMIT, with exactly the files
@@ -67,6 +68,21 @@ jobs:
               pnpm --dir board/myshape run lint
               pnpm --dir board/myshape run format:check
               board/myshape/test/run.sh
+          # Native Windows (myshape/spec/open-issues.markdown C73): the named
+          # pipe with the real service and client, and the unit tests of the
+          # Windows rules. Only these: many other unit tests and every Bash
+          # suite need POSIX permission bits or shebangs. A -t pattern is a
+          # regular expression with no spaces ("." for one), because each stage
+          # line is split on whitespace.
+          - name: Board on Windows
+            os: windows-latest
+            firstmate: false
+            stages: |
+              bash board/myshape/test/check-dist.sh
+              pnpm --dir board/myshape test src/pipe.win32.test.ts src/pipe-proof.test.ts src/request-line.test.ts src/health-probe.test.ts src/pipe.test.ts src/confirmations.test.ts src/checkout.test.ts src/page/frame.test.ts
+              pnpm --dir board/myshape test src/binding.test.ts -t on.Windows
+              pnpm --dir board/myshape test src/commands.test.ts -t programEnv|absolutePath|launchFor|programOptions|runs.a.JavaScript.program
+              pnpm --dir board/myshape test src/storage.test.ts -t keeps.a.stored.confirmation
           - name: Firstmate adapter
             os: ubuntu-24.04
             firstmate: true
@@ -165,6 +181,8 @@ jobs:
             echo '| --- | --- | --- |'
           } >> "$GITHUB_STEP_SUMMARY"
           for tool in bash git jq curl ps sha256sum shasum ss lsof pgrep sed node npm pnpm tasks-axi firefox; do
+            # Windows has no firefox for the suites, and starting one there may not return.
+            if [ "$RUNNER_OS" = Windows ] && [ "$tool" = firefox ]; then continue; fi
             path=$(command -v "$tool" || echo 'missing')
             # stderr is dropped: firefox writes a sandbox warning there first.
             case "$tool" in
