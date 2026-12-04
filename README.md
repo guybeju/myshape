@@ -50,6 +50,14 @@ specs are in `adapters/firstmate/fm-board/spec/` and
 `adapters/firstmate/dispatch-plan/spec/`. It is not part of the board: the
 board runs and is tested without it.
 
+## Where to run the board
+
+Run the board only on a machine where nobody else has an account. While the
+board is stopped, a page left open sends its token to whatever listens on the
+board's port. If the board reports that another program holds its port and you
+do not recognise that program, close the board's pages, stop that program,
+start the board and run `bin/myshape.sh reset-token`.
+
 ## Running the board on Windows
 
 The board runs on Windows too, from Git Bash (which brings `bash`, `git` and
