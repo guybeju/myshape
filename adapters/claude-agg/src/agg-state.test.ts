@@ -15,6 +15,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   rmSync,
   statSync,
   utimesSync,
@@ -615,7 +616,12 @@ describe("agg-state.mjs hold and close-hold", SPAWNS, () => {
 describe("agg-state.mjs: the lock", SPAWNS, () => {
   const lock = (): string => agg(".agg-state.lock");
   const guard = (): string => `${lock()}.break`;
-  const HOST = `${hostname()}/${process.platform}`;
+  /** The mark of this host and platform, as a run that records no PID namespace writes it. */
+  const PLAIN_HOST = `${hostname()}/${process.platform}`;
+  const HOST =
+    process.platform === "linux"
+      ? `${PLAIN_HOST}/${readlinkSync("/proc/self/ns/pid")}`
+      : PLAIN_HOST;
   const LOCKED = `${process.pid} ${HOST} 0123456789abcdef\n`;
   const GUARDED = `${process.pid} ${HOST} fedcba9876543210\n`;
   const deadPid = (): number | undefined => spawnSync(process.execPath, ["-e", ""]).pid;
@@ -738,6 +744,26 @@ describe("agg-state.mjs: the lock", SPAWNS, () => {
     }
     expect(tasksOf()).toEqual({});
   });
+
+  it.runIf(process.platform === "linux")(
+    "judges a lock from another PID namespace, or one that names none, by its age only",
+    { timeout: 40_000 },
+    () => {
+      for (const [id, host] of [
+        ["t1", `${PLAIN_HOST}/pid:[1]`],
+        ["t2", PLAIN_HOST],
+      ] as const) {
+        const text = `${deadPid()} ${host} 0123456789abcdef\n`;
+        writeFileSync(lock(), text);
+        expect(fails(["task", id, "kind=ship", "state=working"], 2)).toMatch(/is held by another/);
+        expect(readFileSync(lock(), "utf8")).toBe(text);
+        setTime(lock(), -120_000);
+        ok(["task", id, "kind=ship", "state=working"]);
+        expect(dotFiles()).toEqual([]);
+      }
+      expect(Object.keys(tasksOf())).toEqual(["t1", "t2"]);
+    },
+  );
 
   it("takes over a lock whose run was killed", () => {
     writeFileSync(lock(), deadLock());

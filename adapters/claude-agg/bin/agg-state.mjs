@@ -47,25 +47,27 @@
 //
 // init, task, drop-task, hold and close-hold read and rewrite whole files, so
 // each holds the lock file agg/.agg-state.lock (opened with `wx`, holding
-// `<pid> <host>/<platform> <nonce>`) while it does, and removes it after: runs
-// started together take turns instead of losing writes. A run waits for the
-// lock at most 5 seconds (on a monotonic clock, plus one last pass), whatever
-// it finds, then exits 2 when another run holds it, or 1 when it cannot be
-// made and nothing holds it. A lock is stale when its pid does not run on
-// this host and platform (its run was killed; the platform tells a WSL run
-// from a Windows one with the same host name, but two WSL distros share both,
-// so do not use one home from two distros) or when its time is more than 60
-// seconds ago. A run takes a stale lock over while it holds
-// agg/.agg-state.lock.break (made the same way and judged stale by the same
-// rule): it checks that the lock still is the one it judged stale (same text
-// and time) and removes it. Two runs can still both enter in two cases: a
+// `<pid> <host>/<platform> <nonce>`, and on Linux the PID namespace after the
+// platform) while it does, and removes it after: runs started together take
+// turns instead of losing writes. A run waits for the lock at most 5 seconds
+// (on a monotonic clock, plus one last pass), whatever it finds, then exits 2
+// when another run holds it, or 1 when it cannot be made and nothing holds it.
+// A lock is stale when it names this host, platform and PID namespace and its
+// pid does not run (its run was killed), or when its time is more than 60
+// seconds ago. One that names another host, platform or namespace (a sandbox
+// or a container has its own), or on Linux no namespace, is stale only by its
+// time: its pid cannot be looked up from here. Using one home from two WSL
+// distros has not been tried: do not. A run takes a stale lock over while it
+// holds agg/.agg-state.lock.break (made the same way and judged stale by the
+// same rule): it checks that the lock still is the one it judged stale (same
+// text and time) and removes it. Two runs can still both enter in two cases: a
 // run that holds the lock (or the guard) for more than 60 seconds by the
 // reader's clock (paused, or its file times more than 60 seconds behind) is
 // taken over while it still runs; and when the guard is stale too, two runs
-// can both hold it, and both enter if one of them also pauses between
-// checking the stale lock and removing it while the other removes it and
-// makes its own. tag and ledger append one line in one write and take no
-// lock; show only reads.
+// can both hold it, and both enter if one of them also pauses between checking
+// the stale lock and removing it while the other removes it and makes its own.
+// tag and ledger append one line in one write and take no lock; show only
+// reads.
 //
 // Exit codes: 0 done; 1 a state file could not be read or written, or is not
 // the spec's format (stderr names it), or the lock cannot be made though
@@ -85,6 +87,7 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  readlinkSync,
   renameSync,
   statSync,
   unlinkSync,
@@ -292,9 +295,23 @@ function isRunning(pid) {
   }
 }
 
-// The lock and its takeover guard hold `<pid> <host>/<platform> <nonce>`. A pid is checked only
-// on the same host and platform; two WSL distros share both but not their pids.
-const HOST = `${hostname()}/${process.platform}`;
+/**
+ * On Linux, `/` and the PID namespace this run is in: a pid means something only inside its own.
+ * Where it cannot be read, a mark no other run has, so no run looks up the pid of another that
+ * could be in another namespace. Nothing on other platforms.
+ */
+function pidNamespace() {
+  if (process.platform !== "linux") return "";
+  try {
+    return `/${readlinkSync("/proc/self/ns/pid")}`;
+  } catch {
+    return `/unknown-${randomBytes(8).toString("hex")}`;
+  }
+}
+
+// The lock and its takeover guard hold `<pid> <HOST> <nonce>`. A pid is checked only when its
+// lock names this same HOST.
+const HOST = `${hostname()}/${process.platform}${pidNamespace()}`;
 
 /** The text this run writes into a lock or guard it makes; the nonce makes it unique. */
 function ownText() {
@@ -336,9 +353,9 @@ function readHeld(path) {
 }
 
 /**
- * Whether a lock or guard is stale: its pid does not run on this host and platform (its run was
+ * Whether a lock or guard is stale: it names this HOST and its pid does not run (its run was
  * killed), or its time is more than LOCK_STALE_MS ago (no run holds one that long). One still
- * being written (no pid yet), or one from another host or platform, is stale only by its time; one
+ * being written (no pid yet), or one that names another HOST, is stale only by its time; one
  * dated ahead is not stale by its time, and the deadline in withLock bounds the wait for it.
  * @param {Held} held
  */

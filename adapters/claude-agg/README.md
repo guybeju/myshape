@@ -708,29 +708,32 @@ old one), checks each file it reads as the supervisor does (a `v` 1 object of
 the right shape), and refuses a task or topic id outside the board's grammar.
 `init`, `task`, `drop-task`, `hold` and `close-hold` read and rewrite whole
 files, so each holds the lock file `agg/.agg-state.lock` (made with `wx`,
-holding `<pid> <host>/<platform> <nonce>`) while it does and removes it after:
-runs started together, as an agent session's parallel tool calls are, take
-turns instead of losing each other's writes. A run waits for the lock at most
-5 seconds by a monotonic clock (plus one last pass), whatever it finds: then
-it exits 2 when another run holds the lock (run the command again), or 1 when
-the lock cannot be made and nothing holds it (check `agg/`'s permissions). A
-lock is stale when its pid no longer runs on this host and platform (its run
-was killed), or when its time is more than 60 seconds ago; a lock dated
-ahead is judged by its pid, and the 5 seconds bound the wait for it. The
-platform keeps a WSL run, which shares the Windows host name, from judging a
-Windows run's pid; two WSL distros share both, so do not use one board home
-from two distros. A run takes a stale lock over while it holds
-`agg/.agg-state.lock.break`, made and judged stale the same way: it checks
-that the lock still is the one it judged stale (same text and time) and
-removes it. Two runs can still both get in, in two cases: a run that holds
-the lock (or the guard) more than 60 seconds by the reader's clock (paused,
-or its file times more than 60 seconds behind) is taken over while it still
-runs; and when the guard is stale too, two runs can both hold it, and both
-get in if one of them also pauses between checking the stale lock and
-removing it while the other removes it and makes its own.
-`tag` and `ledger` append one line in one write and take no lock; `show`
-only reads. Readers skip both files, as they skip every name that starts
-with `.`.
+holding `<pid> <host>/<platform> <nonce>`, and on Linux the PID namespace after
+the platform) while it does and removes it after: runs started together, as an
+agent session's parallel tool calls are, take turns instead of losing each
+other's writes. A run waits for the lock at most 5 seconds by a monotonic clock
+(plus one last pass), whatever it finds: then it exits 2 when another run holds
+the lock (run the command again), or 1 when the lock cannot be made and nothing
+holds it (check `agg/`'s permissions). A lock is stale when it names this host,
+platform and PID namespace and its pid no longer runs (its run was killed), or
+when its time is more than 60 seconds ago; a lock dated ahead is judged by its
+pid, and the 5 seconds bound the wait for it. A lock that names another host,
+platform or PID namespace is judged by its time only, because its pid cannot be
+looked up from here: a WSL run and a Windows run share a host name, and each
+sandbox or container can have a PID namespace of its own. So a lock left by a
+run killed in another sandbox is taken over only once it is 60 seconds old;
+until then a run exits 2, and running it again later works. Using one board
+home from two WSL distros has not been tried, so do not. A run takes a stale
+lock over while it holds `agg/.agg-state.lock.break`, made and judged stale the
+same way: it checks that the lock still is the one it judged stale (same text
+and time) and removes it. Two runs can still both get in, in two cases: a run
+that holds the lock (or the guard) more than 60 seconds by the reader's clock
+(paused, or its file times more than 60 seconds behind) is taken over while it
+still runs; and when the guard is stale too, two runs can both hold it, and
+both get in if one of them also pauses between checking the stale lock and
+removing it while the other removes it and makes its own. `tag` and `ledger`
+append one line in one write and take no lock; `show` only reads. Readers skip
+both files, as they skip every name that starts with `.`.
 
 Its exit codes match `agg-board.mjs`'s: 0 done; 1 a state file could not be
 read or written, or is not the spec's format (stderr names the file), or the
