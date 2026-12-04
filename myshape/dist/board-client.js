@@ -81,7 +81,7 @@ function readStartupError(paths) {
         return null;
     }
 }
-/** Starts the service detached from this process and waits until it answers health. */
+/** Starts the service detached from this process and waits until that board answers health. */
 async function start(config, paths) {
     const logFd = prepareRuntimeDir(paths);
     const child = spawn(process.execPath, [
@@ -103,9 +103,10 @@ async function start(config, paths) {
         if (failure !== null)
             throw failure;
         // Only a proven answer: until the new board writes its key, the old
-        // key's name may answer for someone else.
+        // key's name may answer for someone else. And only a board that matches:
+        // an older one that has not stopped yet may still answer, on another port.
         const state = await health(paths);
-        if (state.kind === "running")
+        if (state.kind === "running" && matches(config, state.data))
             return state.data;
     }
     throw unavailable("10 秒內沒有就緒", `看 ${paths.log} 找原因，最後幾行：\n${lastLogLines(paths, 20)}\n修好後再試`);

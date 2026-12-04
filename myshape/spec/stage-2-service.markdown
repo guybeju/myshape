@@ -58,7 +58,7 @@
 client 的流程，除了 `status`、`stop` 之外的每個經 socket 的子命令都一樣：
 
 1. 連 socket 送 `health`，逾時 3 秒。Windows 上 `health` 帶一個新的 `nonce`，回答要帶用 `pipe-key` 算的 `proof`（[contracts](contracts.markdown) 第 6.1 節），先驗它再看回答的樣子；回了任何位元組卻驗不過（`ok:false`、不是 JSON、`{}` 都一樣）就送一次 `stop`，等它不見，它還在就回 69（「named pipe 上回答的不是這個 home 的看板」），不印 token、不送要求。
-2. **沒有 socket 檔（`ENOENT`）或連線被拒（`ECONNREFUSED`）**：啟動服務，每 200 毫秒試一次 health，最多等 10 秒。Windows 上只有驗過的回答算就緒。
+2. **沒有 socket 檔（`ENOENT`）或連線被拒（`ECONNREFUSED`）**：啟動服務，每 200 毫秒試一次 health，最多等 10 秒。回報的 `code_commit`、埠與設定檔的 SHA-256 都和這次要啟動的相同才算就緒：還沒停掉的舊看板可能還在回答，`open` 不能因此印出別的程式佔著的埠的網址。Windows 上還要驗過才算。
 3. **連得上但逾時沒回**：視為卡死。讀 `pid` 檔，用 `ps -o args= -p <pid>` 確認指令列同時含 `board-server.js` 與這個 home 的路徑，送 TERM，5 秒後還在就送 KILL，再啟動。比對不上就不殺，回 69。Windows 上不跑 `ps`（Git Bash 的 `ps` 不支援 `-o`，Windows 又先在目前目錄找它），一律當成比對不上，所以 Windows 上卡死的看板不會自動被殺：回 69，修法寫「在工作管理員結束執行 board-server.js 的 node 程序（pid 記在 <pid 檔>）之後再試；沒有這樣的 node 程序時，別的程式佔著舊的 pipe 名稱，刪掉 <pipe-key> 再試」，不叫使用者刪 named pipe（它不是檔）。
 4. **health 正常，但回報的 `code_commit` 和現在傳入的不同，或回報的埠和 `config/myshape-port`（沒有這個檔就是 47819）不同**：送 `stop`，等它退出，再啟動。
 5. 都正常：送要求。
@@ -135,7 +135,7 @@ client 的流程，除了 `status`、`stop` 之外的每個經 socket 的子命�
    - 沒在跑時任一子命令會自動啟動；兩個指令同時啟動只留下一個服務。
    - 殘留的 socket 檔、殘留的暫存檔、`events.jsonl` 的半行，啟動後都被處理。
    - 埠被別的程式佔用回 69 與對的那一行；`dist/board-server.js` 不見回 69。
-   - `--commit` 不同或埠設定變了，下一個指令會換掉舊服務。
+   - `--commit` 不同或埠設定變了，下一個指令會換掉舊服務。舊服務不肯停、還在原來的埠回答時，`open` 回 69，不印網址與 token（`myshape/src/board-client.test.ts`）。
    - 用 `kill -STOP` 讓服務卡死，下一個指令在 3 秒逾時後殺掉重啟。
    - 上表每個議題操作：做一次、原樣重做、非法輸入被拒（exit 1）、用法錯（exit 2）。
    - 純中文名稱得到 `t<n>`；封存或併掉的 id 不能再被 `--id` 使用。
