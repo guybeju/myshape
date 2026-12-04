@@ -681,6 +681,37 @@ home's absolute path; so does the watcher, unless it is given the inbox
 directory. The board runs neither, so neither needs a confirmation on the
 page.
 
+Do steps 1 to 5 of [Quick start](#quick-start) first, so the board runs and its
+page is connected. A **hold** is a question a task waits on until you answer it
+on the board's page. This example puts one task on the board under a topic, asks
+a question about it and finishes it:
+
+```sh
+export MYSHAPE_HOME=<home>
+bin=<checkout>/adapters/claude-agg/bin
+
+# A topic with the id "billing", and one task under it.
+<checkout>/bin/myshape.sh create 'Billing page' --goal 'Fix the totals' --id billing
+node "$bin/agg-state.mjs" init
+node "$bin/agg-state.mjs" task fix-totals kind=ship state=working title='Fix the totals'
+node "$bin/agg-state.mjs" tag fix-totals billing
+node "$bin/agg-state.mjs" ledger task.dispatched fix-totals
+
+# Ask a question. It shows on the page's 待辦 tab, under 等你決定.
+node "$bin/agg-state.mjs" hold fix-totals 'Rounding' 'How should totals round? 選項：Up | Down'
+
+# Wait for the answer: this prints a line for each action taken on the page.
+# Press Ctrl-C when the answer's line is there.
+node "$bin/agg-watch-inbox.mjs"
+
+# Take the answer, put its inbox file away and end the task.
+node "$bin/agg-state.mjs" close-hold fix-totals
+mv "$MYSHAPE_HOME/agg/inbox/<file>" "$MYSHAPE_HOME/agg/inbox/handled/"
+node "$bin/agg-state.mjs" task fix-totals state=done
+```
+
+`<file>` is the file name the watcher printed on the answer's line.
+
 | Command | What it does |
 | --- | --- |
 | `agg-state.mjs init` | Makes `agg/`, its directories and empty `tasks.json`, `holds.json` and `queued.json`; leaves files that exist alone. Every other command needs `agg/` |
@@ -735,41 +766,44 @@ removing it while the other removes it and makes its own. `tag` and `ledger`
 append one line in one write and take no lock; `show` only reads. Readers skip
 both files, as they skip every name that starts with `.`.
 
-Its exit codes match `agg-board.mjs`'s: 0 done; 1 a state file could not be
-read or written, or is not the spec's format (stderr names the file), or the
-lock could not be made though nothing holds it; 2 a bad argument (too many
-or too few included), an unknown command or id, a step the state does not
-allow yet (stderr says what to run first), the lock still held by another
-run after 5 seconds, or no absolute `MYSHAPE_HOME`. Nothing is written on 2.
-The watcher exits 2 on a bad argument.
+Its exit codes are its own, not `agg-board.mjs`'s (which exits 1, not 2,
+without an absolute `MYSHAPE_HOME`): 0 done; 1 a state file could not be read
+or written, or is not the spec's format (stderr names the file), or the lock
+could not be made though nothing holds it; 2 a bad argument (too many or too
+few included), an unknown command or id, a step the state does not allow yet
+(stderr says what to run first), the lock still held by another run after 5
+seconds, or no absolute `MYSHAPE_HOME`. Nothing is written on 2. The watcher
+exits 2 on a bad argument.
 
 Whoever plays the supervisor reads each file the watcher prints, acts on it,
 and moves it into `inbox/handled/` under the same name; what is still in the
 inbox is unhandled, so a watcher started again misses nothing. To pass an
 answer on, it runs `close-hold`, which moves the answer out of `answers/` so
 the task can be held again; until then the board's answer to a new hold for
-that task gets `retry`. An agent session runs the watcher under a tool that
-wakes it on each line a command prints.
+that task gets `retry`. When `close-hold` says the hold stays open, the answer
+it moved was to an earlier question: run it again to close the hold, unless you
+still want the question answered. An agent session runs the watcher under a
+tool that wakes it on each line a command prints.
 
 Never do this while the supervisor runs: the supervisor must stay the only
-writer of `tasks.json`, `holds.json`, `queued.json` and `ledger.jsonl`, and
-the only one that moves files into `handled/`. Stop the supervisor first, and
-stop playing it before you start the supervisor again. The supervisor did not
-start the tasks made by hand, and `task` refuses the fields that record its
-own runs (`repo`, `session_id`, `worktree`, `branch`, `pr_url`, `model`,
-`cost_usd_estimate`), so such a task has no worktree for it to clean up and
-no session for it to resume. On start it sets a `working` one to `paused`
-and leaves the others as they are; when anything would resume one (an
-answer, a direct message, a stall nudge, a 要你動手 item it waited on, or the
-end of a quota stop), it ends it as `failed` (no session). A task the
-supervisor made keeps its own fields when you change it by hand: setting one
-to `state=failed`, or to `state=done` with no `pr_url`, lets the supervisor
-remove its worktree on start, as it does for its own ended tasks (when the
-branch is pushed and the worktree clean). So before you start the supervisor
-again, handle or move
-what is in `inbox/`, `close-hold` each hold you opened, and `drop-task` each
-task you made by hand, or set it to `state=done` to keep it on the board as
-ended. Its tag file and ledger lines stay.
+writer of `tasks.json`, `holds.json`, `queued.json` and `ledger.jsonl`, and the
+only one that moves files into `handled/`. Stop the supervisor first, and stop
+playing it before you start the supervisor again. The supervisor did not start
+the tasks made by hand, and `task` refuses the fields that record its own runs
+(`repo`, `session_id`, `worktree`, `branch`, `pr_url`, `model`,
+`cost_usd_estimate`), so such a task has no worktree for it to clean up and no
+session for it to resume. On start it sets a `working` one to `paused` and
+leaves the others as they are; when anything would resume one (an answer, a
+direct message, a stall nudge, a 要你動手 item it waited on, or the end of a quota
+stop), it ends it as `failed` (no session). A task the supervisor made keeps
+its own fields when you change it by hand: setting one to `state=failed`, or to
+`state=done` with no `pr_url`, lets the supervisor remove its worktree on
+start, as it does for its own ended tasks (when the branch is pushed and the
+worktree clean). So before you start the supervisor again, handle or move what
+is in `inbox/`, `close-hold` each hold you opened (again when it says the hold
+stays open), and `drop-task` each task you made by hand, or set it to
+`state=done` to keep it on the board as ended. Its tag file and ledger lines
+stay.
 
 ## Running the checks
 
