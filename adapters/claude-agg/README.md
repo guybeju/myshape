@@ -687,19 +687,19 @@ page.
 | `agg-state.mjs task <task> <field>=<value>...` | Makes or updates the task in `tasks.json`, with `detail` `""` and `unstarted` `false` unless given. Refuses, and writes nothing, an entry the board could not show as given: `kind` non-empty text other than `secondmate`, `state` one of `working`, `paused`, `blocked`, `failed`, `done`, `unstarted` `true` or `false`. Also refuses the fields only the supervisor sets: `repo`, `session_id`, `worktree`, `branch`, `pr_url`, `model`, `cost_usd_estimate` |
 | `agg-state.mjs drop-task <task>` | Takes the task out of `tasks.json`; refuses a task that is not there, and one whose hold is open or whose answer is still in `answers/` (`close-hold` first) |
 | `agg-state.mjs tag <task> <topic>` | Appends `<topic> <UTC time>` to `tags/<task>` |
-| `agg-state.mjs ledger <event> <task> [<field>=<value>...]` | Appends one line to `ledger.jsonl`, with `v`, `ts`, `event` and `task` set by the script (a field of those names is refused). `<event>` is one the board knows: `task.dispatched`, `task.status`, `task.pr_ready`, `task.merged` or `task.cleaned_up`; `task.status` needs `state=`, a `state` must be one of the five task states, and `kind` cannot be `secondmate` |
+| `agg-state.mjs ledger <event> <task> [<field>=<value>...]` | Appends one line to `ledger.jsonl`, with `v`, `ts`, `event` and `task` set by the script (a field of those names is refused). `<event>` is one the board knows: `task.dispatched`, `task.status`, `task.pr_ready`, `task.merged` or `task.cleaned_up`; `task.status` needs `state=`, `task.pr_ready` needs `pr=https://github.com/<owner>/<repo>/pull/<number>`, a `state` must be one of the five task states, and `kind` cannot be `secondmate` |
 | `agg-state.mjs hold <task> <title> <question> [release\|close]` | Opens the task's hold in `holds.json`, replacing an earlier one, and prints `question_sha256 <hex>`. The task must be in `tasks.json`, and the title and question must not be blank. Options go on the question's last line as 「選項：A \| B」 (two or more), as the board reads them; other options are refused. Refused while `answers/<task>.json` is there: `close-hold` first |
 | `agg-state.mjs close-hold <task>` | Does what the supervisor does with the task's answer: when there is none, or it answers the question the hold asks now, marks the hold `closed` and moves the answer from `answers/<task>.json` to `answers/handled/<task>.<write-id>.json`; when it answers an earlier question, only moves it there, leaves the hold as it is, and says so. Refuses a task with no hold |
 | `agg-state.mjs show` | Prints `tasks.json`, `holds.json` and `queued.json` |
 | `agg-watch-inbox.mjs [--for <ms>] [--every <ms>] [<inbox>]` | Prints `inbox <file> -> <one-line summary>` for each record file in `agg/inbox/`: those there first, in `received_ms` order, then each new one, checking every 2 seconds; says on stderr while the directory is missing |
 
-In `<field>=<value>`, a field the formats type as text keeps its value as
-text (for `task`: `kind`, `state`, `detail`, `title`; for `ledger`: `kind`,
-`state`, `text`, `pr`), so `detail=42` stores `"42"`. Any other value is read
-as JSON when it parses (`unstarted=true`) and kept as text otherwise. Give
-`ledger`'s `pr` the pull request's URL: the board shows the PR link only from
-a URL. Each command takes the arguments its form above shows (`...` is one
-or more, `[...]` may be left out); more or fewer are refused.
+In `<field>=<value>`, a field the formats type as text keeps its value as text
+(for `task`: `kind`, `state`, `detail`, `title`; for `ledger`: `kind`, `state`,
+`text`, `pr`), so `detail=42` stores `"42"`. Any other value is read as JSON
+when it parses (`unstarted=true`) and kept as text otherwise. Give
+`task.merged`'s `pr` the pull request's URL too: the board shows the PR link
+only from a URL. Each command takes the arguments its form above shows (`...`
+is one or more, `[...]` may be left out); more or fewer are refused.
 
 `agg-state.mjs` writes the formats of
 [`spec/state-files.markdown`](spec/state-files.markdown), each whole file the

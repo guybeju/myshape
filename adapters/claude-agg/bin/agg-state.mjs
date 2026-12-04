@@ -29,21 +29,22 @@
 // false), and refuses the fields that record the supervisor's own runs (repo,
 // session_id, worktree, branch, pr_url, model, cost_usd_estimate): on start
 // the supervisor cleans up a worktree, resumes a session and looks up a repo
-// by them, and a task made by hand has no worktree or session. ledger
-// takes only the events the board knows, sets v, ts, event and task itself,
-// needs a state for task.status, and refuses kind secondmate as task does.
-// drop-task refuses a task whose hold is open or whose answer is still in
-// answers/: close-hold first. hold needs the task in tasks.json, a
-// title and a question that are not blank, and refuses options the board
-// would not read and a task whose earlier answer is still in answers/; it
-// prints `question_sha256 <hex>`, the SHA-256 the board's answer will carry.
-// close-hold does what the supervisor does with answers/<task>.json: when it
-// answers the question the hold asks now, it marks the hold closed and moves
-// the answer to answers/handled/<task>.<write-id>.json; when it answers an
-// earlier question, it moves the answer there and leaves the hold as it is,
-// and says so. Whole files are written the way the supervisor's StateStore
-// writes them: a new temporary file in agg/ (opened with `wx`), synced, then
-// renamed over the old one.
+// by them, and a task made by hand has no worktree or session. ledger takes
+// only the events the board knows, sets v, ts, event and task itself, needs a
+// state for task.status and a GitHub pull request URL as pr for task.pr_ready,
+// and refuses kind secondmate as task does. drop-task refuses a task whose
+// hold is open or whose answer is still in answers/: close-hold first. hold
+// needs the task in tasks.json, a title and a question that are not blank, and
+// refuses options the board would not read and a task whose earlier answer is
+// still in answers/; it prints `question_sha256 <hex>`, the SHA-256 the
+// board's answer will carry. close-hold does what the supervisor does with
+// answers/<task>.json: when it answers the question the hold asks now, it
+// marks the hold closed and moves the answer to
+// answers/handled/<task>.<write-id>.json; when it answers an earlier question,
+// it moves the answer there and leaves the hold as it is, and says so. Whole
+// files are written the way the supervisor's StateStore writes them: a new
+// temporary file in agg/ (opened with `wx`), synced, then renamed over the old
+// one.
 //
 // init, task, drop-task, hold and close-hold read and rewrite whole files, so
 // each holds the lock file agg/.agg-state.lock (opened with `wx`, holding
@@ -130,6 +131,9 @@ const SUPERVISOR_ONLY = [
 const TASK_TEXT = new Set(["kind", "state", "detail", "title"]);
 const LEDGER_TEXT = new Set(["kind", "state", "text", "pr"]);
 const LEDGER_OWN = ["v", "ts", "event", "task"];
+// The pull request URL the supervisor accepts (src/supervisor/outputs.ts), which the board shows
+// as a link.
+const PR_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/;
 const LOCK = ".agg-state.lock";
 const LOCK_WAIT_MS = 5000;
 const LOCK_STALE_MS = 60_000;
@@ -617,6 +621,20 @@ function taskProblem(entry) {
 }
 
 /**
+ * The field a ledger event must have and these fields lack, as its form; null when none is lacking.
+ * @param {string} event
+ * @param {Fields} extra
+ * @returns {string | null}
+ */
+function neededField(event, extra) {
+  if (event === "task.status" && !Object.hasOwn(extra, "state"))
+    return `state=<one of ${STATES.join(", ")}>`;
+  if (event === "task.pr_ready" && !PR_URL.test(String(extra["pr"])))
+    return "pr=https://github.com/<owner>/<repo>/pull/<number>";
+  return null;
+}
+
+/**
  * The options the board reads from a question, as the board's parseOptions (myshape/src/view.ts)
  * reads them: the last line's text after its last 選項：, two or more, split by " | ".
  * @param {string} question
@@ -736,8 +754,8 @@ const COMMANDS = {
     const extra = fields(rest, LEDGER_TEXT);
     const own = LEDGER_OWN.find((name) => Object.hasOwn(extra, name));
     if (own !== undefined) throw usage(`ledger sets ${own} itself; leave ${own}= out`);
-    if (event === "task.status" && !Object.hasOwn(extra, "state"))
-      throw usage(`task.status needs state=<one of ${STATES.join(", ")}>`);
+    const needed = neededField(event, extra);
+    if (needed !== null) throw usage(`${event} needs ${needed}`);
     if (extra["kind"] === RESERVED_KIND)
       throw usage(`kind cannot be ${RESERVED_KIND}: the board reserves it`);
     if (Object.hasOwn(extra, "state") && !isState(extra["state"]))
