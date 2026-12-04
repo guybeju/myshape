@@ -29,43 +29,46 @@
 // false), and refuses the fields that record the supervisor's own runs (repo,
 // session_id, worktree, branch, pr_url, model, cost_usd_estimate): on start
 // the supervisor cleans up a worktree, resumes a session and looks up a repo
-// by them, and a task made by hand has no worktree or session. ledger
-// takes only the events the board knows, sets v, ts, event and task itself,
-// needs a state for task.status, and refuses kind secondmate as task does.
-// drop-task refuses a task whose hold is open or whose answer is still in
-// answers/: close-hold first. hold needs the task in tasks.json, a
-// title and a question that are not blank, and refuses options the board
-// would not read and a task whose earlier answer is still in answers/; it
-// prints `question_sha256 <hex>`, the SHA-256 the board's answer will carry.
-// close-hold does what the supervisor does with answers/<task>.json: when it
-// answers the question the hold asks now, it marks the hold closed and moves
-// the answer to answers/handled/<task>.<write-id>.json; when it answers an
-// earlier question, it moves the answer there and leaves the hold as it is,
-// and says so. Whole files are written the way the supervisor's StateStore
-// writes them: a new temporary file in agg/ (opened with `wx`), synced, then
-// renamed over the old one.
+// by them, and a task made by hand has no worktree or session. ledger takes
+// only the events the board knows, sets v, ts, event and task itself, needs a
+// state for task.status and a GitHub pull request URL as pr for task.pr_ready,
+// and refuses kind secondmate as task does. drop-task refuses a task whose
+// hold is open or whose answer is still in answers/: close-hold first. hold
+// needs the task in tasks.json, a title and a question that are not blank, and
+// refuses options the board would not read and a task whose earlier answer is
+// still in answers/; it prints `question_sha256 <hex>`, the SHA-256 the
+// board's answer will carry. close-hold does what the supervisor does with
+// answers/<task>.json: when it answers the question the hold asks now, it
+// marks the hold closed and moves the answer to
+// answers/handled/<task>.<write-id>.json; when it answers an earlier question,
+// it moves the answer there and leaves the hold as it is, and says so. Whole
+// files are written the way the supervisor's StateStore writes them: a new
+// temporary file in agg/ (opened with `wx`), synced, then renamed over the old
+// one.
 //
 // init, task, drop-task, hold and close-hold read and rewrite whole files, so
 // each holds the lock file agg/.agg-state.lock (opened with `wx`, holding
-// `<pid> <host>/<platform> <nonce>`) while it does, and removes it after: runs
-// started together take turns instead of losing writes. A run waits for the
-// lock at most 5 seconds (on a monotonic clock, plus one last pass), whatever
-// it finds, then exits 2 when another run holds it, or 1 when it cannot be
-// made and nothing holds it. A lock is stale when its pid does not run on
-// this host and platform (its run was killed; the platform tells a WSL run
-// from a Windows one with the same host name, but two WSL distros share both,
-// so do not use one home from two distros) or when its time is more than 60
-// seconds ago. A run takes a stale lock over while it holds
-// agg/.agg-state.lock.break (made the same way and judged stale by the same
-// rule): it checks that the lock still is the one it judged stale (same text
-// and time) and removes it. Two runs can still both enter in two cases: a
+// `<pid> <host>/<platform> <nonce>`, and on Linux the PID namespace after the
+// platform) while it does, and removes it after: runs started together take
+// turns instead of losing writes. A run waits for the lock at most 5 seconds
+// (on a monotonic clock, plus one last pass), whatever it finds, then exits 2
+// when another run holds it, or 1 when it cannot be made and nothing holds it.
+// A lock is stale when it names this host, platform and PID namespace and its
+// pid does not run (its run was killed), or when its time is more than 60
+// seconds ago. One that names another host, platform or namespace (a sandbox
+// or a container has its own), or on Linux no namespace, is stale only by its
+// time: its pid cannot be looked up from here. Using one home from two WSL
+// distros has not been tried: do not. A run takes a stale lock over while it
+// holds agg/.agg-state.lock.break (made the same way and judged stale by the
+// same rule): it checks that the lock still is the one it judged stale (same
+// text and time) and removes it. Two runs can still both enter in two cases: a
 // run that holds the lock (or the guard) for more than 60 seconds by the
 // reader's clock (paused, or its file times more than 60 seconds behind) is
 // taken over while it still runs; and when the guard is stale too, two runs
-// can both hold it, and both enter if one of them also pauses between
-// checking the stale lock and removing it while the other removes it and
-// makes its own. tag and ledger append one line in one write and take no
-// lock; show only reads.
+// can both hold it, and both enter if one of them also pauses between checking
+// the stale lock and removing it while the other removes it and makes its own.
+// tag and ledger append one line in one write and take no lock; show only
+// reads.
 //
 // Exit codes: 0 done; 1 a state file could not be read or written, or is not
 // the spec's format (stderr names it), or the lock cannot be made though
@@ -85,6 +88,7 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  readlinkSync,
   renameSync,
   statSync,
   unlinkSync,
@@ -127,6 +131,9 @@ const SUPERVISOR_ONLY = [
 const TASK_TEXT = new Set(["kind", "state", "detail", "title"]);
 const LEDGER_TEXT = new Set(["kind", "state", "text", "pr"]);
 const LEDGER_OWN = ["v", "ts", "event", "task"];
+// The pull request URL the supervisor accepts (src/supervisor/outputs.ts), which the board shows
+// as a link.
+const PR_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/;
 const LOCK = ".agg-state.lock";
 const LOCK_WAIT_MS = 5000;
 const LOCK_STALE_MS = 60_000;
@@ -292,9 +299,23 @@ function isRunning(pid) {
   }
 }
 
-// The lock and its takeover guard hold `<pid> <host>/<platform> <nonce>`. A pid is checked only
-// on the same host and platform; two WSL distros share both but not their pids.
-const HOST = `${hostname()}/${process.platform}`;
+/**
+ * On Linux, `/` and the PID namespace this run is in: a pid means something only inside its own.
+ * Where it cannot be read, a mark no other run has, so no run looks up the pid of another that
+ * could be in another namespace. Nothing on other platforms.
+ */
+function pidNamespace() {
+  if (process.platform !== "linux") return "";
+  try {
+    return `/${readlinkSync("/proc/self/ns/pid")}`;
+  } catch {
+    return `/unknown-${randomBytes(8).toString("hex")}`;
+  }
+}
+
+// The lock and its takeover guard hold `<pid> <HOST> <nonce>`. A pid is checked only when its
+// lock names this same HOST.
+const HOST = `${hostname()}/${process.platform}${pidNamespace()}`;
 
 /** The text this run writes into a lock or guard it makes; the nonce makes it unique. */
 function ownText() {
@@ -336,9 +357,9 @@ function readHeld(path) {
 }
 
 /**
- * Whether a lock or guard is stale: its pid does not run on this host and platform (its run was
+ * Whether a lock or guard is stale: it names this HOST and its pid does not run (its run was
  * killed), or its time is more than LOCK_STALE_MS ago (no run holds one that long). One still
- * being written (no pid yet), or one from another host or platform, is stale only by its time; one
+ * being written (no pid yet), or one that names another HOST, is stale only by its time; one
  * dated ahead is not stale by its time, and the deadline in withLock bounds the wait for it.
  * @param {Held} held
  */
@@ -600,6 +621,20 @@ function taskProblem(entry) {
 }
 
 /**
+ * The field a ledger event must have and these fields lack, as its form; null when none is lacking.
+ * @param {string} event
+ * @param {Fields} extra
+ * @returns {string | null}
+ */
+function neededField(event, extra) {
+  if (event === "task.status" && !Object.hasOwn(extra, "state"))
+    return `state=<one of ${STATES.join(", ")}>`;
+  if (event === "task.pr_ready" && !PR_URL.test(String(extra["pr"])))
+    return "pr=https://github.com/<owner>/<repo>/pull/<number>";
+  return null;
+}
+
+/**
  * The options the board reads from a question, as the board's parseOptions (myshape/src/view.ts)
  * reads them: the last line's text after its last 選項：, two or more, split by " | ".
  * @param {string} question
@@ -719,8 +754,8 @@ const COMMANDS = {
     const extra = fields(rest, LEDGER_TEXT);
     const own = LEDGER_OWN.find((name) => Object.hasOwn(extra, name));
     if (own !== undefined) throw usage(`ledger sets ${own} itself; leave ${own}= out`);
-    if (event === "task.status" && !Object.hasOwn(extra, "state"))
-      throw usage(`task.status needs state=<one of ${STATES.join(", ")}>`);
+    const needed = neededField(event, extra);
+    if (needed !== null) throw usage(`${event} needs ${needed}`);
     if (extra["kind"] === RESERVED_KIND)
       throw usage(`kind cannot be ${RESERVED_KIND}: the board reserves it`);
     if (Object.hasOwn(extra, "state") && !isState(extra["state"]))
