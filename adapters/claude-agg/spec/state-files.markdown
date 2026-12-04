@@ -12,8 +12,18 @@ programs touch it:
   exactly three kinds of write: a new file in `inbox/`, a new file in
   `answers/`, and one appended line in `tags/<task-id>`.
 
-So no file is rewritten by both programs. The TypeScript types for every
-format below are in `src/state-files.ts`.
+So no file is rewritten by both programs. When no supervisor runs, whoever
+plays it by hand takes its place everywhere below that says "supervisor":
+`bin/agg-state.mjs` makes the directories, writes the four files and the
+tag lines, and moves an answer into `answers/handled/` when it closes a hold;
+that person moves files into `inbox/handled/`. Neither runs while the
+supervisor does (README, "Running without the supervisor"). Each
+`agg-state.mjs` run that rewrites a whole file holds `agg/.agg-state.lock`
+(made with `wx`) while it reads and writes, so runs started together take
+turns, and takes a stale lock over while it holds
+`agg/.agg-state.lock.break`; both names start with `.`, so readers skip
+them. The TypeScript
+types for every format below are in `src/state-files.ts`.
 
 ## Layout and permissions
 
@@ -30,6 +40,8 @@ format below are in `src/state-files.ts`.
 | `agg/answers/handled/` | 0700 | supervisor | answers the supervisor has handed on |
 | `agg/tags/` | 0700 | supervisor (setup) | one topic-tag file per task |
 | `agg/tags/<task-id>` | 0600 | both, append only | the task's topic tags |
+| `agg/.agg-state.lock` | 0600 | `agg-state.mjs` only, while it rewrites a whole file | `<pid> <host>/<platform> <nonce>`; readers skip it (it starts with `.`) |
+| `agg/.agg-state.lock.break` | 0600 | `agg-state.mjs` only, while it takes over a stale lock | the same form; readers skip it |
 
 The supervisor creates the directories when it sets a home up. `deliver`
 creates no directory: when one is missing it answers `retry`, and `feed` exits
@@ -72,7 +84,9 @@ name that does.
 - `title`, `repo`, `session_id`, `worktree`, `branch`, `pr_url`, `model`
   (the model the worker's session named in its start message) and
   `cost_usd_estimate` are the supervisor's; the board program never reads
-  them and never reports them.
+  them and never reports them. They record the supervisor's own runs, and
+  it acts on `repo`, `session_id`, `worktree`, `branch` and `pr_url` when it
+  starts, so `agg-state.mjs` sets only `title` of them.
 
 ## `holds.json`
 
