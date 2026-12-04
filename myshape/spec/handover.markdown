@@ -195,8 +195,9 @@ C19 在 2026-11-18 改定：作答時送 `done` 還是 `release`，照開 hold �
 - 主 home 的 checkout 裡改了 `bin/fm-board.sh` 而沒提交，下一次看板啟動時它就不是「不用確認」的程式；這台 PC 的 checkout 群組能寫，要確認的程式會被拒絕，看板就接不上（寫入等著、不讀 home），直到那個改動提交或還原，再跑一個看板指令。
 - `MYSHAPE_ROOT_OVERRIDE` 指向 `bin/myshape.sh` 自己的位置以外的目錄時，沒有程式不用確認（contracts 第 7 節）；它擋不住把指令本身放在別處啟動的人。
 - Windows 上（C73，contracts 第 6.1、7 節，README 的「Running the board on Windows」）。使用者定這個本機、一個人用的看板不再為別的帳號另加防護；只有別的帳號冒充看板這一件，版本擁有者 2026-12-03 定為合併前要修，現在由 `health` 的證明擋住（C73）。下面這些只記下來：
-  - 看板沒經 `stop` 就結束時（登出、重開機、工作管理員、當掉）`pipe-key` 留著。Node 不能設 pipe 的 ACL，所以在看板跑著時看過那個名稱的別的帳號，之後可以建一個同名的 pipe。它回不出 `nonce` 的 HMAC，所以冒充不了（回 `ok:false`、不是 JSON 或任何別的位元組都一樣，證明在看回答之前驗）：`myshape.sh` 只對它送 `health` 與 `stop`，以 69 結束，不印 token 也不印它的回答；但在使用者確認沒有看板在跑、刪掉 `state/myshape/pipe-key` 之前，這個 home 的指令都用不了（擋得住冒充，擋不住它讓看板起不來）。
+  - 看板沒經 `stop` 就結束時（登出、重開機、工作管理員、當掉）`pipe-key` 留著。Node 不能設 pipe 的 ACL，所以在看板跑著時看過那個名稱的別的帳號，之後可以建一個同名的 pipe。它回不出 `nonce` 的 HMAC，所以冒充不了（回 `ok:false`、不是 JSON 或任何別的位元組都一樣，證明在看回答之前驗）：`myshape.sh` 只對它送 `health`，`stop` 與 `status` 以外的指令再送一次 `stop`，以 69 結束（`status` 回報狀態，回 0），不印 token 也不印它的回答；但在使用者確認沒有看板在跑、刪掉 `state/myshape/pipe-key` 之前，這個 home 的指令都用不了（擋得住冒充，擋不住它讓看板起不來）。
   - 只有 `health` 有證明：驗過 `health` 之後送的那一個要求再照名稱連一次 pipe；看板正好在這中間結束、別的帳號又正好在這中間建了同名的 pipe，那一個要求（含議題的文字）會送到它那裡，它的回答會被印出來。
+  - 連到別的帳號的 pipe，有 `SeImpersonatePrivilege` 的服務帳號可能冒用使用者的身分（依 Microsoft 的 `ImpersonateNamedPipeClient` 文件推論，沒有重現）；Node 的 `net.connect` 沒有限制它的選項，一般帳號沒有這個權限。
   - pipe 預設的 ACL 讓每個帳號都能讀（Microsoft 的「Named Pipe Security and Access Rights」），所以別的帳號能對跑著的看板開連線；服務在 12 秒內沒收到一行要求就關掉那個連線，但不限制連線的數目。
   - home、checkout 與每一支程式都要放在 `C:\Users\<你>\` 底下；直接建在 `C:\` 底下的資料夾預設讓 Authenticated Users 能改（README）。看板查不到這一點。
   - 頁面的確認只綁程式那一個檔的 SHA-256：`.exe` 從自己的目錄載入的 DLL、`.js` import 的模組，與算 SHA-256 到執行之間的那段時間，只靠那個目錄的 NTFS ACL（POSIX 上 import 的模組也一樣，DLL 是 Windows 才有的）。
