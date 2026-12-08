@@ -40,7 +40,7 @@ types for every format below are in `src/state-files.ts`.
 | `agg/answers/handled/` | 0700 | supervisor | answers the supervisor has handed on |
 | `agg/tags/` | 0700 | supervisor (setup) | one topic-tag file per task |
 | `agg/tags/<task-id>` | 0600 | both, append only | the task's topic tags |
-| `agg/.agg-state.lock` | 0600 | `agg-state.mjs` only, while it rewrites a whole file | `<pid> <host>/<platform> <nonce>`; readers skip it (it starts with `.`) |
+| `agg/.agg-state.lock` | 0600 | `agg-state.mjs` only, while it rewrites a whole file | `<pid> <host>/<platform> <nonce>`, on Linux with `/<PID namespace>` after the platform; readers skip it (it starts with `.`) |
 | `agg/.agg-state.lock.break` | 0600 | `agg-state.mjs` only, while it takes over a stale lock | the same form; readers skip it |
 
 The supervisor creates the directories when it sets a home up. `deliver`

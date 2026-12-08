@@ -21,7 +21,8 @@
 // It runs until it is stopped, or for <ms> milliseconds with --for (then it
 // checks once more and exits 0), which is how the tests stop it. It only
 // reads. Exit codes: 0 done (with --for); 2 a bad argument, or no directory
-// and no absolute MYSHAPE_HOME, as in agg-state.mjs and agg-board.mjs.
+// and no absolute MYSHAPE_HOME, as in agg-state.mjs (agg-board.mjs exits 1
+// for that).
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";

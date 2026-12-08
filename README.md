@@ -50,6 +50,14 @@ specs are in `adapters/firstmate/fm-board/spec/` and
 `adapters/firstmate/dispatch-plan/spec/`. It is not part of the board: the
 board runs and is tested without it.
 
+## Where to run the board
+
+Run the board only on a machine where nobody else has an account. While the
+board is stopped, a page left open sends its token to whatever listens on the
+board's port. If the board reports that another program holds its port and you
+do not recognise that program, close the board's pages, stop that program,
+start the board and run `bin/myshape.sh reset-token`.
+
 ## Running the board on Windows
 
 The board runs on Windows too, from Git Bash (which brings `bash`, `git` and
@@ -81,8 +89,8 @@ These things differ there:
   `/opt/...`) and one with another `:` after the drive letter (an NTFS
   alternate data stream, which Explorer does not show) are refused, and the
   page confirms only drive-letter paths. A relative path must also come out
-  as a drive-letter path, so the checkout cannot be opened from a network
-  share. `PATH` entries for the programs follow the same rule.
+  as a drive-letter path, so the checkout cannot be opened from a
+  `\\host\share` path. `PATH` entries for the programs follow the same rule.
 - Write the programs' paths without spaces. The board refuses a path with
   whitespace on every platform, which on Windows rules out an absolute path
   under `C:/Program Files` or under a user folder whose name has a space; use
@@ -103,18 +111,21 @@ Known limits on Windows:
   account that saw the pipe's name while the board ran can create that pipe
   afterwards. It cannot answer `health` with the key's HMAC (whatever else
   its answer says: `ok:false`, a line that is not JSON or any other bytes), so
-  `bin/myshape.sh` sends it nothing but `health` and `stop` (in case it is an
-  older board of this home), prints no token or answer of its, and exits 69:
-  make sure no `node` process runs `board-server.js` for this home, delete
+  `bin/myshape.sh` sends it nothing but `health` and, for every command except
+  `stop` and `status`, one `stop` (in case it is an older board of this home),
+  prints no token or answer of its, and exits 69 (`status` reports it and exits
+  0): make sure no `node` process runs `board-server.js` for this home, delete
   `state/myshape/pipe-key` and run the command again. Until then the board
-  cannot be used: the other account can stop it from starting, not pose as
-  it.
+  cannot be used: the other account can stop it from starting, not pose as it.
 - Only `health` is proven. A request sent right after a proven `health`
   goes to the pipe's name again; if the board ended in that moment and another
   account created the pipe in between, that one request (topic text included)
   reaches it and its reply is printed. `stop` is the exception: on Windows
   its reply is never printed, and it reports the board stopped only when
   `health` then finds nothing on the pipe.
+- Connecting to another account's pipe may let a service account that holds
+  `SeImpersonatePrivilege` act as you, because Node has no setting that limits
+  it; ordinary accounts do not hold that privilege.
 - A pipe's default ACL gives every account read access (Microsoft's "Named
   Pipe Security and Access Rights"), so other accounts can open connections
   to the running board; the board closes any connection that sends no whole
