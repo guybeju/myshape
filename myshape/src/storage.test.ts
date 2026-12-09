@@ -1226,7 +1226,7 @@ describe("lifecycle.json", () => {
       }),
     );
     const { lifecycle } = readBoard(paths).board;
-    expect(lifecycle.settings.T2).toEqual({ remind: 1440, raise: 4320 });
+    expect(lifecycle.settings.T2).toEqual({ remind: 60, raise: 4320 });
     expect(lifecycle.settings.A3).toEqual({ remind: 5, raise: 60 });
     expect(lifecycle.kept).toEqual({ a: "2026-12-01T00:00:00Z" });
     expect(lifecycle.clocks).toEqual({

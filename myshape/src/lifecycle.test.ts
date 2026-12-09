@@ -660,6 +660,15 @@ describe("reminders", () => {
       ["queued\tmain\tloose\tNT", "NT", DAY],
     ]);
 
+  it("reminds of a topic with no work after 60 minutes on a board with no stored T2 setting", () => {
+    const empty = [home("main", { report: report() })];
+    const idleText = "議題「Idle」（id idle）沒有任何開著的工作";
+    const before = look(empty, seen([["topic\tidle", "T2", 60 * MINUTE - 1]]));
+    expect(before.evaluation.nudge?.text ?? "").not.toContain(idleText);
+    const after = look(empty, seen([["topic\tidle", "T2", 60 * MINUTE]]));
+    expect(after.evaluation.nudge?.text).toContain(idleText);
+  });
+
   it("reminds the aggregator once of every card past its reminder deadline, in one notice", () => {
     const { evaluation } = look(homes, store());
     expect(evaluation.nudge?.text).toBe(
@@ -828,8 +837,9 @@ describe("an agent read that comes and goes", () => {
     const left = looks([unknown, paused]).store;
     const leftAt = NOW + MINUTE;
     expect(left.clocks["agent\tmain\tw"]?.left).toEqual({ A6: new Date(leftAt).toISOString() });
-    expect(looks([unknown], left, leftAt + 2 * 60 * MINUTE - 1).nudges).toEqual([]);
-    expect(looks([unknown], left, leftAt + 2 * 60 * MINUTE).nudges).toHaveLength(1);
+    const aboutW = (nudges: string[]) => nudges.filter((text) => text.includes("main/w"));
+    expect(aboutW(looks([unknown], left, leftAt + 2 * 60 * MINUTE - 1).nudges)).toEqual([]);
+    expect(aboutW(looks([unknown], left, leftAt + 2 * 60 * MINUTE).nudges)).toHaveLength(1);
   });
 
   it("counts the two hours to when the reminder comes due, not to when the card came back", () => {
@@ -927,6 +937,10 @@ describe("the deadline settings", () => {
     expect(settings.A3).toEqual(DEFAULT_DEADLINES.A3);
     expect(settings.S6).toEqual(DEFAULT_DEADLINES.S6);
     expect(parseSettings("junk")).toEqual(defaultSettings());
+  });
+
+  it("reminds of a topic with no work (T2) after 60 minutes and gives it to the captain after 3 days", () => {
+    expect(DEFAULT_DEADLINES.T2).toEqual({ remind: 60, raise: 4320 });
   });
 
   it("keeps N3 (after 請 <aggregator> 處理) as a time to the captain only: a reminder does not apply", () => {
