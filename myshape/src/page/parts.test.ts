@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { TodoView, UpdateView } from "#board/view.js";
+import type { HoldView, TodoView, UpdateView } from "#board/view.js";
 import { startRender } from "./dom.js";
-import { FakeElement, outline, stubDocument, textOf } from "./fake-dom.test-helper.js";
+import { FakeElement, byClass, outline, stubDocument, textOf } from "./fake-dom.test-helper.js";
 import type { FakeNode } from "./fake-dom.test-helper.js";
-import { fileMenu, ledgerLabel, todoCard } from "./parts.js";
+import { fileMenu, holdCard, ledgerLabel, todoCard } from "./parts.js";
 import type { Actions, Page, View } from "./state.js";
 
 function line(event: string, extra: Partial<UpdateView> = {}): UpdateView {
@@ -114,6 +114,50 @@ describe("a hands-on card", () => {
       '        button "複製指令"',
       ...BUTTONS,
     ]);
+  });
+});
+
+describe("a decision's confirmation step", () => {
+  beforeEach(() => {
+    stubDocument();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** The step's words while it waits until `expiresAt`. */
+  function step(expiresAt: number): string {
+    const key = "answer:main/t1";
+    const pending = {
+      path: "holds/answer",
+      body: { answer: "好" },
+      confirm: null,
+      expiresAt,
+      data: {},
+    };
+    const page = {
+      pending: new Map([[key, pending]]),
+      drafts: new Map(),
+      view: null,
+    } as unknown as Page;
+    const hold = {
+      home: "main",
+      task: "t1",
+      title: "合併嗎",
+      question: "要合併嗎？",
+      options: ["好"],
+      live: true,
+      on_answer: "release",
+      on_answer_recorded: true,
+    } as unknown as HoldView;
+    const drawn = holdCard(page, {} as View, {} as Actions, hold, false);
+    return byClass(drawn, "confirm").map(textOf).join("");
+  }
+
+  it("says how long it holds only once the board's code is here", () => {
+    expect(step(Number.POSITIVE_INFINITY)).toContain("你的答覆：「好」");
+    expect(step(Number.POSITIVE_INFINITY)).not.toMatch(/Infinity|秒有效/);
+    expect(step(Date.now() + 60_000)).toContain("這次確認還有 60 秒有效。");
   });
 });
 
