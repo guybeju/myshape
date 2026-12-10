@@ -19,21 +19,25 @@ import { afterEach, describe, expect, it } from "vitest";
 import { isAlive, readPidFile } from "./files.js";
 import { PIPE_KEY_NAME, pipeName } from "./pipe.js";
 import { newNonce, pipeProof, provesKey } from "./pipe-proof.js";
-import { STOPPED_LINE } from "./protocol.js";
+import {
+  NOT_THIS_HOME_LINE,
+  NO_LONGER_ANSWERS_LINE,
+  STOPPED_LINE,
+  UNPROVEN_STATE_LINE,
+} from "./protocol.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SERVER = path.join(ROOT, "myshape", "dist", "board-server.js");
 const CLIENT = path.join(ROOT, "myshape", "dist", "board-client.js");
 /** What a fake board says when it answers ok:false: never to be printed as the board's. */
 const FAKE_LINE = "FAKE stopped nothing";
-/** stop's line when the pipe cannot prove the key (board-client.ts NOT_THIS_HOME_LINE). */
-const NOT_THIS_HOME_LINE =
-  "ok stop named pipe 上回答的不是這個 home 的看板（證明不了 pipe-key），什麼都沒有送給它";
 
 let children: ChildProcess[] = [];
 let homes: string[] = [];
 let fakes: net.Server[] = [];
 let clientBoards: number[] = [];
+/** Connections a hanging pipe keeps open; closed after each test. */
+let held: net.Socket[] = [];
 afterEach(async () => {
   const exits = children
     .filter((child) => child.exitCode === null && child.signalCode === null)
@@ -44,6 +48,8 @@ afterEach(async () => {
     });
   await Promise.all(exits);
   children = [];
+  for (const connection of held) connection.destroy();
+  held = [];
   await Promise.all(fakes.map((fake) => new Promise((resolve) => fake.close(() => resolve(null)))));
   fakes = [];
   // A board the client started (detached) that a failed test left running.
@@ -256,6 +262,31 @@ function fakeBoard(pipe: string, port: number, answer: FakeHealth = "ok"): Promi
   });
 }
 
+/**
+ * A pipe on `pipe` that takes each connection, reads the request and never
+ * answers or closes (a hung board, or someone stalling); the ops it got.
+ */
+function hangingPipe(pipe: string): Promise<string[]> {
+  const ops: string[] = [];
+  return new Promise((resolve, reject) => {
+    const silent = net.createServer((connection) => {
+      let line = "";
+      connection.setEncoding("utf8");
+      connection.on("error", () => {});
+      connection.on("data", (chunk: string) => {
+        line += chunk;
+        if (!line.includes("\n")) return;
+        ops.push((JSON.parse(line.split("\n")[0] ?? "{}") as { op: string }).op);
+        line = "";
+      });
+      held.push(connection);
+    });
+    fakes.push(silent);
+    silent.on("error", reject);
+    silent.listen(pipe, () => resolve(ops));
+  });
+}
+
 describe.runIf(process.platform === "win32")("the Windows pipe", () => {
   it("is named afresh at each start and its key is gone after a stop", async () => {
     const { home, runtimeDir } = makeHome();
@@ -325,11 +356,7 @@ describe.runIf(process.platform === "win32")("the Windows pipe", () => {
 
       const status = await client(home, port, "status");
       expect(status.code).toBe(0);
-      expect(status.stdout).toContain(
-        silent
-          ? "看板服務：沒有回應"
-          : "看板服務：named pipe 上回答的不是這個 home 的看板（證明不了 pipe-key）",
-      );
+      expect(status.stdout).toContain(silent ? "看板服務：沒有回應" : UNPROVEN_STATE_LINE);
       expect(status.stdout + status.stderr).not.toContain(token);
       expect(status.stdout + status.stderr).not.toContain(FAKE_LINE);
 
@@ -408,9 +435,9 @@ describe.runIf(process.platform === "win32")("the Windows pipe", () => {
     expect(readKey(runtimeDir)).toBe(staleKey);
   }, 60000);
 
-  it("tells the captain to end the old board's node process when the pipe cannot prove the key and the port is taken", async () => {
+  it("tells the captain to end this home's hung board when the pipe cannot prove the key and the port is taken", async () => {
     const { home, runtimeDir } = makeHome();
-    // An older board of this home, from before the proof, still holds the port.
+    // This home's board, hung, still holds the port.
     const holder = net.createServer();
     fakes.push(holder);
     await new Promise<void>((resolve) => holder.listen(0, "127.0.0.1", () => resolve()));
@@ -429,15 +456,47 @@ describe.runIf(process.platform === "win32")("the Windows pipe", () => {
       expect(result.stdout + result.stderr, sub).not.toContain(token);
       expect(result.stderr, sub).not.toContain(FAKE_LINE);
       expect(result.stderr, sub).toContain(`埠 ${port} 又被佔著`);
-      expect(result.stderr, sub).toContain("在工作管理員結束執行 board-server.js 的 node 程序");
-      expect(result.stderr, sub).toContain(path.join(runtimeDir, "pid"));
+      expect(result.stderr, sub).toContain("多半是這個 home 卡住的看板還在跑");
+      expect(result.stderr, sub).toContain(
+        `在工作管理員結束執行 board-server.js 的 node 程序（pid 記在 ${path.join(runtimeDir, "pid")}）之後再跑一次這個指令`,
+      );
       expect(result.stderr, sub).not.toContain(keyFile);
     }
     expect(new Set(ops)).toEqual(new Set(["health"]));
     expect(readKey(runtimeDir)).toBe(staleKey);
   }, 60000);
 
-  it("tells the captain to end the node process when the pipe hangs and the port is taken, without running ps", async () => {
+  it("sends a pipe that hangs only health: stop sends nothing, open and restart start a fresh board while the port is free", async () => {
+    const { home, runtimeDir } = makeHome();
+    const port = await freePort();
+    const staleKey = crypto.randomBytes(32).toString("hex");
+    fs.writeFileSync(path.join(runtimeDir, PIPE_KEY_NAME), `${staleKey}\n`);
+    const ops = await hangingPipe(pipeName(staleKey));
+
+    const stopped = await client(home, port, "stop");
+    expect(stopped).toMatchObject({ code: 1, stdout: "" });
+    expect(stopped.stderr).toContain("所以沒有送 stop");
+    expect(stopped.stderr).toContain(path.join(runtimeDir, "pid"));
+
+    for (const sub of ["open", "restart"]) {
+      fs.writeFileSync(path.join(runtimeDir, PIPE_KEY_NAME), `${staleKey}\n`);
+      const result = await client(home, port, sub);
+      clientBoard(runtimeDir);
+      expect(result.stderr, sub).toBe("");
+      expect(result.code, sub).toBe(0);
+      const key = readKey(runtimeDir);
+      expect(key, sub).not.toBeNull();
+      expect(key, sub).not.toBe(staleKey);
+      expect(await client(home, port, "stop")).toMatchObject({
+        code: 0,
+        stdout: `${STOPPED_LINE}\n`,
+      });
+    }
+    expect(ops.length).toBeGreaterThan(0);
+    expect(new Set(ops)).toEqual(new Set(["health"]));
+  }, 120000);
+
+  it("tells the captain to end the node process when the pipe hangs and the port is taken, sending the pipe only health", async () => {
     const { home, runtimeDir } = makeHome();
     const holder = net.createServer();
     fakes.push(holder);
@@ -447,20 +506,89 @@ describe.runIf(process.platform === "win32")("the Windows pipe", () => {
     fs.writeFileSync(path.join(runtimeDir, PIPE_KEY_NAME), `${key}\n`);
     // A live pid that is not the board: this test's own process.
     fs.writeFileSync(path.join(runtimeDir, "pid"), `${process.pid}\n`);
-    const held: net.Socket[] = [];
-    const silent = net.createServer((connection) => {
-      connection.on("error", () => {});
-      held.push(connection);
-    });
-    fakes.push(silent);
-    await new Promise<void>((resolve) => silent.listen(pipeName(key), resolve));
+    const ops = await hangingPipe(pipeName(key));
 
     const result = await client(home, port, "open");
-    for (const connection of held) connection.destroy();
     expect(result.code).toBe(69);
     expect(result.stdout).toBe("");
     expect(result.stderr).toContain("在工作管理員結束執行 board-server.js 的 node 程序");
     expect(result.stderr).toContain(path.join(runtimeDir, "pid"));
     expect(result.stderr).not.toContain(path.join(runtimeDir, PIPE_KEY_NAME));
+    expect(new Set(ops)).toEqual(new Set(["health"]));
+  }, 60000);
+
+  it("starts no second board while the board in the pid file lives and holds the port it recorded, after the configured port changed", async () => {
+    const { home, runtimeDir } = makeHome();
+    // This home's board, hung, holds the port it started on; the configured
+    // port has changed since, and is free.
+    const holder = net.createServer();
+    fakes.push(holder);
+    await new Promise<void>((resolve) => holder.listen(0, "127.0.0.1", () => resolve()));
+    const oldPort = (holder.address() as net.AddressInfo).port;
+    const port = await freePort();
+    fs.writeFileSync(path.join(runtimeDir, "port"), `${oldPort}\n`);
+    // A live pid standing for that board: this test's own process.
+    fs.writeFileSync(path.join(runtimeDir, "pid"), `${process.pid}\n`);
+    const staleKey = crypto.randomBytes(32).toString("hex");
+    fs.writeFileSync(path.join(runtimeDir, PIPE_KEY_NAME), `${staleKey}\n`);
+    const ops = await hangingPipe(pipeName(staleKey));
+
+    for (const sub of ["open", "restart"]) {
+      const result = await client(home, port, sub);
+      // A second board, if one started after all, is ended after the test.
+      const started = readPidFile(path.join(runtimeDir, "pid"));
+      if (started !== null && started !== process.pid) clientBoards.push(started);
+      expect(result.code, sub).toBe(69);
+      expect(result.stdout, sub).toBe("");
+      expect(result.stderr, sub).toContain(`佔著埠 ${oldPort}`);
+      expect(result.stderr, sub).toContain(`pid ${process.pid}`);
+      expect(result.stderr, sub).toContain(
+        `在工作管理員結束執行 board-server.js 的 node 程序（pid 記在 ${path.join(runtimeDir, "pid")}）`,
+      );
+      expect(result.stderr, sub).not.toContain("config/myshape-port");
+    }
+    expect(readKey(runtimeDir)).toBe(staleKey);
+    expect(fs.existsSync(path.join(runtimeDir, "startup-error"))).toBe(false);
+    expect(new Set(ops)).toEqual(new Set(["health"]));
+  }, 60000);
+
+  it("reports a stop done when the proven board goes quiet and what answers then cannot prove the key", async () => {
+    const { home, runtimeDir } = makeHome();
+    const port = await freePort();
+    const key = crypto.randomBytes(32).toString("hex");
+    fs.writeFileSync(path.join(runtimeDir, PIPE_KEY_NAME), `${key}\n`);
+    // Proves the key until it gets stop; from then on what answers on the
+    // name cannot (the board ended without removing its key, someone else
+    // took the name).
+    const ops: string[] = [];
+    let stopped = false;
+    const board = net.createServer((connection) => {
+      let line = "";
+      connection.setEncoding("utf8");
+      connection.on("error", () => {});
+      connection.on("data", (chunk: string) => {
+        line += chunk;
+        if (!line.includes("\n")) return;
+        const request = JSON.parse(line.split("\n")[0] ?? "{}") as {
+          op: string;
+          args: { nonce?: string };
+        };
+        ops.push(request.op);
+        if (request.op === "stop") stopped = true;
+        const proof = pipeProof(stopped ? "5a".repeat(32) : key, request.args.nonce ?? newNonce());
+        const data = { pid: 4242, port, code_commit: "test", binding_sha256: "-", proof };
+        connection.end(
+          request.op === "health"
+            ? `${JSON.stringify({ ok: true, line: "ok", data })}\n`
+            : `${JSON.stringify({ ok: true, line: FAKE_LINE })}\n`,
+        );
+      });
+    });
+    fakes.push(board);
+    await new Promise<void>((resolve) => board.listen(pipeName(key), resolve));
+
+    const result = await client(home, port, "stop");
+    expect(result).toEqual({ code: 0, stdout: `${NO_LONGER_ANSWERS_LINE}\n`, stderr: "" });
+    expect(ops.filter((op) => op === "stop")).toEqual(["stop"]);
   }, 60000);
 });

@@ -57,7 +57,7 @@
 
 client 的流程，除了 `status`、`stop` 之外的每個經 socket 的子命令都一樣：
 
-1. 連 socket 送 `health`，逾時 3 秒。Windows 上 `health` 帶一個新的 `nonce`，回答要帶用 `pipe-key` 算的 `proof`（[contracts](contracts.markdown) 第 6.1 節），先驗它再看回答的樣子；回了任何位元組卻驗不過（`ok:false`、不是 JSON、`{}` 都一樣），或連得上卻什麼都不回，就不是這個 home 回答的看板：不送 `stop` 也不送別的要求、不印 token 與它的回答，照第 2 步啟動新的看板（新的 `pipe-key` 命名新的 pipe，舊名稱上的被留在那裡）。啟動前先試綁設定的埠，被佔著（多半是這個 home 還不會證明的舊看板，或卡住的看板）就回 69，修法寫「在工作管理員結束執行 board-server.js 的 node 程序（pid 記在 <pid 檔>）之後再跑一次這個指令；沒有這樣的程序時，是別的程式佔著埠，在 config/myshape-port 寫另一個埠號」。
+1. 連 socket 送 `health`，逾時 3 秒。Windows 上 `health` 帶一個新的 `nonce`，回答要帶用 `pipe-key` 算的 `proof`（[contracts](contracts.markdown) 第 6.1 節），先驗它再看回答的樣子；回了任何位元組卻驗不過（`ok:false`、不是 JSON、`{}` 都一樣），或連得上卻什麼都不回，就不是這個 home 回答的看板：不送 `stop` 也不送別的要求、不印 token 與它的回答，照第 2 步啟動新的看板（新的 `pipe-key` 命名新的 pipe，舊名稱上的被留在那裡）。啟動前先試綁設定的埠，被佔著就回 69，修法寫「多半是這個 home 卡住的看板還在跑：在工作管理員結束執行 board-server.js 的 node 程序（pid 記在 <pid 檔>）之後再跑一次這個指令；沒有這樣的程序時，是別的程式佔著埠，在 config/myshape-port 寫另一個埠號」。設定的埠沒被佔，但 `pid` 檔裡的程序還活著、它啟動時記在 `port` 檔的埠和設定的不同而且還被佔著（設定的埠改過，卡住的看板還在舊的埠上）時也回 69、什麼都不啟動：看板之間只靠埠互斥，再啟動一個會和它寫同一份資料；修法寫「多半是這個 home 卡住的看板，再啟動一個會和它寫同一份資料：在工作管理員結束執行 board-server.js 的 node 程序（pid 記在 <pid 檔>）之後再跑一次這個指令」。
 2. **沒有 socket 檔（`ENOENT`）或連線被拒（`ECONNREFUSED`）**：啟動服務，每 200 毫秒試一次 health，最多等 10 秒。回報的 `code_commit`、埠與設定檔的 SHA-256 都和這次要啟動的相同才算就緒：還沒停掉的舊看板可能還在回答，`open` 不能因此印出別的程式佔著的埠的網址。Windows 上還要驗過才算。
 3. **連得上但逾時沒回**：視為卡死。讀 `pid` 檔，用 `ps -o args= -p <pid>` 確認指令列同時含 `board-server.js` 與這個 home 的路徑，送 TERM，5 秒後還在就送 KILL，再啟動。比對不上就不殺，回 69。Windows 上不跑 `ps`（Git Bash 的 `ps` 不支援 `-o`，Windows 又先在目前目錄找它），也不殺：連得上卻不回的 pipe 照第 1 步繞過去，卡死的看板佔著埠，所以回 69 與結束 node 程序的修法，不叫使用者刪 named pipe（它不是檔）或 `pipe-key`。
 4. **health 正常，但回報的 `code_commit` 和現在傳入的不同，或回報的埠和 `config/myshape-port`（沒有這個檔就是 47819）不同**：送 `stop`，等它退出，再啟動。
@@ -92,7 +92,8 @@ client 的流程，除了 `status`、`stop` 之外的每個經 socket 的子命�
 | 沒有 node | 上游的安裝指令 |
 | node 版本低於 22 | 請升級到 22 以上 |
 | 埠 <n> 被別的程式佔用 | 在 `config/myshape-port` 寫另一個埠號 |
-| named pipe 上沒有這個 home 的看板回答，埠 <n> 又被佔著（只在 Windows） | 在工作管理員結束執行 board-server.js 的 node 程序（pid 記在 `state/myshape/pid`）之後再跑一次這個指令；沒有這樣的程序時，在 `config/myshape-port` 寫另一個埠號 |
+| named pipe 上沒有這個 home 的看板回答，埠 <n> 又被佔著（只在 Windows） | 多半是這個 home 卡住的看板還在跑：在工作管理員結束執行 board-server.js 的 node 程序（pid 記在 `state/myshape/pid`）之後再跑一次這個指令；沒有這樣的程序時，是別的程式佔著埠，在 config/myshape-port 寫另一個埠號 |
+| named pipe 上沒有這個 home 的看板回答，而上次啟動的看板（pid <pid>）還在跑，佔著埠 <n>（只在 Windows） | 多半是這個 home 卡住的看板，再啟動一個會和它寫同一份資料：在工作管理員結束執行 board-server.js 的 node 程序（pid 記在 `state/myshape/pid`）之後再跑一次這個指令 |
 | socket 路徑太長（<n> 位元組，上限 <m>） | home 的路徑太深，請把 home 搬到較短的路徑 |
 | `state/` 不可寫 | 檢查 `state/` 的權限 |
 | 編譯結果不見了（`dist/board-server.js` 不存在） | 在主 home 跑 `/updatefirstmate`，或確認 checkout 完整 |
@@ -106,7 +107,7 @@ client 的流程，除了 `status`、`stop` 之外的每個經 socket 的子命�
 ### `status`、`stop`、`restart`、`open`、`reset-token`
 
 - `status`：不自動啟動、不因版本或埠不符而重啟。服務在跑：印是否在跑、pid、埠、程式版本、啟動時間、輪詢是否進行中（這一段固定是「否」）、`events.jsonl`、`summaries.jsonl`、`audit.jsonl` 的大小。沒在跑：讀 `pid`、`port` 檔與檔案大小，印「沒在跑」。之後的段會往 `status` 加行（各 home 的版本、規則的狀態）。
-- `stop`：沒在跑就什麼都不做，回 0。Windows 上證明不了 key 的 pipe 什麼都不送，印「ok stop named pipe 上回答的不是這個 home 的看板（證明不了 pipe-key），什麼都沒有送給它」並回 0；連得上卻什麼都不回的也不送，說明沒有送 `stop`、這個 home 的看板卡住的話結束那個 node 程序，回 1。對驗過的看板送出 `stop` 之後不印它的回答（它沒有證明），再問 `health`：pipe 上沒有人了才印「ok stop 看板服務已停止」並回 0；驗過的看板還在或一直沒有回應的回 1（[contracts](contracts.markdown) 第 6.1 節）。
+- `stop`：沒在跑就什麼都不做，回 0。Windows 上證明不了 key 的 pipe 什麼都不送，印「ok stop named pipe 上回答的不是這個 home 的看板（證明不了 pipe-key），什麼都沒有送給它」並回 0；連得上卻什麼都不回的也不送，說明沒有送 `stop`、這個 home 的看板卡住的話結束那個 node 程序，回 1。對驗過的看板送出 `stop` 之後不印它的回答（它沒有證明），再問 `health`：pipe 上沒有人了才印「ok stop 看板服務已停止」並回 0；回答的變成證明不了 key 的（看板不再回答，別人佔了名稱），印「ok stop 看板服務不再回答；named pipe 上現在回答的不是這個 home 的看板（證明不了 pipe-key）」並回 0；驗過的看板還在或一直沒有回應的回 1（[contracts](contracts.markdown) 第 6.1 節）。
 - `restart`：`stop` 之後照一般流程啟動。
 - `open`：確保服務在跑，讀 `port` 與 `token` 檔，印 `http://127.0.0.1:<埠>/#t=<token>`。它只印網址，不替使用者開瀏覽器，服務也不因此多執行任何指令。
 - `reset-token`：服務產生新 token、用暫存檔加 rename 換掉 token 檔。印 `ok reset-token 已重置，請重新跑 open`。
@@ -143,7 +144,7 @@ client 的流程，除了 `status`、`stop` 之外的每個經 socket 的子命�
    - 服務被 `kill -9` 之後 `topics.json` 仍是完整的 JSON。
    - `status`、`stop` 在服務沒跑時不啟動它。
    - `board.sock`、`token` 是 0600，`state/myshape/` 是 0700。
-   - Windows 上（`myshape/src/pipe.win32.test.ts`，只在 Windows 跑，CI 的「Board on Windows」job）：啟動時寫 `pipe-key`、它命名的 pipe 回 `health`、用 key 回 `nonce` 的 HMAC、沒有 `board.sock`、`stop` 刪掉 key，下一次啟動聽另一個名稱，舊的名稱連不上；client 的 `open` 印設定的埠與 token；不知道 key 的假 pipe 在留下的 key 的名稱上時，不論它對 `health` 回 `ok`、`ok:false`、不是 JSON 的一行、`{}`、`{"ok":"yes"}` 還是什麼都不回，它只收到 `health`：`status` 寫「named pipe 上回答的不是這個 home 的看板」（什麼都不回的寫「沒有回應」），`stop` 不送、回 0（什麼都不回的回 1），`restart` 與 `open` 啟動新的看板、回 0、新的 key 與 pipe 名稱和舊的不同，不印它的話、不提刪 `pipe-key`；埠被佔、舊名稱上又是假 pipe 時，新服務不讓位，寫「埠被別的程式佔用」並以 1 結束，`open` 與 `restart` 回 69、叫使用者到工作管理員結束 pid 記在 `state/myshape/pid` 的 node 程序、不印 token；不回答的 pipe 而埠被佔著，`open` 也這樣叫使用者，不跑 `ps`。
+   - Windows 上（`myshape/src/pipe.win32.test.ts`，只在 Windows 跑，CI 的「Board on Windows」job）：啟動時寫 `pipe-key`、它命名的 pipe 回 `health`、用 key 回 `nonce` 的 HMAC、沒有 `board.sock`、`stop` 刪掉 key，下一次啟動聽另一個名稱，舊的名稱連不上；client 的 `open` 印設定的埠與 token；不知道 key 的假 pipe 在留下的 key 的名稱上時，不論它對 `health` 回 `ok`、`ok:false`、不是 JSON 的一行、`{}`、`{"ok":"yes"}` 還是什麼都不回，它只收到 `health`：`status` 寫「named pipe 上回答的不是這個 home 的看板」（什麼都不回的寫「沒有回應」），`stop` 不送、回 0（什麼都不回的回 1），`restart` 與 `open` 啟動新的看板、回 0、新的 key 與 pipe 名稱和舊的不同，不印它的話、不提刪 `pipe-key`；埠被佔、舊名稱上又是假 pipe 時，新服務不讓位，寫「埠被別的程式佔用」並以 1 結束，`open` 與 `restart` 回 69、叫使用者到工作管理員結束 pid 記在 `state/myshape/pid` 的 node 程序、不印 token；連上之後一直不回答的 pipe，埠空著時 `stop` 回 1、`open` 與 `restart` 啟動新的看板，埠被佔著時 `open` 也這樣叫使用者，它都只收到 `health`；設定的埠空著、`pid` 檔裡的程序活著而它記在 `port` 檔的另一個埠被佔著時，`open` 與 `restart` 回 69、寫出那個埠、不寫新的 `pipe-key`；驗過的看板收到 `stop` 之後回答變成驗不過的，`stop` 印「看板服務不再回答」並回 0。
 2. `<clone>/myshape/test/check-dist.sh` 回 0（裝了 `typescript` 的情況下）。
 3. `cd <clone>/myshape && npx tsc --noEmit -p .` 沒有任何訊息。
 4. 把 `<clone>/myshape/node_modules` 移走後，`run.sh 2` 仍然過：證明執行期沒有 npm 相依。

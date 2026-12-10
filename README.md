@@ -119,15 +119,19 @@ Known limits on Windows:
   leaves the other pipe behind. `status` reports that what answers is not
   this home's board, and `stop` sends nothing and says so (exit 0 when the
   pipe cannot prove the key, 1 when it sends nothing back). If the port is
-  taken as well, most likely by an older board of this home (from before the
-  proof) or a hung one, the command exits 69: end the `node` process whose
-  pid is in `state/myshape/pid` (Task Manager) and run the command again.
+  taken as well, most likely by this home's hung board, the command exits
+  69: end the `node` process whose pid is in `state/myshape/pid` (Task
+  Manager) and run the command again. It also exits 69, and starts nothing,
+  while that process is alive and still holds the port it recorded at its
+  start (`state/myshape/port`), even after `config/myshape-port` names
+  another: two boards of one home would write the same data.
 - Only `health` is proven. A request sent right after a proven `health`
   goes to the pipe's name again; if the board ended in that moment and another
   account created the pipe in between, that one request (topic text included)
   reaches it and its reply is printed. `stop` is the exception: on Windows
-  its reply is never printed, and it reports the board stopped only when
-  `health` then finds nothing on the pipe.
+  its reply is never printed, and it reports success only when `health`
+  then finds nothing on the pipe (the board stopped) or something that
+  cannot prove the key (the board no longer answers; it says so).
 - Connecting to another account's pipe may let a service account that holds
   `SeImpersonatePrivilege` act as you, because Node has no setting that limits
   it; ordinary accounts do not hold that privilege.
