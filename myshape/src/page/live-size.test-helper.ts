@@ -35,9 +35,9 @@ const DAY_MS = 86_400_000;
 const DAY_S = 86_400;
 
 function topicState(): TopicState {
-  const state = emptyState();
+  const empty = emptyState();
   const ids = Array.from({ length: LIVE.topics }, (_, index) => `topic-${index}`);
-  state.doc.topics = Object.fromEntries(
+  const topics = Object.fromEntries(
     ids.map((id, index) => [
       id,
       {
@@ -49,12 +49,12 @@ function topicState(): TopicState {
     ]),
   );
   const { high, normal, later } = LIVE.queued;
-  state.doc.queues = {
+  const queues = {
     high: ids.slice(0, high),
     normal: ids.slice(high, high + normal),
     later: ids.slice(high + normal, high + normal + later),
   };
-  return state;
+  return { ...empty, doc: { ...empty.doc, topics, queues } };
 }
 
 function task(home: number, index: number): ReportTask {
