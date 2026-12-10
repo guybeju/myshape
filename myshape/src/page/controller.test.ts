@@ -1,10 +1,11 @@
-// The page's controls that wait on the board (controller.ts): the two steps of
-// a confirmation, and the changes the page shows before the board answers.
+// The page's controls that wait on the board (controller.ts): its polls, the
+// two steps of a confirmation, and the changes it shows before the board
+// answers.
 // The board is a fake that answers each request only when the test says so.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createController } from "./controller.js";
 import type { Controller } from "./controller.js";
-import type { View } from "./state.js";
+import type { View, WriteView } from "./state.js";
 
 interface Request {
   method: string;
@@ -18,7 +19,10 @@ interface Request {
 let open: Request[] = [];
 /** Every request the page sent, as "<method> <path> <body>". */
 let sent: string[] = [];
+/** The query of every state request the page sent. */
+let polls: string[] = [];
 let toasts: string[] = [];
+let draws = 0;
 
 const HOLD = {
   home: "main",
@@ -51,7 +55,9 @@ function board(changes: Record<string, unknown> = {}): View {
 function stubBrowser(): void {
   open = [];
   sent = [];
+  polls = [];
   toasts = [];
+  draws = 0;
   vi.stubGlobal("location", { hash: "", pathname: "/", hostname: "127.0.0.1", reload: vi.fn() });
   vi.stubGlobal("history", { replaceState: vi.fn() });
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn() });
@@ -66,6 +72,7 @@ function stubBrowser(): void {
           const path = url.replace(/^\/api\//, "").replace(/\?.*$/, "");
           const body = init.body === undefined ? {} : (JSON.parse(String(init.body)) as object);
           sent.push(`${method} ${path} ${JSON.stringify(body)}`);
+          if (path === "state") polls.push(url.replace(/^[^?]*\?/, ""));
           const request: Request = {
             method,
             path,
@@ -89,7 +96,9 @@ function stubBrowser(): void {
 function start(view: View = board()): Controller {
   stubBrowser();
   const control = createController("token", {
-    draw: () => undefined,
+    draw: () => {
+      draws += 1;
+    },
     toast: (text) => toasts.push(text),
   });
   Object.assign(control.page, { view, updatesOf: "" });
@@ -128,6 +137,86 @@ function code(name = "code"): Record<string, unknown> {
 function confirmed(): string[] {
   return sent.filter((line) => line.includes('"confirm"'));
 }
+
+describe("the page's polls", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("ask for the open topic's updates, with no version until the page holds them", async () => {
+    const control = start();
+    location.hash = "#/topic/a";
+    void control.poll();
+    expect(polls).toEqual(["v=&topic=a"]);
+    await state(board());
+    expect(control.page.updatesOf).toBe("a");
+    void control.poll();
+    expect(polls.at(-1)).toBe("v=boot%3A1&topic=a");
+    location.hash = "";
+    void control.poll();
+    expect(polls.at(-1)).toBe("v=&topic=");
+  });
+
+  it("open a topic page at once and ask for its updates only when the page lacks them", async () => {
+    const control = start();
+    location.hash = "#/topic/a";
+    control.hashChanged();
+    expect(draws).toBe(1);
+    expect(polls).toEqual(["v=&topic=a"]);
+    await state(board());
+    control.hashChanged();
+    location.hash = "";
+    control.hashChanged();
+    expect(polls).toEqual(["v=&topic=a"]);
+  });
+
+  it("send nothing while the page is hidden or after the board refused its token", async () => {
+    const control = start();
+    vi.stubGlobal("document", { hidden: true });
+    expect(await control.poll()).toBe(false);
+    vi.stubGlobal("document", { hidden: false });
+    control.page.tokenBad = true;
+    expect(await control.poll()).toBe(false);
+    expect(polls).toEqual([]);
+  });
+
+  /** Polls once and lets the request fail; returns whether the page redrew. */
+  async function failedPoll(control: Controller): Promise<boolean> {
+    const polled = control.poll();
+    waiting("state").fail();
+    return polled;
+  }
+
+  /** Polls once, answered with nothing new; returns whether the page redrew. */
+  async function quietPoll(control: Controller, status = 200): Promise<boolean> {
+    const polled = control.poll();
+    waiting("state").answer(status, { changed: false });
+    return polled;
+  }
+
+  it("say the board is down after three failed polls in a row, and up at its next answer", async () => {
+    const control = start();
+    expect([await failedPoll(control), await failedPoll(control)]).toEqual([false, false]);
+    expect(control.page.down).toBe(false);
+    expect(await failedPoll(control)).toBe(true);
+    expect(control.page.down).toBe(true);
+    expect(await failedPoll(control)).toBe(false);
+    expect(await quietPoll(control)).toBe(true);
+    expect(control.page.down).toBe(false);
+  });
+
+  it("count failures again from an answer, and redraw for nothing new only on a refused token", async () => {
+    const control = start();
+    await failedPoll(control);
+    await failedPoll(control);
+    expect(await quietPoll(control)).toBe(false);
+    await failedPoll(control);
+    await failedPoll(control);
+    expect(control.page.down).toBe(false);
+    expect(await quietPoll(control, 401)).toBe(true);
+    expect(control.page.tokenBad).toBe(true);
+  });
+});
 
 interface BoundCase {
   name: string;
@@ -263,6 +352,7 @@ describe("a confirmation step whose code binds what the board reads itself", () 
 describe("the two steps of a confirmation", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   const DROP = { task: "t9", answer: "不做了" };
@@ -358,6 +448,75 @@ describe("the two steps of a confirmation", () => {
     expect(control.page.pending.get("tag-rename:x")?.body).toEqual({ name: "x", to: "z" });
   });
 
+  it("drops a step whose code ran out, and keeps one whose code is on its way", async () => {
+    const control = start();
+    const drawn = draws;
+    control.expirePending();
+    expect(draws).toBe(drawn);
+    vi.spyOn(Date, "now").mockReturnValue(1_000);
+    control.actions.ask("todo:t9", "todos/drop", DROP);
+    await reply("todos/drop", 200, { ok: true, confirm: "code", expires_at: 1_000 });
+    control.actions.ask("merge:a", "topics/merge", { from: "a", into: "b" });
+    control.expirePending();
+    expect([...control.page.pending.keys()]).toEqual(["merge:a"]);
+  });
+
+  it("takes the notice off the page when a code comes, and draws nothing more otherwise", async () => {
+    const control = start();
+    control.page.notice = "上一次的通知";
+    control.actions.ask("todo:t9", "todos/drop", DROP);
+    let drawn = draws;
+    await reply("todos/drop", 200, code());
+    expect(control.page.notice).toBeNull();
+    expect(draws).toBe(drawn + 1);
+    control.actions.ask("todo:t8", "todos/drop", { ...DROP, task: "t8" });
+    drawn = draws;
+    await reply("todos/drop", 200, code());
+    expect(draws).toBe(drawn);
+  });
+
+  it("closes the notice on its own button only", () => {
+    const control = start();
+    control.page.notice = "通知";
+    control.actions.cancel("todo:t9");
+    expect(control.page.notice).toBe("通知");
+    control.actions.cancel("notice");
+    expect(control.page.notice).toBeNull();
+  });
+
+  it("asks to confirm resending only a write whose fate is unknown", () => {
+    const control = start();
+    control.actions.resend({ id: "w1", state: "unknown" } as WriteView);
+    control.actions.resend({ id: "w2", state: "failed" } as WriteView);
+    expect([...control.page.pending.keys()]).toEqual(["resend:w1"]);
+    expect(sent).toEqual([
+      'POST writes/resend {"write_id":"w1"}',
+      'POST writes/resend {"write_id":"w2"}',
+    ]);
+  });
+
+  /** Answers main/t1 with 好 from its box, confirms it, and lets the board answer the second step with `status`. */
+  async function answerFromBox(status: number): Promise<Controller> {
+    const control = start();
+    control.page.drafts.set("answer-text:main/t1", "好");
+    control.actions.ask("answer:main/t1", "holds/answer", {
+      home: "main",
+      task: "t1",
+      answer: "好",
+    });
+    control.actions.confirm("answer:main/t1");
+    await reply("holds/answer", 200, code());
+    await state(null);
+    await reply("holds/answer", status, status === 200 ? { ok: true } : { message: "不在了。" });
+    await state(null);
+    return control;
+  }
+
+  it("empties an answer's box once the board took the answer, and keeps it when refused", async () => {
+    expect((await answerFromBox(200)).page.drafts.has("answer-text:main/t1")).toBe(false);
+    expect((await answerFromBox(409)).page.drafts.get("answer-text:main/t1")).toBe("好");
+  });
+
   it("drops every step when the board restarted, and says so", async () => {
     const control = start();
     control.actions.ask("todo:t9", "todos/drop", DROP);
@@ -443,6 +602,21 @@ describe("a change the page shows before the board answers", () => {
     expect(entry.shows(control.page.view as View)).toEqual(entry.shows(board()));
     expect(sent).toEqual([]);
     expect(toasts).toEqual(["看板服務沒有回應，這次沒有送出。"]);
+  });
+
+  it("redraws a refused or unsent change with its word when the board has nothing new", async () => {
+    const control = start();
+    control.actions.claim("t9");
+    let drawn = draws;
+    await reply("todos/claim", 409, { message: "看板拒絕了。" });
+    await state(null);
+    expect(draws).toBe(drawn + 1);
+    control.actions.claim("t9");
+    drawn = draws;
+    waiting("todos/claim").fail();
+    await settle();
+    await state(null);
+    expect(draws).toBe(drawn + 1);
   });
 
   it("keeps a change the board took until the board's reply takes its place", async () => {
