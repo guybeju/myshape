@@ -5,7 +5,7 @@ import { TABS, isShown, resolveFilter, shownTopics } from "./filter.js";
 import { ORDER_LABEL } from "./sort.js";
 import { FILTER_PANEL, filterPanel, hashtagBar, mergeTagNote, owedLine } from "./tags.js";
 import { schedulesPart } from "./schedule-parts.js";
-import { awaitingEnableCount, listedSeries } from "./schedules.js";
+import { enableOwed } from "./schedules.js";
 import { lifecycleSettings, snoozedCard, undelivered, waitCards, waitTodo, waitingCount, } from "./cards.js";
 import { queuePart, queueTopics } from "./queues.js";
 import { snoozedAt } from "./snooze.js";
@@ -190,7 +190,7 @@ function waitingPill(view) {
  * either a card on the tab or in that line.
  */
 function enablePill(view) {
-    const count = awaitingEnableCount({ series: listedSeries(view.schedules, view.topics, null) });
+    const count = enableOwed(view.schedules, view.topics).length;
     return count > 0 ? h("span", { class: "count red", title: "等你按啟用的排程" }, count) : null;
 }
 const TAB_LABEL = {

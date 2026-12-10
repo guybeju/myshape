@@ -1,7 +1,7 @@
 import { h } from "./dom.js";
 import { NO_FILTER, cycleHashtag, isActive, owedOutside, viewFilter } from "./filter.js";
 import { snoozedAt } from "./snooze.js";
-import { awaitingEnableHidden } from "./schedules.js";
+import { hiddenAwaitingEnableCount } from "./schedules.js";
 import { draftInput, recentCard, settingsTable, topicName } from "./parts.js";
 import { cardOrder } from "./sort.js";
 import { agentName } from "./state.js";
@@ -92,7 +92,7 @@ export function owedLine(view, actions, shown) {
     if (shown === null)
         return null;
     const owed = owedOutside(view, shown, snoozedAt(view, Date.now()));
-    const enable = awaitingEnableHidden(view.schedules, view.topics, shown);
+    const enable = hiddenAwaitingEnableCount(view.schedules, view.topics, shown);
     const parts = [
         `等你決定 ${owed.decide}`,
         ...(owed.handsOn > 0 ? [`要你動手 ${owed.handsOn}`] : []),
