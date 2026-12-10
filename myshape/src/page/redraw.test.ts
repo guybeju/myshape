@@ -56,6 +56,40 @@ describe("a redraw that keeps what the captain is doing", () => {
     expect([next.selectionStart, next.selectionEnd]).toEqual([2, 4]);
   });
 
+  it("hands a selection at the very start to the box that took the focused one's place", () => {
+    const page = root();
+    draw(page, [card("a")]);
+    const box = find(page, "box:a") as FakeElement;
+    box.focus();
+    box.setSelectionRange(0, 0);
+    draw(page, [card("a", "textarea")]);
+    const next = find(page, "box:a") as FakeElement;
+    expect([next.selectionStart, next.selectionEnd]).toEqual([0, 0]);
+  });
+
+  it("puts the focus back on the box being typed in when its card moves", () => {
+    const page = root();
+    draw(page, [card("a"), card("b")]);
+    // Moving b up takes it off the page for a moment, and with it the focus.
+    const box = find(page, "box:b") as FakeElement;
+    box.focus();
+    draw(page, [card("b"), card("a")]);
+    expect(find(page, "box:b")).toBe(box);
+    expect(active()).toBe(box);
+  });
+
+  it("lets the focus go when the box being typed in leaves the page, and a fold that is gone stays gone", () => {
+    const page = root();
+    draw(page, [card("a"), h("details", { "data-key": "fold" }, h("summary", {}, "s"))]);
+    page.querySelector("details")?.setAttribute("open", "");
+    const box = find(page, "box:a") as FakeElement;
+    box.focus();
+    box.setSelectionRange(1, 2);
+    draw(page, [card("b")]);
+    expect(active()).toBeNull();
+    expect(page.querySelector("details")).toBeNull();
+  });
+
   it("takes the focus off a patched button, which may now stand for another card's", () => {
     const page = root();
     draw(page, [h("button", {}, "a")]);

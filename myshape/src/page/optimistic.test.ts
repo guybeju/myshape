@@ -15,6 +15,12 @@ describe("what the page shows of a change before the board answers", () => {
     expect(agent?.topic).toBeNull();
     expect(filed.agents.length).toBe(view.agents.length);
     expect(withAgentTopic(view, "nowhere", "none", "topic-3").agents).toEqual(view.agents);
+    const neighbour = view.agents.find((entry) => entry.home === home && entry.task !== task);
+    const others = filed.agents.filter((entry) => entry.home !== home || entry.task !== task);
+    expect(others).toEqual(
+      view.agents.filter((entry) => entry.home !== home || entry.task !== task),
+    );
+    expect(neighbour).toBeDefined();
   });
 
   it("moves the topic before, after or below the others of its new queue, out of the old one", () => {
