@@ -6,6 +6,8 @@
 // put back: that, not building, is what costs a browser time on a big page.
 /** Each element's current handler per event type; its one registered listener calls it. */
 const handlers = new WeakMap();
+/** The value each text box was last given by a render: the page's, not what the captain typed. */
+const renderedValues = new WeakMap();
 /** The event types each element already has its one listener for. */
 const listening = new WeakMap();
 /** Makes `type` events on `element` reach whatever handler it holds for them at the time. */
@@ -41,8 +43,10 @@ function applyProp(element, name, value) {
     }
     else if (name === "class")
         element.className = String(value);
-    else if (name === "value")
+    else if (name === "value") {
         element.value = String(value);
+        renderedValues.set(element, String(value));
+    }
     else
         element.setAttribute(name, value === true ? "" : String(value));
 }
@@ -166,14 +170,24 @@ function patchable(old, next) {
         !keptSet.has(old) &&
         old.getAttribute("data-key") === next.getAttribute("data-key"));
 }
-/** Gives a kept text box the render's value, unless the captain is typing in it. */
+/**
+ * Gives a kept text box the render's value. The box the captain is typing in
+ * keeps its own unless the page changed its value since the last render (a
+ * message sent with Enter empties its box): its draft follows the typing, so
+ * only the page's own change moves the render's value away from the box's.
+ */
 function syncValue(old, next) {
-    if (!isTextBox(old) || old === document.activeElement)
+    if (!isTextBox(old))
         return;
     const box = old;
     const value = next.value;
-    if (box.value !== value)
-        box.value = value;
+    const given = renderedValues.get(old);
+    renderedValues.set(old, value);
+    if (box.value === value)
+        return;
+    if (old === document.activeElement && given === value)
+        return;
+    box.value = value;
 }
 /** An open keyed fold stays as the captain left it; render() reopens the ones a new element replaced. */
 function keepsOwn(element, name) {

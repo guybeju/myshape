@@ -212,6 +212,19 @@ describe("a render that patches the page in place", () => {
     expect(box.value).toBe("draft and more");
   });
 
+  it("writes the focused box when the page itself changed its value, as a message sent with Enter empties it", () => {
+    const sentence = "請先做 A";
+    const root = page([h("input", { type: "text", "data-key": "d", value: sentence })]);
+    const box = root.childNodes[0] as unknown as { value: string };
+    vi.stubGlobal("document", { ...document, activeElement: box });
+    morph(root as unknown as Element, [
+      h("input", { type: "text", "data-key": "d", value: sentence }),
+    ]);
+    morph(root as unknown as Element, [h("input", { type: "text", "data-key": "d", value: "" })]);
+    expect(root.childNodes[0]).toBe(box);
+    expect(box.value).toBe("");
+  });
+
   it("keeps a fold with a key open or closed as the captain left it, and closes one without a key", () => {
     const root = page([
       h("details", { "data-key": "k" }, h("summary", {}, "s")),
