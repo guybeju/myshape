@@ -272,7 +272,7 @@ function todoConfirm(page, actions, key) {
  */
 export function todoCard(page, view, actions, todo, showTopic) {
     const key = `todo:${todo.task}`;
-    return h("div", { class: "card todo", "data-todo": todo.task }, h("div", { class: "meta" }, showTopic ? topicLink(view, todo.topic, actions) : null, h("span", { class: "note" }, todo.task)), h("b", {}, todo.title), todoNote(todo), h("div", {}, todo.what), todo.guidance === "" ? null : h("div", { class: "guide" }, todo.guidance), todo.commands.map(commandBlock), todo.steps === undefined ? null : h("ol", { class: "steps" }, todo.steps.map(todoStep)), todoButtons(actions, todo, key), todoConfirm(page, actions, key));
+    return h("div", { class: "card todo", "data-todo": todo.task, "data-key": `card:${key}` }, h("div", { class: "meta" }, showTopic ? topicLink(view, todo.topic, actions) : null, h("span", { class: "note" }, todo.task)), h("b", {}, todo.title), todoNote(todo), h("div", {}, todo.what), todo.guidance === "" ? null : h("div", { class: "guide" }, todo.guidance), todo.commands.map(commandBlock), todo.steps === undefined ? null : h("ol", { class: "steps" }, todo.steps.map(todoStep)), todoButtons(actions, todo, key), todoConfirm(page, actions, key));
 }
 export function holdCard(page, view, actions, hold, showTopic) {
     const key = `answer:${hold.home}/${hold.task}`;
@@ -287,7 +287,7 @@ export function holdCard(page, view, actions, hold, showTopic) {
             });
     };
     const askTyped = () => ask(page.drafts.get(draftKey) ?? "", "文字作答");
-    return h("div", { class: "card" }, holdMeta(view, actions, hold, showTopic), h("b", {}, hold.title), h("pre", { class: "q" }, hold.question), h("div", { class: "btns" }, hold.options.map((option) => h("button", { onclick: () => ask(option, option) }, option))), h("div", { class: "btns" }, draftInput(page, actions, draftKey, "用文字回答", askTyped), h("button", { onclick: askTyped }, "送出")), answerConfirm(page, actions, key, hold), writeRows(page, actions, (write) => write.kind === "answer" && write.home === hold.home && write.task === hold.task));
+    return h("div", { class: "card", "data-key": `card:${key}` }, holdMeta(view, actions, hold, showTopic), h("b", {}, hold.title), h("pre", { class: "q" }, hold.question), h("div", { class: "btns" }, hold.options.map((option) => h("button", { onclick: () => ask(option, option) }, option))), h("div", { class: "btns" }, draftInput(page, actions, draftKey, "用文字回答", askTyped), h("button", { onclick: askTyped }, "送出")), answerConfirm(page, actions, key, hold), writeRows(page, actions, (write) => write.kind === "answer" && write.home === hold.home && write.task === hold.task));
 }
 export function questionRow(view, actions, question, showTopic) {
     return h("div", { class: "row" }, h("span", { class: "pill" }, `${agentName()} 處理中`), h("span", { class: "grow" }, `${question.home}/${question.task}：${question.summary}`), showTopic ? topicLink(view, question.topic, actions) : null);

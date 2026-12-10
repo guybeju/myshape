@@ -82,7 +82,7 @@ function memberAction(view, actions, member) {
 }
 function memberRow(view, actions, member) {
     const reasons = member.states.map((state) => STATE_WORDS[state] ?? state).join("、");
-    return h("div", { class: "row" }, h("span", { class: "grow" }, h("b", {}, member.label), ` ${reasons}（從 ${when(Date.parse(member.since) / 1000)}）`), memberAction(view, actions, member));
+    return h("div", { class: "row", "data-key": `member:${member.home ?? ""}/${member.id}` }, h("span", { class: "grow" }, h("b", {}, member.label), ` ${reasons}（從 ${when(Date.parse(member.since) / 1000)}）`), memberAction(view, actions, member));
 }
 /**
  * 〔請 <aggregator> 處理〕 on a topic's card the captain has not asked about

@@ -125,16 +125,35 @@ export function hold(element, fill) {
     return element;
 }
 const FORM_CONTROLS = new Set(["input", "select", "textarea"]);
+/** The input types a captain types text in; a checkbox or a radio button keeps its state in `checked`. */
+const TEXT_TYPES = new Set(["", "text", "search", "number", "url", "email"]);
 const ELEMENT_NODE = 1;
 const TEXT_NODE = 3;
+/** Whether `element` is one reuse() keeps from render to render: it stands for the same thing. */
+export function isKept(element) {
+    return keptSet.has(element);
+}
 function isElement(node) {
     return node.nodeType === ELEMENT_NODE;
 }
+/** Whether `element` is a box the captain types text in. */
+function isTextBox(element) {
+    const tag = element.tagName.toLowerCase();
+    if (tag === "textarea")
+        return true;
+    return tag === "input" && TEXT_TYPES.has((element.getAttribute("type") ?? "").toLowerCase());
+}
+/** Whether `element` is a form control that a redraw must put in anew. */
+function freshEachRender(element, tag) {
+    return FORM_CONTROLS.has(tag) && !(isTextBox(element) && element.hasAttribute("data-key"));
+}
 /**
- * Whether `old` can become `next` by patching. Form controls never are: their
- * value lives in the element, so a new one carries the render's value, as a
- * whole new page did. Elements with different keys never are either, so state
- * the page keeps on one (an open fold) never passes to another.
+ * Whether `old` can become `next` by patching. Form controls are not, as
+ * their value lives in the element: a new one carries the render's value, as a
+ * whole new page did. A text box with a key is the exception: it stays, so a
+ * redraw never takes the box the captain types in (patchElement gives it the
+ * render's value when it has no focus). Elements with different keys never
+ * are, so state the page keeps on one (an open fold) never passes to another.
  */
 function patchable(old, next) {
     if (old.nodeType === TEXT_NODE)
@@ -143,9 +162,18 @@ function patchable(old, next) {
         return false;
     const tag = old.tagName.toLowerCase();
     return (tag === next.tagName.toLowerCase() &&
-        !FORM_CONTROLS.has(tag) &&
+        !freshEachRender(old, tag) &&
         !keptSet.has(old) &&
         old.getAttribute("data-key") === next.getAttribute("data-key"));
+}
+/** Gives a kept text box the render's value, unless the captain is typing in it. */
+function syncValue(old, next) {
+    if (!isTextBox(old) || old === document.activeElement)
+        return;
+    const box = old;
+    const value = next.value;
+    if (box.value !== value)
+        box.value = value;
 }
 /** An open keyed fold stays as the captain left it; render() reopens the ones a new element replaced. */
 function keepsOwn(element, name) {
@@ -173,6 +201,7 @@ function patchElement(old, next) {
         listenFor(old, type);
     if (!held.has(next))
         morphNodes(old, [...next.childNodes]);
+    syncValue(old, next);
 }
 function patch(old, next) {
     if (old.nodeType === TEXT_NODE) {
@@ -184,22 +213,59 @@ function patch(old, next) {
     }
     patchElement(old, next);
 }
-/** Puts `node` (or the kept element it stands in for) at `index` of `parent`, patching what is there when it can. */
-function place(parent, node, index) {
+function keyOf(node) {
+    return node !== null && isElement(node) ? node.getAttribute("data-key") : null;
+}
+/** The child of `parent` from `index` on that `node` can patch and has its key, or null. */
+function keyedMatch(parent, node, index) {
+    const key = keyOf(node);
+    if (key === null)
+        return null;
+    for (let at = index; at < parent.childNodes.length; at += 1) {
+        const old = parent.childNodes[at] ?? null;
+        if (old !== null && keyOf(old) === key && patchable(old, node))
+            return old;
+    }
+    return null;
+}
+/**
+ * Puts `node` (or the kept element it stands in for) at `index` of `parent`,
+ * patching what is there when it can. An element with a key finds its old
+ * element further on, so one that comes or goes before it does not cost it
+ * its element, nor the box or the menu in it, while the captain uses them.
+ */
+function place(parent, node, index, wanted) {
     const placed = standIns.get(node) ?? node;
-    const old = parent.childNodes[index] ?? null;
+    let old = parent.childNodes[index] ?? null;
+    // An old keyed element the render dropped goes now, so those after it need no move.
+    while (old !== null && keyOf(old) !== null && !wanted.has(keyOf(old) ?? "")) {
+        parent.removeChild(old);
+        old = parent.childNodes[index] ?? null;
+    }
     if (old === placed)
         return;
-    if (old === null || placed !== node)
+    if (old === null || placed !== node) {
         parent.insertBefore(placed, old);
-    else if (patchable(old, node))
+        return;
+    }
+    if (patchable(old, node)) {
         patch(old, node);
+        return;
+    }
+    const match = keyedMatch(parent, node, index + 1);
+    if (match !== null) {
+        parent.insertBefore(match, old);
+        patch(match, node);
+    }
+    else if (keyOf(old) !== null)
+        parent.insertBefore(node, old);
     else
         parent.replaceChild(node, old);
 }
 /** Makes `parent`'s children exactly `nodes`, patching each child in place where it can. */
 function morphNodes(parent, nodes) {
-    nodes.forEach((node, index) => place(parent, node, index));
+    const wanted = new Set(nodes.map(keyOf).filter((key) => key !== null));
+    nodes.forEach((node, index) => place(parent, node, index, wanted));
     let last = parent.lastChild;
     while (parent.childNodes.length > nodes.length && last !== null) {
         parent.removeChild(last);

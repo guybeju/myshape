@@ -109,18 +109,107 @@ describe("a render that patches the page in place", () => {
     expect(first).not.toHaveBeenCalled();
   });
 
-  it("puts new form controls in place of the old ones, so their values come from the render", () => {
+  it("puts new form controls without a key in place of the old ones, so their values come from the render", () => {
     const root = page([
-      h("input", { type: "text", "data-key": "d" }),
-      h("select", {}, h("option", {}, "a")),
+      h("input", { type: "text" }),
+      h("select", { "data-key": "s" }, h("option", {}, "a")),
+      h("input", { type: "checkbox", "data-key": "c" }),
     ]);
-    const [input, select] = root.childNodes;
+    const [input, select, box] = root.childNodes;
     morph(root as unknown as Element, [
-      h("input", { type: "text", "data-key": "d" }),
-      h("select", {}, h("option", {}, "a")),
+      h("input", { type: "text" }),
+      h("select", { "data-key": "s" }, h("option", {}, "a")),
+      h("input", { type: "checkbox", "data-key": "c" }),
     ]);
     expect(root.childNodes[0]).not.toBe(input);
     expect(root.childNodes[1]).not.toBe(select);
+    expect(root.childNodes[2]).not.toBe(box);
+  });
+
+  describe("elements with a key in a list", () => {
+    const card = (key: string): HTMLElement =>
+      h(
+        "div",
+        { class: "card", "data-key": key },
+        h("b", {}, key),
+        h("input", { type: "text", "data-key": `box:${key}` }),
+      );
+    const keys = (root: FakeElement): (string | null)[] =>
+      root.childNodes.map((child) => (child as FakeElement).getAttribute("data-key"));
+
+    it("keep their elements, and the boxes in them, when an element comes before them", () => {
+      const root = page([card("a"), card("b")]);
+      const [a, b] = root.childNodes;
+      const boxes = [a, b].map((element) => (element as FakeElement).childNodes[1]);
+      morph(root as unknown as Element, [card("new"), card("a"), card("b")]);
+      expect(keys(root)).toEqual(["new", "a", "b"]);
+      expect(root.childNodes[1]).toBe(a);
+      expect(root.childNodes[2]).toBe(b);
+      expect([1, 2].map((index) => (root.childNodes[index] as FakeElement).childNodes[1])).toEqual(
+        boxes,
+      );
+    });
+
+    it("keep their elements in place, never taken off the page, when one before them goes", () => {
+      const root = page([card("a"), card("b"), card("c")]);
+      const [, b, c] = root.childNodes as unknown as FakeElement[];
+      const moved: unknown[] = [];
+      const insert = root.insertBefore.bind(root);
+      root.insertBefore = ((node: FakeNode, before: FakeNode | null) => {
+        moved.push(node);
+        return insert(node, before);
+      }) as typeof root.insertBefore;
+      morph(root as unknown as Element, [card("b"), card("c")]);
+      expect(keys(root)).toEqual(["b", "c"]);
+      expect(root.childNodes[0]).toBe(b);
+      expect(root.childNodes[1]).toBe(c);
+      expect(moved).not.toContain(b);
+      expect(moved).not.toContain(c);
+    });
+
+    it("follow a new order, each still the same element", () => {
+      const root = page([card("a"), card("b"), card("c")]);
+      const [a, b, c] = root.childNodes;
+      morph(root as unknown as Element, [card("c"), card("a"), card("b")]);
+      expect(keys(root)).toEqual(["c", "a", "b"]);
+      expect(root.childNodes).toEqual([c, a, b]);
+    });
+  });
+
+  it("keeps a text box with a key as the same element, taking the render's value while it has no focus", () => {
+    const root = page([
+      h("textarea", { "data-key": "d", value: "old" }),
+      h("input", { "data-key": "e" }),
+    ]);
+    const [box, line] = root.childNodes as unknown as FakeElement[];
+    morph(root as unknown as Element, [
+      h("textarea", { "data-key": "d", value: "new", class: "wide" }),
+      h("input", { "data-key": "f" }),
+    ]);
+    expect(root.childNodes[0]).toBe(box);
+    expect((box as unknown as { value: string }).value).toBe("new");
+    expect(box?.className).toBe("wide");
+    expect(root.childNodes[1]).not.toBe(line);
+  });
+
+  it("never writes the value of the text box the captain is typing in, so a redraw cannot break typing", () => {
+    const root = page([h("textarea", { "data-key": "d", value: "draft" })]);
+    const box = root.childNodes[0] as unknown as { value: string };
+    box.value = "draft and more";
+    let writes = 0;
+    let value = box.value;
+    Object.defineProperty(box, "value", {
+      get: () => value,
+      set: (next: string) => {
+        writes += 1;
+        value = next;
+      },
+    });
+    vi.stubGlobal("document", { ...document, activeElement: box });
+    morph(root as unknown as Element, [h("textarea", { "data-key": "d", value: "draft" })]);
+    expect(root.childNodes[0]).toBe(box);
+    expect(writes).toBe(0);
+    expect(box.value).toBe("draft and more");
   });
 
   it("keeps a fold with a key open or closed as the captain left it, and closes one without a key", () => {

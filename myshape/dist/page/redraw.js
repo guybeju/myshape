@@ -2,7 +2,7 @@
 // the focused input and its caret, and the opened <details>. The new part is
 // patched into the old one (dom.ts morph), so what did not change stays on
 // the page untouched, and with it the scroll position.
-import { morph } from "./dom.js";
+import { isKept, morph } from "./dom.js";
 /** The keys of the opened <details> under `root`. */
 export function openedIn(root) {
     return [...root.querySelectorAll("details[open][data-key]")].map((element) => element.getAttribute("data-key") ?? "");
@@ -12,23 +12,46 @@ export function reopen(root, opened) {
     for (const key of opened)
         root.querySelector(`details[data-key="${CSS.escape(key)}"]`)?.setAttribute("open", "");
 }
-/** Makes `root` show `children`, keeping focus, caret and open folds as they were. */
+/** Whether `element`, focused before a redraw and still on the page, stands for what it did. */
+function standsForSame(root, element, key) {
+    if (!element.isConnected)
+        return false;
+    if (key === null)
+        return isKept(element);
+    return root.querySelector(`[data-key="${CSS.escape(key)}"]`) === element;
+}
+/**
+ * Makes `root` show `children`, keeping focus, selection and open folds as
+ * they were. A focused element that still stands for the same thing (a kept
+ * text box or menu) is left alone, so typing, an input method's composition
+ * and an open menu go on; one a new element replaced passes its focus and
+ * selection to it; a patched one that may now stand for something else (a
+ * button of the next card) loses focus, as on a page built anew.
+ */
 export function redraw(root, children) {
-    const focused = document.activeElement;
-    const focusKey = focused?.getAttribute("data-key") ?? null;
-    const caret = focusKey === null ? null : (focused?.selectionStart ?? null);
+    const active = document.activeElement;
+    const focused = active instanceof HTMLElement && root.contains(active) ? active : null;
+    const key = focused?.getAttribute("data-key") ?? null;
+    const box = focused;
+    const selection = key === null ? null : [box?.selectionStart ?? null, box?.selectionEnd ?? null];
     const opened = openedIn(root);
     morph(root, children);
     reopen(root, opened);
-    if (focusKey === null) {
-        // A patched element may now stand for something else (a button of the next card):
-        // drop its focus, as a page built anew did.
-        if (focused !== null && root.contains(focused))
+    if (focused === null)
+        return;
+    if (standsForSame(root, focused, key)) {
+        if (document.activeElement !== focused)
+            focused.focus();
+        return;
+    }
+    if (key === null) {
+        if (focused.isConnected)
             focused.blur();
         return;
     }
-    const input = root.querySelector(`[data-key="${CSS.escape(focusKey)}"]`);
+    const input = root.querySelector(`[data-key="${CSS.escape(key)}"]`);
     input?.focus();
-    if (caret !== null)
-        input?.setSelectionRange(caret, caret);
+    const [start, end] = selection ?? [null, null];
+    if (start !== null && start !== undefined)
+        input?.setSelectionRange(start, end ?? start);
 }

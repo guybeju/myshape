@@ -145,7 +145,7 @@ function memberRow(view: View, actions: Actions, member: StallMember): Child {
   const reasons = member.states.map((state) => STATE_WORDS[state] ?? state).join("、");
   return h(
     "div",
-    { class: "row" },
+    { class: "row", "data-key": `member:${member.home ?? ""}/${member.id}` },
     h(
       "span",
       { class: "grow" },

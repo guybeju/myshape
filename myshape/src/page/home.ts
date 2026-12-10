@@ -93,7 +93,7 @@ export function mergeConfirm(page: Page, view: View, actions: Actions, key: stri
 function unsortedRow(view: View, actions: Actions, agent: AgentView): Child {
   return h(
     "div",
-    { class: "row" },
+    { class: "row", "data-key": `row:${agent.home}/${agent.task}` },
     h(
       "span",
       { class: "grow" },

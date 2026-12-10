@@ -432,7 +432,7 @@ export function todoCard(
   const key = `todo:${todo.task}`;
   return h(
     "div",
-    { class: "card todo", "data-todo": todo.task },
+    { class: "card todo", "data-todo": todo.task, "data-key": `card:${key}` },
     h(
       "div",
       { class: "meta" },
@@ -471,7 +471,7 @@ export function holdCard(
   const askTyped = (): void => ask(page.drafts.get(draftKey) ?? "", "文字作答");
   return h(
     "div",
-    { class: "card" },
+    { class: "card", "data-key": `card:${key}` },
     holdMeta(view, actions, hold, showTopic),
     h("b", {}, hold.title),
     h("pre", { class: "q" }, hold.question),
