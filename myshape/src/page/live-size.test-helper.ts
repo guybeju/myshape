@@ -207,7 +207,7 @@ export function liveSizeInput(round = 0, burst = 0): ViewInput {
     summaries: summaries(homes),
     nowMs: NOW,
     staleMs: 180_000,
-    label: "firstmate",
+    label: "aggregator",
   };
 }
 
@@ -232,7 +232,7 @@ export function liveSizeView(round = 0, burst = 0): View {
       binding: null,
       confirm: [],
       name: null,
-      label: "firstmate",
+      label: "aggregator",
       update_hint: null,
     },
   } as unknown as View;
