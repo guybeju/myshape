@@ -10,7 +10,7 @@ import type {
   UpdateView,
 } from "#board/view.js";
 import type { RecentChange } from "#board/oversight.js";
-import { h } from "./dom.js";
+import { h, reuse } from "./dom.js";
 import type { Child } from "./dom.js";
 import { BAD_WRITES, LIGHT_LABEL, QUEUES, WRITE_LABEL, agentName } from "./state.js";
 import type { Actions, Page, View, WriteView } from "./state.js";
@@ -174,24 +174,47 @@ function holdMeta(view: View, actions: Actions, hold: HoldView, showTopic: boole
   );
 }
 
-/** A menu that files one task of one home under the chosen topic, by a tag write. */
+/** What choosing a topic in each file menu does, as of the render that last placed it. */
+const menuChoices = new WeakMap<HTMLElement, (topic: string) => void>();
+
+/**
+ * A menu that files one task of one home under the chosen topic, by a tag
+ * write. It holds one option per topic, so it is kept between renders while
+ * the topics and their names stay the same (dom.ts reuse).
+ */
 export function fileMenu(
   view: View,
   actions: Actions,
   target: { home: string; task: string },
   words: string,
 ): Child {
-  const choose = (event: Event): void => {
-    const topic = (event.target as HTMLSelectElement).value;
-    if (topic !== "") actions.tag(target.home, target.task, topic);
+  const ids = QUEUES.flatMap((queue) => view.queues[queue]);
+  const names = ids.map((id) => topicName(view, id));
+  const build = (): HTMLElement => {
+    const select = h(
+      "select",
+      {
+        class: "auto",
+        onchange: (event) => {
+          const topic = (event.target as HTMLSelectElement).value;
+          if (topic !== "") menuChoices.get(select)?.(topic);
+        },
+      },
+      h("option", { value: "" }, words),
+      ids.map((id, index) => h("option", { value: id }, names[index])),
+    );
+    return select;
   };
-  return h(
-    "select",
-    { class: "auto", onchange: choose },
-    h("option", { value: "" }, words),
-    QUEUES.flatMap((queue) => view.queues[queue]).map((id) =>
-      h("option", { value: id }, topicName(view, id)),
-    ),
+  const refresh = (menu: HTMLElement): void => {
+    menuChoices.set(menu, (topic) => actions.tag(target.home, target.task, topic));
+    // A kept menu shows its prompt again, as a new one does.
+    (menu as HTMLSelectElement).value = "";
+  };
+  return reuse(
+    `file-menu:${target.home}\t${target.task}`,
+    JSON.stringify([words, ids, names]),
+    build,
+    refresh,
   );
 }
 
@@ -242,18 +265,21 @@ function copyCommand(command: string, block: HTMLElement, button: HTMLElement): 
   );
 }
 
-/** One command in its own block, with a button that copies exactly that command. */
+/**
+ * One command in its own block, with a button that copies exactly that
+ * command. The button finds the block on the page itself: a render keeps the
+ * page's own block and drops the one it built.
+ */
 function commandBlock(command: string): Child {
-  const block = h("pre", { class: "cmd" }, command);
+  const copy = (event: Event): void => {
+    const button = event.currentTarget as HTMLElement;
+    copyCommand(command, button.previousElementSibling as HTMLElement, button);
+  };
   return h(
     "div",
     { class: "cmd-row" },
-    block,
-    h(
-      "button",
-      { onclick: (event) => copyCommand(command, block, event.currentTarget as HTMLElement) },
-      "複製指令",
-    ),
+    h("pre", { class: "cmd" }, command),
+    h("button", { onclick: copy }, "複製指令"),
   );
 }
 

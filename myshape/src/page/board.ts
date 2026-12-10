@@ -5,7 +5,7 @@ import type { CardOrder } from "#board/hashtags.js";
 import type { Queue } from "#board/topics.js";
 import { getJson, postJson, takeToken, tokenInHash } from "./api.js";
 import type { Reply } from "./api.js";
-import { h, replaceChildren } from "./dom.js";
+import { h, morph, replaceChildren } from "./dom.js";
 import { dropPlace } from "./drop.js";
 import type { Listing, Place, Slot, Target } from "./drop.js";
 import { frame } from "./frame.js";
@@ -79,14 +79,24 @@ function uiState(): { focusKey: string | null; caret: number | null; opened: str
   };
 }
 
-/** Redraws the page, keeping the focused input, its caret, and any opened <details>. */
+/**
+ * Redraws the page, keeping the focused input, its caret, and any opened
+ * <details>. The new page is patched into the old one (dom.ts morph), so what
+ * did not change stays on the page untouched.
+ */
 function render(): void {
   if (dragged !== null) return;
   const { focusKey, caret, opened } = uiState();
-  replaceChildren(app, frame(page, actions));
+  const focused = document.activeElement;
+  morph(app, frame(page, actions));
   for (const key of opened)
     app.querySelector(`details[data-key="${CSS.escape(key)}"]`)?.setAttribute("open", "");
-  if (focusKey === null) return;
+  if (focusKey === null) {
+    // A patched element may now stand for something else (a button of the next card):
+    // drop its focus, as a page built anew did.
+    if (focused instanceof HTMLElement && app.contains(focused)) focused.blur();
+    return;
+  }
   const input = app.querySelector<HTMLInputElement>(`[data-key="${CSS.escape(focusKey)}"]`);
   input?.focus();
   if (caret !== null) input?.setSelectionRange(caret, caret);
@@ -140,15 +150,20 @@ function accept(view: View): void {
   }
 }
 
-/** One failed poll; after a few in a row the page says the board is not answering. */
-function pollFailed(): void {
+/**
+ * One failed poll; after a few in a row the page says the board is not
+ * answering. Returns whether it redrew the page.
+ */
+function pollFailed(): boolean {
   failures += 1;
-  if (failures < FAILURES_BEFORE_DOWN || page.down) return;
+  if (failures < FAILURES_BEFORE_DOWN || page.down) return false;
   page.down = true;
   render();
+  return true;
 }
 
-function pollAnswered(reply: Reply): void {
+/** Takes in one poll's reply; returns whether it redrew the page. */
+function pollAnswered(reply: Reply): boolean {
   failures = 0;
   const changed = reply.data["changed"] === true;
   const redraw = changed || page.down || reply.status === 401;
@@ -156,15 +171,17 @@ function pollAnswered(reply: Reply): void {
   page.tokenBad = reply.status === 401;
   if (changed) accept(reply.data as unknown as View);
   if (redraw) render();
+  return redraw;
 }
 
-async function poll(): Promise<void> {
-  if (page.tokenBad || document.hidden) return;
+/** Asks the board for what changed; returns whether the page was redrawn. */
+async function poll(): Promise<boolean> {
+  if (page.tokenBad || document.hidden) return false;
   const version = page.view === null ? "" : `${page.view.boot_id}:${page.view.version}`;
   try {
-    pollAnswered(await getJson(token, `state?v=${encodeURIComponent(version)}`));
+    return pollAnswered(await getJson(token, `state?v=${encodeURIComponent(version)}`));
   } catch {
-    pollFailed();
+    return pollFailed();
   }
 }
 
@@ -187,8 +204,8 @@ async function post(
   page.tokenBad = reply.status === 401;
   page.notice =
     reply.status === 200 ? null : String(reply.data["message"] ?? "看板拒絕了這個操作。");
-  await poll();
-  render();
+  // The poll redraws when the board changed; otherwise the notice still needs a redraw.
+  if (!(await poll())) render();
   return reply.status === 200 ? reply.data : null;
 }
 

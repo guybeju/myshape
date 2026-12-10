@@ -5,29 +5,83 @@ import { vi } from "vitest";
 
 export class FakeNode {
   readonly childNodes: FakeNode[] = [];
+  parentNode: FakeNode | null = null;
+  /** Set on the node that stands for the page's document; every node under it is connected. */
+  isDocument = false;
+  get isConnected(): boolean {
+    return this.isDocument || (this.parentNode?.isConnected ?? false);
+  }
+  get lastChild(): FakeNode | null {
+    return this.childNodes.at(-1) ?? null;
+  }
+  /** How many times a node left this one, so a test can tell a kept node was never taken out. */
+  removals = 0;
+  private detach(child: FakeNode): void {
+    const parent = child.parentNode;
+    if (parent === null) return;
+    parent.childNodes.splice(parent.childNodes.indexOf(child), 1);
+    parent.removals += 1;
+    child.parentNode = null;
+  }
   appendChild(child: FakeNode): FakeNode {
-    this.childNodes.push(child);
+    return this.insertBefore(child, null);
+  }
+  insertBefore(child: FakeNode, before: FakeNode | null): FakeNode {
+    this.detach(child);
+    const at = before === null ? this.childNodes.length : this.childNodes.indexOf(before);
+    this.childNodes.splice(at, 0, child);
+    child.parentNode = this;
+    return child;
+  }
+  replaceChild(child: FakeNode, old: FakeNode): FakeNode {
+    this.insertBefore(child, old);
+    this.detach(old);
+    return old;
+  }
+  removeChild(child: FakeNode): FakeNode {
+    this.detach(child);
     return child;
   }
 }
 
 export class FakeText extends FakeNode {
-  constructor(readonly data: string) {
+  readonly nodeType = 3;
+  constructor(public data: string) {
     super();
   }
 }
 
+export class FakeComment extends FakeNode {
+  readonly nodeType = 8;
+}
+
 export class FakeElement extends FakeNode {
-  className = "";
+  readonly nodeType = 1;
   readonly attributes = new Map<string, string>();
   constructor(readonly tagName: string) {
     super();
+  }
+  /** The class attribute, as a real element reflects it. */
+  get className(): string {
+    return this.attributes.get("class") ?? "";
+  }
+  set className(value: string) {
+    this.attributes.set("class", value);
   }
   setAttribute(name: string, value: string): void {
     this.attributes.set(name, value);
   }
   getAttribute(name: string): string | null {
     return this.attributes.get(name) ?? null;
+  }
+  hasAttribute(name: string): boolean {
+    return this.attributes.has(name);
+  }
+  removeAttribute(name: string): void {
+    this.attributes.delete(name);
+  }
+  getAttributeNames(): string[] {
+    return [...this.attributes.keys()];
   }
   readonly listeners = new Map<string, (event: unknown) => void>();
   addEventListener(name: string, listener: (event: unknown) => void): void {
@@ -45,6 +99,7 @@ export function stubDocument(): void {
   vi.stubGlobal("document", {
     createElement: (tag: string) => new FakeElement(tag),
     createTextNode: (data: string) => new FakeText(data),
+    createComment: () => new FakeComment(),
   });
 }
 

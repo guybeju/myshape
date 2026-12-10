@@ -1,7 +1,7 @@
 // The page around the content: header, the banners that say what is wrong, and
 // the choice between the home page and a topic page. The programs waiting for
 // the captain's confirmation go to the home page's 更多 tab.
-import { h } from "./dom.js";
+import { h, startRender } from "./dom.js";
 import { hasFilter } from "./filter.js";
 import { home } from "./home.js";
 import { currentTopic } from "./state.js";
@@ -112,6 +112,7 @@ function content(page, view, actions, topic) {
         : topicPage(page, view, actions, topic);
 }
 export function frame(page, actions) {
+    startRender();
     const topic = currentTopic();
     return [
         header(page, actions, topic),

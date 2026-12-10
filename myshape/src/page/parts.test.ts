@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TodoView, UpdateView } from "#board/view.js";
-import { outline, stubDocument } from "./fake-dom.test-helper.js";
+import { startRender } from "./dom.js";
+import { FakeElement, outline, stubDocument, textOf } from "./fake-dom.test-helper.js";
 import type { FakeNode } from "./fake-dom.test-helper.js";
-import { ledgerLabel, todoCard } from "./parts.js";
+import { fileMenu, ledgerLabel, todoCard } from "./parts.js";
 import type { Actions, Page, View } from "./state.js";
 
 function line(event: string, extra: Partial<UpdateView> = {}): UpdateView {
@@ -113,5 +114,88 @@ describe("a hands-on card", () => {
       '        button "複製指令"',
       ...BUTTONS,
     ]);
+  });
+});
+
+describe("the menu that files a task under a topic", () => {
+  beforeEach(() => {
+    stubDocument();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const view = (names: Record<string, string>): View =>
+    ({
+      topics: Object.fromEntries(
+        Object.entries(names).map(([id, name]) => [id, { name, goal: "", status: "confirmed" }]),
+      ),
+      queues: { high: Object.keys(names), normal: [], later: [] },
+    }) as unknown as View;
+  const target = { home: "main", task: "t1" };
+  const menu = (shown: View, actions: Actions, task = target): FakeElement =>
+    fileMenu(shown, actions, task, "歸併到…") as unknown as FakeElement;
+  const choose = (element: FakeElement, value: string): void => {
+    element.listeners.get("change")?.({ target: { value } });
+  };
+
+  it("is the same element on the next render while the topics are the same, back on its prompt", () => {
+    const actions = { tag: vi.fn() } as unknown as Actions;
+    startRender();
+    const first = menu(view({ a: "Alpha", b: "Beta" }), actions);
+    (first as unknown as { value: string }).value = "b";
+    startRender();
+    const second = menu(view({ a: "Alpha", b: "Beta" }), actions);
+    expect(second).toBe(first);
+    expect((second as unknown as { value: string }).value).toBe("");
+    expect(textOf(second)).toBe("歸併到…AlphaBeta");
+  });
+
+  it("is built again, with the new names, once a topic is renamed, added or moved", () => {
+    const actions = { tag: vi.fn() } as unknown as Actions;
+    startRender();
+    const first = menu(view({ a: "Alpha", b: "Beta" }), actions);
+    startRender();
+    const renamed = menu(view({ a: "Alpha", b: "Bravo" }), actions);
+    expect(renamed).not.toBe(first);
+    expect(textOf(renamed)).toBe("歸併到…AlphaBravo");
+    startRender();
+    expect(textOf(menu(view({ b: "Bravo", a: "Alpha", c: "Gamma" }), actions))).toBe(
+      "歸併到…BravoAlphaGamma",
+    );
+  });
+
+  it("files the task through the actions of the latest render, and ignores the prompt", () => {
+    const old = { tag: vi.fn() } as unknown as Actions;
+    const latest = { tag: vi.fn() } as unknown as Actions;
+    startRender();
+    menu(view({ a: "Alpha" }), old);
+    startRender();
+    const kept = menu(view({ a: "Alpha" }), latest);
+    choose(kept, "");
+    choose(kept, "a");
+    expect(old.tag).not.toHaveBeenCalled();
+    expect(latest.tag).toHaveBeenCalledExactlyOnceWith("main", "t1", "a");
+  });
+
+  it("gives a task shown twice in one render two menus, and each task its own", () => {
+    const actions = { tag: vi.fn() } as unknown as Actions;
+    startRender();
+    const once = menu(view({ a: "Alpha" }), actions);
+    const twice = menu(view({ a: "Alpha" }), actions);
+    const other = menu(view({ a: "Alpha" }), actions, { home: "main", task: "t2" });
+    expect(twice).not.toBe(once);
+    expect(other).not.toBe(once);
+    choose(other, "a");
+    expect(actions.tag).toHaveBeenCalledExactlyOnceWith("main", "t2", "a");
+  });
+
+  it("is built again after a render that did not show it", () => {
+    const actions = { tag: vi.fn() } as unknown as Actions;
+    startRender();
+    const first = menu(view({ a: "Alpha" }), actions);
+    startRender();
+    startRender();
+    expect(menu(view({ a: "Alpha" }), actions)).not.toBe(first);
   });
 });
