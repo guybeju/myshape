@@ -170,18 +170,25 @@ export function createController(token, screen) {
     }
     /**
      * Sends a change to the board. The page answers the click at once: the
-     * caller's change to the state (optimistic.ts) and 送出中… show in one
-     * redraw, and the board's next reply takes their place. Returns the reply's
-     * data when the board accepted it.
+     * change as `shows` draws it in the view (optimistic.ts) and 送出中… show in
+     * one redraw, and the board's next reply takes their place; a change the
+     * board did not take leaves the view as it was. Returns the reply's data
+     * when the board accepted it.
      */
-    async function post(path, body) {
+    async function post(path, body, shows) {
         if (page.down) {
             screen.toast("看板服務沒有回應，這次沒有送出。");
             return null;
         }
+        const before = page.view;
+        const shown = shows === undefined || before === null ? before : shows(before);
+        page.view = shown;
         const sent = send(path, body);
         screen.draw();
         const reply = await sent;
+        // The board did not take the change: it comes off the page, unless a poll's reply replaced it already.
+        if (reply?.status !== 200 && page.view === shown)
+            page.view = before;
         if (reply === null) {
             screen.toast("連不上看板服務，這次沒有送出。");
             if (!(await poll()))
@@ -276,10 +283,9 @@ export function createController(token, screen) {
         },
         move: (topic, queue, anchor) => {
             const from = queueOf(topic);
-            if (page.view !== null)
-                page.view = withMove(page.view, topic, queue, anchor);
             const where = "last" in anchor ? {} : anchor;
-            void post("topics/move", { id: topic, queue, ...where }).then((data) => {
+            const shows = (view) => withMove(view, topic, queue, anchor);
+            void post("topics/move", { id: topic, queue, ...where }, shows).then((data) => {
                 if (data !== null)
                     moveFeedback(from, queue);
             });
@@ -332,9 +338,8 @@ export function createController(token, screen) {
         message: (topic, key) => void sendDraft("messages", { topic }, key),
         direct: (home, task, key) => void sendDraft("direct", { home, task }, key),
         tag: (home, task, topic) => {
-            if (page.view !== null)
-                page.view = withAgentTopic(page.view, home, task, topic);
-            void post("agents/tag", { home, task, topic });
+            const shows = (view) => withAgentTopic(view, home, task, topic);
+            void post("agents/tag", { home, task, topic }, shows);
         },
         resend: (write) => {
             if (write.state === "unknown")
@@ -344,9 +349,8 @@ export function createController(token, screen) {
         },
         ignore: (write) => void post("writes/ignore", { write_id: write.id }),
         send: (path, body) => {
-            if (path === "cards/snooze" && page.view !== null)
-                page.view = withSnooze(page.view, body, Date.now());
-            void post(path, body);
+            const shows = (view) => withSnooze(view, body, Date.now());
+            void post(path, body, path === "cards/snooze" ? shows : undefined);
         },
         setFilter,
         setTab,
