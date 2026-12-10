@@ -100,9 +100,9 @@ claude-agg.
   `myshape.sh schedule close <key> done|skipped --note <one line>`.
 - On `schedule.missed` (the board was not running through an occurrence,
   so there is nothing to take or close): when its `occurrence.rt` is
-  `soft-rt` and its `occurrence.expires_at` has not passed, do the topic's
-  work once now; otherwise write a `report` summary, on a task tagged to the
-  topic, that says it was missed.
+  `soft-rt`, do the topic's work once now, unless its `occurrence.expires_at`
+  has passed (then do nothing); when it is `hard-rt` or `none`, write a
+  `report` summary, on a task tagged to the topic, that says it was missed.
 - Run `schedule take` and `schedule close` yourself; add, edit, pause, resume,
   skip, change the rt of or delete a schedule only when the user asks.
 
