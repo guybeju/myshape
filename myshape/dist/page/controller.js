@@ -2,6 +2,7 @@ import { getJson, postJson, tokenInHash } from "./api.js";
 import { NO_FILTER, filterHash, parseFilterHash, parseTab, viewFilter } from "./filter.js";
 import { ORDER_KEY, parseOrder } from "./sort.js";
 import { QUEUES, agentName, currentTopic, setAgentLabel } from "./state.js";
+import { boundShown } from "./bound.js";
 import { withAgentTopic, withMove, withSnooze } from "./optimistic.js";
 const NOTIFY_SECONDS = 30;
 const FAILURES_BEFORE_DOWN = 3;
@@ -93,21 +94,30 @@ export function createController(token, screen) {
             screen.draw();
         return drawn;
     }
-    /** Asks the board for what changed; returns whether the page was redrawn. */
-    async function poll() {
-        if (page.tokenBad || document.hidden)
-            return false;
+    /**
+     * Asks the board for what changed and takes it in. Returns whether the page
+     * was redrawn, or null when the board could not be reached.
+     */
+    async function readState() {
         const topic = currentTopic() ?? "";
         const version = page.view === null || page.updatesOf !== topic
             ? ""
             : `${page.view.boot_id}:${page.view.version}`;
+        const query = `v=${encodeURIComponent(version)}&topic=${encodeURIComponent(topic)}`;
+        let reply;
         try {
-            const query = `v=${encodeURIComponent(version)}&topic=${encodeURIComponent(topic)}`;
-            return pollAnswered(await getJson(token, `state?${query}`), topic);
+            reply = await getJson(token, `state?${query}`);
         }
         catch {
-            return pollFailed();
+            return null;
         }
+        return pollAnswered(reply, topic);
+    }
+    /** Asks the board for what changed; returns whether the page was redrawn. */
+    async function poll() {
+        if (page.tokenBad || document.hidden)
+            return false;
+        return (await readState()) ?? pollFailed();
     }
     /** Whether the open topic page needs updates the page does not hold yet. */
     function lacksTopicUpdates() {
@@ -120,8 +130,10 @@ export function createController(token, screen) {
      * code is here.
      */
     const SHOWS_REPLY = new Set(["hashtags/rename", "hashtags/merge", "hashtags/delete"]);
-    /** The board's codes still on their way, by the key of the step they confirm. */
-    const codes = new Map();
+    /** Each step's code from the board, null when the board refused it. */
+    const codes = new WeakMap();
+    /** The step last asked for at each key, until cancelled: only its code shows a step that waits for it. */
+    const asking = new Map();
     /**
      * Asks the board for the code that confirms `asked`, and puts it in the step.
      * A refusal takes the step off the page and says why, as a refused request
@@ -149,11 +161,53 @@ export function createController(token, screen) {
         asked.confirm = confirm;
         asked.expiresAt = Number(reply.data["expires_at"]);
         asked.data = reply.data;
-        if (SHOWS_REPLY.has(asked.path) && codes.get(key) !== undefined)
+        const shows = SHOWS_REPLY.has(asked.path);
+        if (shows && asking.get(key) === asked)
             page.pending.set(key, asked);
-        if (SHOWS_REPLY.has(asked.path) || noticeBefore !== null)
+        if (shows || noticeBefore !== null)
             screen.draw();
         return confirm;
+    }
+    /**
+     * Whether the board, read now that the code is here, still shows what the
+     * step showed when the captain confirmed it (`shown`, bound.ts): the page
+     * drew the step from its own view, which can be older than the code, and
+     * the code binds the board as it was when issued. Says why when not.
+     */
+    async function stillShows(step, shown) {
+        if (shown === null)
+            return true;
+        if ((await readState()) === null) {
+            page.notice = "連不上看板服務，這次沒有送出。";
+            return false;
+        }
+        if (boundShown(page.view, step) === shown)
+            return true;
+        page.notice = "確認之後，看板上的這一項變了，這次沒有送出；請看過之後再確認一次。";
+        return false;
+    }
+    /**
+     * Sends the second step of `step`, confirmed at `key` while the page showed
+     * `shown`, once its code is here and the board still shows the same.
+     */
+    async function redeem(key, step, shown) {
+        let confirm;
+        try {
+            confirm = step.confirm ?? (await codes.get(step)) ?? null;
+            if (confirm !== null && !(await stillShows(step, shown)))
+                confirm = null;
+        }
+        finally {
+            page.sending -= 1;
+        }
+        if (confirm === null) {
+            screen.draw();
+            return;
+        }
+        const data = await post(step.path, { ...step.body, confirm });
+        if (data !== null && key.startsWith("answer:"))
+            page.drafts.delete(key.replace("answer:", "answer-text:"));
+        screen.draw();
     }
     /** The board's reply to a change, or null when it could not be reached. */
     async function send(path, body) {
@@ -296,8 +350,8 @@ export function createController(token, screen) {
                 return;
             }
             const asked = { path, body, confirm: null, expiresAt: Infinity, data: {} };
-            const code = askForCode(key, asked);
-            codes.set(key, code);
+            asking.set(key, asked);
+            codes.set(asked, askForCode(key, asked));
             // The second step shows at once; the board's code comes while the captain reads it.
             if (SHOWS_REPLY.has(path))
                 return;
@@ -308,30 +362,19 @@ export function createController(token, screen) {
             const pending = page.pending.get(key);
             if (pending === undefined)
                 return;
+            const shown = boundShown(page.view, pending);
             page.pending.delete(key);
             page.panel = null;
             // The step leaves the page at once, with 送出中… until the board answers.
             page.sending += 1;
             screen.draw();
-            const code = pending.confirm ?? null;
-            void (code === null ? (codes.get(key) ?? Promise.resolve(null)) : Promise.resolve(code)).then(async (confirm) => {
-                page.sending -= 1;
-                codes.delete(key);
-                if (confirm === null) {
-                    screen.draw();
-                    return;
-                }
-                const data = await post(pending.path, { ...pending.body, confirm });
-                if (data !== null && key.startsWith("answer:"))
-                    page.drafts.delete(key.replace("answer:", "answer-text:"));
-                screen.draw();
-            });
+            void redeem(key, pending, shown);
         },
         cancel: (key) => {
             if (key === "notice")
                 page.notice = null;
             page.pending.delete(key);
-            codes.delete(key);
+            asking.delete(key);
             screen.draw();
         },
         claim: (task) => void post("todos/claim", { task }),

@@ -1,5 +1,5 @@
-// The page's controls that wait on the board (controller.ts): the changes the
-// page shows before the board answers.
+// The page's controls that wait on the board (controller.ts): the two steps of
+// a confirmation, and the changes the page shows before the board answers.
 // The board is a fake that answers each request only when the test says so.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createController } from "./controller.js";
@@ -119,6 +119,255 @@ async function reply(path: string, status: number, data: Record<string, unknown>
 function state(view: View | null): Promise<void> {
   return reply("state", 200, view === null ? { changed: false } : { changed: true, ...view });
 }
+
+function code(name = "code"): Record<string, unknown> {
+  return { ok: true, confirm: name, expires_at: Date.now() + 60_000 };
+}
+
+/** The second steps sent with a code. */
+function confirmed(): string[] {
+  return sent.filter((line) => line.includes('"confirm"'));
+}
+
+interface BoundCase {
+  name: string;
+  key: string;
+  path: string;
+  body: Record<string, unknown>;
+  /** The board as it is once the code is issued, differing in what the step showed. */
+  after: View;
+}
+
+/** Steps whose code binds what the board reads itself, not only what the request names (api.ts). */
+const BOUND: BoundCase[] = [
+  {
+    name: "a program's confirmation, its SHA-256 changed",
+    key: `program:${PROGRAM.path}`,
+    path: "programs/confirm",
+    body: { role: "feed" },
+    after: board({
+      aggregator: {
+        label: "agg",
+        connected: true,
+        confirm: [{ ...PROGRAM, sha256: "b".repeat(64) }],
+      },
+    }),
+  },
+  {
+    name: "a program's confirmation, the binding naming another program",
+    key: `program:${PROGRAM.path}`,
+    path: "programs/confirm",
+    body: { role: "feed" },
+    after: board({
+      aggregator: {
+        label: "agg",
+        connected: true,
+        confirm: [{ ...PROGRAM, path: "/agg/other.mjs" }],
+      },
+    }),
+  },
+  {
+    name: "an answer, the question rewritten",
+    key: "answer:main/t1",
+    path: "holds/answer",
+    body: { home: "main", task: "t1", answer: "好", label: "好" },
+    after: board({ holds: [{ ...HOLD, question: "要捨棄嗎？" }] }),
+  },
+  {
+    name: "an answer, what answering does changed",
+    key: "answer:main/t1",
+    path: "holds/answer",
+    body: { home: "main", task: "t1", answer: "好", label: "好" },
+    after: board({ holds: [{ ...HOLD, on_answer: "close" }] }),
+  },
+  {
+    name: "a schedule's deletion, the schedule made anew",
+    key: "schedule-delete:a",
+    path: "schedules/delete",
+    body: { topic: "a" },
+    after: board({ schedules: { series: [{ id: "s2", topic: "a" }] } }),
+  },
+];
+
+describe("a confirmation step whose code binds what the board reads itself", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each(BOUND)(
+    "$name: sends nothing when the board shows another once the code is here",
+    async ({ key, path, body, after }) => {
+      const control = start();
+      control.actions.ask(key, path, body);
+      await reply(path, 200, code());
+      control.actions.confirm(key);
+      await settle();
+      await state(after);
+      expect(confirmed()).toEqual([]);
+      expect(control.page.notice).toMatch(/變了/);
+      expect(control.page.sending).toBe(0);
+    },
+  );
+
+  it.each(BOUND)(
+    "$name: pressed before the code comes, sends nothing when the board shows another",
+    async ({ key, path, body, after }) => {
+      const control = start();
+      control.actions.ask(key, path, body);
+      control.actions.confirm(key);
+      await reply(path, 200, code());
+      await state(after);
+      expect(confirmed()).toEqual([]);
+      expect(control.page.notice).toMatch(/變了/);
+    },
+  );
+
+  it.each(BOUND)(
+    "$name: sends the code when the board still shows what the step showed",
+    async ({ key, path, body }) => {
+      const control = start();
+      control.actions.ask(key, path, body);
+      control.actions.confirm(key);
+      await reply(path, 200, code());
+      await state(null);
+      expect(confirmed()).toEqual([`POST ${path} ${JSON.stringify({ ...body, confirm: "code" })}`]);
+    },
+  );
+
+  it("sends nothing when the board cannot be read once the code is here", async () => {
+    const control = start();
+    control.actions.ask("answer:main/t1", "holds/answer", {
+      home: "main",
+      task: "t1",
+      answer: "好",
+    });
+    control.actions.confirm("answer:main/t1");
+    await reply("holds/answer", 200, code());
+    waiting("state").fail();
+    await settle();
+    expect(confirmed()).toEqual([]);
+    expect(control.page.notice).toMatch(/連不上/);
+    expect(control.page.sending).toBe(0);
+  });
+
+  it("sends a step whose code binds only what the request names without reading the board first", async () => {
+    const control = start();
+    control.actions.ask("merge:a", "topics/merge", { from: "a", into: "b" });
+    await reply("topics/merge", 200, code());
+    control.actions.confirm("merge:a");
+    await settle();
+    expect(confirmed()).toEqual(['POST topics/merge {"from":"a","into":"b","confirm":"code"}']);
+  });
+});
+
+describe("the two steps of a confirmation", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const DROP = { task: "t9", answer: "不做了" };
+
+  it("shows the step at once and takes in its code when it comes", async () => {
+    const control = start();
+    control.actions.ask("todo:t9", "todos/drop", DROP);
+    expect(control.page.pending.get("todo:t9")?.confirm).toBeNull();
+    const expiresAt = Date.now() + 60_000;
+    await reply("todos/drop", 200, { ok: true, confirm: "code", expires_at: expiresAt });
+    expect(control.page.pending.get("todo:t9")).toMatchObject({ confirm: "code", expiresAt });
+  });
+
+  it("takes the step off and says why when the board refuses the first step", async () => {
+    const control = start();
+    control.actions.ask("todo:t9", "todos/drop", DROP);
+    await reply("todos/drop", 409, { message: "這一項已經不在了。" });
+    expect(control.page.pending.has("todo:t9")).toBe(false);
+    expect(control.page.notice).toBe("這一項已經不在了。");
+  });
+
+  it("says the board could not be reached when the first step does not get there", async () => {
+    const control = start();
+    control.actions.ask("todo:t9", "todos/drop", DROP);
+    waiting("todos/drop").fail();
+    await settle();
+    expect(control.page.pending.has("todo:t9")).toBe(false);
+    expect(control.page.notice).toBe("連不上看板服務，這次沒有送出。");
+  });
+
+  it("takes the step off without a word when the board acted on the first step at once", async () => {
+    const control = start();
+    control.actions.ask("resend:w1", "writes/resend", { write_id: "w1" });
+    await reply("writes/resend", 200, { ok: true });
+    expect(control.page.pending.has("resend:w1")).toBe(false);
+    expect(control.page.notice).toBeNull();
+  });
+
+  it("sends nothing when the code is refused after the step was confirmed", async () => {
+    const control = start();
+    control.actions.ask("todo:t9", "todos/drop", DROP);
+    control.actions.confirm("todo:t9");
+    expect(control.page.sending).toBe(1);
+    await reply("todos/drop", 409, { message: "這一項已經不在了。" });
+    expect(confirmed()).toEqual([]);
+    expect(control.page.sending).toBe(0);
+    expect(control.page.notice).toBe("這一項已經不在了。");
+  });
+
+  it("sends the code a step confirmed before it came, once it comes", async () => {
+    const control = start();
+    control.actions.ask("todo:t9", "todos/drop", DROP);
+    control.actions.confirm("todo:t9");
+    expect(control.page.pending.has("todo:t9")).toBe(false);
+    await reply("todos/drop", 200, code());
+    expect(confirmed()).toEqual([
+      'POST todos/drop {"task":"t9","answer":"不做了","confirm":"code"}',
+    ]);
+  });
+
+  it("sends a step asked again on the same card while the first one waited for its code", async () => {
+    const control = start();
+    control.actions.ask("todo:t9", "todos/drop", DROP);
+    control.actions.confirm("todo:t9");
+    control.actions.ask("todo:t9", "todos/drop", { ...DROP, answer: "撤下" });
+    await reply("todos/drop", 200, code("first"));
+    control.actions.confirm("todo:t9");
+    await reply("todos/drop", 200, code("second"));
+    expect(confirmed()).toEqual([
+      'POST todos/drop {"task":"t9","answer":"不做了","confirm":"first"}',
+      'POST todos/drop {"task":"t9","answer":"撤下","confirm":"second"}',
+    ]);
+  });
+
+  it("drops a whole-hashtag step the captain cancelled before the board answered", async () => {
+    const control = start();
+    control.actions.ask("tag-rename:x", "hashtags/rename", { name: "x", to: "y" });
+    expect(control.page.pending.has("tag-rename:x")).toBe(false);
+    control.actions.cancel("tag-rename:x");
+    await reply("hashtags/rename", 200, { ...code(), topics: ["a"] });
+    expect(control.page.pending.has("tag-rename:x")).toBe(false);
+  });
+
+  it("shows the whole-hashtag step last asked for, whatever order the board answers in", async () => {
+    const control = start();
+    control.actions.ask("tag-rename:x", "hashtags/rename", { name: "x", to: "y" });
+    control.actions.ask("tag-rename:x", "hashtags/rename", { name: "x", to: "z" });
+    const [first, second] = open;
+    second?.answer(200, { ...code("z"), topics: ["a"] });
+    await settle();
+    first?.answer(200, { ...code("y"), topics: ["a"] });
+    await settle();
+    expect(control.page.pending.get("tag-rename:x")?.body).toEqual({ name: "x", to: "z" });
+  });
+
+  it("drops every step when the board restarted, and says so", async () => {
+    const control = start();
+    control.actions.ask("todo:t9", "todos/drop", DROP);
+    await reply("todos/drop", 200, code());
+    void control.poll();
+    await state(board({ boot_id: "boot2" }));
+    expect(control.page.pending.size).toBe(0);
+    expect(control.page.notice).toMatch(/重啟/);
+  });
+});
 
 interface ShownCase {
   name: string;
