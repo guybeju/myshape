@@ -9,6 +9,7 @@ import { h } from "./dom.js";
 import type { Child } from "./dom.js";
 import { NO_FILTER, cycleHashtag, isActive, owedOutside, viewFilter } from "./filter.js";
 import { snoozedAt } from "./snooze.js";
+import { awaitingEnableHidden } from "./schedules.js";
 import type { Filter } from "./filter.js";
 import { draftInput, recentCard, settingsTable, topicName } from "./parts.js";
 import { cardOrder } from "./sort.js";
@@ -151,13 +152,15 @@ function keywordRow(page: Page, view: View, actions: Actions): Child {
 export function owedLine(view: View, actions: Actions, shown: Map<string, string[]> | null): Child {
   if (shown === null) return null;
   const owed = owedOutside(view, shown, snoozedAt(view, Date.now()));
+  const enable = awaitingEnableHidden(view.schedules, view.topics, shown);
   const parts = [
     `等你決定 ${owed.decide}`,
     ...(owed.handsOn > 0 ? [`要你動手 ${owed.handsOn}`] : []),
+    ...(enable > 0 ? [`等你按啟用 ${enable}`] : []),
   ];
   return h(
     "p",
-    { class: owed.decide + owed.handsOn > 0 ? "owed red" : "owed" },
+    { class: owed.decide + owed.handsOn + enable > 0 ? "owed red" : "owed" },
     h(
       "button",
       { class: "link", onclick: () => actions.setFilter(NO_FILTER) },

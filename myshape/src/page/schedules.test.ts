@@ -3,6 +3,7 @@ import type { NowEntry, ScheduleCard } from "#board/schedule-view.js";
 import { DEFAULT_SETTINGS } from "#board/schedules.js";
 import {
   awaitingEnableCount,
+  awaitingEnableHidden,
   enableLabel,
   flipDay,
   formBody,
@@ -120,6 +121,32 @@ describe("the schedules by topic", () => {
       card({ id: "c", awaiting_enable: true }),
     ];
     expect(awaitingEnableCount({ series })).toBe(2);
+  });
+
+  it("counts the schedules waiting for 啟用 that the filter hides, none of an archived topic", () => {
+    const series = [
+      card({ id: "a", topic: "live", awaiting_enable: true }),
+      card({ id: "b", topic: "hidden", awaiting_enable: true }),
+      card({ id: "c", topic: "quiet" }),
+      card({ id: "d", topic: "old", awaiting_enable: true }),
+      card({ id: "e", topic: "gone", awaiting_enable: true }),
+    ];
+    const topics = {
+      live: { status: "confirmed" },
+      hidden: { status: "confirmed" },
+      quiet: { status: "confirmed" },
+      old: { status: "archived" },
+    };
+    expect(awaitingEnableHidden({ series }, topics, null)).toBe(0);
+    expect(awaitingEnableHidden({ series }, topics, new Map([["live", []]]))).toBe(2);
+    expect(awaitingEnableHidden({ series }, topics, new Map())).toBe(3);
+    const all = new Map(["live", "hidden", "quiet", "old", "gone"].map((id) => [id, []]));
+    expect(awaitingEnableHidden({ series }, topics, all)).toBe(0);
+    for (const shown of [new Map([["live", []]]), new Map(), all]) {
+      const listed = awaitingEnableCount({ series: listedSeries({ series }, topics, shown) });
+      const unfiltered = awaitingEnableCount({ series: listedSeries({ series }, topics, null) });
+      expect(listed + awaitingEnableHidden({ series }, topics, shown)).toBe(unfiltered);
+    }
   });
 });
 

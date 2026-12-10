@@ -159,16 +159,16 @@ const paneOf = (all: Child, tab: Tab): FakeElement =>
 const named = (root: FakeElement, key: string, value: string): FakeElement[] =>
   elements(root).filter((element) => element.getAttribute(key) === value);
 
-describe("the home page's frame", () => {
-  beforeEach(() => {
-    stubDocument();
-    vi.spyOn(Date, "now").mockReturnValue(NOW);
-  });
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
-  });
+beforeEach(() => {
+  stubDocument();
+  vi.spyOn(Date, "now").mockReturnValue(NOW);
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
+describe("the home page's frame", () => {
   it("draws 用量 once, in the header, whatever tab is chosen", () => {
     for (const tab of TABS) {
       const all = draw(tab);
@@ -186,6 +186,20 @@ describe("the home page's frame", () => {
     expect(byClass(draw("wait", "#/topic/web"), "usage-spot")).toEqual([]);
     vi.stubGlobal("location", { hash: "", hostname: "127.0.0.1" });
     expect(byClass(frame(page("wait", null), actions), "usage-spot")).toEqual([]);
+  });
+
+  it("has the header's 篩選 on the home page only", () => {
+    const filters = (hash: string): number =>
+      elements(draw("wait", hash)).filter(
+        (element) => element.getAttribute("data-open") === "filter-panel",
+      ).length;
+    expect(filters("")).toBe(1);
+    expect(filters("#/topic/web")).toBe(0);
+    vi.stubGlobal("location", { hash: "", hostname: "127.0.0.1" });
+    const loading = elements(frame(page("wait", null), actions));
+    expect(
+      loading.filter((element) => element.getAttribute("data-open") === "filter-panel"),
+    ).toEqual([]);
   });
 
   it("puts 現在, every schedule card and the schedule line in the 排程 tab, and nowhere else", () => {
@@ -221,15 +235,6 @@ describe("the home page's frame", () => {
 });
 
 describe("a program waiting for the captain's confirmation", () => {
-  beforeEach(() => {
-    stubDocument();
-    vi.spyOn(Date, "now").mockReturnValue(NOW);
-  });
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
-  });
-
   const PROGRAM = { path: "/opt/agg/plain", sha256: "ab".repeat(32), roles: ["feed", "deliver"] };
   const KEY = `program:${PROGRAM.path}`;
 
@@ -351,13 +356,7 @@ describe("a program waiting for the captain's confirmation", () => {
 
 describe("the 排程 tab's line and list", () => {
   beforeEach(() => {
-    stubDocument();
-    vi.spyOn(Date, "now").mockReturnValue(NOW);
     vi.stubGlobal("location", { hash: "", hostname: "127.0.0.1" });
-  });
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
   });
 
   /** The 排程 pane of a board `change` adjusts, drawn with `actions`. */
@@ -422,6 +421,42 @@ describe("the 排程 tab's line and list", () => {
     ]);
   });
 
+  it("under a filter counts on its tab every schedule waiting for 啟用, and names the hidden ones", () => {
+    const at = page("schedules");
+    const [first] = at.view!.schedules.series;
+    at.view!.schedules.series = ["weekly", "parked"].map((topic) => ({
+      ...first!,
+      id: topic,
+      topic,
+      rings: false,
+      awaiting_enable: true,
+    }));
+    const drawn = (text: string): [string, string[], string] => {
+      at.filter = { ...at.filter, text };
+      const all = frame(at, actions);
+      const tab = elements(all).find(
+        (element) =>
+          element.tagName === "button" && element.getAttribute("data-tab") === "schedules",
+      )!;
+      const cards = elements(paneOf(all, "schedules")).filter(
+        (element) => element.getAttribute("data-schedule") !== null,
+      );
+      const owed = byClass(all, "owed")[0];
+      return [
+        textOf(tab),
+        cards.map((card) => card.getAttribute("data-schedule")!),
+        owed === undefined ? "" : textOf(owed),
+      ];
+    };
+    expect(drawn("")).toEqual(["排程2", ["weekly", "parked"], ""]);
+    expect(drawn("Weekly")).toEqual([
+      "排程2",
+      ["weekly"],
+      "這個篩選之外還有：等你決定 0、等你按啟用 1",
+    ]);
+    expect(drawn("Docs")).toEqual(["排程2", [], "這個篩選之外還有：等你決定 0、等你按啟用 2"]);
+  });
+
   it("offers the agent's recent changes only when there are some, and opens or closes them", () => {
     const setSchedulePanel = vi.fn();
     const recent = (count: number) => (view: View) => {
@@ -482,30 +517,5 @@ describe("the 排程 tab's line and list", () => {
     expect(send).toHaveBeenLastCalledWith("schedules/pause-all", { paused: true });
     expect(pressed(true)).toBe("全部恢復|true");
     expect(send).toHaveBeenLastCalledWith("schedules/pause-all", { paused: false });
-  });
-});
-
-describe("the header's 篩選", () => {
-  beforeEach(() => {
-    stubDocument();
-    vi.spyOn(Date, "now").mockReturnValue(NOW);
-  });
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
-  });
-
-  it("is on the home page only", () => {
-    const filters = (hash: string): number =>
-      elements(draw("wait", hash)).filter(
-        (element) => element.getAttribute("data-open") === "filter-panel",
-      ).length;
-    expect(filters("")).toBe(1);
-    expect(filters("#/topic/web")).toBe(0);
-    vi.stubGlobal("location", { hash: "", hostname: "127.0.0.1" });
-    const loading = elements(frame(page("wait", null), actions));
-    expect(
-      loading.filter((element) => element.getAttribute("data-open") === "filter-panel"),
-    ).toEqual([]);
   });
 });

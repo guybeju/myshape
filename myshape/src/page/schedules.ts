@@ -46,6 +46,22 @@ export function awaitingEnableCount(schedules: Pick<ScheduleView, "series">): nu
   return schedules.series.filter((card) => card.awaiting_enable).length;
 }
 
+/**
+ * How many of the schedules the 排程 tab's count takes (those it lists with
+ * no filter that wait for 啟用) the filter `shown` hides: 這個篩選之外還有
+ * names them, as it does 待辦's (tags.ts). None when nothing is filtered.
+ */
+export function awaitingEnableHidden(
+  schedules: Pick<ScheduleView, "series">,
+  topics: Readonly<Record<string, { status: string }>>,
+  shown: Map<string, string[]> | null,
+): number {
+  if (shown === null) return 0;
+  return listedSeries(schedules, topics, null).filter(
+    (card) => card.awaiting_enable && !isShown(shown, card.topic),
+  ).length;
+}
+
 /** The schedule on `topic`, if it has one. */
 export function scheduleOn(
   schedules: Pick<ScheduleView, "series">,

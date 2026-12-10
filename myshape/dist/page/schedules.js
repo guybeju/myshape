@@ -27,6 +27,16 @@ export function listedSeries(schedules, topics, shown) {
 export function awaitingEnableCount(schedules) {
     return schedules.series.filter((card) => card.awaiting_enable).length;
 }
+/**
+ * How many of the schedules the 排程 tab's count takes (those it lists with
+ * no filter that wait for 啟用) the filter `shown` hides: 這個篩選之外還有
+ * names them, as it does 待辦's (tags.ts). None when nothing is filtered.
+ */
+export function awaitingEnableHidden(schedules, topics, shown) {
+    if (shown === null)
+        return 0;
+    return listedSeries(schedules, topics, null).filter((card) => card.awaiting_enable && !isShown(shown, card.topic)).length;
+}
 /** The schedule on `topic`, if it has one. */
 export function scheduleOn(schedules, topic) {
     return schedules.series.find((card) => card.topic === topic);
