@@ -2,6 +2,7 @@ import { getJson, postJson, takeToken, tokenInHash } from "./api.js";
 import { h, morph, replaceChildren } from "./dom.js";
 import { dropPlace } from "./drop.js";
 import { frame, homePane } from "./frame.js";
+import { resizeMenus, sizeMenus } from "./parts.js";
 import { NO_FILTER, TABS, filterHash, parseFilterHash, parseTab, viewFilter } from "./filter.js";
 import { ORDER_KEY, parseOrder } from "./sort.js";
 import { QUEUES, agentName, currentTopic, setAgentLabel } from "./state.js";
@@ -47,6 +48,11 @@ let filterChosen = parseFilterHash(location.hash) !== null;
 let failures = 0;
 /** The code the board ran when this page first heard from it. */
 let loadedCommit = null;
+/**
+ * The topic whose updates page.view holds ("" for none): the page asks the
+ * board for the updates of the open topic only (api.ts stateView).
+ */
+let viewTopic = null;
 /** The card being dragged, and where it was when the drag started. */
 let dragged = null;
 let toastTimer;
@@ -71,28 +77,33 @@ function uiState() {
 }
 /** Counts redraws, so a pane update a later redraw made needless is skipped. */
 let redraws = 0;
+/** Brings the hidden pane of `tab` up to what a full redraw would build now. */
+function updatePane(tab) {
+    const pane = app.querySelector(`.home > .pane[data-pane="${tab}"]`);
+    if (pane === null)
+        return;
+    const opened = openedIn(pane);
+    morph(pane, homePane(page, actions, tab));
+    reopen(pane, opened);
+}
 /**
- * A redraw builds only the shown tab's pane (home.ts pane): bring each hidden
- * pane up to date right after it, one pane per task, so the page answers in
- * between and every pane matches what a full redraw would have built.
+ * A redraw builds only the shown tab's pane (home.ts panes): once the redraw
+ * is on screen, bring each hidden pane up to date, one pane per task, so the
+ * page answers in between and every pane matches what a full redraw would
+ * have built. A later redraw, or a drag, makes the update needless.
  */
 function updateHiddenPanes() {
     redraws += 1;
     const redraw = redraws;
-    for (const tab of TABS) {
-        if (tab === page.tab)
-            continue;
-        window.setTimeout(() => {
-            if (redraw !== redraws || dragged !== null || page.tab === tab)
-                return;
-            const pane = app.querySelector(`.home > .pane[data-pane="${tab}"]`);
-            if (pane === null)
-                return;
-            const opened = openedIn(pane);
-            morph(pane, homePane(page, actions, tab));
-            reopen(pane, opened);
-        }, 0);
-    }
+    const hidden = TABS.filter((tab) => tab !== page.tab);
+    window.requestAnimationFrame(() => {
+        for (const tab of hidden) {
+            window.setTimeout(() => {
+                if (redraw === redraws && dragged === null && page.tab !== tab)
+                    updatePane(tab);
+            }, 0);
+        }
+    });
 }
 /**
  * Redraws the page, keeping the focused input, its caret, and any opened
@@ -106,6 +117,7 @@ function render() {
     const focused = document.activeElement;
     morph(app, frame(page, actions));
     reopen(app, opened);
+    sizeMenus(app);
     updateHiddenPanes();
     if (focusKey === null) {
         // A patched element may now stand for something else (a button of the next card):
@@ -173,15 +185,17 @@ function pollFailed() {
     render();
     return true;
 }
-/** Takes in one poll's reply; returns whether it redrew the page. */
-function pollAnswered(reply) {
+/** Takes in one poll's reply, which holds `topic`'s updates; returns whether it redrew the page. */
+function pollAnswered(reply, topic) {
     failures = 0;
     const changed = reply.data["changed"] === true;
     const redraw = changed || page.down || reply.status === 401;
     page.down = false;
     page.tokenBad = reply.status === 401;
-    if (changed)
+    if (changed) {
         accept(reply.data);
+        viewTopic = topic;
+    }
     if (redraw)
         render();
     return redraw;
@@ -190,13 +204,61 @@ function pollAnswered(reply) {
 async function poll() {
     if (page.tokenBad || document.hidden)
         return false;
-    const version = page.view === null ? "" : `${page.view.boot_id}:${page.view.version}`;
+    const topic = currentTopic() ?? "";
+    const version = page.view === null || viewTopic !== topic ? "" : `${page.view.boot_id}:${page.view.version}`;
     try {
-        return pollAnswered(await getJson(token, `state?v=${encodeURIComponent(version)}`));
+        const query = `v=${encodeURIComponent(version)}&topic=${encodeURIComponent(topic)}`;
+        return pollAnswered(await getJson(token, `state?${query}`), topic);
     }
     catch {
         return pollFailed();
     }
+}
+/** Whether the open topic page needs updates the page does not hold yet. */
+function lacksTopicUpdates() {
+    const topic = currentTopic();
+    return topic !== null && page.view !== null && viewTopic !== topic;
+}
+/**
+ * The routes whose second step shows what the board answered with the code
+ * (the topics a whole-hashtag change touches): their step shows once the
+ * code is here.
+ */
+const SHOWS_REPLY = new Set(["hashtags/rename", "hashtags/merge", "hashtags/delete"]);
+/** The board's codes still on their way, by the key of the step they confirm. */
+const codes = new Map();
+/**
+ * Asks the board for the code that confirms `asked`, and puts it in the step.
+ * A refusal takes the step off the page and says why, as a refused request
+ * does (post); asking for a code changes nothing on the board, so no poll.
+ */
+async function askForCode(key, asked) {
+    let reply;
+    try {
+        reply = await postJson(token, asked.path, asked.body);
+    }
+    catch {
+        reply = { status: 0, data: { message: "連不上看板服務，這次沒有送出。" } };
+    }
+    page.tokenBad = reply.status === 401;
+    const confirm = reply.data["confirm"];
+    const noticeBefore = page.notice;
+    page.notice =
+        reply.status === 200 ? null : String(reply.data["message"] ?? "看板拒絕了這個操作。");
+    if (reply.status !== 200 || typeof confirm !== "string") {
+        if (page.pending.get(key) === asked)
+            page.pending.delete(key);
+        render();
+        return null;
+    }
+    asked.confirm = confirm;
+    asked.expiresAt = Number(reply.data["expires_at"]);
+    asked.data = reply.data;
+    if (SHOWS_REPLY.has(asked.path) && codes.get(key) !== undefined)
+        page.pending.set(key, asked);
+    if (SHOWS_REPLY.has(asked.path) || noticeBefore !== null)
+        render();
+    return confirm;
 }
 /** Sends a change to the board. Returns the reply's data when the board accepted it. */
 async function post(path, body) {
@@ -308,18 +370,18 @@ const actions = {
         });
     },
     ask: (key, path, body) => {
-        void post(path, body).then((data) => {
-            if (data === null || typeof data["confirm"] !== "string")
-                return;
-            page.pending.set(key, {
-                path,
-                body,
-                confirm: data["confirm"],
-                expiresAt: Number(data["expires_at"]),
-                data,
-            });
-            render();
-        });
+        if (page.down) {
+            toast("看板服務沒有回應，這次沒有送出。");
+            return;
+        }
+        const asked = { path, body, confirm: null, expiresAt: Infinity, data: {} };
+        const code = askForCode(key, asked);
+        codes.set(key, code);
+        // The second step shows at once; the board's code comes while the captain reads it.
+        if (SHOWS_REPLY.has(path))
+            return;
+        page.pending.set(key, asked);
+        render();
     },
     confirm: (key) => {
         const pending = page.pending.get(key);
@@ -327,7 +389,12 @@ const actions = {
             return;
         page.pending.delete(key);
         page.panel = null;
-        void post(pending.path, { ...pending.body, confirm: pending.confirm }).then((data) => {
+        const code = pending.confirm ?? null;
+        void (code === null ? (codes.get(key) ?? Promise.resolve(null)) : Promise.resolve(code)).then(async (confirm) => {
+            codes.delete(key);
+            if (confirm === null)
+                return;
+            const data = await post(pending.path, { ...pending.body, confirm });
             if (data !== null && key.startsWith("answer:"))
                 page.drafts.delete(key.replace("answer:", "answer-text:"));
             render();
@@ -337,6 +404,7 @@ const actions = {
         if (key === "notice")
             page.notice = null;
         page.pending.delete(key);
+        codes.delete(key);
         render();
     },
     claim: (task) => void post("todos/claim", { task }),
@@ -579,10 +647,31 @@ window.addEventListener("hashchange", () => {
         page.filter = parseFilterHash(location.hash) ?? NO_FILTER;
         page.tab = parseTab(location.hash);
     }
+    // A topic page opens once its updates are here, as it did when every
+    // reply held every topic's updates.
+    if (lacksTopicUpdates()) {
+        void poll().then((drew) => {
+            if (!drew)
+                render();
+            window.scrollTo(0, 0);
+        });
+        return;
+    }
     render();
     window.scrollTo(0, 0);
 });
 document.addEventListener("visibilitychange", () => void poll());
+let resizing = false;
+window.addEventListener("resize", () => {
+    // The menus' widths follow the page's fonts and width: measure again once a frame at most.
+    if (resizing)
+        return;
+    resizing = true;
+    window.requestAnimationFrame(() => {
+        resizing = false;
+        resizeMenus(app);
+    });
+});
 window.setInterval(() => void poll(), POLL_MS);
 window.setInterval(() => {
     // The 用量 panel writes its times relative to now; nothing the board sends changes them.

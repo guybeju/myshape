@@ -38,7 +38,7 @@
 
 | 方法與路徑 | body | 作用 |
 | --- | --- | --- |
-| `GET /api/state?v=<boot_id>:<n>` | — | 看板狀態。沒變回 `{"changed":false}`；`boot_id` 不同回全量。每次呼叫都算「有人在看」，維持輪詢 |
+| `GET /api/state?v=<boot_id>:<n>[&topic=<id>]` | — | 看板狀態。沒變回 `{"changed":false}`；`boot_id` 不同回全量。帶了 `topic` 時 `updates` 只有那個議題的（空字串就一筆都沒有，首頁用），其餘照舊；不帶就是全部。頁面總是帶它目前開著的議題：別的議題的更新它不顯示。每次呼叫都算「有人在看」，維持輪詢 |
 | `POST /api/refresh` | `{}` | 立刻更新 |
 | `POST /api/topics/move` | `{id, queue, before?}`、`{id, queue, after}` 或 `{id, queue, first: true}` | 拖曳的落點；`before`、`after` 與 `first` 都省略就是尾端。`after` 是篩選中的落點：排在那個議題正後面，只有頁面能送，socket 的 `move` 不讀它（[篩選中拖曳](drag-under-filter.markdown)） |
 | `POST /api/topics/rename`、`/goal` | `{id, value}` | 改名、改目標 |

@@ -138,6 +138,25 @@ describe("the menu that files a task under a topic", () => {
   const choose = (element: FakeElement, value: string): void => {
     element.listeners.get("change")?.({ target: { value } });
   };
+  const open = (element: FakeElement, how = "focus"): FakeElement => {
+    element.listeners.get(how)?.({ target: element });
+    return element;
+  };
+
+  it("holds only its prompt until it is opened, by pointer, mouse, keyboard or focus, then every topic once", () => {
+    for (const how of ["focus", "pointerdown", "mousedown", "keydown"]) {
+      startRender();
+      const shown = menu(view({ a: "Alpha", b: "Beta" }), {} as Actions, {
+        home: "main",
+        task: how,
+      });
+      expect(textOf(shown)).toBe("歸併到…");
+      expect(textOf(open(open(shown, how), "focus"))).toBe("歸併到…AlphaBeta");
+      expect(
+        shown.childNodes.map((option) => (option as unknown as { value: string }).value),
+      ).toEqual(["", "a", "b"]);
+    }
+  });
 
   it("is the same element on the next render while the topics are the same, back on its prompt", () => {
     const actions = { tag: vi.fn() } as unknown as Actions;
@@ -148,7 +167,7 @@ describe("the menu that files a task under a topic", () => {
     const second = menu(view({ a: "Alpha", b: "Beta" }), actions);
     expect(second).toBe(first);
     expect((second as unknown as { value: string }).value).toBe("");
-    expect(textOf(second)).toBe("歸併到…AlphaBeta");
+    expect(textOf(open(second))).toBe("歸併到…AlphaBeta");
   });
 
   it("is built again, with the new names, once a topic is renamed, added or moved", () => {
@@ -158,9 +177,9 @@ describe("the menu that files a task under a topic", () => {
     startRender();
     const renamed = menu(view({ a: "Alpha", b: "Bravo" }), actions);
     expect(renamed).not.toBe(first);
-    expect(textOf(renamed)).toBe("歸併到…AlphaBravo");
+    expect(textOf(open(renamed))).toBe("歸併到…AlphaBravo");
     startRender();
-    expect(textOf(menu(view({ b: "Bravo", a: "Alpha", c: "Gamma" }), actions))).toBe(
+    expect(textOf(open(menu(view({ b: "Bravo", a: "Alpha", c: "Gamma" }), actions)))).toBe(
       "歸併到…BravoAlphaGamma",
     );
   });

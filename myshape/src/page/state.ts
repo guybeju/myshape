@@ -70,7 +70,8 @@ export type View = BoardView & {
 export interface Pending {
   path: string;
   body: Record<string, unknown>;
-  confirm: string;
+  /** The board's code for the second step; null while it is on its way. */
+  confirm: string | null;
   expiresAt: number;
   /** What the board answered with the code, such as the topics a whole-hashtag change touches. */
   data: Record<string, unknown>;

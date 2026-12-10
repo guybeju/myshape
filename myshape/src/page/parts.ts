@@ -177,10 +177,44 @@ function holdMeta(view: View, actions: Actions, hold: HoldView, showTopic: boole
 /** What choosing a topic in each file menu does, as of the render that last placed it. */
 const menuChoices = new WeakMap<HTMLElement, (topic: string) => void>();
 
+/** A file menu's prompt and topics, by the menu's data-menu key (sizeMenus builds a full one from it). */
+const menuShapes = new Map<string, { words: string; ids: string[]; names: string[] }>();
+/** The data-menu key of each prompt and topics, as fileMenu's reuse inputs spell them. */
+const menuKeys = new Map<string, string>();
+/** How many prompts and topics the page remembers; the topics change a few times a day. */
+const MENU_SHAPES_KEPT = 64;
+let menuCount = 0;
+
+/** The data-menu key of a menu with this prompt and these topics. */
+function menuKeyOf(shape: string, words: string, ids: string[], names: string[]): string {
+  const known = menuKeys.get(shape);
+  if (known !== undefined) return known;
+  menuCount += 1;
+  const key = `m${menuCount}`;
+  menuKeys.set(shape, key);
+  menuShapes.set(key, { words, ids, names });
+  if (menuKeys.size > MENU_SHAPES_KEPT) {
+    const [oldShape, oldKey] = menuKeys.entries().next().value as [string, string];
+    menuKeys.delete(oldShape);
+    menuShapes.delete(oldKey);
+    menuWidths.delete(oldKey);
+  }
+  return key;
+}
+/** The width a full file menu of each data-menu key takes on this page, in px. */
+const menuWidths = new Map<string, number>();
+
+function topicOptions(ids: string[], names: string[]): HTMLElement[] {
+  return ids.map((id, index) => h("option", { value: id }, names[index]));
+}
+
 /**
  * A menu that files one task of one home under the chosen topic, by a tag
- * write. It holds one option per topic, so it is kept between renders while
- * the topics and their names stay the same (dom.ts reuse).
+ * write. Its topics go in when the captain opens it (a page holds a hundred
+ * such menus of sixty topics each, and laying them out cost most of a tab
+ * switch); sizeMenus gives it the width the full menu has. It is kept
+ * between renders while the topics and their names stay the same (dom.ts
+ * reuse).
  */
 export function fileMenu(
   view: View,
@@ -190,18 +224,28 @@ export function fileMenu(
 ): Child {
   const ids = QUEUES.flatMap((queue) => view.queues[queue]);
   const names = ids.map((id) => topicName(view, id));
+  const shape = JSON.stringify([words, ids, names]);
+  const menuKey = menuKeyOf(shape, words, ids, names);
   const build = (): HTMLElement => {
+    const fill = (): void => {
+      if (select.childNodes.length !== 1) return;
+      for (const option of topicOptions(ids, names)) select.appendChild(option);
+    };
     const select = h(
       "select",
       {
         class: "auto",
+        "data-menu": menuKey,
         onchange: (event) => {
           const topic = (event.target as HTMLSelectElement).value;
           if (topic !== "") menuChoices.get(select)?.(topic);
         },
+        onfocus: fill,
+        onpointerdown: fill,
+        onmousedown: fill,
+        onkeydown: fill,
       },
       h("option", { value: "" }, words),
-      ids.map((id, index) => h("option", { value: id }, names[index])),
     );
     return select;
   };
@@ -210,12 +254,43 @@ export function fileMenu(
     // A kept menu shows its prompt again, as a new one does.
     (menu as HTMLSelectElement).value = "";
   };
-  return reuse(
-    `file-menu:${target.home}\t${target.task}`,
-    JSON.stringify([words, ids, names]),
-    build,
-    refresh,
-  );
+  return reuse(`file-menu:${target.home}\t${target.task}`, shape, build, refresh);
+}
+
+/**
+ * Gives each shown file menu under `root` the width its full menu takes,
+ * measured once per prompt and topics with a full menu put next to the
+ * first one; a menu not laid out (in a hidden tab) waits for its tab.
+ */
+export function sizeMenus(root: Element): void {
+  for (const select of root.querySelectorAll<HTMLSelectElement>("select[data-menu]")) {
+    if (select.style.width !== "") continue;
+    const key = select.dataset["menu"] ?? "";
+    let width = menuWidths.get(key);
+    if (width === undefined) {
+      const shape = menuShapes.get(key);
+      if (shape === undefined || select.offsetParent === null) continue;
+      const full = h(
+        "select",
+        { class: "auto" },
+        h("option", { value: "" }, shape.words),
+        topicOptions(shape.ids, shape.names),
+      );
+      select.after(full);
+      width = full.offsetWidth;
+      full.remove();
+      menuWidths.set(key, width);
+    }
+    select.style.width = `${width}px`;
+  }
+}
+
+/** Forgets the measured widths (the page's width or fonts changed) and measures again. */
+export function resizeMenus(root: Element): void {
+  menuWidths.clear();
+  for (const select of root.querySelectorAll<HTMLSelectElement>("select[data-menu]"))
+    select.style.width = "";
+  sizeMenus(root);
 }
 
 /** One backlog item that no worker has been dispatched for. */
