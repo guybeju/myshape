@@ -82,8 +82,9 @@ claude-agg.
   with the line it prints; a `ready` line also carries the full PR URL and the
   risk level. `--home` names a home your feed lists in `secondmates[]`; leave
   it out for `main`.
-- When `summary` or `which` fails, still post the chat line, starting it with
-  the task id; do not write the summary later.
+- When `summary` or `which` still fails after the exit-code rules below, post
+  the chat line anyway, starting it with the task id; write the summary later
+  only when a `summary.missing` notice asks for it.
 - Record PR events in your ledger with the full PR URL (`task.pr_ready` and
   `task.merged` with `pr`). The board shows the PR link only from a URL.
 - A `summary.missing` notice is not the user's decision: write the summary it
@@ -97,19 +98,22 @@ claude-agg.
   `myshape.sh schedule take <key> --note <one line>` (the key is the notice's
   `occurrence.key`), and do the topic's work at its time. When it is over, run
   `myshape.sh schedule close <key> done|skipped --note <one line>`.
-- Add, edit, pause or delete a schedule only when the user asks.
+- Run `schedule take` and `schedule close` yourself; add, edit, pause, resume,
+  skip, change the rt of or delete a schedule only when the user asks.
 
 ## Keep the board moving
 
-- Take an ended task off the board once its summary is written: record its
-  end in the ledger, close its hold, and stop reporting it in `tasks[]`. A
+- Take an ended task off the board once its last summary is written (for a
+  PR, once it merged or closed and its `landed` summary is in; before that the
+  board would show it as discarded): record its end in the ledger, close its hold, and stop reporting it in `tasks[]`. A
   task still reported as `failed` draws a `stall.nudge` after an hour and goes
   to the user after a day; one still `done`, after a day and after three days.
 - On `stall.nudge`, act on every card it names: dispatch or finish the work,
-  take an ended task off, close a hold whose answer you already have, tag a
-  task with no topic, verify a 要你動手 item, take the next occurrence of a
-  `排程 <id>` card (or `myshape.sh schedule resume <topic>` one you paused), or
-  propose closing the topic. If the work truly waits on the user, open a hold.
+  take an ended task off, close a hold whose answer you already have, answer a
+  worker's question or open a hold for it, tag a task with no topic, verify a
+  要你動手 item, take the next occurrence of a `排程 <id>` card (one paused at
+  the user's request stays paused until the user resumes it), or propose
+  closing the topic. If the work truly waits on the user, open a hold.
 
 ## Only when the user explicitly asks
 
@@ -150,6 +154,8 @@ lock for 5 seconds, so run it again.
 - PR events: `agg-state.mjs ledger task.pr_ready <task> pr=<url>` and
   `agg-state.mjs ledger task.merged <task> pr=<url>`.
 - End a task: `agg-state.mjs task <task> state=done` (or `state=failed`);
-  after its summary, `agg-state.mjs ledger task.cleaned_up <task>`,
+  once nothing more will happen to it (a PR merged or closed and its `landed`
+  summary in, a report in, a failure summarized),
+  `agg-state.mjs ledger task.cleaned_up <task>`,
   `agg-state.mjs close-hold <task>` if it has a hold, then
   `agg-state.mjs drop-task <task>`.
