@@ -33,6 +33,10 @@ page, is in [`myshape/spec/contracts.markdown`](myshape/spec/contracts.markdown)
 (sections 4 and 7). `myshape/test/stub-aggregator/` is a stand-in aggregator
 written only from that contract.
 
+Aggregators without board rules of their own read
+[`myshape/AGGREGATOR.md`](myshape/AGGREGATOR.md): how to behave on the board,
+with the exact commands.
+
 ## Layout
 
 | Path | What it is |
