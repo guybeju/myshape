@@ -1,8 +1,8 @@
 import { getJson, postJson, takeToken, tokenInHash } from "./api.js";
 import { h, morph, replaceChildren } from "./dom.js";
 import { dropPlace } from "./drop.js";
-import { frame } from "./frame.js";
-import { NO_FILTER, filterHash, parseFilterHash, parseTab, viewFilter } from "./filter.js";
+import { frame, homePane } from "./frame.js";
+import { NO_FILTER, TABS, filterHash, parseFilterHash, parseTab, viewFilter } from "./filter.js";
 import { ORDER_KEY, parseOrder } from "./sort.js";
 import { QUEUES, agentName, currentTopic, setAgentLabel } from "./state.js";
 import { indexAt, listenForTouchDrag } from "./touch.js";
@@ -50,6 +50,15 @@ let loadedCommit = null;
 /** The card being dragged, and where it was when the drag started. */
 let dragged = null;
 let toastTimer;
+/** The keys of the opened <details> under `root`. */
+function openedIn(root) {
+    return [...root.querySelectorAll("details[open][data-key]")].map((element) => element.getAttribute("data-key") ?? "");
+}
+/** Opens again the <details> under `root` that were open before a redraw. */
+function reopen(root, opened) {
+    for (const key of opened)
+        root.querySelector(`details[data-key="${CSS.escape(key)}"]`)?.setAttribute("open", "");
+}
 /** What a redraw would otherwise lose: which input has focus, its caret, and the opened <details>. */
 function uiState() {
     const active = document.activeElement;
@@ -57,8 +66,33 @@ function uiState() {
     return {
         focusKey,
         caret: focusKey === null ? null : (active?.selectionStart ?? null),
-        opened: [...app.querySelectorAll("details[open][data-key]")].map((element) => element.getAttribute("data-key") ?? ""),
+        opened: openedIn(app),
     };
+}
+/** Counts redraws, so a pane update a later redraw made needless is skipped. */
+let redraws = 0;
+/**
+ * A redraw builds only the shown tab's pane (home.ts pane): bring each hidden
+ * pane up to date right after it, one pane per task, so the page answers in
+ * between and every pane matches what a full redraw would have built.
+ */
+function updateHiddenPanes() {
+    redraws += 1;
+    const redraw = redraws;
+    for (const tab of TABS) {
+        if (tab === page.tab)
+            continue;
+        window.setTimeout(() => {
+            if (redraw !== redraws || dragged !== null || page.tab === tab)
+                return;
+            const pane = app.querySelector(`.home > .pane[data-pane="${tab}"]`);
+            if (pane === null)
+                return;
+            const opened = openedIn(pane);
+            morph(pane, homePane(page, actions, tab));
+            reopen(pane, opened);
+        }, 0);
+    }
 }
 /**
  * Redraws the page, keeping the focused input, its caret, and any opened
@@ -71,8 +105,8 @@ function render() {
     const { focusKey, caret, opened } = uiState();
     const focused = document.activeElement;
     morph(app, frame(page, actions));
-    for (const key of opened)
-        app.querySelector(`details[data-key="${CSS.escape(key)}"]`)?.setAttribute("open", "");
+    reopen(app, opened);
+    updateHiddenPanes();
     if (focusKey === null) {
         // A patched element may now stand for something else (a button of the next card):
         // drop its focus, as a page built anew did.

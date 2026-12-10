@@ -1,4 +1,4 @@
-import { h } from "./dom.js";
+import { h, hold } from "./dom.js";
 import { agentRow, closedFold, closedTodoEntries, fileMenu, holdCard, todoCard, queuedRow, questionRow, summaryRow, topicLink, topicName, untaggedQueued, } from "./parts.js";
 import { QUEUES, QUEUE_LABEL } from "./state.js";
 import { TABS, isShown, resolveFilter, shownTopics } from "./filter.js";
@@ -176,14 +176,35 @@ export function tabBar(page, view, actions) {
         onclick: () => actions.setTab(tab),
     }, TAB_LABEL[tab], marks[tab])));
 }
-function pane(tab, content) {
-    return h("div", { class: "pane", "data-pane": tab }, content);
+/** What each tab's pane holds; `confirms` are the programs waiting for the captain's confirmation (frame.ts). */
+const PANE_PARTS = {
+    wait: (page, view, actions, shown) => waitPart(page, view, actions, shown),
+    queue: (page, view, actions, shown) => queuePart(page, view, actions, shown),
+    activity: (page, view, actions, shown) => activityPart(page, view, actions, shown),
+    more: (page, view, actions, _shown, confirms) => morePart(page, view, actions, confirms),
+};
+/** What a tab's pane holds; `confirms` are the programs waiting for the captain's confirmation (frame.ts). */
+export function paneContent(page, view, actions, tab, confirms, shown = shownOf(page, view)) {
+    return PANE_PARTS[tab](page, view, actions, shown, confirms);
+}
+/**
+ * The four tabs' panes. Only the shown tab's pane is built: a hidden one keeps
+ * what the page has (board.ts brings it up to date right after the redraw),
+ * and is built only when the page has none.
+ */
+export function panes(shownTab, content) {
+    return TABS.map((tab) => {
+        const props = { class: "pane", "data-pane": tab };
+        return tab === shownTab
+            ? h("div", props, content(tab))
+            : hold(h("div", props), () => content(tab));
+    });
 }
 /** The home page; `confirms` are the programs waiting for the captain's confirmation (frame.ts). */
 export function home(page, view, actions, confirms) {
     const shown = shownOf(page, view);
     return [
         page.open.has(FILTER_PANEL) ? filterPanel(page, view, actions) : null,
-        h("div", { class: "home", "data-tab": page.tab }, tabBar(page, view, actions), owedLine(view, actions, shown), pane("wait", waitPart(page, view, actions, shown)), pane("queue", queuePart(page, view, actions, shown)), pane("activity", activityPart(page, view, actions, shown)), pane("more", morePart(page, view, actions, confirms))),
+        h("div", { class: "home", "data-tab": page.tab }, tabBar(page, view, actions), owedLine(view, actions, shown), panes(page.tab, (tab) => paneContent(page, view, actions, tab, confirms, shown))),
     ];
 }

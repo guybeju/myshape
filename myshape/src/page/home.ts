@@ -3,7 +3,7 @@
 // board.css shows the one the tab calls for.
 import type { CardOrder } from "#board/hashtags.js";
 import type { AgentView, SummaryView } from "#board/view.js";
-import { h } from "./dom.js";
+import { h, hold } from "./dom.js";
 import type { Child } from "./dom.js";
 import {
   agentRow,
@@ -325,8 +325,41 @@ export function tabBar(page: Page, view: View, actions: Actions): Child {
   );
 }
 
-function pane(tab: Tab, content: Child): Child {
-  return h("div", { class: "pane", "data-pane": tab }, content);
+/** What each tab's pane holds; `confirms` are the programs waiting for the captain's confirmation (frame.ts). */
+const PANE_PARTS: Record<
+  Tab,
+  (page: Page, view: View, actions: Actions, shown: Shown, confirms: Child) => Child
+> = {
+  wait: (page, view, actions, shown) => waitPart(page, view, actions, shown),
+  queue: (page, view, actions, shown) => queuePart(page, view, actions, shown),
+  activity: (page, view, actions, shown) => activityPart(page, view, actions, shown),
+  more: (page, view, actions, _shown, confirms) => morePart(page, view, actions, confirms),
+};
+
+/** What a tab's pane holds; `confirms` are the programs waiting for the captain's confirmation (frame.ts). */
+export function paneContent(
+  page: Page,
+  view: View,
+  actions: Actions,
+  tab: Tab,
+  confirms: Child,
+  shown: Shown = shownOf(page, view),
+): Child {
+  return PANE_PARTS[tab](page, view, actions, shown, confirms);
+}
+
+/**
+ * The four tabs' panes. Only the shown tab's pane is built: a hidden one keeps
+ * what the page has (board.ts brings it up to date right after the redraw),
+ * and is built only when the page has none.
+ */
+export function panes(shownTab: Tab, content: (tab: Tab) => Child): Child {
+  return TABS.map((tab) => {
+    const props = { class: "pane", "data-pane": tab };
+    return tab === shownTab
+      ? h("div", props, content(tab))
+      : hold(h("div", props), () => content(tab));
+  });
 }
 
 /** The home page; `confirms` are the programs waiting for the captain's confirmation (frame.ts). */
@@ -339,10 +372,7 @@ export function home(page: Page, view: View, actions: Actions, confirms: Child):
       { class: "home", "data-tab": page.tab },
       tabBar(page, view, actions),
       owedLine(view, actions, shown),
-      pane("wait", waitPart(page, view, actions, shown)),
-      pane("queue", queuePart(page, view, actions, shown)),
-      pane("activity", activityPart(page, view, actions, shown)),
-      pane("more", morePart(page, view, actions, confirms)),
+      panes(page.tab, (tab) => paneContent(page, view, actions, tab, confirms, shown)),
     ),
   ];
 }

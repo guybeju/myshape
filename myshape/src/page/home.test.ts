@@ -3,7 +3,11 @@ import type { CardOrder } from "#board/hashtags.js";
 import type { Child } from "./dom.js";
 import { byClass, elements, stubDocument, textOf } from "./fake-dom.test-helper.js";
 import type { FakeElement } from "./fake-dom.test-helper.js";
-import { activityPart, mergeConfirm, mergeMenu, tabBar, waitPart } from "./home.js";
+import { activityPart, mergeConfirm, mergeMenu, panes, tabBar, waitPart } from "./home.js";
+import { h, morph } from "./dom.js";
+import { TABS } from "./filter.js";
+import type { Tab } from "./filter.js";
+import { FakeElement as Root } from "./fake-dom.test-helper.js";
 import type { Actions, Page, View } from "./state.js";
 
 /** A board with nothing waiting on the captain, and the saved view `w`. */
@@ -444,5 +448,59 @@ describe("merging a topic into another", () => {
     buttons[1]?.click();
     expect(confirm).toHaveBeenCalledWith("merge:a");
     expect(cancel).toHaveBeenCalledWith("merge:a");
+  });
+});
+
+describe("a redraw of the home page", () => {
+  beforeEach(stubDocument);
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const draw = (root: Root, tab: Tab, round: string, built: string[]): void => {
+    morph(
+      root as unknown as Element,
+      panes(tab, (pane) => {
+        built.push(pane);
+        return `${pane} ${round}`;
+      }),
+    );
+  };
+  const texts = (root: Root): string[] => root.childNodes.map((pane) => textOf(pane as Root));
+
+  it("builds every pane the first time, then only the shown tab's, leaving the others as the page has them", () => {
+    const root = new Root("div");
+    root.isDocument = true;
+    const built: string[] = [];
+    draw(root, "queue", "1", built);
+    expect(built.toSorted()).toEqual(["activity", "more", "queue", "wait"]);
+    expect(texts(root)).toEqual(["wait 1", "queue 1", "activity 1", "more 1"]);
+    const panesBefore = [...root.childNodes];
+    built.length = 0;
+    draw(root, "wait", "2", built);
+    expect(built).toEqual(["wait"]);
+    expect(texts(root)).toEqual(["wait 2", "queue 1", "activity 1", "more 1"]);
+    expect(root.childNodes).toEqual(panesBefore);
+    expect(root.childNodes.map((pane) => (pane as Root).getAttribute("data-pane"))).toEqual(TABS);
+  });
+
+  it("builds the hidden panes too when the page has none, as after a topic page", () => {
+    const root = new Root("div");
+    root.isDocument = true;
+    morph(root as unknown as Element, "a topic page");
+    const built: string[] = [];
+    morph(
+      root as unknown as Element,
+      h(
+        "div",
+        { class: "home" },
+        panes("more", (pane) => {
+          built.push(pane);
+          return pane;
+        }),
+      ),
+    );
+    expect(built.toSorted()).toEqual(["activity", "more", "queue", "wait"]);
+    expect(textOf(root)).toBe("waitqueueactivitymore");
   });
 });

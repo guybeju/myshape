@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { h, morph, reuse, startRender } from "./dom.js";
+import { h, hold, morph, reuse, startRender } from "./dom.js";
 import type { Child } from "./dom.js";
 import { FakeElement, outline, stubDocument, textOf } from "./fake-dom.test-helper.js";
 import type { FakeNode } from "./fake-dom.test-helper.js";
@@ -194,5 +194,60 @@ describe("a render that patches the page in place", () => {
     ]);
     expect(shape(root)).toEqual(['p "x"', "section", "  div", "    select", '      option "a"']);
     expect(root.childNodes[1]!.childNodes[0]!.childNodes[0]).toBe(menu);
+  });
+});
+
+describe("an element whose children stay as the page has them", () => {
+  beforeEach(() => {
+    stubDocument();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const box = (n: string): HTMLElement => h("div", { class: "pane", "data-n": n });
+
+  it("changes only the page element's own attributes when patched onto it", () => {
+    const root = page([h("div", { class: "pane", "data-n": "1" }, h("p", {}, "old"))]);
+    const kept = root.childNodes[0];
+    const inner = fake(kept).childNodes[0];
+    const fill = vi.fn(() => h("p", {}, "new"));
+    morph(root as unknown as Element, [hold(box("2"), fill)]);
+    expect(root.childNodes[0]).toBe(kept);
+    expect(fake(kept).getAttribute("data-n")).toBe("2");
+    expect(fake(kept).childNodes[0]).toBe(inner);
+    expect(shape(root)).toEqual(["div.pane", '  p "old"']);
+    expect(fill).not.toHaveBeenCalled();
+  });
+
+  it("builds its children when it goes in new: first, in place of another kind, or inside a new part", () => {
+    const root = page([hold(box("1"), () => h("p", {}, "a"))]);
+    expect(shape(root)).toEqual(["div.pane", '  p "a"']);
+    morph(root as unknown as Element, [h("section", {}, "x")]);
+    morph(root as unknown as Element, [hold(box("2"), () => h("p", {}, "b"))]);
+    expect(shape(root)).toEqual(["div.pane", '  p "b"']);
+    morph(root as unknown as Element, [
+      h(
+        "main",
+        {},
+        hold(box("3"), () => h("p", {}, "c")),
+      ),
+    ]);
+    expect(shape(root)).toEqual(["main", "  div.pane", '    p "c"']);
+  });
+
+  it("builds its children in a part that is not on the page yet", () => {
+    const part = new FakeElement("div");
+    morph(part as unknown as Element, [hold(box("1"), () => h("p", {}, "a"))]);
+    expect(shape(part)).toEqual(["div.pane", '  p "a"']);
+  });
+
+  it("is built once by a later render that patches it in full", () => {
+    const root = page([hold(box("1"), () => h("p", {}, "a"))]);
+    morph(root as unknown as Element, [hold(box("1"), () => h("p", {}, "ignored"))]);
+    morph(root as unknown as Element, [
+      h("div", { class: "pane", "data-n": "1" }, h("p", {}, "b")),
+    ]);
+    expect(shape(root)).toEqual(["div.pane", '  p "b"']);
   });
 });

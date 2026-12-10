@@ -4,7 +4,8 @@
 import { h, startRender } from "./dom.js";
 import type { Child } from "./dom.js";
 import { hasFilter } from "./filter.js";
-import { home } from "./home.js";
+import type { Tab } from "./filter.js";
+import { home, paneContent } from "./home.js";
 import { currentTopic } from "./state.js";
 import type { Actions, Page, ProgramView, View } from "./state.js";
 import { FILTER_PANEL } from "./tags.js";
@@ -189,6 +190,18 @@ function content(page: Page, view: View, actions: Actions, topic: string | null)
   return topic === null
     ? home(page, view, actions, programConfirms(page, actions))
     : topicPage(page, view, actions, topic);
+}
+
+/** One pane of the home page as a full redraw would build it now (board.ts brings hidden panes up to date). */
+export function homePane(page: Page, actions: Actions, tab: Tab): Child {
+  if (page.view === null) return null;
+  return paneContent(
+    page,
+    page.view,
+    actions,
+    tab,
+    tab === "more" ? programConfirms(page, actions) : null,
+  );
 }
 
 export function frame(page: Page, actions: Actions): Child {

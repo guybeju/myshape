@@ -3,7 +3,7 @@
 // the captain's confirmation go to the home page's 更多 tab.
 import { h, startRender } from "./dom.js";
 import { hasFilter } from "./filter.js";
-import { home } from "./home.js";
+import { home, paneContent } from "./home.js";
 import { currentTopic } from "./state.js";
 import { FILTER_PANEL } from "./tags.js";
 import { topicPage } from "./topic.js";
@@ -110,6 +110,12 @@ function content(page, view, actions, topic) {
     return topic === null
         ? home(page, view, actions, programConfirms(page, actions))
         : topicPage(page, view, actions, topic);
+}
+/** One pane of the home page as a full redraw would build it now (board.ts brings hidden panes up to date). */
+export function homePane(page, actions, tab) {
+    if (page.view === null)
+        return null;
+    return paneContent(page, page.view, actions, tab, tab === "more" ? programConfirms(page, actions) : null);
 }
 export function frame(page, actions) {
     startRender();

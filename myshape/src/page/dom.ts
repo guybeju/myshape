@@ -126,6 +126,23 @@ export function reuse(
   return standIn;
 }
 
+/** Elements whose children a patch leaves as they are (hold), with what builds their children when they go in new. */
+const held = new WeakMap<Node, () => Child>();
+/** The held elements handed out since the last morph(). */
+let openHeld: Node[] = [];
+
+/**
+ * `element` with its children left to the page: patched onto the page's
+ * element in its place, only the element's own attributes and handlers
+ * change and its children stay as they are; put in new, `fill` builds its
+ * children then.
+ */
+export function hold(element: HTMLElement, fill: () => Child): HTMLElement {
+  held.set(element, fill);
+  openHeld.push(element);
+  return element;
+}
+
 const FORM_CONTROLS = new Set(["input", "select", "textarea"]);
 const ELEMENT_NODE = 1;
 const TEXT_NODE = 3;
@@ -161,7 +178,8 @@ function keepsOwn(element: Element, name: string): boolean {
   );
 }
 
-function patchElement(old: Element, next: Element): void {
+/** Gives `old` the attributes of `next`, keeping those the page owns (keepsOwn). */
+function syncAttributes(old: Element, next: Element): void {
   for (const name of next.getAttributeNames()) {
     const value = next.getAttribute(name) ?? "";
     if (old.getAttribute(name) !== value) old.setAttribute(name, value);
@@ -169,10 +187,14 @@ function patchElement(old: Element, next: Element): void {
   for (const name of old.getAttributeNames()) {
     if (!next.hasAttribute(name) && !keepsOwn(old, name)) old.removeAttribute(name);
   }
+}
+
+function patchElement(old: Element, next: Element): void {
+  syncAttributes(old, next);
   const own = handlers.get(next) ?? new Map<string, Listener>();
   handlers.set(old, own);
   for (const type of own.keys()) listenFor(old, type);
-  morphNodes(old, [...next.childNodes]);
+  if (!held.has(next)) morphNodes(old, [...next.childNodes]);
 }
 
 function patch(old: Node, next: Node): void {
@@ -215,6 +237,12 @@ function nodesOf(child: Child): Node[] {
 /** Makes `parent` show `children`, keeping every node of the page that can stay. */
 export function morph(parent: Element, children: Child): void {
   morphNodes(parent, nodesOf(children));
+  // A held element that went in new has no children yet: build them now.
+  for (const element of openHeld) {
+    const fill = held.get(element);
+    if (fill !== undefined && parent.contains(element)) append(element, fill());
+  }
+  openHeld = [];
   // A stand-in inside a part that went in whole is on the page now: put its element there.
   for (const standIn of openStandIns) {
     const element = standIns.get(standIn);

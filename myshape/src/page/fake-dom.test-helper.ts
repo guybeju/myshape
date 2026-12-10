@@ -11,6 +11,12 @@ export class FakeNode {
   get isConnected(): boolean {
     return this.isDocument || (this.parentNode?.isConnected ?? false);
   }
+  contains(other: FakeNode): boolean {
+    for (let node: FakeNode | null = other; node !== null; node = node.parentNode) {
+      if (node === this) return true;
+    }
+    return false;
+  }
   get lastChild(): FakeNode | null {
     return this.childNodes.at(-1) ?? null;
   }
