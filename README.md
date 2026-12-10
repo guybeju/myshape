@@ -111,12 +111,17 @@ Known limits on Windows:
   account that saw the pipe's name while the board ran can create that pipe
   afterwards. It cannot answer `health` with the key's HMAC (whatever else
   its answer says: `ok:false`, a line that is not JSON or any other bytes), so
-  `bin/myshape.sh` sends it nothing but `health` and, for every command except
-  `stop` and `status`, one `stop` (in case it is an older board of this home),
-  prints no token or answer of its, and exits 69 (`status` reports it and exits
-  0): make sure no `node` process runs `board-server.js` for this home, delete
-  `state/myshape/pipe-key` and run the command again. Until then the board
-  cannot be used: the other account can stop it from starting, not pose as it.
+  `bin/myshape.sh` sends it nothing but `health` and prints no token or
+  answer of its; a pipe that takes the connection and sends nothing back is
+  treated the same way. It cannot keep the board from starting either: a
+  command that needs the board (`open`, `restart` and every command that
+  starts it) starts a fresh one, whose new `pipe-key` names a new pipe, and
+  leaves the other pipe behind. `status` reports that what answers is not
+  this home's board, and `stop` sends nothing and says so (exit 0 when the
+  pipe cannot prove the key, 1 when it sends nothing back). If the port is
+  taken as well, most likely by an older board of this home (from before the
+  proof) or a hung one, the command exits 69: end the `node` process whose
+  pid is in `state/myshape/pid` (Task Manager) and run the command again.
 - Only `health` is proven. A request sent right after a proven `health`
   goes to the pipe's name again; if the board ended in that moment and another
   account created the pipe in between, that one request (topic text included)
@@ -136,11 +141,10 @@ Known limits on Windows:
   program and starting it.
 - A hung board is not killed automatically: telling whether the pid is this
   home's board needs its command line, and on Windows `bin/myshape.sh` does
-  not run `ps` for it. End the `node` process whose pid is in
-  `state/myshape/pid` (Task Manager) and run the command again; if there is
-  no such process, what does not answer is someone else on the old pipe
-  name, so delete `state/myshape/pipe-key` instead. A normal `stop` or
-  `restart` works.
+  not run `ps` for it. A command that needs the board then finds the port
+  taken and asks you to end the `node` process whose pid is in
+  `state/myshape/pid` (Task Manager) and run the command again. A normal
+  `stop` or `restart` works.
 - The `claude-agg` supervisor's worker sandbox needs Linux or macOS; run it in
   WSL if you need it on a Windows machine.
 
