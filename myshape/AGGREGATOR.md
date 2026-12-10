@@ -103,12 +103,12 @@ claude-agg.
 
 ## Keep the board moving
 
-- Take an ended task off the board once its last summary is written (for a
-  PR, once it merged and its `landed` summary is in, or it was closed without
-  a merge): record its end in the ledger, close its hold, and stop reporting
-  it in `tasks[]`. A task still reported as `failed` draws a `stall.nudge`
-  after an hour and goes to the user after a day; one still `done`, after a
-  day and after three days.
+- Take an ended task off the board once its last summary is written, or was
+  posted only in chat because `summary` failed (for a PR, once it merged and
+  its `landed` summary is in, or it was closed without a merge): record its
+  end in the ledger, close its hold, and stop reporting it in `tasks[]`. A
+  task still reported as `failed` draws a `stall.nudge` after an hour and goes
+  to the user after a day; one still `done`, after a day and after three days.
 - On `stall.nudge`, act on every card it names: dispatch or finish the work,
   take an ended task off (a PR task stays until its PR merged or closed),
   close a hold whose answer you already have, answer a worker's question or
@@ -158,7 +158,8 @@ lock for 5 seconds, so run it again.
   `agg-state.mjs ledger task.merged <task> pr=<url>`.
 - End a task: `agg-state.mjs task <task> state=done` (or `state=failed`);
   once nothing more will happen to it (a PR merged and its `landed` summary
-  in, a PR closed without a merge, a report in, a failure summarized),
+  in, a PR closed without a merge, a report or failure summarized, on the
+  board or, when `summary` failed, in chat),
   `agg-state.mjs ledger task.cleaned_up <task>`,
   `agg-state.mjs close-hold <task>` if it has a hold, then
   `agg-state.mjs drop-task <task>`.
