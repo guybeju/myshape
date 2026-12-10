@@ -72,9 +72,11 @@ const DAY = 24 * HOUR;
  * and a schedule the aggregator paused 3 and 7 days; what the board cannot
  * read at once and 1 day; a schedule nobody takes the 3rd and the 5th
  * occurrence in a row. Minutes, except S6, which counts occurrences.
+ * A topic with no open work (T2) reminds after 1 hour: the captain set it on
+ * 2026-12-10; it still goes to the captain after 3 days.
  */
 export const DEFAULT_DEADLINES: Frozen<LifecycleSettings> = {
-  T2: { remind: DAY, raise: 3 * DAY },
+  T2: { remind: HOUR, raise: 3 * DAY },
   D5: { remind: DAY, raise: 3 * DAY },
   D8: { remind: 0, raise: DAY },
   D9: { remind: 0, raise: DAY },
