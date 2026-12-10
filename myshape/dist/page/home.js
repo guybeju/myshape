@@ -1,4 +1,4 @@
-import { h, hold } from "./dom.js";
+import { h, hold as holdChildren } from "./dom.js";
 import { agentRow, closedFold, closedTodoEntries, fileMenu, holdCard, todoCard, queuedRow, questionRow, summaryRow, topicLink, topicName, untaggedQueued, } from "./parts.js";
 import { QUEUES, QUEUE_LABEL } from "./state.js";
 import { TABS, isShown, resolveFilter, shownTopics } from "./filter.js";
@@ -197,7 +197,7 @@ export function panes(shownTab, content) {
         const props = { class: "pane", "data-pane": tab };
         return tab === shownTab
             ? h("div", props, content(tab))
-            : hold(h("div", props), () => content(tab));
+            : holdChildren(h("div", props), () => content(tab));
     });
 }
 /** The home page; `confirms` are the programs waiting for the captain's confirmation (frame.ts). */

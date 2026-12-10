@@ -3,7 +3,7 @@
 // board.css shows the one the tab calls for.
 import type { CardOrder } from "#board/hashtags.js";
 import type { AgentView, SummaryView } from "#board/view.js";
-import { h, hold } from "./dom.js";
+import { h, hold as holdChildren } from "./dom.js";
 import type { Child } from "./dom.js";
 import {
   agentRow,
@@ -358,7 +358,7 @@ export function panes(shownTab: Tab, content: (tab: Tab) => Child): Child {
     const props = { class: "pane", "data-pane": tab };
     return tab === shownTab
       ? h("div", props, content(tab))
-      : hold(h("div", props), () => content(tab));
+      : holdChildren(h("div", props), () => content(tab));
   });
 }
 

@@ -1,5 +1,6 @@
 import { getJson, postJson, takeToken, tokenInHash } from "./api.js";
-import { h, morph, replaceChildren } from "./dom.js";
+import { h, replaceChildren } from "./dom.js";
+import { redraw } from "./redraw.js";
 import { dropPlace } from "./drop.js";
 import { frame, homePane } from "./frame.js";
 import { resizeMenus, sizeMenus } from "./parts.js";
@@ -56,35 +57,13 @@ let viewTopic = null;
 /** The card being dragged, and where it was when the drag started. */
 let dragged = null;
 let toastTimer;
-/** The keys of the opened <details> under `root`. */
-function openedIn(root) {
-    return [...root.querySelectorAll("details[open][data-key]")].map((element) => element.getAttribute("data-key") ?? "");
-}
-/** Opens again the <details> under `root` that were open before a redraw. */
-function reopen(root, opened) {
-    for (const key of opened)
-        root.querySelector(`details[data-key="${CSS.escape(key)}"]`)?.setAttribute("open", "");
-}
-/** What a redraw would otherwise lose: which input has focus, its caret, and the opened <details>. */
-function uiState() {
-    const active = document.activeElement;
-    const focusKey = active?.getAttribute("data-key") ?? null;
-    return {
-        focusKey,
-        caret: focusKey === null ? null : (active?.selectionStart ?? null),
-        opened: openedIn(app),
-    };
-}
 /** Counts redraws, so a pane update a later redraw made needless is skipped. */
 let redraws = 0;
 /** Brings the hidden pane of `tab` up to what a full redraw would build now. */
 function updatePane(tab) {
     const pane = app.querySelector(`.home > .pane[data-pane="${tab}"]`);
-    if (pane === null)
-        return;
-    const opened = openedIn(pane);
-    morph(pane, homePane(page, actions, tab));
-    reopen(pane, opened);
+    if (pane !== null)
+        redraw(pane, homePane(page, actions, tab));
 }
 /**
  * A redraw builds only the shown tab's pane (home.ts panes): once the redraw
@@ -94,12 +73,12 @@ function updatePane(tab) {
  */
 function updateHiddenPanes() {
     redraws += 1;
-    const redraw = redraws;
+    const round = redraws;
     const hidden = TABS.filter((tab) => tab !== page.tab);
     window.requestAnimationFrame(() => {
         for (const tab of hidden) {
             window.setTimeout(() => {
-                if (redraw === redraws && dragged === null && page.tab !== tab)
+                if (round === redraws && dragged === null && page.tab !== tab)
                     updatePane(tab);
             }, 0);
         }
@@ -107,29 +86,14 @@ function updateHiddenPanes() {
 }
 /**
  * Redraws the page, keeping the focused input, its caret, and any opened
- * <details>. The new page is patched into the old one (dom.ts morph), so what
- * did not change stays on the page untouched.
+ * <details> (redraw.ts).
  */
 function render() {
     if (dragged !== null)
         return;
-    const { focusKey, caret, opened } = uiState();
-    const focused = document.activeElement;
-    morph(app, frame(page, actions));
-    reopen(app, opened);
+    redraw(app, frame(page, actions));
     sizeMenus(app);
     updateHiddenPanes();
-    if (focusKey === null) {
-        // A patched element may now stand for something else (a button of the next card):
-        // drop its focus, as a page built anew did.
-        if (focused instanceof HTMLElement && app.contains(focused))
-            focused.blur();
-        return;
-    }
-    const input = app.querySelector(`[data-key="${CSS.escape(focusKey)}"]`);
-    input?.focus();
-    if (caret !== null)
-        input?.setSelectionRange(caret, caret);
 }
 function toast(text, countdownUntil) {
     window.clearInterval(toastTimer);
@@ -189,16 +153,16 @@ function pollFailed() {
 function pollAnswered(reply, topic) {
     failures = 0;
     const changed = reply.data["changed"] === true;
-    const redraw = changed || page.down || reply.status === 401;
+    const drawn = changed || page.down || reply.status === 401;
     page.down = false;
     page.tokenBad = reply.status === 401;
     if (changed) {
         accept(reply.data);
         viewTopic = topic;
     }
-    if (redraw)
+    if (drawn)
         render();
-    return redraw;
+    return drawn;
 }
 /** Asks the board for what changed; returns whether the page was redrawn. */
 async function poll() {
