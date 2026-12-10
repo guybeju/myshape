@@ -176,7 +176,7 @@ function header(page: Page, actions: Actions, topic: string | null): Child {
     {},
     h("h1", {}, h("button", { class: "link", onclick: () => actions.open(null) }, "議題看板")),
     h("span", { class: "spacer" }),
-    h("span", { class: "note poll-note" }, "每 5 秒自動更新"),
+    h("span", { class: "note poll-note" }, page.sending > 0 ? "送出中…" : "每 5 秒自動更新"),
     onTheHomePage(page, topic) ? filterButton(page, actions) : null,
     h("button", { onclick: actions.refresh }, "立刻更新"),
   );

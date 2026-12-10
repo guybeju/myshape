@@ -101,7 +101,7 @@ function onTheHomePage(page, topic) {
     return page.view !== null && topic === null;
 }
 function header(page, actions, topic) {
-    return h("header", {}, h("h1", {}, h("button", { class: "link", onclick: () => actions.open(null) }, "議題看板")), h("span", { class: "spacer" }), h("span", { class: "note poll-note" }, "每 5 秒自動更新"), onTheHomePage(page, topic) ? filterButton(page, actions) : null, h("button", { onclick: actions.refresh }, "立刻更新"));
+    return h("header", {}, h("h1", {}, h("button", { class: "link", onclick: () => actions.open(null) }, "議題看板")), h("span", { class: "spacer" }), h("span", { class: "note poll-note" }, page.sending > 0 ? "送出中…" : "每 5 秒自動更新"), onTheHomePage(page, topic) ? filterButton(page, actions) : null, h("button", { onclick: actions.refresh }, "立刻更新"));
 }
 function loading(page) {
     return h("p", { class: "note" }, page.tokenBad || page.down ? "" : "載入中…");
