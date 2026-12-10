@@ -245,11 +245,8 @@ function keyOf(node: Node | null): string | null {
 function keyedMatch(parent: Node, node: Node, index: number): Node | null {
   const key = keyOf(node);
   if (key === null) return null;
-  for (let at = index; at < parent.childNodes.length; at += 1) {
-    const old = parent.childNodes[at] ?? null;
-    if (old !== null && keyOf(old) === key && patchable(old, node)) return old;
-  }
-  return null;
+  const later = [...parent.childNodes].slice(index);
+  return later.find((old) => keyOf(old) === key && patchable(old, node)) ?? null;
 }
 
 /**
@@ -279,7 +276,8 @@ function firstWanted(parent: Node, index: number, wanted: Set<string>): Node | n
 
 /** Puts `node` where `old` is, which it cannot patch: its keyed element from further on, or itself. */
 function placeInstead(parent: Node, node: Node, old: Node, index: number): void {
-  const match = keyedMatch(parent, node, index + 1);
+  // `old` itself is no match: `node` cannot patch it.
+  const match = keyedMatch(parent, node, index);
   if (match !== null) {
     parent.insertBefore(match, old);
     patch(match, node);
