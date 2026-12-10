@@ -29,29 +29,40 @@ function standsForSame(root, element, key) {
  * button of the next card) loses focus, as on a page built anew.
  */
 export function redraw(root, children) {
-    const active = document.activeElement;
-    const focused = active instanceof HTMLElement && root.contains(active) ? active : null;
-    const key = focused?.getAttribute("data-key") ?? null;
-    const box = focused;
-    const selection = key === null ? null : [box?.selectionStart ?? null, box?.selectionEnd ?? null];
+    const focus = focusIn(root);
     const opened = openedIn(root);
     morph(root, children);
     reopen(root, opened);
-    if (focused === null)
-        return;
-    if (standsForSame(root, focused, key)) {
-        if (document.activeElement !== focused)
-            focused.focus();
+    if (focus !== null)
+        restoreFocus(root, focus);
+}
+function focusIn(root) {
+    const active = document.activeElement;
+    if (active === null || !root.contains(active))
+        return null;
+    const box = active;
+    return {
+        element: box,
+        key: box.getAttribute("data-key"),
+        start: box.selectionStart ?? null,
+        end: box.selectionEnd ?? null,
+    };
+}
+/** Puts the focus back as `focus` had it, after a redraw of `root`. */
+function restoreFocus(root, focus) {
+    const { element, key, start, end } = focus;
+    if (standsForSame(root, element, key)) {
+        if (document.activeElement !== element)
+            element.focus();
         return;
     }
     if (key === null) {
-        if (focused.isConnected)
-            focused.blur();
+        if (element.isConnected)
+            element.blur();
         return;
     }
     const input = root.querySelector(`[data-key="${CSS.escape(key)}"]`);
     input?.focus();
-    const [start, end] = selection ?? [null, null];
-    if (start !== null && start !== undefined)
+    if (start !== null)
         input?.setSelectionRange(start, end ?? start);
 }

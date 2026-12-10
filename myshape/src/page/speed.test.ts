@@ -16,12 +16,12 @@
 // - SCRIPT_MS: the median time of a control's handler and redraw here.
 //   Chrome took 3-5 times this page's time for the same redraw on the same
 //   data, then lays out and paints: 20 ms here keeps Chrome near 100 ms.
-//   Times taken on a busy host say nothing of the page, so this budget is
-//   checked only while the host's load is at most QUIET_LOAD.
+//   Times taken on a busy host, or with coverage counting every line, say
+//   nothing of the page: this budget is checked only when times count
+//   (speed.test-helper.ts timesUncounted).
 // - OPTIONS_PER_MENU: Chrome lays out every <option> on the page; 6,138 of
 //   them cost 250-390 ms a tab switch. A closed topic menu holds only its
 //   prompt (parts.ts fileMenu).
-import { loadavg } from "node:os";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createController } from "./controller.js";
 import type { Controller } from "./controller.js";
@@ -31,10 +31,11 @@ import { TABS } from "./filter.js";
 import { frame, homePane } from "./frame.js";
 import { liveSizeView } from "./live-size.test-helper.js";
 import type { Page, View } from "./state.js";
+import { median, timesUncounted } from "../speed.test-helper.js";
 
 const SCRIPT_MS = 20;
 const CHANGES_PER_CLICK = 200;
-const QUIET_LOAD = 8;
+
 /** Each control is used this many times for its median time. */
 const RUNS = 5;
 const OPTIONS_PER_MENU = 1;
@@ -314,11 +315,6 @@ function use(page: Harness, kind: string): Outcome {
   };
 }
 
-function median(values: number[]): number {
-  const sorted = values.toSorted((a, b) => a - b);
-  return sorted[Math.floor(sorted.length / 2)] ?? 0;
-}
-
 describe("every control on the board page, on a board of live size", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -351,12 +347,9 @@ describe("every control on the board page, on a board of live size", () => {
       }
       expect(waiting, "controls that wait for the board or draw more than once").toEqual([]);
       expect(busy, `controls that change more than ${CHANGES_PER_CLICK} nodes`).toEqual([]);
-      const load = loadavg()[0] ?? 0;
-      if (load <= QUIET_LOAD) expect(slow, `controls over ${SCRIPT_MS} ms`).toEqual([]);
-      else
-        process.stdout.write(
-          `speed.test: ${screen.name}: times not checked, host load ${load.toFixed(1)}\n`,
-        );
+      const untimed = timesUncounted();
+      if (untimed === null) expect(slow, `controls over ${SCRIPT_MS} ms`).toEqual([]);
+      else process.stdout.write(`speed.test: ${screen.name}: times not checked, ${untimed}\n`);
     },
     SCREEN_TIMEOUT_MS,
   );
@@ -411,8 +404,7 @@ describe("updates from every home while the captain uses the page", () => {
       expect(page.control.page.view?.version).toBe(round.version);
     }
     expect(await page.control.poll()).toBe(false);
-    const load = loadavg()[0] ?? 0;
-    if (load <= QUIET_LOAD) expect(median(times)).toBeLessThanOrEqual(APPLY_MS);
+    if (timesUncounted() === null) expect(median(times)).toBeLessThanOrEqual(APPLY_MS);
   });
 
   it("leave the box being typed in, an open fold and an open menu as they were", async () => {

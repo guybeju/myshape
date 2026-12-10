@@ -34,25 +34,45 @@ function standsForSame(root: Element, element: HTMLElement, key: string | null):
  * button of the next card) loses focus, as on a page built anew.
  */
 export function redraw(root: Element, children: Child): void {
-  const active = document.activeElement;
-  const focused = active instanceof HTMLElement && root.contains(active) ? active : null;
-  const key = focused?.getAttribute("data-key") ?? null;
-  const box = focused as HTMLInputElement | null;
-  const selection = key === null ? null : [box?.selectionStart ?? null, box?.selectionEnd ?? null];
+  const focus = focusIn(root);
   const opened = openedIn(root);
   morph(root, children);
   reopen(root, opened);
-  if (focused === null) return;
-  if (standsForSame(root, focused, key)) {
-    if (document.activeElement !== focused) focused.focus();
+  if (focus !== null) restoreFocus(root, focus);
+}
+
+/** The focused element under `root`, its key and its selection; null when the focus is elsewhere. */
+interface Focus {
+  element: HTMLElement;
+  key: string | null;
+  start: number | null;
+  end: number | null;
+}
+
+function focusIn(root: Element): Focus | null {
+  const active = document.activeElement;
+  if (active === null || !root.contains(active)) return null;
+  const box = active as HTMLInputElement;
+  return {
+    element: box,
+    key: box.getAttribute("data-key"),
+    start: box.selectionStart ?? null,
+    end: box.selectionEnd ?? null,
+  };
+}
+
+/** Puts the focus back as `focus` had it, after a redraw of `root`. */
+function restoreFocus(root: Element, focus: Focus): void {
+  const { element, key, start, end } = focus;
+  if (standsForSame(root, element, key)) {
+    if (document.activeElement !== element) element.focus();
     return;
   }
   if (key === null) {
-    if (focused.isConnected) focused.blur();
+    if (element.isConnected) element.blur();
     return;
   }
   const input = root.querySelector<HTMLInputElement>(`[data-key="${CSS.escape(key)}"]`);
   input?.focus();
-  const [start, end] = selection ?? [null, null];
-  if (start !== null && start !== undefined) input?.setSelectionRange(start, end ?? start);
+  if (start !== null) input?.setSelectionRange(start, end ?? start);
 }

@@ -236,22 +236,27 @@ function keyedMatch(parent, node, index) {
  */
 function place(parent, node, index, wanted) {
     const placed = standIns.get(node) ?? node;
+    const old = firstWanted(parent, index, wanted);
+    if (old === placed)
+        return;
+    if (old === null || placed !== node)
+        parent.insertBefore(placed, old);
+    else if (patchable(old, node))
+        patch(old, node);
+    else
+        placeInstead(parent, node, old, index);
+}
+/** The child at `index` once the old keyed elements the render dropped are gone, so those after need no move. */
+function firstWanted(parent, index, wanted) {
     let old = parent.childNodes[index] ?? null;
-    // An old keyed element the render dropped goes now, so those after it need no move.
-    while (old !== null && keyOf(old) !== null && !wanted.has(keyOf(old) ?? "")) {
+    for (let key = keyOf(old); key !== null && !wanted.has(key); key = keyOf(old)) {
         parent.removeChild(old);
         old = parent.childNodes[index] ?? null;
     }
-    if (old === placed)
-        return;
-    if (old === null || placed !== node) {
-        parent.insertBefore(placed, old);
-        return;
-    }
-    if (patchable(old, node)) {
-        patch(old, node);
-        return;
-    }
+    return old;
+}
+/** Puts `node` where `old` is, which it cannot patch: its keyed element from further on, or itself. */
+function placeInstead(parent, node, old, index) {
     const match = keyedMatch(parent, node, index + 1);
     if (match !== null) {
         parent.insertBefore(match, old);

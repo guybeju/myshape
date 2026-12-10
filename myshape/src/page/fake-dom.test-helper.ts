@@ -25,6 +25,11 @@ export class FakeNode {
   private detach(child: FakeNode): void {
     const parent = child.parentNode;
     if (parent === null) return;
+    // As in a browser, an element that leaves the page takes the focus with it.
+    const page = globalThis.document as unknown as { activeElement?: FakeNode | null } | undefined;
+    const focused = page?.activeElement ?? null;
+    if (focused !== null && child.contains(focused) && page !== undefined)
+      page.activeElement = null;
     parent.childNodes.splice(parent.childNodes.indexOf(child), 1);
     parent.removals += 1;
     child.parentNode = null;
@@ -97,15 +102,56 @@ export class FakeElement extends FakeNode {
   click(): void {
     this.listeners.get("click")?.({ target: this });
   }
+  /** A box's selection, as setSelectionRange left it. */
+  selectionStart: number | null = null;
+  selectionEnd: number | null = null;
+  setSelectionRange(start: number, end: number): void {
+    this.selectionStart = start;
+    this.selectionEnd = end;
+  }
+  focus(): void {
+    if (this.isConnected)
+      (document as unknown as { activeElement: FakeNode | null }).activeElement = this;
+  }
+  blur(): void {
+    const page = document as unknown as { activeElement: FakeNode | null };
+    if (page.activeElement === this) page.activeElement = null;
+  }
+  /** The elements under this one that `selector` matches: a tag and [name] or [name="value"] tests. */
+  querySelectorAll(selector: string): FakeElement[] {
+    const matches = (element: FakeElement): boolean => selectorMatches(element, selector);
+    const under = (node: FakeNode): FakeElement[] =>
+      node.childNodes.flatMap((child) =>
+        child instanceof FakeElement ? [...(matches(child) ? [child] : []), ...under(child)] : [],
+      );
+    return under(this);
+  }
+  querySelector(selector: string): FakeElement | null {
+    return this.querySelectorAll(selector)[0] ?? null;
+  }
+}
+
+/** Whether `element` matches a selector of a tag and [name] or [name="value"] tests, values escaped as CSS.escape does. */
+function selectorMatches(element: FakeElement, selector: string): boolean {
+  const tag = /^[a-z]+/.exec(selector)?.[0];
+  if (tag !== undefined && element.tagName !== tag) return false;
+  for (const [, name, value] of selector.matchAll(/\[([a-z-]+)(?:="((?:[^"\\]|\\.)*)")?\]/g)) {
+    const own = element.getAttribute(name ?? "");
+    if (own === null) return false;
+    if (value !== undefined && own !== value.replaceAll(/\\(.)/g, "$1")) return false;
+  }
+  return true;
 }
 
 /** Makes h() build fake nodes; undo with vi.unstubAllGlobals(). */
 export function stubDocument(): void {
   vi.stubGlobal("Node", FakeNode);
+  vi.stubGlobal("CSS", { escape: (value: string) => value.replaceAll(/["\\]/g, "\\$&") });
   vi.stubGlobal("document", {
     createElement: (tag: string) => new FakeElement(tag),
     createTextNode: (data: string) => new FakeText(data),
     createComment: () => new FakeComment(),
+    activeElement: null,
   });
 }
 
