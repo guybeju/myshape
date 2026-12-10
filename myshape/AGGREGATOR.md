@@ -98,6 +98,11 @@ claude-agg.
   `myshape.sh schedule take <key> --note <one line>` (the key is the notice's
   `occurrence.key`), and do the topic's work at its time. When it is over, run
   `myshape.sh schedule close <key> done|skipped --note <one line>`.
+- On `schedule.missed` (the board was not running through an occurrence,
+  so there is nothing to take or close): when its `occurrence.rt` is
+  `soft-rt` and its `occurrence.expires_at` has not passed, do the topic's
+  work once now; otherwise write a `report` summary, on a task tagged to the
+  topic, that says it was missed.
 - Run `schedule take` and `schedule close` yourself; add, edit, pause, resume,
   skip, change the rt of or delete a schedule only when the user asks.
 
@@ -141,6 +146,11 @@ and the same `MYSHAPE_HOME`; never do this while the supervisor runs. Details:
 `agg-state.mjs` has its own exit codes: its 2 also means another run held the
 lock for 5 seconds, so run it again.
 
+- First: steps 1 to 5 of claude-agg's
+  [Quick start](../adapters/claude-agg/README.md#quick-start), on Linux or
+  macOS, install the tools (Node 22 or later and `jq` among them), start the
+  board and connect its page. Then run `agg-state.mjs init` once; every other
+  `agg-state.mjs` command needs the `agg/` it makes.
 - Start a task: `agg-state.mjs task <task> kind=<kind> state=working
   title=<title>`, then `agg-state.mjs tag <task> <topic>` and
   `agg-state.mjs ledger task.dispatched <task>`. Keep `state=` current
