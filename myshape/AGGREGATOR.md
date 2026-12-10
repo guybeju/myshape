@@ -104,16 +104,18 @@ claude-agg.
 ## Keep the board moving
 
 - Take an ended task off the board once its last summary is written (for a
-  PR, once it merged or closed and its `landed` summary is in; before that the
-  board would show it as discarded): record its end in the ledger, close its hold, and stop reporting it in `tasks[]`. A
-  task still reported as `failed` draws a `stall.nudge` after an hour and goes
-  to the user after a day; one still `done`, after a day and after three days.
+  PR, once it merged and its `landed` summary is in, or it was closed without
+  a merge): record its end in the ledger, close its hold, and stop reporting
+  it in `tasks[]`. A task still reported as `failed` draws a `stall.nudge`
+  after an hour and goes to the user after a day; one still `done`, after a
+  day and after three days.
 - On `stall.nudge`, act on every card it names: dispatch or finish the work,
-  take an ended task off, close a hold whose answer you already have, answer a
-  worker's question or open a hold for it, tag a task with no topic, verify a
-  要你動手 item, take the next occurrence of a `排程 <id>` card (one paused at
-  the user's request stays paused until the user resumes it), or propose
-  closing the topic. If the work truly waits on the user, open a hold.
+  take an ended task off (a PR task stays until its PR merged or closed),
+  close a hold whose answer you already have, answer a worker's question or
+  open a hold for it, tag a task with no topic, verify a 要你動手 item, take
+  the next occurrence of a `排程 <id>` card (one paused at the user's request
+  stays paused until the user resumes it or asks you to), or propose closing
+  the topic. If the work truly waits on the user, open a hold.
 
 ## Only when the user explicitly asks
 
@@ -126,7 +128,8 @@ of board rules (Firstmate's `install-rules`).
 - 3: the outcome is unknown. Run the same command again once, unchanged.
 - 69: the board service is unavailable. Relay the printed line to the user
   word for word and carry on with other work. Do not fix it or work around
-  it; run the command again after the user has fixed it.
+  it; run the command again after the user has fixed it (for `summary`, only
+  when a `summary.missing` notice asks for it).
 - 1 and 2: nothing was written. The stderr line says why and what to change.
 
 ## With claude-agg by hand
@@ -154,8 +157,8 @@ lock for 5 seconds, so run it again.
 - PR events: `agg-state.mjs ledger task.pr_ready <task> pr=<url>` and
   `agg-state.mjs ledger task.merged <task> pr=<url>`.
 - End a task: `agg-state.mjs task <task> state=done` (or `state=failed`);
-  once nothing more will happen to it (a PR merged or closed and its `landed`
-  summary in, a report in, a failure summarized),
+  once nothing more will happen to it (a PR merged and its `landed` summary
+  in, a PR closed without a merge, a report in, a failure summarized),
   `agg-state.mjs ledger task.cleaned_up <task>`,
   `agg-state.mjs close-hold <task>` if it has a hold, then
   `agg-state.mjs drop-task <task>`.
