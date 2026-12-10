@@ -178,9 +178,10 @@ function client(
   home: string,
   port: number,
   sub: string,
+  ...args: string[]
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [CLIENT, ...configArgs(home, port), "--", sub], {
+    const child = spawn(process.execPath, [CLIENT, ...configArgs(home, port), "--", sub, ...args], {
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
@@ -502,6 +503,54 @@ describe.runIf(process.platform === "win32")("the Windows pipe", () => {
     expect(ops.length).toBeGreaterThan(0);
     expect(new Set(ops)).toEqual(new Set(["health"]));
   }, 120000);
+
+  for (const peer of ["unproven", "hanging"] as const) {
+    it(`gives a topic's text only to the fresh board, never to a ${peer} pipe on the stale name, and writes nothing while the port is taken`, async () => {
+      const { home, runtimeDir } = makeHome();
+      const port = await freePort();
+      const keyFile = path.join(runtimeDir, PIPE_KEY_NAME);
+      const staleKey = crypto.randomBytes(32).toString("hex");
+      const ops =
+        peer === "unproven"
+          ? await fakeBoard(pipeName(staleKey), port)
+          : await hangingPipe(pipeName(staleKey));
+      const topicsFile = path.join(home, "data", "topics.json");
+      const createTopic = (id: string, goal: string) =>
+        client(home, port, "create", `Topic ${id}`, "--goal", goal, "--id", id);
+
+      // The port is taken (this home's hung board): nothing starts, nothing is written.
+      const holder = net.createServer();
+      fakes.push(holder);
+      await new Promise<void>((resolve) => holder.listen(port, "127.0.0.1", () => resolve()));
+      fs.writeFileSync(keyFile, `${staleKey}\n`);
+      const refused = await createTopic("held", "goal-text-while-held");
+      expect(refused.code).toBe(69);
+      expect(refused.stdout).toBe("");
+      expect(refused.stderr).toContain(`埠 ${port} 又被佔著`);
+      expect(refused.stderr).not.toContain(FAKE_LINE);
+      expect(fs.existsSync(topicsFile)).toBe(false);
+      expect(readKey(runtimeDir)).toBe(staleKey);
+      await new Promise((resolve) => holder.close(resolve));
+
+      // The port is free: the fresh board gets the topic, the stale pipe only health.
+      const created = await createTopic("fresh", "goal-text-for-the-board");
+      clientBoard(runtimeDir);
+      expect(created).toMatchObject({
+        code: 0,
+        stdout: "ok fresh 已建立，排在「一般」最後\n",
+        stderr: "",
+      });
+      expect(readKey(runtimeDir)).not.toBe(staleKey);
+      expect(fs.readFileSync(topicsFile, "utf8")).toContain("goal-text-for-the-board");
+      expect(await client(home, port, "stop")).toMatchObject({
+        code: 0,
+        stdout: `${STOPPED_LINE}\n`,
+      });
+
+      expect(ops.length).toBeGreaterThan(0);
+      expect(new Set(ops)).toEqual(new Set(["health"]));
+    }, 120000);
+  }
 
   it("tells the captain to end the node process when the pipe hangs and the port is taken, sending the pipe only health", async () => {
     const { home, runtimeDir } = makeHome();
