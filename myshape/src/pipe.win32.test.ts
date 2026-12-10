@@ -7,7 +7,7 @@
 // health: a command that needs the board starts a fresh one on a new pipe.
 // Windows only (the describe.runIf below): elsewhere the service listens on
 // board.sock, which test/stage-2-service.sh covers.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
@@ -36,7 +36,7 @@ let children: ChildProcess[] = [];
 let homes: string[] = [];
 let fakes: net.Server[] = [];
 let clientBoards: number[] = [];
-/** Connections a hanging pipe keeps open; closed after each test. */
+/** Connections the fake pipes took (a hanging pipe keeps them open); closed after each test. */
 let held: net.Socket[] = [];
 afterEach(async () => {
   const exits = children
@@ -217,43 +217,35 @@ function fakeHealthReply(answer: FakeHealth, data: Record<string, unknown>): str
   }
 }
 
+/** A request a fake pipe read: its op and nonce. */
+interface FakeRequest {
+  op: string;
+  args: { nonce?: string };
+}
+
 /**
- * Another account's pipe on the name a left-behind key names: it saw the
- * name, not the key. It answers health as `answer` says, and would answer
- * every other request (stop among them) with ok:true and its own text, as if
- * it had done it; the client must send it none.
+ * Serves `pipe` with a server that reads each connection's first request
+ * line, records its op in the returned list, and hands it to `onRequest`.
  */
-function fakeBoard(pipe: string, port: number, answer: FakeHealth = "ok"): Promise<string[]> {
+function fakePipe(
+  pipe: string,
+  onRequest: (connection: net.Socket, request: FakeRequest) => void,
+): Promise<string[]> {
   const ops: string[] = [];
-  const ownKey = "5a".repeat(32);
   return new Promise((resolve, reject) => {
     const fake = net.createServer((connection) => {
+      held.push(connection);
       let line = "";
       connection.setEncoding("utf8");
       connection.on("error", () => {});
       connection.on("data", (chunk: string) => {
+        if (line.includes("\n")) return;
         line += chunk;
         if (!line.includes("\n")) return;
-        const request = JSON.parse(line.split("\n")[0] ?? "{}") as {
-          op: string;
-          args: { nonce?: string };
-        };
+        const request = JSON.parse(line.split("\n")[0] ?? "{}") as FakeRequest;
+        request.args ??= {};
         ops.push(request.op);
-        const data = {
-          pid: 4242,
-          port,
-          code_commit: "test",
-          binding_sha256: "-",
-          root: ROOT,
-          boot_id: "fake",
-          started_at: "2026-12-01T00:00:00Z",
-          proof: pipeProof(ownKey, request.args.nonce ?? newNonce()),
-        };
-        connection.end(
-          request.op === "health"
-            ? fakeHealthReply(answer, data)
-            : `${JSON.stringify({ ok: true, line: FAKE_LINE })}\n`,
-        );
+        onRequest(connection, request);
       });
     });
     fakes.push(fake);
@@ -263,28 +255,43 @@ function fakeBoard(pipe: string, port: number, answer: FakeHealth = "ok"): Promi
 }
 
 /**
+ * Another account's pipe on the name a left-behind key names: it saw the
+ * name, not the key. It answers health as `answer` says, with a proof made
+ * with the key `keyFor` gives for the request (by default a key of its own),
+ * and would answer every other request (stop among them) with ok:true and
+ * its own text, as if it had done it; the client must send it none.
+ */
+function fakeBoard(
+  pipe: string,
+  port: number,
+  answer: FakeHealth = "ok",
+  keyFor: (op: string) => string = () => "5a".repeat(32),
+): Promise<string[]> {
+  return fakePipe(pipe, (connection, request) => {
+    const data = {
+      pid: 4242,
+      port,
+      code_commit: "test",
+      binding_sha256: "-",
+      root: ROOT,
+      boot_id: "fake",
+      started_at: "2026-12-01T00:00:00Z",
+      proof: pipeProof(keyFor(request.op), request.args.nonce ?? newNonce()),
+    };
+    connection.end(
+      request.op === "health"
+        ? fakeHealthReply(answer, data)
+        : `${JSON.stringify({ ok: true, line: FAKE_LINE })}\n`,
+    );
+  });
+}
+
+/**
  * A pipe on `pipe` that takes each connection, reads the request and never
  * answers or closes (a hung board, or someone stalling); the ops it got.
  */
 function hangingPipe(pipe: string): Promise<string[]> {
-  const ops: string[] = [];
-  return new Promise((resolve, reject) => {
-    const silent = net.createServer((connection) => {
-      let line = "";
-      connection.setEncoding("utf8");
-      connection.on("error", () => {});
-      connection.on("data", (chunk: string) => {
-        line += chunk;
-        if (!line.includes("\n")) return;
-        ops.push((JSON.parse(line.split("\n")[0] ?? "{}") as { op: string }).op);
-        line = "";
-      });
-      held.push(connection);
-    });
-    fakes.push(silent);
-    silent.on("error", reject);
-    silent.listen(pipe, () => resolve(ops));
-  });
+  return fakePipe(pipe, () => {});
 }
 
 describe.runIf(process.platform === "win32")("the Windows pipe", () => {
@@ -545,12 +552,50 @@ describe.runIf(process.platform === "win32")("the Windows pipe", () => {
       expect(result.stderr, sub).toContain(
         `在工作管理員結束執行 board-server.js 的 node 程序（pid 記在 ${path.join(runtimeDir, "pid")}）`,
       );
+      expect(result.stderr, sub).toContain(
+        `pid ${process.pid} 不是執行 board-server.js 的 node 程序時，刪掉 ${path.join(runtimeDir, "pid")} 再跑一次這個指令`,
+      );
       expect(result.stderr, sub).not.toContain("config/myshape-port");
     }
     expect(readKey(runtimeDir)).toBe(staleKey);
     expect(fs.existsSync(path.join(runtimeDir, "startup-error"))).toBe(false);
     expect(new Set(ops)).toEqual(new Set(["health"]));
   }, 60000);
+
+  it("starts a fresh board when the pid file's process is gone or its recorded port is free", async () => {
+    const { home, runtimeDir } = makeHome();
+    const holder = net.createServer();
+    fakes.push(holder);
+    await new Promise<void>((resolve) => holder.listen(0, "127.0.0.1", () => resolve()));
+    const oldPort = (holder.address() as net.AddressInfo).port;
+    const port = await freePort();
+    const staleKey = crypto.randomBytes(32).toString("hex");
+    const ops = await hangingPipe(pipeName(staleKey));
+    const gone = spawnSync(process.execPath, ["-e", ""]).pid;
+    expect(isAlive(gone)).toBe(false);
+    const cases = [
+      // An unclean exit left the pid file; another program took the old port.
+      { name: "a dead pid, its recorded port still taken", pid: gone },
+      // The pid is alive (reused), but nothing holds the recorded port.
+      { name: "a live pid, its recorded port free", pid: process.pid, freeOldPort: true },
+    ];
+    for (const { name, pid, freeOldPort } of cases) {
+      if (freeOldPort) await new Promise((resolve) => holder.close(resolve));
+      fs.writeFileSync(path.join(runtimeDir, "pid"), `${pid}\n`);
+      fs.writeFileSync(path.join(runtimeDir, "port"), `${oldPort}\n`);
+      fs.writeFileSync(path.join(runtimeDir, PIPE_KEY_NAME), `${staleKey}\n`);
+      const opened = await client(home, port, "open");
+      clientBoard(runtimeDir);
+      expect(opened.stderr, name).toBe("");
+      expect(opened.code, name).toBe(0);
+      expect(readKey(runtimeDir), name).not.toBe(staleKey);
+      expect(await client(home, port, "stop")).toMatchObject({
+        code: 0,
+        stdout: `${STOPPED_LINE}\n`,
+      });
+    }
+    expect(new Set(ops)).toEqual(new Set(["health"]));
+  }, 120000);
 
   it("reports a stop done when the proven board goes quiet and what answers then cannot prove the key", async () => {
     const { home, runtimeDir } = makeHome();
@@ -560,32 +605,11 @@ describe.runIf(process.platform === "win32")("the Windows pipe", () => {
     // Proves the key until it gets stop; from then on what answers on the
     // name cannot (the board ended without removing its key, someone else
     // took the name).
-    const ops: string[] = [];
     let stopped = false;
-    const board = net.createServer((connection) => {
-      let line = "";
-      connection.setEncoding("utf8");
-      connection.on("error", () => {});
-      connection.on("data", (chunk: string) => {
-        line += chunk;
-        if (!line.includes("\n")) return;
-        const request = JSON.parse(line.split("\n")[0] ?? "{}") as {
-          op: string;
-          args: { nonce?: string };
-        };
-        ops.push(request.op);
-        if (request.op === "stop") stopped = true;
-        const proof = pipeProof(stopped ? "5a".repeat(32) : key, request.args.nonce ?? newNonce());
-        const data = { pid: 4242, port, code_commit: "test", binding_sha256: "-", proof };
-        connection.end(
-          request.op === "health"
-            ? `${JSON.stringify({ ok: true, line: "ok", data })}\n`
-            : `${JSON.stringify({ ok: true, line: FAKE_LINE })}\n`,
-        );
-      });
+    const ops = await fakeBoard(pipeName(key), port, "ok", (op) => {
+      if (op === "stop") stopped = true;
+      return stopped ? "5a".repeat(32) : key;
     });
-    fakes.push(board);
-    await new Promise<void>((resolve) => board.listen(pipeName(key), resolve));
 
     const result = await client(home, port, "stop");
     expect(result).toEqual({ code: 0, stdout: `${NO_LONGER_ANSWERS_LINE}\n`, stderr: "" });

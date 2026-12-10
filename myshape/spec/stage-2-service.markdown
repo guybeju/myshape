@@ -57,7 +57,7 @@
 
 client 的流程，除了 `status`、`stop` 之外的每個經 socket 的子命令都一樣：
 
-1. 連 socket 送 `health`，逾時 3 秒。Windows 上 `health` 帶一個新的 `nonce`，回答要帶用 `pipe-key` 算的 `proof`（[contracts](contracts.markdown) 第 6.1 節），先驗它再看回答的樣子；回了任何位元組卻驗不過（`ok:false`、不是 JSON、`{}` 都一樣），或連得上卻什麼都不回，就不是這個 home 回答的看板：不送 `stop` 也不送別的要求、不印 token 與它的回答，照第 2 步啟動新的看板（新的 `pipe-key` 命名新的 pipe，舊名稱上的被留在那裡）。啟動前先試綁設定的埠，被佔著就回 69，修法寫「多半是這個 home 卡住的看板還在跑：在工作管理員結束執行 board-server.js 的 node 程序（pid 記在 <pid 檔>）之後再跑一次這個指令；沒有這樣的程序時，是別的程式佔著埠，在 config/myshape-port 寫另一個埠號」。設定的埠沒被佔，但 `pid` 檔裡的程序還活著、它啟動時記在 `port` 檔的埠和設定的不同而且還被佔著（設定的埠改過，卡住的看板還在舊的埠上）時也回 69、什麼都不啟動：看板之間只靠埠互斥，再啟動一個會和它寫同一份資料；修法寫「多半是這個 home 卡住的看板，再啟動一個會和它寫同一份資料：在工作管理員結束執行 board-server.js 的 node 程序（pid 記在 <pid 檔>）之後再跑一次這個指令」。
+1. 連 socket 送 `health`，逾時 3 秒。Windows 上 `health` 帶一個新的 `nonce`，回答要帶用 `pipe-key` 算的 `proof`（[contracts](contracts.markdown) 第 6.1 節），先驗它再看回答的樣子；回了任何位元組卻驗不過（`ok:false`、不是 JSON、`{}` 都一樣），或連得上卻什麼都不回，就不是這個 home 回答的看板：不送 `stop` 也不送別的要求、不印 token 與它的回答，照第 2 步啟動新的看板（新的 `pipe-key` 命名新的 pipe，舊名稱上的被留在那裡）。啟動前先試綁設定的埠，被佔著就回 69，修法寫「多半是這個 home 卡住的看板還在跑：在工作管理員結束執行 board-server.js 的 node 程序（pid 記在 <pid 檔>）之後再跑一次這個指令；沒有這樣的程序時，是別的程式佔著埠，在 config/myshape-port 寫另一個埠號」。設定的埠沒被佔，但 `pid` 檔裡的程序還活著、它啟動時記在 `port` 檔的埠和設定的不同而且還被佔著（設定的埠改過，卡住的看板還在舊的埠上）時也回 69、什麼都不啟動：看板之間只靠埠互斥，再啟動一個會和它寫同一份資料；修法寫「多半是這個 home 卡住的看板，再啟動一個會和它寫同一份資料：在工作管理員結束執行 board-server.js 的 node 程序（pid 記在 <pid 檔>）之後再跑一次這個指令；pid <pid> 不是執行 board-server.js 的 node 程序時，刪掉 <pid 檔> 再跑一次這個指令」（看板沒經 `stop` 就結束時 `pid` 檔留著，Windows 可能把那個 pid 給了別的程序）。
 2. **沒有 socket 檔（`ENOENT`）或連線被拒（`ECONNREFUSED`）**：啟動服務，每 200 毫秒試一次 health，最多等 10 秒。回報的 `code_commit`、埠與設定檔的 SHA-256 都和這次要啟動的相同才算就緒：還沒停掉的舊看板可能還在回答，`open` 不能因此印出別的程式佔著的埠的網址。Windows 上還要驗過才算。
 3. **連得上但逾時沒回**：視為卡死。讀 `pid` 檔，用 `ps -o args= -p <pid>` 確認指令列同時含 `board-server.js` 與這個 home 的路徑，送 TERM，5 秒後還在就送 KILL，再啟動。比對不上就不殺，回 69。Windows 上不跑 `ps`（Git Bash 的 `ps` 不支援 `-o`，Windows 又先在目前目錄找它），也不殺：連得上卻不回的 pipe 照第 1 步繞過去，卡死的看板佔著埠，所以回 69 與結束 node 程序的修法，不叫使用者刪 named pipe（它不是檔）或 `pipe-key`。
 4. **health 正常，但回報的 `code_commit` 和現在傳入的不同，或回報的埠和 `config/myshape-port`（沒有這個檔就是 47819）不同**：送 `stop`，等它退出，再啟動。
@@ -93,7 +93,7 @@ client 的流程，除了 `status`、`stop` 之外的每個經 socket 的子命�
 | node 版本低於 22 | 請升級到 22 以上 |
 | 埠 <n> 被別的程式佔用 | 在 `config/myshape-port` 寫另一個埠號 |
 | named pipe 上沒有這個 home 的看板回答，埠 <n> 又被佔著（只在 Windows） | 多半是這個 home 卡住的看板還在跑：在工作管理員結束執行 board-server.js 的 node 程序（pid 記在 `state/myshape/pid`）之後再跑一次這個指令；沒有這樣的程序時，是別的程式佔著埠，在 config/myshape-port 寫另一個埠號 |
-| named pipe 上沒有這個 home 的看板回答，而上次啟動的看板（pid <pid>）還在跑，佔著埠 <n>（只在 Windows） | 多半是這個 home 卡住的看板，再啟動一個會和它寫同一份資料：在工作管理員結束執行 board-server.js 的 node 程序（pid 記在 `state/myshape/pid`）之後再跑一次這個指令 |
+| named pipe 上沒有這個 home 的看板回答，而上次啟動的看板（pid <pid>）還在跑，佔著埠 <n>（只在 Windows） | 多半是這個 home 卡住的看板，再啟動一個會和它寫同一份資料：在工作管理員結束執行 board-server.js 的 node 程序（pid 記在 `state/myshape/pid`）之後再跑一次這個指令；pid <pid> 不是執行 board-server.js 的 node 程序時，刪掉 `state/myshape/pid` 再跑一次這個指令 |
 | socket 路徑太長（<n> 位元組，上限 <m>） | home 的路徑太深，請把 home 搬到較短的路徑 |
 | `state/` 不可寫 | 檢查 `state/` 的權限 |
 | 編譯結果不見了（`dist/board-server.js` 不存在） | 在主 home 跑 `/updatefirstmate`，或確認 checkout 完整 |

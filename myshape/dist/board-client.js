@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { CodedError, fileSize, isAlive, isRecord, isWindows, readPidFile } from "./files.js";
 import { probeHealth } from "./health-probe.js";
 import { exchange, request } from "./ipc.js";
-import { boardPaths, parseConfigArgs } from "./layout.js";
+import { boardPaths, isPort, parseConfigArgs } from "./layout.js";
 import { endpointOf, socketPath } from "./pipe.js";
 import { NOT_THIS_HOME_LINE, NO_LONGER_ANSWERS_LINE, REQUEST_TIMEOUT_MS, STOPPED_LINE, UNPROVEN_STATE_LINE, } from "./protocol.js";
 const EXIT_REFUSED = 1;
@@ -67,8 +67,8 @@ function endBoardProcess(paths) {
 }
 /** A port number read from the runtime port file, or null. */
 function recordedPort(paths) {
-    const port = Number(fs.existsSync(paths.port) ? fs.readFileSync(paths.port, "utf8").trim() : "");
-    return Number.isInteger(port) && port > 0 && port < 65536 ? port : null;
+    const port = Number(readTrimmed(paths.port));
+    return isPort(port) ? port : null;
 }
 /** Whether something already listens on 127.0.0.1:`port`, where the board binds. */
 function portTaken(port) {
@@ -87,9 +87,9 @@ function portTaken(port) {
  * board off the same data, and only the captain can end a board on Windows.
  */
 async function startPastPipe(config, paths) {
-    const pipeSilent = "named pipe 上沒有這個 home 的看板回答";
+    const noBoardOnPipe = "named pipe 上沒有這個 home 的看板回答";
     if (await portTaken(config.port)) {
-        throw unavailable(`${pipeSilent}，埠 ${config.port} 又被佔著`, `多半是這個 home 卡住的看板還在跑：${endBoardProcess(paths)}；沒有這樣的程序時，是別的程式佔著埠，在 config/myshape-port 寫另一個埠號`);
+        throw unavailable(`${noBoardOnPipe}，埠 ${config.port} 又被佔著`, `多半是這個 home 卡住的看板還在跑：${endBoardProcess(paths)}；沒有這樣的程序時，是別的程式佔著埠，在 config/myshape-port 寫另一個埠號`);
     }
     const pid = readPidFile(paths.pid);
     const last = recordedPort(paths);
@@ -98,7 +98,7 @@ async function startPastPipe(config, paths) {
         last !== null &&
         last !== config.port &&
         (await portTaken(last))) {
-        throw unavailable(`${pipeSilent}，而上次啟動的看板（pid ${pid}）還在跑，佔著埠 ${last}`, `多半是這個 home 卡住的看板，再啟動一個會和它寫同一份資料：${endBoardProcess(paths)}`);
+        throw unavailable(`${noBoardOnPipe}，而上次啟動的看板（pid ${pid}）還在跑，佔著埠 ${last}`, `多半是這個 home 卡住的看板，再啟動一個會和它寫同一份資料：${endBoardProcess(paths)}；pid ${pid} 不是執行 board-server.js 的 node 程序時，刪掉 ${paths.pid} 再跑一次這個指令`);
     }
     return start(config, paths);
 }

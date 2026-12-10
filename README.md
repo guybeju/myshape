@@ -124,7 +124,10 @@ Known limits on Windows:
   Manager) and run the command again. It also exits 69, and starts nothing,
   while that process is alive and still holds the port it recorded at its
   start (`state/myshape/port`), even after `config/myshape-port` names
-  another: two boards of one home would write the same data.
+  another: two boards of one home would write the same data. If that pid is
+  not a `node` process running `board-server.js` (Windows reused it after the
+  board ended without its `stop`), delete `state/myshape/pid` and run the
+  command again.
 - Only `health` is proven. A request sent right after a proven `health`
   goes to the pipe's name again; if the board ended in that moment and another
   account created the pipe in between, that one request (topic text included)
