@@ -4,7 +4,7 @@ import type { ApiHost } from "./api.js";
 import { PC_ONLY_ROUTES } from "./http.js";
 
 /** A host whose every route can run to its end, recording the board operations it reaches. */
-function recordingHost(ops: string[]): ApiHost {
+function recordingHost(ops: string[], snoozes: Record<string, unknown>[] = []): ApiHost {
   return {
     bootId: "boot",
     version: () => "1",
@@ -29,6 +29,12 @@ function recordingHost(ops: string[]): ApiHost {
     programConfirmed: () => undefined,
     hashtagTopics: () => [],
     scheduleOf: () => "s-1",
+    snoozeCard: (body) => {
+      snoozes.push(body);
+      if (body["days"] === 2) return { ok: false, code: "usage", line: "days 不對" };
+      if (body["key"] === "gone") return { ok: false, code: "refused", line: "不在了" };
+      return { ok: true, line: "已延後" };
+    },
   };
 }
 
@@ -87,5 +93,34 @@ describe("the state reply", () => {
     expect(full.body).toEqual({ ok: true, changed: true, ...view });
     const same = await api("GET", "state", new URLSearchParams("v=boot:1&topic=b"), {});
     expect(same.body).toEqual({ ok: true, changed: false });
+  });
+});
+
+describe("the route that puts a card off", () => {
+  it("hands the press to the snooze file alone: no board operation and no write", async () => {
+    const ops: string[] = [];
+    const snoozes: Record<string, unknown>[] = [];
+    const host = recordingHost(ops, snoozes);
+    host.writes = new Proxy({} as ApiHost["writes"], {
+      get: () => {
+        throw new Error("a 延後 must not reach the writes");
+      },
+    });
+    const api = createApi(host);
+    const body = { kind: "todo", key: "k1", days: 1 };
+    const query = new URLSearchParams();
+    expect(await api("POST", "cards/snooze", query, body)).toEqual({
+      status: 200,
+      body: { ok: true, line: "已延後" },
+    });
+    expect((await api("POST", "cards/snooze", query, { ...body, days: 2 })).status).toBe(400);
+    expect((await api("POST", "cards/snooze", query, { ...body, key: "gone" })).status).toBe(409);
+    expect(snoozes).toEqual([body, { ...body, days: 2 }, { ...body, key: "gone" }]);
+    expect(ops).toEqual([]);
+  });
+
+  it("is a POST only, like every change", async () => {
+    const api = createApi(recordingHost([]));
+    expect((await api("GET", "cards/snooze", new URLSearchParams(), {})).status).toBe(404);
   });
 });

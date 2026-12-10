@@ -1,6 +1,8 @@
 // The page around the content: header, the banners that say what is wrong, and
 // the choice between the home page and a topic page. The programs waiting for
-// the captain's confirmation go to the home page's 更多 tab.
+// the captain's confirmation go right below the not-connected note, so every
+// tab and topic page shows them; 用量 goes in the home page's header, so every
+// tab shows it.
 import { h, startRender } from "./dom.js";
 import type { Child } from "./dom.js";
 import { hasFilter } from "./filter.js";
@@ -10,6 +12,7 @@ import { currentTopic } from "./state.js";
 import type { Actions, Page, ProgramView, View } from "./state.js";
 import { FILTER_PANEL } from "./tags.js";
 import { topicPage } from "./topic.js";
+import { usageSpot } from "./usage.js";
 
 function staleBanner(view: View): Child {
   return view.homes
@@ -81,12 +84,25 @@ function confirmStart(actions: Actions, key: string, role: ProgramView["roles"][
 }
 
 /**
+ * Why a program needs the captain's confirmation. A drive-letter path comes
+ * only from a board on Windows, where no program is exempt, so there the
+ * bin/ reason would be wrong. The pattern is binding.ts WINDOWS_PATH, the
+ * only whole path a Windows board runs or confirms; the page cannot import
+ * the service's modules, so it is repeated here (frame.test.ts compares them).
+ */
+function confirmReason(program: string): string {
+  return /^[A-Za-z]:[\\/][^:]*$/.test(program)
+    ? "。Windows 上看板執行的每一支程式都要你確認一次才會執行。"
+    : "。這支程式不是看板程式目錄 bin/ 裡、和 commit 相同的檔，要你確認一次才會執行。";
+}
+
+/**
  * A program the board may run only once the captain confirms it, in two
  * steps that show its full path; the board checks both steps against the
  * program and binding as they are then.
  */
-function programConfirm(page: Page, actions: Actions, program: ProgramView): Child {
-  const name = page.view?.aggregator.binding?.name ?? "aggregator";
+function programConfirm(page: Page, view: View, actions: Actions, program: ProgramView): Child {
+  const name = view.aggregator.binding?.name ?? "aggregator";
   const roles = program.roles.map((role) => ROLE_WORD[role]).join("與");
   const key = `program:${program.path}`;
   const role = program.roles[0] ?? "deliver";
@@ -96,7 +112,7 @@ function programConfirm(page: Page, actions: Actions, program: ProgramView): Chi
       { class: "note program-confirm" },
       `要接上 ${name}，看板得在${roles}時執行 `,
       h("code", {}, program.path),
-      "。這支程式不是看板程式目錄 bin/ 裡、和 commit 相同的檔，要你確認一次才會執行。",
+      confirmReason(program.path),
       confirmStart(actions, key, role),
     );
   }
@@ -115,10 +131,17 @@ function programConfirm(page: Page, actions: Actions, program: ProgramView): Chi
   );
 }
 
-function programConfirms(page: Page, actions: Actions): Child {
-  return (page.view?.aggregator.confirm ?? []).map((program) =>
-    programConfirm(page, actions, program),
-  );
+/**
+ * The not-connected note and, right below it, each program waiting for the
+ * captain's confirmation: the note says why nothing is connected, the
+ * confirmation is how to connect. Both are notes, not banners, though drawn
+ * among them, first.
+ */
+function connectionNotes(page: Page, view: View, actions: Actions): Child {
+  return [
+    notConnectedNote(view),
+    view.aggregator.confirm.map((program) => programConfirm(page, view, actions, program)),
+  ];
 }
 
 function banners(page: Page, actions: Actions): Child {
@@ -142,7 +165,12 @@ function banners(page: Page, actions: Actions): Child {
       : null,
     view === null
       ? null
-      : [notConnectedNote(view), staleBanner(view), versionBanner(view), ledgerBanner(view)],
+      : [
+          connectionNotes(page, view, actions),
+          staleBanner(view),
+          versionBanner(view),
+          ledgerBanner(view),
+        ],
     page.notice === null
       ? null
       : h(
@@ -170,12 +198,18 @@ function onTheHomePage(page: Page, topic: string | null): boolean {
   return page.view !== null && topic === null;
 }
 
+/** 用量 on the home page: in the header beside 篩選 on a wide screen, above the tabs on a narrow one. */
+function homeUsage(page: Page, topic: string | null): Child {
+  return page.view === null || topic !== null ? null : usageSpot(page.view.metrics, Date.now());
+}
+
 function header(page: Page, actions: Actions, topic: string | null): Child {
   return h(
     "header",
     {},
     h("h1", {}, h("button", { class: "link", onclick: () => actions.open(null) }, "議題看板")),
     h("span", { class: "spacer" }),
+    homeUsage(page, topic),
     h("span", { class: "note poll-note" }, page.sending > 0 ? "送出中…" : "每 5 秒自動更新"),
     onTheHomePage(page, topic) ? filterButton(page, actions) : null,
     h("button", { onclick: actions.refresh }, "立刻更新"),
@@ -187,21 +221,13 @@ function loading(page: Page): Child {
 }
 
 function content(page: Page, view: View, actions: Actions, topic: string | null): Child {
-  return topic === null
-    ? home(page, view, actions, programConfirms(page, actions))
-    : topicPage(page, view, actions, topic);
+  return topic === null ? home(page, view, actions) : topicPage(page, view, actions, topic);
 }
 
 /** One pane of the home page as a full redraw would build it now (board.ts brings hidden panes up to date). */
 export function homePane(page: Page, actions: Actions, tab: Tab): Child {
   if (page.view === null) return null;
-  return paneContent(
-    page,
-    page.view,
-    actions,
-    tab,
-    tab === "more" ? programConfirms(page, actions) : null,
-  );
+  return paneContent(page, page.view, actions, tab);
 }
 
 export function frame(page: Page, actions: Actions): Child {

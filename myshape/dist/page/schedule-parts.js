@@ -1,6 +1,6 @@
 import { h } from "./dom.js";
 import { draftInput, recentCard, settingsTable, topicLink } from "./parts.js";
-import { FORM_DAYS, STATE_LABEL, enableLabel, flipDay, formBody, formDays, formHints, lastMissed, lockLabel, liveNow, nextLine, outcomeLabel, rtHint, scheduleOn, settingWords, silentReason, } from "./schedules.js";
+import { FORM_DAYS, STATE_LABEL, awaitingEnableCount, enableLabel, flipDay, formBody, formDays, formHints, lastMissed, lockLabel, listedSeries, liveNow, nextLine, outcomeLabel, rtHint, scheduleOn, settingWords, silentReason, } from "./schedules.js";
 import { agentName } from "./state.js";
 function rtPill(rt) {
     return rt === "none" ? null : h("span", { class: `pill rt ${rt}` }, rt);
@@ -29,8 +29,8 @@ function takenLine(entry) {
 function nowCard(page, view, actions, entry) {
     return h("div", { class: `card occ ${entry.rt}`, "data-occurrence": entry.key }, h("div", { class: "meta" }, topicLink(view, entry.topic, actions), h("span", {}, entry.local), h("span", { class: `pill ${entry.state}` }, STATE_LABEL[entry.state]), rtPill(entry.rt)), rtNote(entry.rt), takenLine(entry), h("div", { class: "note" }, `最晚 ${entry.closes_local} 結束`), closeButtons(page, actions, entry.key));
 }
-/** 現在: the open occurrences above 高, only while one is open. The hashtag filter never hides it. */
-export function nowStrip(page, view, actions) {
+/** 現在: the open occurrences, only while one is open. The hashtag filter never hides it. */
+function nowStrip(page, view, actions) {
     const open = liveNow(view.schedules, Date.now());
     if (open.length === 0)
         return null;
@@ -48,12 +48,16 @@ function marks(view, card) {
     ];
 }
 /**
- * 排程: the scheduled topics `shown` lets through, under the queues. They stay
- * in 暫緩; their time, not a drag, brings them into 現在.
+ * 排程: a card for each of `cards`, the scheduled topics. They stay in 暫緩;
+ * their time, not a drag, brings them into 現在. A card waiting for 啟用 has
+ * the topic page's 啟用 button too.
  */
-export function scheduleColumn(view, actions, shown) {
-    const cards = view.schedules.series.filter((card) => shown(card.topic));
-    return h("div", { class: "schedules", "data-column": "schedules" }, h("h3", {}, "排程（照時間進「現在」）"), cards.length === 0 ? h("div", { class: "note" }, "沒有排程。") : null, cards.map((card) => h("div", { class: "card", "data-schedule": card.id }, topicLink(view, card.topic, actions), h("div", { class: "note" }, nextLine(card)), h("div", { class: "meta" }, marks(view, card)))));
+function scheduleColumn(view, actions, cards) {
+    return h("div", { class: "schedules", "data-column": "schedules" }, h("h3", {}, "排程（照時間進「現在」）"), cards.length === 0 ? h("div", { class: "note" }, "沒有排程。") : null, cards.map((card) => h("div", { class: "card", "data-schedule": card.id }, topicLink(view, card.topic, actions), h("div", { class: "note" }, nextLine(card)), h("div", { class: "meta" }, marks(view, card)), 
+    // checked here too, so a card that does not wait has no empty .btns row
+    card.awaiting_enable
+        ? h("div", { class: "btns" }, enableButton(view, actions, card))
+        : null)));
 }
 // ---------------------------------------------------------------- the line on the home page
 const SETTING_LABEL = {
@@ -142,10 +146,22 @@ function barPanel(page, view, actions) {
         seen: "schedules/seen",
     });
 }
-/** The line under the filter bar: the agent's recent schedule changes, the settings, pausing everything. */
-export function scheduleBar(page, view, actions) {
+/** The 排程 tab's first line: the agent's recent schedule changes, the settings, pausing everything. */
+function scheduleBar(page, view, actions) {
     const settings = () => actions.setSchedulePanel(page.schedulePanel === "settings" ? null : "settings");
     return h("section", { class: "filterbar", "data-bar": "schedules" }, h("div", { class: "btns" }, recentButton(page, view, actions), h("button", { class: "link", onclick: settings }, "排程設定"), pauseAll(view, actions)), barPanel(page, view, actions));
+}
+/**
+ * 排程, a tab of the home page: the line with the settings, then 現在, then a
+ * card for every schedule whose topic the filter shows (`shown`, null when
+ * nothing is filtered), none of an archived topic.
+ */
+export function schedulesPart(page, view, actions, shown) {
+    return [
+        scheduleBar(page, view, actions),
+        nowStrip(page, view, actions),
+        scheduleColumn(view, actions, listedSeries(view.schedules, view.topics, shown)),
+    ];
 }
 // ---------------------------------------------------------------- a topic's page
 function dayBoxes(page, actions, id, card) {
@@ -188,8 +204,7 @@ function lockButton(actions, card, lock) {
 function enableButton(view, actions, card) {
     if (!card.awaiting_enable)
         return null;
-    const waiting = view.schedules.series.filter((entry) => entry.awaiting_enable).length;
-    return h("button", { class: "primary", onclick: () => actions.send("schedules/seen", {}) }, enableLabel(waiting, agentName()));
+    return h("button", { class: "primary", onclick: () => actions.send("schedules/seen", {}) }, enableLabel(awaitingEnableCount(view.schedules), agentName()));
 }
 function deleteControl(page, actions, card) {
     const key = `schedule-delete:${card.topic}`;

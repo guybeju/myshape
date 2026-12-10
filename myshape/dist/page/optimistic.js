@@ -24,3 +24,19 @@ export function withMove(view, id, queue, anchor) {
     list.splice(anchorIndex(list, anchor), 0, id);
     return { ...view, queues };
 }
+const DAY_MS = 86_400_000;
+/**
+ * The view with a press of 延後 (`days` 1 or 3) or 取消延後 (`days` 0) on
+ * the card `kind`/`key`, as cards.ts sends it to cards/snooze; the view as
+ * it was for any other body.
+ */
+export function withSnooze(view, body, nowMs) {
+    const { kind, key, days } = body;
+    if (typeof kind !== "string" || typeof key !== "string" || typeof days !== "number")
+        return view;
+    const others = view.snoozes.filter((entry) => entry.kind !== kind || entry.key !== key);
+    if (days === 0)
+        return { ...view, snoozes: others };
+    const until = new Date(nowMs + days * DAY_MS).toISOString();
+    return { ...view, snoozes: [...others, { kind: kind, key, until }] };
+}

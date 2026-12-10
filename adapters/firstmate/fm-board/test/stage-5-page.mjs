@@ -52,15 +52,20 @@ export default async function run(page) {
   for (const title of ["優先順序", "暫緩（不自動開工）"]) {
     await page.waitFor(`section ${title}`, has(title));
   }
-  // The 用量 panel shows the Claude usage the stand-in quota-axi reported, measured long
-  // ago: the numbers are there, and marked as no longer current.
-  const usage = `(document.querySelector('.pane[data-pane="queue"] .usage')?.innerText ?? "")`;
-  await page.waitFor("the 用量 panel", `${usage}.includes("用量") && ${usage}.includes("5 小時") && ${usage}.includes("37%")`);
-  for (const text of ["7 天", "12.5%", "已經過時", "後重置"]) {
+  // 用量 is one line in the header, on every tab, with the Claude usage the stand-in
+  // quota-axi reported, measured long ago: the numbers are there, greyed and called 舊,
+  // and the panel the line opens says they are no longer current.
+  const line = `(document.querySelector("header .usage-spot > summary")?.innerText ?? "")`;
+  await page.waitFor("the 用量 line", `${line}.includes("用量") && ${line}.includes("5 小時 37%（舊）")`);
+  if (!(await page.evaluate(`${line}.includes("7 天 12.5%（舊）")`))) throw new Error("the 用量 line must show 7 天 12.5%（舊）");
+  if ((await page.evaluate(`document.querySelectorAll(".usage-spot .glance.stale").length`)) !== 2)
+    throw new Error("both of the stand-in's metrics are old and must read as stale on the 用量 line");
+  const usage = `(document.querySelector(".usage-spot .usage")?.textContent ?? "")`;
+  for (const text of ["5 小時", "37%", "7 天", "12.5%", "已經過時", "後重置"]) {
     if (!(await page.evaluate(`${usage}.includes(${JSON.stringify(text)})`)))
       throw new Error(`the 用量 panel must show ${text}`);
   }
-  if ((await page.evaluate(`document.querySelectorAll('.pane[data-pane="queue"] .usage-item.stale').length`)) !== 2)
+  if ((await page.evaluate(`document.querySelectorAll(".usage-spot .usage-item.stale").length`)) !== 2)
     throw new Error("both of the stand-in's metrics are old and must read as stale");
 
   await showTab(page, "動態");
@@ -248,6 +253,19 @@ export default async function run(page) {
   const held = "(hold: 要合併嗎？ 選項：合併 | 先不要) (hold-kind: captain)";
   fs.writeFileSync(backlog, fs.readFileSync(backlog, "utf8").replace(held, `${held} (hold-until: 2099-12-01)`));
   await page.waitFor("the answered call put off", `!${has("要合併嗎？")} && ${has("這個要不要做？")}`, 15000);
+  // The put-off call waits folded at the very bottom of 待辦, still answerable; 動態 holds no decision card.
+  const laterFold = `document.querySelector('details[data-key="later-decisions"]')`;
+  const waitPane = `document.querySelector('.pane[data-pane="wait"]')`;
+  await page.waitFor("之後再決定 folded at the bottom of 待辦", `${laterFold}?.querySelector("summary").textContent === "之後再決定（1）" && !${laterFold}.open && ${laterFold}.closest("section") === ${waitPane}.lastElementChild`);
+  if ((await page.evaluate(`document.querySelectorAll('.pane[data-pane="activity"] .card').length`)) !== 0)
+    throw new Error("動態 must hold no decision card");
+  await page.click('details[data-key="later-decisions"] summary', "之後再決定");
+  await page.waitFor("the put-off call, opened", `${laterFold}.open && ${laterFold}.innerText.includes("要合併嗎？") && ${laterFold}.innerText.includes("暫緩：延到 2099-12-01")`);
+  await new Promise((resolve) => setTimeout(resolve, 6000));
+  if (!(await page.evaluate(`${laterFold}.open && ${laterFold}.innerText.includes("合併")`)))
+    throw new Error("之後再決定 must stay open, its answer buttons there, through the 5-second redraw");
+  await page.click('details[data-key="later-decisions"] summary', "之後再決定");
+  await page.waitFor("之後再決定 folded again", `!${laterFold}.open && !${has("要合併嗎？")}`);
   // A decision that records no outcome: a typed answer says it will be released by default.
   const looseCard = `[...document.querySelectorAll(".card")].find((card) => card.innerText.includes("這個要不要做？"))`;
   await page.evaluate(`(() => { const input = ${looseCard}.querySelector("input"); input.value = "先給我更多資訊"; input.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
@@ -368,7 +386,7 @@ export default async function run(page) {
   await page.click("button", "直送");
   await page.waitFor("the direct message to be delivered", `[...document.querySelectorAll(".wr")].some((row) => row.innerText.includes("看一下 CI") && row.innerText.includes("已送達"))`);
 
-  // Archive from the menu, then reopen from the 佇列 tab.
+  // Archive from the menu, then reopen from 已封存 under 更多.
   await page.click(".menu > button");
   await page.click(".menu .items button", "封存");
   await page.waitFor("the archive explanation", has("已經在跑的不會停"));
@@ -376,8 +394,10 @@ export default async function run(page) {
   await page.waitFor("the archived mark", has("已封存"));
   await page.click("button.link", "← 回首頁");
   await page.waitFor("the home page again", has("優先順序"));
-  await page.click("summary", "已封存");
-  await page.click("details button", "重開");
+  await showTab(page, "更多");
+  await page.click('[data-key="archived"] > summary', "已封存");
+  await page.click('[data-key="archived"] button', "重開");
+  await showTab(page, "佇列");
   await page.waitFor("the reopened topic in its queue", queueHas("normal", "Billing X"));
   if (process.env.TB_SHOTS) await page.screenshot(`${process.env.TB_SHOTS}/home.png`);
 
@@ -410,21 +430,29 @@ export default async function run(page) {
   await page.waitFor("the page to load with the new token", `${has("優先順序")} && !${has("token 已重置或無效")}`, 30000);
   await page.waitFor("the token gone from the address bar", "location.hash === ''");
 
-  // A scheduled topic: its open occurrence sits in 現在 above 高, the topic is listed under 排程
-  // and nowhere in 暫緩's lane or 排定的, and the captain's close takes it out of 現在.
-  await showTab(page, "佇列");
+  // A scheduled topic: its open occurrence sits in 現在 on the 排程 tab, the topic is listed
+  // under 排程 there and nowhere in 暫緩's lane, which counts it and points to the tab, or in
+  // 排定的, and the captain's close takes it out of 現在.
+  await showTab(page, "排程");
   const strip = `document.querySelector('[data-strip="now"]')`;
   const column = `document.querySelector('[data-column="schedules"]')`;
   await page.waitFor("the open occurrence in 現在", `${strip} !== null && ${strip}.innerText.includes("Weekly") && ${strip}.innerText.includes("快到了") && ${strip}.innerText.includes("hard-rt")`);
-  if (!(await page.evaluate(`${strip}.compareDocumentPosition(document.querySelector('.queue[data-queue="high"]')) === Node.DOCUMENT_POSITION_FOLLOWING`)))
-    throw new Error("現在 belongs above 高");
   await page.waitFor("the scheduled topic under 排程", `${column}.innerText.includes("Weekly") && ${column}.innerText.includes("下一場")`);
+  if (!(await page.evaluate(`${strip}.closest(".pane").dataset.pane === "schedules" && ${column}.closest(".pane").dataset.pane === "schedules"`)))
+    throw new Error("現在 and 排程 belong on the 排程 tab");
+  if ((await page.evaluate(`document.querySelectorAll('.pane[data-pane="queue"] [data-strip="now"], .pane[data-pane="queue"] [data-column="schedules"]').length`)) !== 0)
+    throw new Error("the 佇列 tab holds only the lanes");
+  await showTab(page, "佇列");
   if (await page.evaluate(queueHas("later", "Weekly"))) throw new Error("a scheduled topic is not a card in 暫緩's lane");
+  await page.waitFor("暫緩's note on the scheduled topic", `document.querySelector('.queue[data-queue="later"] .sched-note')?.textContent === "另有 1 個有排程的議題，列在「排程」分頁"`);
+  await page.click('.queue[data-queue="later"] .sched-note button', "排程");
+  await page.waitFor("the 排程 tab from 暫緩's note", `document.querySelector(".tabs button.on")?.dataset.tab === "schedules"`);
   await showTab(page, "動態");
   const later = `[...document.querySelectorAll("section h2")].find((title) => title.textContent === "排定的").closest("section").innerText`;
   if (await page.evaluate(`${later}.includes("Weekly")`)) throw new Error("排定的 must not list a scheduled topic");
   if (await page.evaluate(`${strip}.querySelector("[draggable]") !== null || ${column}.querySelector("[draggable]") !== null`))
     throw new Error("nothing under 現在 or 排程 can be dragged");
+  await showTab(page, "排程");
   await page.click('[data-strip="now"] button', "這一場結束…");
   await page.waitFor("the close question", `${strip}.innerText.includes("不用準備了")`);
   await page.click('[data-strip="now"] .confirm button.danger', "標成做完");

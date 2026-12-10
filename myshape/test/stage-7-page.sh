@@ -5,8 +5,9 @@
 # the root and confirmed on the page (on a PC's width), of a root with nothing
 # on the other side (on a phone's width), and of a board opened by its remote
 # name through a stand-in for tailscale serve (stage-7-page.mjs); then the page
-# at 390 and 1300 px in light and in dark (stage-7-layout.mjs). All run in the
-# hardened environment of stage-7-standalone.sh.
+# of a board fed by stub-plain with metrics at 390 and 1300 px in light and in
+# dark (stage-7-layout.mjs). All run in the hardened environment of
+# stage-7-standalone.sh.
 # shellcheck disable=SC2016 # jq filters are literal text.
 set -u
 
@@ -137,16 +138,27 @@ test_the_page_by_its_remote_name() {
     node "$ROOT/myshape/test/kit/browser.mjs" "$url" "$ROOT/myshape/test/stage-7-page.mjs" 2>&1) || rc=$?
   assert_equals 0 "$rc" "the browser walk by the remote name failed: $out"
   sa "$home" stop >/dev/null
-  pass "by the remote name, on a phone's width, 更多 starts with where to confirm the program and nothing offers 確認…"
+  pass "by the remote name, on a phone's width, every tab says where to confirm the program below the not-connected note and nothing offers 確認…"
 }
 
 test_the_page_narrow_and_dark() {
-  local home scheme out rc
+  local home scheme out rc agg program
+  agg=$TMP_ROOT/agg-layout
   SA_ROOT=$TMP_ROOT/root/layout
   tb_make_board_root "$SA_ROOT" >/dev/null
   SA_ENV=("${BASE_ENV[@]}")
+  program=$(sa_install_stub plain "$agg")
   home=$(sa_home layout)
+  sa_bind "$home" "$program" plain
+  # 用量 with long names, a stale value and a group not read, so its line wraps at 390 px.
+  jq -n --arg now "$(jq -rn 'now | todate')" --arg later "$(jq -rn 'now + 7200 | todate')" '{tasks: [], metrics: {v: 1,
+      groups: [{id: "acct", label: "一個名字很長的帳號"}, {id: "off", label: "讀不到的帳號", state: "unavailable", note: "這個帳號讀不到"}],
+      items: [{id: "a.window", group: "acct", label: "五小時的用量", value: 42, unit: "%", severity: "warn",
+               measured_at: $now, resets_at: $later},
+              {id: "a.week", group: "acct", label: "七天的用量", value: 12, unit: "%", measured_at: "2026-01-01T00:00:00Z"},
+              {id: "cost", label: "今天的花費", value: 3.25, unit: "USD", measured_at: $now}]}}' > "$agg/plain/main.json"
   sa "$home" open >/dev/null || fail "the board did not start"
+  sa_confirm "$home"
   sa "$home" create "窄螢幕" --goal "在 390 px 寬的視窗裡也要放得下的目標，寫長一點才看得出會不會換行" --id narrow --new-hashtag 版面 >/dev/null
   sa "$home" create "排程的議題" --goal "g" --id timed --queue later >/dev/null
   sa "$home" schedule add timed --daily --at 09:00 --tz UTC >/dev/null
@@ -158,7 +170,7 @@ test_the_page_narrow_and_dark() {
     assert_equals 0 "$rc" "the $scheme walk at 390 and 1300 px failed: $out"
   done
   sa "$home" stop >/dev/null
-  pass "at 390 px the page fits the window with every settings panel open and on the topic page, one lane at a time below 640 px and three side by side at 1300; in dark nothing stays white (C42, G5)"
+  pass "at 390 px the page fits the window with every settings panel open and on the topic page, one lane at a time below 640 px and three side by side at 1300, the 用量 line on every tab; in dark nothing stays white (C42, G5)"
 }
 
 test_nothing_is_left() {

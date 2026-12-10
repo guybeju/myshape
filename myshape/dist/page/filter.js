@@ -1,6 +1,7 @@
+import { snoozeKey } from "./snooze.js";
 export const NO_FILTER = { any: [], none: [], untagged: false, text: "", view: null };
 const PREFIX = "#/f/";
-export const TABS = ["wait", "queue", "activity", "more"];
+export const TABS = ["wait", "queue", "schedules", "activity", "more"];
 /** The fragment's keys that belong to the filter; `tab` is the only other one. */
 const FILTER_KEYS = ["any", "none", "untagged", "text", "view"];
 export function isActive(filter) {
@@ -172,13 +173,15 @@ export function isShown(shown, topic) {
 }
 /**
  * What the filter hides that waits on the captain: decisions (live holds and
- * close proposals) and hands-on items still to do.
+ * close proposals) and hands-on items still to do; a card put off counts once
+ * it is back.
  */
-export function owedOutside(source, shown) {
+export function owedOutside(source, shown, snoozed) {
     if (shown === null)
         return { decide: 0, handsOn: 0 };
-    const holds = source.holds.filter((hold) => hold.live && !isShown(shown, hold.topic)).length;
-    const proposals = Object.entries(source.topics).filter(([id, topic]) => topic.close_reason !== null && !shown.has(id)).length;
-    const handsOn = source.todos.filter((todo) => todo.state !== "claimed" && !isShown(shown, todo.topic)).length;
+    const on = (kind, card) => !snoozed.has(snoozeKey(kind, card));
+    const holds = source.holds.filter((hold) => hold.live && !isShown(shown, hold.topic) && on("hold", `${hold.home}\t${hold.task}`)).length;
+    const proposals = Object.entries(source.topics).filter(([id, topic]) => topic.close_reason !== null && !shown.has(id) && on("close", id)).length;
+    const handsOn = source.todos.filter((todo) => todo.state !== "claimed" && !isShown(shown, todo.topic) && on("todo", todo.task)).length;
     return { decide: holds + proposals, handsOn };
 }

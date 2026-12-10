@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { CardOrder } from "#board/hashtags.js";
 import { generator } from "#board/seeded-random.test-helper.js";
-import type { TodoView, TurnView } from "#board/view.js";
+import type { HoldView, TodoView, TurnView } from "#board/view.js";
+import { snoozeKey } from "./snooze.js";
+import type { Snoozed } from "./snooze.js";
 import type { Page } from "./state.js";
-import { shownTurns, turnCreatedAt, waitLists } from "./wait.js";
+import { laterHolds, shownTurns, turnCreatedAt, waitLists } from "./wait.js";
 import type { WaitSource } from "./wait.js";
 
 const ORDERS: CardOrder[] = ["priority", "newest", "oldest"];
@@ -28,9 +30,9 @@ function board(): WaitSource {
       turn("hold", "main\th-late", "web"),
     ],
     holds: [
-      { home: "main", task: "h-old", hold_set: "2026-11-01T00:00:00Z" },
-      { home: "main", task: "h-new", hold_set: "2026-11-05T00:00:00Z" },
-      { home: "main", task: "h-late", hold_set: "2026-11-09T00:00:00Z" },
+      { home: "main", task: "h-old", hold_set: "2026-11-01T00:00:00Z", live: true },
+      { home: "main", task: "h-new", hold_set: "2026-11-05T00:00:00Z", live: true },
+      { home: "main", task: "h-late", hold_set: "2026-11-09T00:00:00Z", live: true },
     ],
     topics: { gpu: { close_at: "2026-11-03T00:00:00Z" }, web: { close_at: null } },
     idle: [{ topic: "web", since: "2026-11-04T00:00:00Z" }],
@@ -41,6 +43,8 @@ function board(): WaitSource {
 }
 
 const everything = (): boolean => true;
+/** Nothing put off. */
+const NONE: Snoozed = new Map();
 const keys = (turns: TurnView[]): string[] => turns.map((entry) => entry.key);
 
 describe("the creation time of a card in 等你決定", () => {
@@ -202,7 +206,7 @@ describe("the 待辦 lists", () => {
   const tasks = (todos: TodoView[]): string[] => todos.map((entry) => entry.task);
 
   it("follows the page's own order when no saved view is chosen", () => {
-    const lists = waitLists(page(null, "newest"), source([]), everything);
+    const lists = waitLists(page(null, "newest"), source([]), everything, NONE);
     expect(lists.order).toBe("newest");
     expect(tasks(lists.todos)).toEqual(["k-normal", "k-high", "k-loose", "k-claimed"]);
     expect(keys(lists.turns)[0]).toBe("main\th-late");
@@ -210,14 +214,14 @@ describe("the 待辦 lists", () => {
 
   it("follows the chosen saved view's order, not the page's own", () => {
     const views = [{ id: "v1", order: "oldest" as const }];
-    const lists = waitLists(page("v1", "newest"), source(views), everything);
+    const lists = waitLists(page("v1", "newest"), source(views), everything, NONE);
     expect(lists.order).toBe("oldest");
     expect(tasks(lists.todos)).toEqual(["k-loose", "k-high", "k-normal", "k-claimed"]);
     expect(keys(lists.turns)[0]).toBe("main\th-old");
   });
 
   it("keeps the items waiting on the captain before the claimed ones, and the queue's order by default", () => {
-    const lists = waitLists(page(null, "priority"), source([]), everything);
+    const lists = waitLists(page(null, "priority"), source([]), everything, NONE);
     expect(tasks(lists.todos)).toEqual(["k-high", "k-normal", "k-loose", "k-claimed"]);
     expect(keys(lists.turns)).toEqual([
       "main\th-old",
@@ -231,17 +235,119 @@ describe("the 待辦 lists", () => {
 
   it("lists only what the filter lets through", () => {
     const gpu = (topic: string | null): boolean => topic === "gpu";
-    const lists = waitLists(page(null, "oldest"), source([]), gpu);
+    const lists = waitLists(page(null, "oldest"), source([]), gpu, NONE);
     expect(tasks(lists.todos)).toEqual(["k-high", "k-claimed"]);
     expect(keys(lists.turns)).toEqual(["main\th-old", "gpu"]);
   });
 
   it("is empty with nothing to do and nothing to decide", () => {
     const empty = { ...source([]), todos: [], turns: [] } as WaitSource;
-    expect(waitLists(page(null, "newest"), empty, everything)).toEqual({
+    expect(waitLists(page(null, "newest"), empty, everything, NONE)).toEqual({
       order: "newest",
       todos: [],
       turns: [],
+      snoozed: [],
+      later: [],
     });
+  });
+});
+
+describe("之後再決定's list", () => {
+  const put = (task: string, until: string | null, topic: string | null = "gpu"): HoldView =>
+    ({ home: "main", task, topic, live: false, hold_until: until }) as unknown as HoldView;
+  const tasks = (holds: HoldView[]): string[] => holds.map((hold) => hold.task);
+
+  it("takes only the decisions that are not due, the earliest date or time first", () => {
+    const holds = [
+      put("jan", "2027-01-15"),
+      { ...put("due", "2026-11-30"), live: true },
+      put("dec-time", "2026-12-31T05:00:00+08:00"),
+      put("dec", "2026-12-31"),
+      put("nov", "2026-12-01"),
+    ];
+    expect(tasks(laterHolds({ holds }, everything))).toEqual(["nov", "dec-time", "dec", "jan"]);
+  });
+
+  it("puts the ones with no date, or one it cannot read, after every dated one, in the board's order", () => {
+    const holds = [
+      put("none-a", null),
+      put("bad", "someday"),
+      put("dated", "2099-01-01"),
+      put("none-b", null),
+    ];
+    expect(tasks(laterHolds({ holds }, everything))).toEqual(["dated", "none-a", "bad", "none-b"]);
+  });
+
+  it("keeps only the ones the filter lets through", () => {
+    const holds = [
+      put("gpu", "2027-01-01"),
+      put("web", "2026-12-01", "web"),
+      put("loose", "2026-12-02", null),
+    ];
+    expect(tasks(laterHolds({ holds }, (topic) => topic === "gpu"))).toEqual(["gpu"]);
+    expect(tasks(laterHolds({ holds: [] }, everything))).toEqual([]);
+  });
+
+  it("is in the 待辦 lists the same whatever the order", () => {
+    const view = {
+      ...board(),
+      holds: [put("b", "2027-01-02"), put("a", "2027-01-01")],
+    } as WaitSource;
+    for (const order of ORDERS)
+      expect(tasks(waitLists(page(null, order), view, everything, NONE).later)).toEqual(["a", "b"]);
+  });
+});
+
+describe("已延後's list", () => {
+  const hands = [
+    todo("k-open", "gpu", "2026-11-02T00:00:00Z"),
+    todo("k-other", "web", "2026-11-05T00:00:00Z"),
+  ];
+  const view = { ...board(), todos: hands } as unknown as WaitSource;
+  const BACK = Date.parse("2026-12-03T10:00:00Z");
+  const off: Snoozed = new Map([
+    [snoozeKey("hold", "main\th-new"), BACK + 1000],
+    [snoozeKey("todo", "k-open"), BACK + 2000],
+    [snoozeKey("close", "gpu"), BACK],
+  ]);
+  const names = (lists: ReturnType<typeof waitLists>): string[] =>
+    lists.snoozed.map((card) => (card.kind === "todo" ? card.todo.task : card.turn.key));
+
+  it("takes the cards put off out of 要你動手 and 等你決定, the soonest back first", () => {
+    const lists = waitLists(page(null, "priority"), view, everything, off);
+    expect(names(lists)).toEqual(["gpu", "main\th-new", "k-open"]);
+    expect(lists.snoozed.map((card) => card.until)).toEqual([BACK, BACK + 1000, BACK + 2000]);
+    expect(lists.todos.map((entry) => entry.task)).toEqual(["k-other"]);
+    expect(keys(lists.turns)).toEqual(["main\th-old", "web", "stall:web", "main\th-late"]);
+  });
+
+  it("is the same whatever the order", () => {
+    for (const order of ORDERS)
+      expect(names(waitLists(page(null, order), view, everything, off))).toEqual([
+        "gpu",
+        "main\th-new",
+        "k-open",
+      ]);
+  });
+
+  it("keeps only the ones the filter lets through", () => {
+    const gpu = (topic: string | null): boolean => topic === "gpu";
+    const lists = waitLists(page(null, "priority"), view, gpu, off);
+    expect(names(lists)).toEqual(["gpu", "k-open"]);
+    expect(keys(lists.turns)).toEqual(["main\th-old"]);
+  });
+
+  it("puts a card back in its place in the order once it is back", () => {
+    const lists = waitLists(page(null, "priority"), view, everything, NONE);
+    expect(lists.snoozed).toEqual([]);
+    expect(keys(lists.turns)).toEqual([
+      "main\th-old",
+      "main\th-new",
+      "gpu",
+      "web",
+      "stall:web",
+      "main\th-late",
+    ]);
+    expect(lists.todos.map((entry) => entry.task)).toEqual(["k-open", "k-other"]);
   });
 });

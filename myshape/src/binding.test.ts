@@ -14,6 +14,18 @@ import {
 import type { CheckInput } from "./binding.js";
 
 const UID = process.getuid?.() ?? -1;
+/** Paths Windows itself calls absolute (or drive-relative) that a Windows board refuses. */
+const WINDOWS_ROOTED_ELSEWHERE = [
+  "\\\\host\\share\\feed.exe",
+  "//host/share/feed.exe",
+  "\\agg\\feed.exe",
+  "/opt/agg/feed.mjs",
+  "C:feed.mjs",
+  "\\\\?\\C:\\agg\\feed.exe",
+  "\\\\host\\share\\a:b.exe",
+];
+/** A code root on a network share, as a checkout opened from one has. */
+const UNC_ROOT = "\\\\host\\share\\co";
 let dir: string;
 
 beforeEach(() => {
@@ -111,6 +123,16 @@ describe("readBinding", () => {
       "沒有 config/myshape-aggregator.json",
     );
   });
+
+  it("reads a binding file on Windows whatever its owner and mode bits say", () => {
+    fs.writeFileSync(
+      file(),
+      JSON.stringify({ v: 1, name: "x", feed: "/a.mjs", deliver: "/a.mjs" }),
+    );
+    fs.chmodSync(file(), 0o666);
+    expect(readBinding(file(), 4242, "win32").kind).toBe("ok");
+    expect(readBinding(file(), 4242, "linux").kind).toBe("invalid");
+  });
 });
 
 describe("exemptCandidates", () => {
@@ -189,5 +211,122 @@ describe("checkProgram", () => {
     expect(checkProgram(file, input({ confirmed: () => true }))).toEqual({ ok: true, path: file });
     expect(checkProgram("bin/x", input()).path).toBe(path.join(dir, "bin/x"));
     fs.rmSync(outside, { recursive: true, force: true });
+  });
+
+  describe("on Windows", () => {
+    const win = (extra: Partial<CheckInput> = {}): CheckInput =>
+      input({ uid: 4242, platform: "win32", ...extra });
+    // A Windows board runs only files under a drive-letter path, which a
+    // Linux host's temporary directory is not, so the tests that run a real
+    // file there run on a Windows host only (CI's "Board on Windows" job);
+    // the path rules below run everywhere.
+    const onWindowsHost = it.runIf(process.platform === "win32");
+
+    onWindowsHost("ignores the owner and the mode bits, which NTFS does not keep", () => {
+      const file = program("agg.mjs", 0o666);
+      expect(checkProgram("agg.mjs", win({ confirmed: () => true }))).toEqual({
+        ok: true,
+        path: file,
+      });
+      expect(
+        checkProgram(file, input({ uid: 4242, platform: "linux", confirmed: () => true })).ok,
+      ).toBe(false);
+    });
+
+    onWindowsHost("asks for the page's confirmation even for an exempt program", () => {
+      const file = program("bin/agg.mjs", 0o666);
+      const check = checkProgram("bin/agg.mjs", win({ exempt: () => true }));
+      expect(check).toEqual({
+        ok: false,
+        path: file,
+        reason: `${file} 要先在頁面上確認才會執行`,
+        confirm: { sha256: sha256Of(fs.readFileSync(file)) },
+      });
+    });
+
+    onWindowsHost(
+      "runs only an .exe or a JavaScript file, so Windows never picks an extension",
+      () => {
+        for (const name of ["agg.exe", "agg.js", "agg.cjs", "agg.MJS"]) {
+          program(name, 0o666);
+          expect(checkProgram(name, win({ confirmed: () => true })).ok).toBe(true);
+        }
+        for (const name of [
+          "agg",
+          "agg.sh",
+          "agg.bat",
+          "agg.cmd",
+          "agg.ps1",
+          "agg.ts",
+          "agg.mts",
+        ]) {
+          const file = program(name, 0o666);
+          expect(checkProgram(name, win({ confirmed: () => true }))).toEqual({
+            ok: false,
+            path: file,
+            reason: `${file} 在 Windows 上只能是 .exe、.js、.mjs 或 .cjs`,
+            confirm: null,
+          });
+        }
+      },
+    );
+
+    it("takes a whole path only with a drive letter, never one rooted elsewhere", () => {
+      // A drive-letter path is looked up as written (here it does not exist).
+      expect(checkProgram("C:/agg/feed.mjs", win())).toEqual({
+        ok: false,
+        path: "C:/agg/feed.mjs",
+        reason: "找不到 C:/agg/feed.mjs",
+        confirm: null,
+      });
+      for (const written of WINDOWS_ROOTED_ELSEWHERE) {
+        expect(checkProgram(written, win({ confirmed: () => true }))).toEqual({
+          ok: false,
+          path: written,
+          reason: `${written} 在 Windows 上要寫成以磁碟機代號開頭的完整路徑（例如 C:/agg/feed.mjs），或 code root 裡的相對路徑`,
+          confirm: null,
+        });
+      }
+    });
+
+    it("refuses a relative path that a code root off any drive turns into a network path", () => {
+      const joined = path.win32.join(UNC_ROOT, "bin/agg.mjs");
+      expect(checkProgram("bin/agg.mjs", win({ root: UNC_ROOT, confirmed: () => true }))).toEqual({
+        ok: false,
+        path: "bin/agg.mjs",
+        reason: `${joined} 不是以磁碟機代號開頭的完整路徑：Windows 上 code root 要在磁碟機上（例如 C:/Users/<帳號>/），不能在網路路徑上`,
+        confirm: null,
+      });
+    });
+
+    it("refuses a ':' past the drive letter, which names an alternate data stream", () => {
+      for (const written of [
+        "C:/agg/notes.txt:x.exe",
+        "C:\\agg\\feed.mjs:s",
+        "bin/agg.mjs:y.mjs",
+        ":x.exe",
+        "1:x.exe",
+      ]) {
+        expect(checkProgram(written, win({ confirmed: () => true }))).toEqual({
+          ok: false,
+          path: written,
+          reason: `${written} 在 Windows 上不能在磁碟機代號之外再有「:」（那是 NTFS 的替代資料流）`,
+          confirm: null,
+        });
+      }
+    });
+
+    it("joins a relative program to a drive-letter code root", () => {
+      // The file does not exist here, so the reason shows the path the join made.
+      const root = "C:\\co";
+      const joined = path.win32.join(root, "bin/agg.mjs");
+      expect(joined).toBe("C:\\co\\bin\\agg.mjs");
+      expect(checkProgram("bin/agg.mjs", win({ root }))).toEqual({
+        ok: false,
+        path: joined,
+        reason: `找不到 ${joined}`,
+        confirm: null,
+      });
+    });
   });
 });

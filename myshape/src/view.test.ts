@@ -742,6 +742,7 @@ describe("holds and questions", () => {
       on_answer_recorded: false,
       live: true,
       deferred_reason: null,
+      hold_until: null,
       note: null,
       bucket: "live",
       blockers: [],
@@ -794,6 +795,62 @@ describe("holds and questions", () => {
       deferred_reason: '讀不懂的分類："snoozed"',
     });
     expect(byTask["due"]).toMatchObject({ live: true, note: "延到 2026-07-09，日期到了" });
+  });
+
+  describe("a dated decision", () => {
+    const at = (nowMs: number, hold_until: string): { live: boolean; turns: number } => {
+      const view = buildView(
+        input({
+          nowMs,
+          homes: [
+            home("main", {
+              lastOkAt: nowMs - 1000,
+              report: report({ holds: [hold("d", { hold_bucket: "dated", hold_until })] }),
+            }),
+          ],
+        }),
+      );
+      const [only] = view.holds;
+      const turns = view.turns.filter((turn) => turn.kind === "hold").length;
+      return { live: only?.live ?? false, turns };
+    };
+    const utc = (text: string): number => Date.parse(text);
+
+    it("waits before its date, counting nowhere, and keeps its date for the page", () => {
+      expect(at(utc("2026-12-30T12:00:00Z"), "2026-12-31")).toEqual({ live: false, turns: 0 });
+      const view = buildView(
+        input({
+          homes: [
+            home("main", {
+              report: report({
+                holds: [hold("d", { hold_bucket: "dated", hold_until: "2099-12-31" })],
+              }),
+            }),
+          ],
+        }),
+      );
+      expect(view.holds[0]).toMatchObject({
+        live: false,
+        hold_until: "2099-12-31",
+        deferred_reason: "延到 2099-12-31",
+      });
+    });
+
+    it("comes due at 00:00 UTC on a date with no time: one millisecond before, it still waits", () => {
+      expect(at(utc("2026-12-30T23:59:59.999Z"), "2026-12-31")).toEqual({ live: false, turns: 0 });
+      expect(at(utc("2026-12-31T00:00:00Z"), "2026-12-31")).toEqual({ live: true, turns: 1 });
+    });
+
+    it("stays due on and after its date", () => {
+      expect(at(utc("2026-12-31T15:00:00Z"), "2026-12-31")).toEqual({ live: true, turns: 1 });
+      expect(at(utc("2027-02-01T00:00:00Z"), "2026-12-31")).toEqual({ live: true, turns: 1 });
+    });
+
+    it("comes due at the very instant of a time with its zone", () => {
+      const until = "2026-12-31T00:00:00+08:00";
+      expect(at(utc("2026-12-30T15:59:59Z"), until)).toEqual({ live: false, turns: 0 });
+      expect(at(utc("2026-12-30T16:00:00Z"), until)).toEqual({ live: true, turns: 1 });
+    });
   });
 
   it("breaks ties between holds of one topic by task id", () => {

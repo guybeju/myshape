@@ -36,7 +36,7 @@ function problem(value: unknown): string {
 }
 
 describe("parseSettings", () => {
-  it("reads every field, the port from the board home, and no model or readPaths when unset", () => {
+  it("reads every field, the port from the board home, and no model, readPaths or gitIdentity when unset", () => {
     expect(parseSettings(JSON.stringify(GOOD))).toEqual({
       auth: "api-key",
       settings: {
@@ -48,8 +48,16 @@ describe("parseSettings", () => {
         model: undefined,
         credentialFile: "/secrets/claude-agg/key",
         readPaths: [],
+        gitIdentity: undefined,
       },
     });
+  });
+
+  it("takes a gitIdentity with a name and an email", () => {
+    const gitIdentity = { name: "Ann Example", email: "ann@example.com" };
+    expect(parseSettings(JSON.stringify({ ...GOOD, gitIdentity })).settings.gitIdentity).toEqual(
+      gitIdentity,
+    );
   });
 
   it("passes the user's model and read paths as written", () => {
@@ -84,6 +92,48 @@ describe("parseSettings", () => {
     ["a repo without base", { ...GOOD, repos: { a: { path: "/a", defaultBranch: "m" } } }, "base"],
     ["readPaths of numbers", { ...GOOD, readPaths: [1] }, "readPaths must be a list"],
     ["an empty model", { ...GOOD, model: "" }, "model must be"],
+    ["a gitIdentity string", { ...GOOD, gitIdentity: "Ann" }, "gitIdentity must be {"],
+    ["a gitIdentity list", { ...GOOD, gitIdentity: [] }, "gitIdentity must be {"],
+    [
+      "another gitIdentity key",
+      { ...GOOD, gitIdentity: { name: "A", email: "a@b.c", signingkey: "x" } },
+      'gitIdentity: unknown key "signingkey"',
+    ],
+    [
+      "a gitIdentity name of a number",
+      { ...GOOD, gitIdentity: { name: 1, email: "a@b.c" } },
+      "gitIdentity: name and email must be strings",
+    ],
+    [
+      "a gitIdentity without an email",
+      { ...GOOD, gitIdentity: { name: "Ann" } },
+      "git user.email is not set (the settings' gitIdentity), and workers' commits need it",
+    ],
+    [
+      "a gitIdentity with an empty name",
+      { ...GOOD, gitIdentity: { name: "", email: "a@b.c" } },
+      "git user.name is not set (the settings' gitIdentity)",
+    ],
+    [
+      "a two-line gitIdentity name",
+      { ...GOOD, gitIdentity: { name: "Ann\n[core]", email: "a@b.c" } },
+      "git user.name has more than one line",
+    ],
+    [
+      "a control character in the gitIdentity email",
+      { ...GOOD, gitIdentity: { name: "Ann", email: "a\u0000@b.c" } },
+      "git user.email holds a control character",
+    ],
+    [
+      "a gitIdentity email of another shape",
+      { ...GOOD, gitIdentity: { name: "Ann", email: "ann" } },
+      "git user.email is not an address like you@example.com",
+    ],
+    [
+      "a gitIdentity name too long",
+      { ...GOOD, gitIdentity: { name: "x".repeat(129), email: "a@b.c" } },
+      "git user.name is longer than 128 characters",
+    ],
   ])("refuses %s", (_what, value, message) => {
     expect(problem(value)).toContain(message);
   });

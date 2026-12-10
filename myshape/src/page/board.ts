@@ -14,12 +14,12 @@ import { frame, homePane } from "./frame.js";
 import { resizeMenus, sizeMenus } from "./parts.js";
 import { redraw } from "./redraw.js";
 import { currentTopic } from "./state.js";
-import type { Segment } from "./state.js";
+import { snoozeEnded } from "./snooze.js";
 import { indexAt, listenForTouchDrag } from "./touch.js";
 import type { Band } from "./touch.js";
 
 const POLL_MS = 5000;
-/** How often the 用量 panel is redrawn so its times stay current. */
+/** How often 用量 is redrawn so its times stay current. */
 const USAGE_REDRAW_MS = 30_000;
 const TOAST_MS = 6000;
 
@@ -31,6 +31,8 @@ const { page, actions, poll } = control;
 /** The card being dragged, and where it was when the drag started. */
 let dragged: { id: string; start: Slot } | null = null;
 let toastTimer: number | undefined;
+/** When the page was last drawn: a card put off that came back since then needs a redraw. */
+let renderedAt = Date.now();
 
 /** Counts redraws, so a pane update a later redraw made needless is skipped. */
 let redraws = 0;
@@ -66,6 +68,7 @@ function updateHiddenPanes(): void {
  */
 function render(): void {
   if (dragged !== null) return;
+  renderedAt = Date.now();
   redraw(app, frame(page, actions));
   sizeMenus(app);
   updateHiddenPanes();
@@ -140,7 +143,7 @@ function targetAt(element: Element | null, card: HTMLElement): Target | null {
 
 function segmentAt(element: Element | null, card: HTMLElement): Target | null {
   const button = element?.closest<HTMLElement>(".segs button[data-segment]");
-  const segment = button?.dataset["segment"] as Segment | undefined;
+  const segment = button?.dataset["segment"] as Queue | undefined;
   return segment === undefined ? null : { kind: "segment", segment, last: lastIn(segment, card) };
 }
 
@@ -248,11 +251,15 @@ function markDrop(card: HTMLElement, element: Element | null, start: Slot): void
   element?.closest(".segs button")?.classList.add("drop");
 }
 
-/** The top of the tab bar where it is fixed at the window's bottom (a phone); else the window's bottom. */
+/**
+ * The top of what is fixed at the window's bottom on a phone: the tab bar,
+ * and the 用量 line resting on it; else the window's bottom.
+ */
 function bottomBar(): number {
   const tabs = app.querySelector(".tabs")?.getBoundingClientRect();
-  const fixed = tabs !== undefined && tabs.bottom >= window.innerHeight - 1;
-  return fixed ? tabs.top : window.innerHeight;
+  if (tabs === undefined || tabs.bottom < window.innerHeight - 1) return window.innerHeight;
+  const usage = app.querySelector(".usage-spot")?.getBoundingClientRect();
+  return usage !== undefined && usage.bottom >= tabs.top - 1 ? usage.top : tabs.top;
 }
 
 /** The part of the window between the sticky header and, on a phone, the tab bar at the bottom. */
@@ -311,7 +318,12 @@ window.addEventListener("resize", () => {
 });
 window.setInterval(() => void poll(), POLL_MS);
 window.setInterval(() => {
-  // The 用量 panel writes its times relative to now; nothing the board sends changes them.
+  // A card put off comes back by the page's clock; the board sends nothing then.
+  if (document.hidden || page.view === null) return;
+  if (snoozeEnded(page.view, renderedAt, Date.now())) render();
+}, POLL_MS);
+window.setInterval(() => {
+  // 用量 writes its times relative to now; nothing the board sends changes them.
   if (document.hidden || currentTopic() !== null || (page.view?.metrics.length ?? 0) === 0) return;
   render();
 }, USAGE_REDRAW_MS);

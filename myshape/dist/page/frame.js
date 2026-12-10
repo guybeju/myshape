@@ -1,12 +1,15 @@
 // The page around the content: header, the banners that say what is wrong, and
 // the choice between the home page and a topic page. The programs waiting for
-// the captain's confirmation go to the home page's 更多 tab.
+// the captain's confirmation go right below the not-connected note, so every
+// tab and topic page shows them; 用量 goes in the home page's header, so every
+// tab shows it.
 import { h, startRender } from "./dom.js";
 import { hasFilter } from "./filter.js";
 import { home, paneContent } from "./home.js";
 import { currentTopic } from "./state.js";
 import { FILTER_PANEL } from "./tags.js";
 import { topicPage } from "./topic.js";
+import { usageSpot } from "./usage.js";
 function staleBanner(view) {
     return view.homes
         .filter((entry) => entry.stale && entry.last_ok_seconds_ago !== null && entry.version !== "unreported")
@@ -57,22 +60,43 @@ function confirmStart(actions, key, role) {
     return h("button", { onclick: () => actions.ask(key, "programs/confirm", { role }) }, "確認…");
 }
 /**
+ * Why a program needs the captain's confirmation. A drive-letter path comes
+ * only from a board on Windows, where no program is exempt, so there the
+ * bin/ reason would be wrong. The pattern is binding.ts WINDOWS_PATH, the
+ * only whole path a Windows board runs or confirms; the page cannot import
+ * the service's modules, so it is repeated here (frame.test.ts compares them).
+ */
+function confirmReason(program) {
+    return /^[A-Za-z]:[\\/][^:]*$/.test(program)
+        ? "。Windows 上看板執行的每一支程式都要你確認一次才會執行。"
+        : "。這支程式不是看板程式目錄 bin/ 裡、和 commit 相同的檔，要你確認一次才會執行。";
+}
+/**
  * A program the board may run only once the captain confirms it, in two
  * steps that show its full path; the board checks both steps against the
  * program and binding as they are then.
  */
-function programConfirm(page, actions, program) {
-    const name = page.view?.aggregator.binding?.name ?? "aggregator";
+function programConfirm(page, view, actions, program) {
+    const name = view.aggregator.binding?.name ?? "aggregator";
     const roles = program.roles.map((role) => ROLE_WORD[role]).join("與");
     const key = `program:${program.path}`;
     const role = program.roles[0] ?? "deliver";
     if (!page.pending.has(key)) {
-        return h("p", { class: "note program-confirm" }, `要接上 ${name}，看板得在${roles}時執行 `, h("code", {}, program.path), "。這支程式不是看板程式目錄 bin/ 裡、和 commit 相同的檔，要你確認一次才會執行。", confirmStart(actions, key, role));
+        return h("p", { class: "note program-confirm" }, `要接上 ${name}，看板得在${roles}時執行 `, h("code", {}, program.path), confirmReason(program.path), confirmStart(actions, key, role));
     }
     return h("div", { class: "confirm" }, `確定讓看板在每次${roles}時執行 `, h("code", {}, program.path), ` 嗎？確認的是它現在的內容（SHA-256 ${program.sha256}）與 config/myshape-aggregator.json 現在的內容；之後兩者有一個改了，看板就不執行，再問你一次。`, h("span", { class: "btns" }, h("button", { class: "danger", onclick: () => actions.confirm(key) }, "確定執行"), h("button", { onclick: () => actions.cancel(key) }, "取消")));
 }
-function programConfirms(page, actions) {
-    return (page.view?.aggregator.confirm ?? []).map((program) => programConfirm(page, actions, program));
+/**
+ * The not-connected note and, right below it, each program waiting for the
+ * captain's confirmation: the note says why nothing is connected, the
+ * confirmation is how to connect. Both are notes, not banners, though drawn
+ * among them, first.
+ */
+function connectionNotes(page, view, actions) {
+    return [
+        notConnectedNote(view),
+        view.aggregator.confirm.map((program) => programConfirm(page, view, actions, program)),
+    ];
 }
 function banners(page, actions) {
     const view = page.view;
@@ -85,7 +109,12 @@ function banners(page, actions) {
             : null,
         view === null
             ? null
-            : [notConnectedNote(view), staleBanner(view), versionBanner(view), ledgerBanner(view)],
+            : [
+                connectionNotes(page, view, actions),
+                staleBanner(view),
+                versionBanner(view),
+                ledgerBanner(view),
+            ],
         page.notice === null
             ? null
             : h("div", { class: "banner warn" }, page.notice, " ", h("button", { class: "link", onclick: () => actions.cancel("notice") }, "知道了")),
@@ -100,22 +129,24 @@ function filterButton(page, actions) {
 function onTheHomePage(page, topic) {
     return page.view !== null && topic === null;
 }
+/** 用量 on the home page: in the header beside 篩選 on a wide screen, above the tabs on a narrow one. */
+function homeUsage(page, topic) {
+    return page.view === null || topic !== null ? null : usageSpot(page.view.metrics, Date.now());
+}
 function header(page, actions, topic) {
-    return h("header", {}, h("h1", {}, h("button", { class: "link", onclick: () => actions.open(null) }, "議題看板")), h("span", { class: "spacer" }), h("span", { class: "note poll-note" }, page.sending > 0 ? "送出中…" : "每 5 秒自動更新"), onTheHomePage(page, topic) ? filterButton(page, actions) : null, h("button", { onclick: actions.refresh }, "立刻更新"));
+    return h("header", {}, h("h1", {}, h("button", { class: "link", onclick: () => actions.open(null) }, "議題看板")), h("span", { class: "spacer" }), homeUsage(page, topic), h("span", { class: "note poll-note" }, page.sending > 0 ? "送出中…" : "每 5 秒自動更新"), onTheHomePage(page, topic) ? filterButton(page, actions) : null, h("button", { onclick: actions.refresh }, "立刻更新"));
 }
 function loading(page) {
     return h("p", { class: "note" }, page.tokenBad || page.down ? "" : "載入中…");
 }
 function content(page, view, actions, topic) {
-    return topic === null
-        ? home(page, view, actions, programConfirms(page, actions))
-        : topicPage(page, view, actions, topic);
+    return topic === null ? home(page, view, actions) : topicPage(page, view, actions, topic);
 }
 /** One pane of the home page as a full redraw would build it now (board.ts brings hidden panes up to date). */
 export function homePane(page, actions, tab) {
     if (page.view === null)
         return null;
-    return paneContent(page, page.view, actions, tab, tab === "more" ? programConfirms(page, actions) : null);
+    return paneContent(page, page.view, actions, tab);
 }
 export function frame(page, actions) {
     startRender();

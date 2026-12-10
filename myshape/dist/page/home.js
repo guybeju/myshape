@@ -1,14 +1,15 @@
 import { h, hold as holdChildren } from "./dom.js";
-import { agentRow, closedFold, closedTodoEntries, fileMenu, holdCard, todoCard, queuedRow, questionRow, summaryRow, topicLink, topicName, untaggedQueued, } from "./parts.js";
+import { agentRow, closedFold, closedTodoEntries, fileMenu, holdCard, queuedRow, questionRow, summaryRow, topicLink, topicName, untaggedQueued, } from "./parts.js";
 import { QUEUES, QUEUE_LABEL } from "./state.js";
 import { TABS, isShown, resolveFilter, shownTopics } from "./filter.js";
 import { ORDER_LABEL } from "./sort.js";
 import { FILTER_PANEL, filterPanel, hashtagBar, mergeTagNote, owedLine } from "./tags.js";
-import { scheduleBar } from "./schedule-parts.js";
-import { lifecycleSettings, queueCards, undelivered, waitingCount } from "./cards.js";
+import { schedulesPart } from "./schedule-parts.js";
+import { awaitingEnableCount, listedSeries } from "./schedules.js";
+import { lifecycleSettings, snoozedCard, undelivered, waitCards, waitTodo, waitingCount, } from "./cards.js";
 import { queuePart, queueTopics } from "./queues.js";
-import { usagePanel } from "./usage.js";
-import { waitLists } from "./wait.js";
+import { snoozedAt } from "./snooze.js";
+import { laterHolds, waitLists } from "./wait.js";
 function shownOf(page, view) {
     return shownTopics(view, resolveFilter(page.filter, view.hashtags.hashtags));
 }
@@ -59,14 +60,13 @@ function summariesOf(view, agents) {
     return view.summaries.filter((summary) => summary.topic === null && tasks.has(`${summary.home}/${summary.task}`));
 }
 /**
- * Work, decisions, and questions that still need a topic, and below them,
- * folded, finished work that never got one: it waits for nothing.
+ * Work and questions that still need a topic, and below them, folded,
+ * finished work that never got one: it waits for nothing. A decision with no
+ * topic is on 待辦, in 等你決定 or 之後再決定.
  */
-function unsorted(page, view, actions) {
+function unsorted(view, actions) {
     const { open, finished } = untaggedAgents(view);
-    return section("未分類", open.map((agent) => unsortedRow(view, actions, agent)), summariesOf(view, open).map((summary) => summaryRow(view, actions, summary, false)), view.holds
-        .filter((hold) => hold.topic === null && !hold.live)
-        .map((hold) => holdCard(page, view, actions, hold, false)), view.questions
+    return section("未分類", open.map((agent) => unsortedRow(view, actions, agent)), summariesOf(view, open).map((summary) => summaryRow(view, actions, summary, false)), view.questions
         .filter((question) => question.topic === null)
         .map((question) => questionRow(view, actions, question, false)), untaggedList(view), finishedList(view, actions, finished));
 }
@@ -97,25 +97,57 @@ function orderButtons(page, view, actions, order) {
         ? null
         : h("p", { class: "note" }, "照建立時間排列只改顯示的順序，優先順序、派工與哪些決定在前面都不變；「佇列」分頁的三個佇列也一起換，拖到別的佇列會排在那裡的最後。"), saved === undefined ? null : h("p", { class: "note" }, `排列記在視圖「${saved.name}」`));
 }
+/** The 待辦 tab's own fold key for 之後再決定; the 5-second redraw keeps it open or closed. */
+export const LATER_KEY = "later-decisions";
+/**
+ * 之後再決定: the decisions not yet due, folded at the very bottom of 待辦,
+ * each with the card and answer buttons it has once due. Nothing when there are none.
+ */
+function laterPart(page, view, actions, holds) {
+    if (holds.length === 0)
+        return null;
+    return h("section", { class: "later" }, h("details", { "data-key": LATER_KEY }, h("summary", {}, h("h2", {}, `之後再決定（${holds.length}）`)), h("p", { class: "note" }, "日期到了、或不再等別的事時，就移到上面的「等你決定」，才算進「待辦」的數字；現在就答也可以。"), holds.map((hold) => holdCard(page, view, actions, hold, true))));
+}
+/** The 待辦 tab's own fold key for 已延後; the 5-second redraw keeps it open or closed. */
+export const SNOOZED_KEY = "snoozed-cards";
+/**
+ * 已延後: the cards the captain put off, folded above 之後再決定, the soonest
+ * back first, each with when it comes back and 取消延後. Nothing when there are none.
+ */
+function snoozedPart(page, view, actions, cards) {
+    if (cards.length === 0)
+        return null;
+    return h("section", { class: "later" }, h("details", { "data-key": SNOOZED_KEY }, h("summary", {}, h("h2", {}, `已延後（${cards.length}）`)), h("p", { class: "note" }, "你延後的卡，時間到了就回到上面原來的位置，才算進「待辦」的數字；提醒照常。現在就答也可以。"), cards.map((card) => snoozedCard(page, view, actions, card))));
+}
 /**
  * 待辦: what waits on the captain, under the buttons that choose the order its
- * cards and the 佇列 tab's lanes are listed in.
+ * cards and the 佇列 tab's lanes are listed in, and at the bottom, folded, the
+ * cards the captain put off and the decisions that come due later.
  */
 export function waitPart(page, view, actions, shown) {
-    const lists = waitLists(page, view, (topic) => isShown(shown, topic));
+    const shows = (topic) => isShown(shown, topic);
+    const lists = waitLists(page, view, shows, snoozedAt(view, Date.now()));
     const { todos } = lists;
     return [
         orderButtons(page, view, actions, lists.order),
         todos.length === 0
             ? null
-            : section("要你動手", todos.map((todo) => todoCard(page, view, actions, todo, true))),
+            : section("要你動手", todos.map((todo) => waitTodo(page, view, actions, todo))),
         shown === null ? noTopic(view) : null,
-        section("等你決定", queueCards(page, view, actions, lists.turns)),
+        section("等你決定", waitCards(page, view, actions, lists.turns)),
         undelivered(page, actions),
+        snoozedPart(page, view, actions, lists.snoozed),
+        laterPart(page, view, actions, lists.later),
     ];
 }
-/** 動態: what came back and what is under way. */
-export function activityPart(page, view, actions, shown) {
+/** Where 排定的 sends the captain for the decisions put off: 待辦's 之後再決定. */
+function laterNote(actions, count) {
+    if (count === 0)
+        return null;
+    return h("p", { class: "note" }, `延後的決定 ${count} 個，列在`, h("button", { class: "link", onclick: () => actions.setTab("wait") }, "「待辦」分頁"), "最下面的「之後再決定」");
+}
+/** 動態: what came back and what is under way; no decision card, those are all on 待辦. */
+export function activityPart(view, actions, shown) {
     const active = ["working", "stuck", "unknown", "decide"];
     const mine = (items) => items.filter((item) => isShown(shown, item.topic));
     return [
@@ -125,50 +157,58 @@ export function activityPart(page, view, actions, shown) {
         section("進行中", mine(view.agents)
             .filter((agent) => agent.topic !== null && active.includes(agent.light))
             .map((agent) => agentRow(view, actions, agent))),
-        section("排定的", queueTopics(view, "later", shown).map((id) => h("div", { class: "row" }, topicLink(view, id, actions), h("span", { class: "note" }, `${QUEUE_LABEL.later}，不自動開工`))), mine(view.holds)
-            .filter((hold) => !hold.live && hold.topic !== null)
-            .map((hold) => holdCard(page, view, actions, hold, true))),
-        shown === null ? unsorted(page, view, actions) : null,
+        section("排定的", queueTopics(view, "later", shown).map((id) => h("div", { class: "row" }, topicLink(view, id, actions), h("span", { class: "note" }, `${QUEUE_LABEL.later}，不自動開工`))), laterNote(actions, laterHolds(view, (topic) => isShown(shown, topic)).length)),
+        shown === null ? unsorted(view, actions) : null,
     ];
 }
+/** The archived topics the filter shows, folded; each can be reopened into 一般. */
+function archivedBox(view, actions, shown) {
+    const archived = Object.entries(view.topics).filter(([id, topic]) => topic.status === "archived" && isShown(shown, id));
+    return h("details", { "data-key": "archived" }, h("summary", {}, `已封存 ${archived.length}`), archived.map(([id, topic]) => h("div", { class: "card" }, h("button", { class: "link", onclick: () => actions.open(id) }, topic.name), h("div", { class: "goal" }, topic.goal), h("div", { class: "btns" }, h("button", { onclick: () => actions.topic("reopen", { id }) }, "重開（放「一般」）")))));
+}
 /**
- * 更多: the programs waiting for the captain's confirmation first, then 用量
- * (shown here only on a narrow screen) and the settings.
+ * 更多: the settings and 已封存. The programs waiting for the captain's
+ * confirmation are not here but below the not-connected note (frame.ts).
  */
-function morePart(page, view, actions, confirms) {
+function morePart(page, view, actions, shown) {
     return [
-        confirms,
-        usagePanel(view.metrics, Date.now()),
         hashtagBar(page, view, actions),
-        scheduleBar(page, view, actions),
         lifecycleSettings(page, actions, view),
+        archivedBox(view, actions, shown),
     ];
 }
 function waitingPill(view) {
-    const count = waitingCount(view);
+    const count = waitingCount(view, snoozedAt(view, Date.now()));
     return h("span", { class: count > 0 ? "count red" : "count" }, count);
 }
-function confirmDot(view) {
-    return view.aggregator.confirm.length > 0
-        ? h("span", { class: "dot-new", title: "有程式等你確認" })
-        : null;
+/**
+ * The schedules waiting for the captain's 啟用 that the 排程 tab lists with no
+ * filter, red like 待辦's; nothing when none waits. An archived topic's is not
+ * listed, so it is not counted: the mark points only at cards that have 啟用.
+ */
+function enablePill(view) {
+    const count = awaitingEnableCount({ series: listedSeries(view.schedules, view.topics, null) });
+    return count > 0 ? h("span", { class: "count red", title: "等你按啟用的排程" }, count) : null;
 }
 const TAB_LABEL = {
     wait: "待辦",
     queue: "佇列",
+    schedules: "排程",
     activity: "動態",
     more: "更多",
 };
 /**
  * The tabs: above the page on a wide screen and at the bottom of a narrow one.
- * 待辦 always shows its count; 更多 has a dot while a program waits for confirmation.
+ * 待辦 always shows its count; 排程 shows how many schedules wait for 啟用,
+ * only while one does.
  */
 export function tabBar(page, view, actions) {
     const marks = {
         wait: waitingPill(view),
         queue: null,
+        schedules: enablePill(view),
         activity: null,
-        more: confirmDot(view),
+        more: null,
     };
     return h("nav", { class: "tabs" }, TABS.map((tab) => h("button", {
         class: tab === page.tab ? "on" : "",
@@ -176,19 +216,20 @@ export function tabBar(page, view, actions) {
         onclick: () => actions.setTab(tab),
     }, TAB_LABEL[tab], marks[tab])));
 }
-/** What each tab's pane holds; `confirms` are the programs waiting for the captain's confirmation (frame.ts). */
+/** What each tab's pane holds. */
 const PANE_PARTS = {
-    wait: (page, view, actions, shown) => waitPart(page, view, actions, shown),
-    queue: (page, view, actions, shown) => queuePart(page, view, actions, shown),
-    activity: (page, view, actions, shown) => activityPart(page, view, actions, shown),
-    more: (page, view, actions, _shown, confirms) => morePart(page, view, actions, confirms),
+    wait: waitPart,
+    queue: queuePart,
+    schedules: schedulesPart,
+    activity: (_page, view, actions, shown) => activityPart(view, actions, shown),
+    more: morePart,
 };
-/** What a tab's pane holds; `confirms` are the programs waiting for the captain's confirmation (frame.ts). */
-export function paneContent(page, view, actions, tab, confirms, shown = shownOf(page, view)) {
-    return PANE_PARTS[tab](page, view, actions, shown, confirms);
+/** What a tab's pane holds. */
+export function paneContent(page, view, actions, tab, shown = shownOf(page, view)) {
+    return PANE_PARTS[tab](page, view, actions, shown);
 }
 /**
- * The four tabs' panes. Only the shown tab's pane is built: a hidden one keeps
+ * The home page's tab panes. Only the shown tab's pane is built: a hidden one keeps
  * what the page has (board.ts brings it up to date right after the redraw),
  * and is built only when the page has none.
  */
@@ -200,11 +241,11 @@ export function panes(shownTab, content) {
             : holdChildren(h("div", props), () => content(tab));
     });
 }
-/** The home page; `confirms` are the programs waiting for the captain's confirmation (frame.ts). */
-export function home(page, view, actions, confirms) {
+/** The home page, below the banners and notes frame.ts draws. */
+export function home(page, view, actions) {
     const shown = shownOf(page, view);
     return [
         page.open.has(FILTER_PANEL) ? filterPanel(page, view, actions) : null,
-        h("div", { class: "home", "data-tab": page.tab }, tabBar(page, view, actions), owedLine(view, actions, shown), panes(page.tab, (tab) => paneContent(page, view, actions, tab, confirms, shown))),
+        h("div", { class: "home", "data-tab": page.tab }, tabBar(page, view, actions), owedLine(view, actions, shown), panes(page.tab, (tab) => paneContent(page, view, actions, tab, shown))),
     ];
 }

@@ -5,9 +5,7 @@ import { dropHint } from "./drop.js";
 import { isShown } from "./filter.js";
 import { ORDER_LABEL, cardOrder, sortCards } from "./sort.js";
 import { topicChips } from "./tags.js";
-import { nowStrip, scheduleColumn } from "./schedule-parts.js";
-import { scheduledTopics } from "./schedules.js";
-import { usagePanel } from "./usage.js";
+import { listedSeries, scheduledTopics } from "./schedules.js";
 function lightCounts(agents) {
     return Object.keys(LIGHT_LABEL)
         .map((name) => ({ name, count: agents.filter((agent) => agent.light === name).length }))
@@ -44,11 +42,18 @@ export function topicCard(view, actions, id, shown) {
 }
 /**
  * The topics a queue's lane lists: those the filter shows, without the
- * scheduled ones, which stay in 暫緩 but are listed under 排程 and cannot be dragged.
+ * scheduled ones, which stay in 暫緩 but are listed on the 排程 tab and cannot be dragged.
  */
 export function queueTopics(view, queue, shown) {
     const scheduled = scheduledTopics(view.schedules);
     return view.queues[queue].filter((id) => isShown(shown, id) && !scheduled.has(id));
+}
+/** Under 暫緩's heading: how many scheduled topics the 排程 tab lists instead; nothing for none. */
+function scheduledNote(view, actions, shown) {
+    const count = listedSeries(view.schedules, view.topics, shown).length;
+    if (count === 0)
+        return null;
+    return h("p", { class: "note sched-note" }, `另有 ${count} 個有排程的議題，列在`, h("button", { class: "link", onclick: () => actions.setTab("schedules") }, "「排程」分頁"));
 }
 /**
  * A queue's box, its cards in `order`. `data-filtered` says whether a filter
@@ -65,20 +70,15 @@ function queueBox(view, actions, queue, shown, order) {
         "data-queue": queue,
         "data-filtered": String(shown !== null),
         "data-by-time": String(byTime),
-    }, h("h3", {}, queue === "later" ? `${QUEUE_LABEL.later}（不自動開工）` : QUEUE_LABEL[queue]), h("div", { class: "list" }, listed.map((id) => topicCard(view, actions, id, shown)), h("div", { class: "empty" }, dropHint(listed.length, unlisted, shown !== null, byTime))));
+    }, h("h3", {}, queue === "later" ? `${QUEUE_LABEL.later}（不自動開工）` : QUEUE_LABEL[queue]), queue === "later" ? scheduledNote(view, actions, shown) : null, h("div", { class: "list" }, listed.map((id) => topicCard(view, actions, id, shown)), h("div", { class: "empty" }, dropHint(listed.length, unlisted, shown !== null, byTime))));
 }
-function archivedBox(view, actions, shown) {
-    const archived = Object.entries(view.topics).filter(([id, topic]) => topic.status === "archived" && isShown(shown, id));
-    return h("details", { "data-key": "archived" }, h("summary", {}, `已封存 ${archived.length}`), archived.map(([id, topic]) => h("div", { class: "card" }, h("button", { class: "link", onclick: () => actions.open(id) }, topic.name), h("div", { class: "goal" }, topic.goal), h("div", { class: "btns" }, h("button", { onclick: () => actions.topic("reopen", { id }) }, "重開（放「一般」）")))));
-}
-const SEGMENT_LABEL = { ...QUEUE_LABEL, schedules: "排程" };
 /** On a narrow screen, the buttons that choose the one lane the 佇列 tab shows, each with its count. */
 function segmentButtons(page, actions, counts) {
-    return h("div", { class: "segs" }, Object.keys(SEGMENT_LABEL).map((segment) => h("button", {
+    return h("div", { class: "segs" }, QUEUES.map((segment) => h("button", {
         class: segment === page.segment ? "on" : "",
         "data-segment": segment,
         onclick: () => actions.setSegment(segment),
-    }, SEGMENT_LABEL[segment], h("span", { class: "count" }, String(counts[segment])))));
+    }, QUEUE_LABEL[segment], h("span", { class: "count" }, String(counts[segment])))));
 }
 /** Says the lanes are listed by creation time, which the 待辦 tab chose; nothing when by priority. */
 function orderNote(order) {
@@ -86,23 +86,18 @@ function orderNote(order) {
         ? null
         : h("p", { class: "note order-note" }, `排列：${ORDER_LABEL[order]}（只改顯示的順序，在「待辦」分頁換回照優先順序）`);
 }
-/** 佇列: what is in each queue, side by side, and 排程 under 暫緩. */
+/** 佇列: what is in each queue, side by side. */
 export function queuePart(page, view, actions, shown) {
     const order = cardOrder(page, view.hashtags.views);
-    const scheduled = (id) => isShown(shown, id) && view.topics[id]?.status !== "archived";
     const counts = {
         high: queueTopics(view, "high", shown).length,
         normal: queueTopics(view, "normal", shown).length,
         later: queueTopics(view, "later", shown).length,
-        schedules: view.schedules.series.filter((card) => scheduled(card.topic)).length,
     };
     return [
-        usagePanel(view.metrics, Date.now()),
         h("h2", {}, "優先順序"),
         segmentButtons(page, actions, counts),
         orderNote(order),
-        nowStrip(page, view, actions),
-        h("div", { class: "lanes", "data-segment": page.segment }, QUEUES.map((queue) => h("div", { class: "lane", "data-lane": queue }, queueBox(view, actions, queue, shown, order), queue === "later" ? scheduleColumn(view, actions, scheduled) : null))),
-        archivedBox(view, actions, shown),
+        h("div", { class: "lanes", "data-segment": page.segment }, QUEUES.map((queue) => h("div", { class: "lane", "data-lane": queue }, queueBox(view, actions, queue, shown, order)))),
     ];
 }

@@ -1,6 +1,6 @@
 // The entry point with everything real but the model: a real supervisor on
 // a scratch board home, real git in a sandbox repository under the test's own
-// temporary directory, a stand-in for the board's command that only answers
+// temporary directory (its global config the scratch HOME's .gitconfig), a stand-in for the board's command that only answers
 // `status`, and a query double that is never asked (no topic is
 // dispatchable). No board service, no claude, no model.
 
@@ -38,11 +38,22 @@ const ENV = {
   TMPDIR: tmpdir(),
 };
 mkdirSync(ENV.HOME);
+writeFileSync(
+  join(ENV.HOME, ".gitconfig"),
+  "[user]\n\tname = Global Ann\n\temail = ann@example.com\n[credential]\n\thelper = store\n",
+);
+/** A HOME with no git configuration at all. */
+const BARE_HOME = join(sandbox, "bare");
+mkdirSync(BARE_HOME);
 
 let n = 0;
 
 /** A board home, a worktree root, a sandbox repository, a stand-in board command and the files. */
-function scene(auth = "subscription-token", line = `CLAUDE_CODE_OAUTH_TOKEN=${CANARY}`) {
+function scene(
+  auth = "subscription-token",
+  line = `CLAUDE_CODE_OAUTH_TOKEN=${CANARY}`,
+  extra: Record<string, unknown> = {},
+) {
   n += 1;
   const { home, root } = boardHome({ normal: [] });
   const repo = join(sandbox, `repo-${n}`);
@@ -63,16 +74,17 @@ function scene(auth = "subscription-token", line = `CLAUDE_CODE_OAUTH_TOKEN=${CA
     repos: { app: { path: repo, base: "origin/main", defaultBranch: "main" } },
     auth,
     credentialFile,
+    ...extra,
   };
   writeFileSync(settings, JSON.stringify(file));
   chmodSync(settings, 0o600);
   return { home, root, settings, credentialFile };
 }
 
-function deps(root: string, stop: Promise<string>, logs: string[]): MainDeps {
+function deps(root: string, stop: Promise<string>, logs: string[], home = ENV.HOME): MainDeps {
   return {
     query: new ScriptedQuery(root).query,
-    env: { ...ENV, ANTHROPIC_API_KEY: "sk-ant-terminal-not-real" },
+    env: { ...ENV, HOME: home, ANTHROPIC_API_KEY: "sk-ant-terminal-not-real" },
     uid,
     pid: process.pid,
     log: (line) => logs.push(line),
@@ -149,6 +161,47 @@ describe("main", () => {
     expect(logs).toEqual([expect.stringContaining(why)]);
     expect(logs.join("\n")).not.toContain(CANARY);
     expect(existsSync(join(s.root, LOCK_NAME))).toBe(false);
+  });
+});
+
+describe("main: the author of workers' commits", () => {
+  it("takes user.name and user.email of the global git config when the settings name none", async () => {
+    const { root, settings } = scene();
+    const logs: string[] = [];
+    expect(await main([settings], deps(root, Promise.resolve("SIGINT"), logs))).toBe(0);
+  });
+
+  it("does not start when neither the settings nor the global git config name one", async () => {
+    const { root, settings } = scene();
+    const logs: string[] = [];
+    expect(await main([settings], deps(root, new Promise(() => {}), logs, BARE_HOME))).toBe(1);
+    expect(logs).toEqual([
+      "claude-agg: not started: claude-agg settings: git user.name is not set " +
+        "(git config --global), and workers' commits need it: set " +
+        '"gitIdentity": {"name": "Your Name", "email": "you@example.com"} in the settings ' +
+        'file, or run git config --global user.name "Your Name"',
+    ]);
+    expect(existsSync(join(root, LOCK_NAME))).toBe(false);
+  });
+
+  it("takes the settings' gitIdentity without any git config", async () => {
+    const gitIdentity = { name: "Settings Ann", email: "ann@example.org" };
+    const { root, settings } = scene(undefined, undefined, { gitIdentity });
+    const logs: string[] = [];
+    expect(await main([settings], deps(root, Promise.resolve("SIGINT"), logs, BARE_HOME))).toBe(0);
+  });
+
+  it("does not start with a gitIdentity it cannot use, before taking the lock", async () => {
+    const gitIdentity = { name: "Ann", email: "ann@localhost" };
+    const { root, settings } = scene(undefined, undefined, { gitIdentity });
+    const logs: string[] = [];
+    expect(await main([settings], deps(root, new Promise(() => {}), logs))).toBe(1);
+    expect(logs).toEqual([
+      expect.stringContaining(
+        "git user.email is not an address like you@example.com (the settings' gitIdentity)",
+      ),
+    ]);
+    expect(existsSync(join(root, LOCK_NAME))).toBe(false);
   });
 });
 

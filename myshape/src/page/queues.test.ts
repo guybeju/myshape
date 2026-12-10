@@ -4,7 +4,8 @@ import { byClass, elements, stubDocument, textOf } from "./fake-dom.test-helper.
 import type { FakeElement } from "./fake-dom.test-helper.js";
 import type { Child } from "./dom.js";
 import { queuePart, topicCard } from "./queues.js";
-import type { Actions, Page, Segment, View } from "./state.js";
+import type { Queue } from "#board/topics.js";
+import type { Actions, Page, View } from "./state.js";
 
 const LONG_GOAL =
   "把帳務重構成每個月結一次、每一筆都有來源，舊資料搬過去之後還能對得上，對不上的列出來給人看";
@@ -59,7 +60,7 @@ function board(): View {
   } as unknown as View;
 }
 
-function page(order: CardOrder = "priority", segment: Segment = "high"): Page {
+function page(order: CardOrder = "priority", segment: Queue = "high"): Page {
   return {
     order,
     segment,
@@ -71,7 +72,7 @@ function page(order: CardOrder = "priority", segment: Segment = "high"): Page {
 
 const actions = {} as Actions;
 
-function part(order: CardOrder = "priority", segment: Segment = "high"): Child {
+function part(order: CardOrder = "priority", segment: Queue = "high"): Child {
   vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-01T00:00:00Z"));
   return queuePart(page(order, segment), board(), actions, null);
 }
@@ -86,7 +87,7 @@ describe("the 佇列 tab", () => {
     vi.restoreAllMocks();
   });
 
-  it("lays the three queues out as lanes, 高, 一般 and 暫緩, with 排程 under 暫緩", () => {
+  it("lays the three queues out as lanes, 高, 一般 and 暫緩, and nothing else", () => {
     const all = part();
     const [lanes] = byClass(all, "lanes");
     expect(attr(lanes, "data-segment")).toBe("high");
@@ -95,7 +96,6 @@ describe("the 佇列 tab", () => {
     expect(
       lane.map((entry) => byClass(entry, "queue").map((box) => attr(box, "data-queue"))),
     ).toEqual([["high"], ["normal"], ["later"]]);
-    expect(lane.map((entry) => byClass(entry, "schedules").length)).toEqual([0, 0, 1]);
     expect(lane.map((entry) => textOf(entry.childNodes[0]!.childNodes[0]!))).toEqual([
       "高",
       "一般",
@@ -103,27 +103,66 @@ describe("the 佇列 tab", () => {
     ]);
   });
 
-  it("lists each queue's cards in its lane, the scheduled topic only under 排程, the archived one under 已封存", () => {
+  it("lists each queue's cards in its lane, neither the scheduled topic nor the archived one", () => {
     const lane = byClass(part(), "lane");
     const ids = lane.map((entry) =>
       byClass(entry, "topic").map((card) => attr(card, "data-topic")),
     );
     expect(ids).toEqual([["login"], ["billing", "blank"], ["parked"]]);
-    expect(textOf(byClass(lane[2], "schedules")[0]!)).toContain("Weekly");
-    const archived = elements(part()).find((entry) => attr(entry, "data-key") === "archived");
-    expect(textOf(archived!)).toContain("已封存 1");
+    const text = elements(part())
+      .filter((element) => element.className === "lanes")
+      .map(textOf)
+      .join("");
+    expect(text).toContain("Parked");
+    expect(text).not.toContain("Weekly");
+    expect(elements(part()).map(textOf).join("")).not.toContain("Old");
   });
 
-  it("offers a segment button per lane and 排程 for a narrow screen, each with its count", () => {
+  it("holds no 用量, 現在, 排程 or 已封存, whatever the board has", () => {
+    const view = board();
+    view.metrics = [
+      { home: "main", problem: null, groups: [], dropped: 0, first_drop: null },
+    ] as unknown as View["metrics"];
+    view.schedules.now = [
+      { key: "o1", topic: "weekly", closes_by: Date.parse("2026-12-02T00:00:00Z") },
+    ] as unknown as View["schedules"]["now"];
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-01T00:00:00Z"));
+    const all = elements(queuePart(page(), view, actions, null));
+    const named = (key: string, value: string): FakeElement[] =>
+      all.filter((element) => attr(element, key) === value);
+    expect(byClass(all, "usage")).toEqual([]);
+    expect(named("data-strip", "now")).toEqual([]);
+    expect(named("data-column", "schedules")).toEqual([]);
+    expect(named("data-key", "archived")).toEqual([]);
+    expect(all.filter((element) => element.tagName === "h2").map(textOf)).toEqual(["優先順序"]);
+  });
+
+  it("says in 暫緩 how many scheduled topics it keeps off the lane, and opens the 排程 tab", () => {
+    const setTab = vi.fn();
+    const view = board();
+    const lanes = byClass(queuePart(page(), view, { setTab } as unknown as Actions, null), "lane");
+    expect(lanes.map((lane) => byClass(lane, "sched-note").map(textOf))).toEqual([
+      [],
+      [],
+      ["另有 1 個有排程的議題，列在「排程」分頁"],
+    ]);
+    elements(byClass(lanes[2], "sched-note"))
+      .find((element) => element.tagName === "button")
+      ?.click();
+    expect(setTab).toHaveBeenCalledWith("schedules");
+    view.schedules.series = [];
+    expect(byClass(queuePart(page(), view, actions, null), "sched-note")).toEqual([]);
+  });
+
+  it("offers a segment button per lane for a narrow screen, each with its count", () => {
     const [segs] = byClass(part("priority", "normal"), "segs");
     const buttons = elements(segs).filter((entry) => entry.tagName === "button");
     expect(buttons.map((button) => [attr(button, "data-segment"), textOf(button)])).toEqual([
       ["high", "高1"],
       ["normal", "一般2"],
       ["later", "暫緩1"],
-      ["schedules", "排程1"],
     ]);
-    expect(buttons.map((button) => button.className)).toEqual(["", "on", "", ""]);
+    expect(buttons.map((button) => button.className)).toEqual(["", "on", ""]);
   });
 
   it("shows the lane a segment button names", () => {
@@ -131,9 +170,9 @@ describe("the 佇列 tab", () => {
     const all = queuePart(page(), board(), { setSegment } as unknown as Actions, null);
     const [segs] = byClass(all, "segs");
     elements(segs)
-      .find((entry) => attr(entry, "data-segment") === "schedules")
+      .find((entry) => attr(entry, "data-segment") === "later")
       ?.click();
-    expect(setSegment).toHaveBeenCalledWith("schedules");
+    expect(setSegment).toHaveBeenCalledWith("later");
   });
 
   it("has no order buttons, which belong to the 待辦 tab", () => {
@@ -196,10 +235,13 @@ describe("the 佇列 tab under a filter", () => {
     ]);
     expect(byClass(all, "matched").map(textOf)).toEqual(["符合：目標"]);
     const counts = byClass(all, "segs")[0]!.childNodes.map(textOf);
-    expect(counts).toEqual(["高0", "一般1", "暫緩0", "排程1"]);
+    expect(counts).toEqual(["高0", "一般1", "暫緩0"]);
+    expect(byClass(all, "sched-note").map(textOf)).toEqual([
+      "另有 1 個有排程的議題，列在「排程」分頁",
+    ]);
   });
 
-  it("without a filter, says nothing of one and lists every schedule but an archived topic's", () => {
+  it("without a filter, says nothing of one and counts every schedule but an archived topic's", () => {
     const all = filtered(null);
     expect(byClass(all, "queue").map((box) => attr(box, "data-filtered"))).toEqual([
       "false",
@@ -207,7 +249,9 @@ describe("the 佇列 tab under a filter", () => {
       "false",
     ]);
     expect(byClass(all, "empty").map(textOf)).toEqual(["拖到這裡", "拖到這裡", "拖到這裡"]);
-    expect(byClass(all, "segs")[0]!.childNodes.map(textOf).at(-1)).toBe("排程2");
+    expect(byClass(all, "sched-note").map(textOf)).toEqual([
+      "另有 2 個有排程的議題，列在「排程」分頁",
+    ]);
   });
 
   it("shows no matched line for a topic the keyword did not match in, or that the filter does not name", () => {

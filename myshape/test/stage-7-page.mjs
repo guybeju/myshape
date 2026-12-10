@@ -16,7 +16,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 /** True when the first element `css` matches is on screen, not only in the page. */
 const visible = (css) =>
   `(() => { const el = document.querySelector(${JSON.stringify(css)}); return el !== null && el.getClientRects().length > 0; })()`;
-const TABS = ["待辦", "佇列", "動態", "更多"];
+const TABS = ["待辦", "佇列", "排程", "動態", "更多"];
 
 /** Shows a part of the home page by its tab, as the captain does. */
 async function showTab(page, label) {
@@ -32,14 +32,16 @@ async function noFirstmate(page, where) {
 
 /**
  * Every tab of the home page: the 待辦 count is on screen on each, and none
- * names Firstmate (only the tab on screen is in the page's text). Ends on 待辦.
+ * names Firstmate (only the tab on screen is in the page's text); `also`,
+ * when given, checks more on each tab by its label. Ends on 待辦.
  */
-async function everyTab(page, where) {
+async function everyTab(page, where, also = async () => {}) {
   for (const label of TABS) {
     await showTab(page, label);
     if (!(await page.evaluate(`${visible('.tabs button[data-tab="wait"] .count')} && /^\\d+$/.test(document.querySelector('.tabs button[data-tab="wait"] .count').textContent)`)))
       throw new Error(`the 待辦 count must be on screen on the ${label} tab`);
     await noFirstmate(page, `${where}, ${label} tab`);
+    await also(label);
   }
   await showTab(page, "待辦");
 }
@@ -198,16 +200,41 @@ async function handsOn(page) {
   await noFirstmate(page, "the home page after the items closed");
 }
 
+/** True when the offer to confirm a program is on screen right below the not-connected note. */
+const offerBelowNote = `${visible(".program-confirm")} && document.querySelector(".not-connected")?.nextElementSibling?.classList.contains("program-confirm") === true`;
+
+/**
+ * The offer to confirm is on every tab, right below the not-connected note and
+ * in no tab's pane, and no tab carries a mark for it. Ends on 待辦.
+ */
+async function offerOnEveryTab(page, where) {
+  await everyTab(page, where, async (label) => {
+    if (!(await page.evaluate(offerBelowNote)))
+      throw new Error(`${where}: the offer to confirm must be right below the not-connected note on the ${label} tab`);
+  });
+  if (await page.evaluate(`document.querySelector(".pane .program-confirm") !== null || document.querySelector('.tabs button[data-tab="more"] span') !== null`))
+    throw new Error(`${where}: the offer to confirm must be in no tab's pane, and 更多 must carry no mark`);
+}
+
+/** The offer to confirm is right below the not-connected note on `topic`'s page too; back home on 待辦. */
+async function offerOnTopicPage(page, topic) {
+  await page.evaluate(`void (location.hash = ${JSON.stringify(`#/topic/${topic}`)})`);
+  await page.waitFor(`the offer to confirm right below the not-connected note on ${topic}'s page`, `${has("關聯 agent")} && document.querySelector(".tabs") === null && ${offerBelowNote}`);
+  await page.click("button.link", "回首頁");
+  await page.waitFor("the home page back on 待辦", `document.querySelector(".tabs button.on")?.textContent.startsWith("待辦") === true`);
+}
+
 /**
  * The program bound outside the root runs only after the captain confirms it
  * on the page in two steps that show its full path; both steps' texts are
- * pinned here.
+ * pinned here. The offer is right below the not-connected note, on every tab
+ * and on a topic page.
  */
 async function confirmTheProgram(page) {
   const program = process.env.TB_PROGRAM;
-  await page.waitFor("the dot on 更多", visible('.tabs button[data-tab="more"] .dot-new'), 15000);
-  await showTab(page, "更多");
-  await page.waitFor("the offer to confirm the program, first under 更多", `${visible(".program-confirm")} && document.querySelector('.pane[data-pane="more"]').firstElementChild.classList.contains("program-confirm")`, 15000);
+  await page.waitFor("the offer to confirm the program, right below the not-connected note", offerBelowNote, 15000);
+  await offerOnEveryTab(page, "the home page");
+  await offerOnTopicPage(page, "solo");
   const offer = await page.evaluate(`document.querySelector(".program-confirm").innerText`);
   const expected = `要接上 plain，看板得在讀取與送出時執行 ${program}。這支程式不是看板程式目錄 bin/ 裡、和 commit 相同的檔，要你確認一次才會執行。`;
   if (!offer.startsWith(expected)) throw new Error(`the first step must read:\n${expected}\ngot:\n${offer}`);
@@ -220,8 +247,6 @@ async function confirmTheProgram(page) {
   await noFirstmate(page, "the confirmation's two steps");
   await page.click(".confirm button", "確定執行");
   await page.waitFor("the offer gone", `document.querySelector(".program-confirm") === null`, 15000);
-  await page.waitFor("the dot gone from 更多", `document.querySelector(".tabs .dot-new") === null`);
-  await showTab(page, "待辦");
 }
 
 async function connected(page) {
@@ -233,17 +258,35 @@ async function connected(page) {
   await page.waitFor("the fed workers", has("j1 working"), 15000);
   await everyTab(page, "the home page");
 
-  // The 用量 panel shows what the aggregator pushed, as it pushed it, and says what it left out.
-  // On a PC it heads the 佇列 tab, where the drag below is done too.
-  await showTab(page, "佇列");
-  const usage = `(document.querySelector('.pane[data-pane="queue"] .usage')?.innerText ?? "")`;
-  await page.waitFor("the 用量 panel", `${usage}.includes("42%")`);
-  for (const text of ["用量", "帳號 A", "五小時", "後重置", "量的", "帳號 B", "讀不到", "這個帳號讀不到", "今天的花費", "3.25 USD", "看板略過了 1 筆"]) {
+  // 用量 is one line in the header, drawn once and on screen on every tab; it opens the
+  // panel with what the aggregator pushed, as it pushed it, and what it left out.
+  const line = `(document.querySelector("header .usage-spot > summary")?.innerText ?? "")`;
+  await page.waitFor("the 用量 line", `${line}.includes("五小時 42%")`);
+  for (const text of ["用量", "帳號 B 讀不到", "今天的花費 3.25 USD", "略過了一部分"]) {
+    if (!(await page.evaluate(`${line}.includes(${JSON.stringify(text)})`))) throw new Error(`the 用量 line must show ${text}`);
+  }
+  if ((await page.evaluate(`document.querySelectorAll(".usage-spot .glance.sev-warn").length`)) !== 1)
+    throw new Error("the 用量 line must mark the one current warn metric");
+  if ((await page.evaluate(`document.querySelectorAll(".usage-spot, .usage").length`)) !== 2) throw new Error("用量 must be drawn once");
+  for (const label of TABS) {
+    await showTab(page, label);
+    if (!(await page.evaluate(visible("header .usage-spot > summary")))) throw new Error(`the 用量 line must be on screen on ${label}`);
+  }
+  // The content of a closed <details> still has boxes, so whether it is open is read from `open`.
+  const opened = `document.querySelector(".usage-spot").open`;
+  const usage = `(document.querySelector(".usage-spot .usage")?.innerText ?? "")`;
+  if (await page.evaluate(opened)) throw new Error("the 用量 panel starts closed");
+  await page.click(".usage-spot > summary", "用量");
+  await page.waitFor("the 用量 panel", `${opened} && ${usage}.includes("42%")`);
+  for (const text of ["帳號 A", "五小時", "後重置", "量的", "帳號 B", "讀不到", "這個帳號讀不到", "今天的花費", "3.25 USD", "看板略過了 1 筆"]) {
     if (!(await page.evaluate(`${usage}.includes(${JSON.stringify(text)})`))) throw new Error(`the 用量 panel must show ${text}`);
   }
-  if (!(await page.evaluate(visible('.pane[data-pane="queue"] .usage')))) throw new Error("on a PC the 用量 panel heads the 佇列 tab");
-  const marks = await page.evaluate(`['.pane[data-pane="queue"] .usage-item.sev-warn', '.pane[data-pane="queue"] .usage-item.stale', '.pane[data-pane="queue"] .usage meter'].map((css) => document.querySelectorAll(css).length).join(",")`);
+  const marks = await page.evaluate(`['.usage-spot .usage-item.sev-warn', '.usage-spot .usage-item.stale', '.usage-spot .usage meter'].map((css) => document.querySelectorAll(css).length).join(",")`);
   if (marks !== "1,0,1") throw new Error(`one current warn metric, none stale, one meter for the one percentage: ${marks}`);
+  await page.click(".usage-spot > summary", "用量");
+  await page.waitFor("the 用量 panel closed", `!${opened}`);
+  // The drag below is done on the 佇列 tab.
+  await showTab(page, "佇列");
 
   // AT10.1: a drag out of later changes the order, and the toast names plain.
   await page.evaluate(dropOnQueue("之後", "normal"));
@@ -315,12 +358,14 @@ async function connected(page) {
 }
 
 /**
- * On a phone the four parts are tabs at the bottom, the 佇列 tab shows one
- * lane at a time, and a topic page has no tabs. The tab stays in the URL
+ * On a phone the five parts are tabs at the bottom, in one row that does not
+ * scroll, the 佇列 tab shows one lane at a time, and a topic page has no tabs. The tab stays in the URL
  * fragment, and the home page comes back to it.
  */
 async function phoneTabs(page) {
   await page.waitFor("the tabs at the bottom", `(() => { const tabs = document.querySelector(".tabs"); return tabs !== null && Math.abs(tabs.getBoundingClientRect().bottom - innerHeight) < 2; })()`);
+  const oneRow = `(() => { const tabs = document.querySelector(".tabs"); const tops = [...tabs.querySelectorAll("button")].map((button) => Math.round(button.getBoundingClientRect().top)); return tops.length === 5 && new Set(tops).size === 1 && tabs.scrollWidth <= tabs.clientWidth; })()`;
+  if (!(await page.evaluate(oneRow))) throw new Error("the five tabs must fit one row at the bottom");
   if (await page.evaluate(visible(".lanes"))) throw new Error("on a phone 佇列 is a tab of its own, not shown under 待辦");
   await everyTab(page, "the home page on a phone");
   await showTab(page, "更多");
@@ -359,8 +404,9 @@ async function alone(page) {
 }
 
 /**
- * By the remote name the board refuses to confirm a program, so 更多 starts
- * with where to confirm it instead, and no page offers 確認….
+ * By the remote name the board refuses to confirm a program, so right below
+ * the not-connected note, on every tab, the page says where to confirm it
+ * instead, and no page offers 確認….
  */
 async function remote(page) {
   const stand = await serveStandIn({
@@ -373,14 +419,11 @@ async function remote(page) {
     await page.setViewport(390, 844);
     await page.evaluate(`void location.assign(${JSON.stringify(process.env.TB_REMOTE_URL)})`);
     await page.waitFor("the page by its remote name", `location.hostname === ${JSON.stringify(process.env.TB_REMOTE_HOST)} && document.querySelector(".tabs") !== null`, 20000);
-    await page.waitFor("the dot on 更多", visible('.tabs button[data-tab="more"] .dot-new'), 15000);
-    await everyTab(page, "the page by its remote name");
-    await showTab(page, "更多");
-    const first = `document.querySelector('.pane[data-pane="more"]').firstElementChild`;
-    await page.waitFor("the confirmation's note first under 更多", `${first}.classList.contains("program-confirm") && ${visible(".program-confirm")}`);
-    const note = await page.evaluate(`${first}.innerText`);
+    await page.waitFor("the confirmation's note right below the not-connected note", offerBelowNote, 15000);
+    await offerOnEveryTab(page, "the page by its remote name");
+    const note = await page.evaluate(`document.querySelector(".program-confirm").innerText`);
     if (!note.startsWith("要接上 plain，") || !note.endsWith("只能在 PC 上確認：在 PC 的瀏覽器打開看板再按「確認…」。"))
-      throw new Error(`更多 must start with where to confirm the program:\n${note}`);
+      throw new Error(`the page must say where to confirm the program:\n${note}`);
     if (await page.evaluate(`[...document.querySelectorAll("button")].some((button) => button.textContent.startsWith("確認"))`))
       throw new Error("by the remote name the page must offer no 確認…");
     if (received().length !== 0) throw new Error("nothing may reach the program before it is confirmed");

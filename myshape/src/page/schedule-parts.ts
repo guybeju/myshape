@@ -1,6 +1,7 @@
-// The schedules on the page: the 現在 strip above 高, the 排程 column under the
-// queues, the line with the agent's recent schedule changes and the schedule
-// settings panel, and a topic page's schedule section with its record strip.
+// The schedules on the page: the home page's 排程 tab (the line with the
+// agent's recent schedule changes and the schedule settings panel, the 現在
+// strip and every schedule's card), and a topic page's schedule section with
+// its record strip.
 // The board orders the strip and gives every local time (schedule-view.ts).
 // None of these cards is a .topic in a .queue, so none can be dragged.
 import type { NowEntry, ScheduleCard } from "#board/schedule-view.js";
@@ -12,6 +13,7 @@ import type { SettingRow } from "./parts.js";
 import {
   FORM_DAYS,
   STATE_LABEL,
+  awaitingEnableCount,
   enableLabel,
   flipDay,
   formBody,
@@ -19,6 +21,7 @@ import {
   formHints,
   lastMissed,
   lockLabel,
+  listedSeries,
   liveNow,
   nextLine,
   outcomeLabel,
@@ -94,8 +97,8 @@ function nowCard(page: Page, view: View, actions: Actions, entry: NowEntry): Chi
   );
 }
 
-/** 現在: the open occurrences above 高, only while one is open. The hashtag filter never hides it. */
-export function nowStrip(page: Page, view: View, actions: Actions): Child {
+/** 現在: the open occurrences, only while one is open. The hashtag filter never hides it. */
+function nowStrip(page: Page, view: View, actions: Actions): Child {
   const open = liveNow(view.schedules, Date.now());
   if (open.length === 0) return null;
   return h(
@@ -119,15 +122,11 @@ function marks(view: View, card: ScheduleCard): Child {
 }
 
 /**
- * 排程: the scheduled topics `shown` lets through, under the queues. They stay
- * in 暫緩; their time, not a drag, brings them into 現在.
+ * 排程: a card for each of `cards`, the scheduled topics. They stay in 暫緩;
+ * their time, not a drag, brings them into 現在. A card waiting for 啟用 has
+ * the topic page's 啟用 button too.
  */
-export function scheduleColumn(
-  view: View,
-  actions: Actions,
-  shown: (topic: string) => boolean,
-): Child {
-  const cards = view.schedules.series.filter((card) => shown(card.topic));
+function scheduleColumn(view: View, actions: Actions, cards: ScheduleCard[]): Child {
   return h(
     "div",
     { class: "schedules", "data-column": "schedules" },
@@ -140,6 +139,10 @@ export function scheduleColumn(
         topicLink(view, card.topic, actions),
         h("div", { class: "note" }, nextLine(card)),
         h("div", { class: "meta" }, marks(view, card)),
+        // checked here too, so a card that does not wait has no empty .btns row
+        card.awaiting_enable
+          ? h("div", { class: "btns" }, enableButton(view, actions, card))
+          : null,
       ),
     ),
   );
@@ -274,8 +277,8 @@ function barPanel(page: Page, view: View, actions: Actions): Child {
   });
 }
 
-/** The line under the filter bar: the agent's recent schedule changes, the settings, pausing everything. */
-export function scheduleBar(page: Page, view: View, actions: Actions): Child {
+/** The 排程 tab's first line: the agent's recent schedule changes, the settings, pausing everything. */
+function scheduleBar(page: Page, view: View, actions: Actions): Child {
   const settings = (): void =>
     actions.setSchedulePanel(page.schedulePanel === "settings" ? null : "settings");
   return h(
@@ -290,6 +293,24 @@ export function scheduleBar(page: Page, view: View, actions: Actions): Child {
     ),
     barPanel(page, view, actions),
   );
+}
+
+/**
+ * 排程, a tab of the home page: the line with the settings, then 現在, then a
+ * card for every schedule whose topic the filter shows (`shown`, null when
+ * nothing is filtered), none of an archived topic.
+ */
+export function schedulesPart(
+  page: Page,
+  view: View,
+  actions: Actions,
+  shown: Map<string, string[]> | null,
+): Child {
+  return [
+    scheduleBar(page, view, actions),
+    nowStrip(page, view, actions),
+    scheduleColumn(view, actions, listedSeries(view.schedules, view.topics, shown)),
+  ];
 }
 
 // ---------------------------------------------------------------- a topic's page
@@ -392,11 +413,10 @@ function lockButton(actions: Actions, card: ScheduleCard, lock: "schedule" | "rt
 /** 啟用 is the seen mark (schedule-seen), so its words say it enables every waiting schedule. */
 function enableButton(view: View, actions: Actions, card: ScheduleCard): Child {
   if (!card.awaiting_enable) return null;
-  const waiting = view.schedules.series.filter((entry) => entry.awaiting_enable).length;
   return h(
     "button",
     { class: "primary", onclick: () => actions.send("schedules/seen", {}) },
-    enableLabel(waiting, agentName()),
+    enableLabel(awaitingEnableCount(view.schedules), agentName()),
   );
 }
 

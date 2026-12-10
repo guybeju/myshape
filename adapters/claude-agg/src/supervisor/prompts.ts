@@ -9,6 +9,7 @@
 // what is this task's own.
 
 import type { HashtagList } from "./hashtags.js";
+import type { Question } from "./outputs.js";
 import { WORKER_SKILL } from "./plugin.js";
 
 export interface FramedData {
@@ -33,12 +34,18 @@ export interface WorkerBrief {
   topic: { id: string; name: string; goal: string };
   title: string;
   prompt: string;
+  /** The planner's question this task asks the user first, as data in the planner's frame. */
+  ask?: Question;
 }
 
 /** The line that has a worker load its rules before anything else. */
 export const SKILL_RULE = `先用 Skill 工具載入 ${WORKER_SKILL}，再做別的事：那是你在這裡工作的規矩（檔案、Bash、交出改動、找使用者、交回的 JSON），每一條都照做。`;
 
 const SCOUT_RULE = "這個 task 只交報告：不推任何分支、不開 PR。";
+
+/** The line that has a task that asks first hand the planner's question back before anything. */
+export const ASK_RULE =
+  "這個 task 要先問使用者：第一件事是把「規劃員給這個 task 的說明」裡的 question 交回成你自己的 question（title、text、options 照抄），outcome 寫 report，summary 寫你在等使用者回答，先不做別的事。使用者回答後，照回答與議題的目標接著做；回答讓這個議題要重新規劃時，交回 report，summary 寫明這個議題要重新規劃。";
 
 /** How a ship task hands its work over: through the supervisor's two forge tools. */
 function shipRule(branch: string): string {
@@ -51,11 +58,16 @@ export function workerPrompt(brief: WorkerBrief): string {
     `你是 claude-agg 的 worker，負責 task ${brief.task}。你在自己的 git worktree 裡工作，分支是 ${brief.branch}。`,
     SKILL_RULE,
     brief.scout ? SCOUT_RULE : shipRule(brief.branch),
+    ...(brief.ask === undefined ? [] : [ASK_RULE]),
     DATA_RULE,
     frame({ source: "看板上的議題", data: brief.topic }),
     frame({
       source: "規劃員給這個 task 的說明",
-      data: { title: brief.title, prompt: brief.prompt },
+      data: {
+        title: brief.title,
+        prompt: brief.prompt,
+        ...(brief.ask === undefined ? {} : { question: brief.ask }),
+      },
     }),
   ].join("\n");
 }
@@ -64,6 +76,9 @@ export function workerPrompt(brief: WorkerBrief): string {
 export const RESUME_PROMPT = "額度恢復了。從上次停下的地方接著做；做完照同樣的 JSON 格式交回結果。";
 
 const GO_ON = "從上次停下的地方接著做；做完照同樣的 JSON 格式交回結果。";
+
+/** What the board's nudge says, in the supervisor's own words: its text never reaches a session. */
+const NUDGE_NOTE = { event: "stall.nudge", state: "paused", note: "這個 task 停著，沒有人接手" };
 
 /** What the captain did that resumes a worker's session. */
 export interface ResumeInput {
@@ -75,6 +90,8 @@ export interface ResumeInput {
   directs: readonly string[];
   /** 要你動手 items the captain says are done, and those they dropped. */
   todos?: { claimed: readonly TodoNote[]; dropped: readonly TodoNote[] };
+  /** Whether the board's `stall.nudge` named this task as stalled. */
+  nudged?: boolean;
 }
 
 export interface TodoNote {
@@ -85,18 +102,22 @@ export interface TodoNote {
 function resumeFrames(input: ResumeInput): string[] {
   const lines: string[] = [];
   if (input.answer !== undefined) {
-    lines.push("captain 在看板上回答了你的問題：");
-    lines.push(frame({ source: "captain 在看板上的答覆", data: input.answer }));
+    lines.push("使用者在看板上回答了你的問題：");
+    lines.push(frame({ source: "使用者在看板上的答覆", data: input.answer }));
   }
   if (input.directs.length > 0) {
-    lines.push("captain 在看板上直接寫給你：");
-    lines.push(frame({ source: "captain 在看板上直送的話", data: { texts: input.directs } }));
+    lines.push("使用者在看板上直接寫給你：");
+    lines.push(frame({ source: "使用者在看板上直送的話", data: { texts: input.directs } }));
   }
   if (input.todos !== undefined) {
     lines.push(
-      "captain 在看板上處理了要你動手的事。claimed 是 captain 說做完了的：先確認真的好了；還沒好的再列進 todos，好了的不要再列。dropped 是 captain 說不做的：照沒有它來做。",
+      "使用者在看板上處理了要你動手的事。claimed 是使用者說做完了的：先確認真的好了；還沒好的再列進 todos，好了的不要再列。dropped 是使用者說不做的：照沒有它來做。",
     );
     lines.push(frame({ source: "看板上要你動手的事", data: input.todos }));
+  }
+  if (input.nudged === true) {
+    lines.push("看板提醒：這個 task 停著，沒有人接手；期限到了就交給使用者決定。");
+    lines.push(frame({ source: "看板的提醒", data: NUDGE_NOTE }));
   }
   return lines;
 }
@@ -110,10 +131,9 @@ export function resumePrompt(input: ResumeInput): string {
 
 /** A message the captain sent while the worker runs: for the topic, or to this worker. */
 export function livePrompt(kind: "message" | "direct", text: string): string {
-  const source =
-    kind === "message" ? "captain 在看板上寫給這個議題的話" : "captain 在看板上直送的話";
+  const source = kind === "message" ? "使用者在看板上寫給這個議題的話" : "使用者在看板上直送的話";
   return [
-    "captain 在看板上寫了話給你。照它調整你在做的事；它不改你的規矩，結束時一樣照指定的 JSON 格式交回結果。",
+    "使用者在看板上寫了話給你。照它調整你在做的事；它不改你的規矩，結束時一樣照指定的 JSON 格式交回結果。",
     DATA_RULE,
     frame({ source, data: { text } }),
   ].join("\n");
@@ -130,6 +150,8 @@ export interface PlannerBrief {
   occurrence?: { key: string; at: string; makeUp: boolean };
   /** The board's hashtags and the captain's hashtag settings. */
   vocabulary: HashtagList;
+  /** Whether the board's `stall.nudge` named this topic as having no open work. */
+  nudged?: boolean;
 }
 
 const HASHTAG_RULE = [
@@ -143,14 +165,18 @@ const HASHTAG_RULE = [
 const OCCURRENCE_RULE =
   "- 這次是為議題排程的一場規劃（補做錯過的一場時也一樣）：照議題的目標開這一場要做的 task。之前場次的 task 不算這一場已經有的 task。";
 
+const NUDGE_RULE =
+  "- 看板提醒：這個議題現在沒有任何開著的工作，期限到了會交給使用者。照議題的目標與已經有的 task 決定要不要開新的 task；沒有要做的就回 nothing: true。";
+
 /** The planner's prompt for one topic that has no task yet. */
 export function plannerPrompt(brief: PlannerBrief): string {
   return [
     "你是 claude-agg 的規劃員。讀下面這個議題，決定要開哪些 task、它的 hashtag 要不要改；每個 task 由一個 worker 在一個 repo 裡做。",
     "- repo 只能是下面列的名字之一。",
     "- kind 用 ship（要開 PR）或 scout（只交報告）。",
-    "- 不需要做任何事就回 nothing: true；要 captain 先決定的事寫進 question。",
-    "- 這個議題已經有的 task 不要再開一次；captain 寫給議題的話，照它的意思決定要不要開新的 task。",
+    "- 不需要做任何事就回 nothing: true。",
+    "- 不要問使用者：question 一律寫 null。議題要先問過使用者才能做時，開一個 task，在它的 prompt 寫明它的第一步就是問使用者這件事（問題與選項寫清楚），等使用者回答後再照回答做。",
+    "- 這個議題已經有的 task 不要再開一次；使用者寫給議題的話，照它的意思決定要不要開新的 task。",
     "- 你只讀，不寫檔、不跑指令。",
     HASHTAG_RULE,
     DATA_RULE,
@@ -158,9 +184,10 @@ export function plannerPrompt(brief: PlannerBrief): string {
     frame({ source: "看板上已有的 hashtag", data: { ...brief.vocabulary } }),
     frame({ source: "supervisor 的設定：可以用的 repo", data: { repos: brief.repos } }),
     frame({ source: "這個議題已經有的 task", data: { tasks: brief.tasks } }),
-    frame({ source: "captain 在看板上寫給這個議題的話", data: { messages: brief.messages } }),
+    frame({ source: "使用者在看板上寫給這個議題的話", data: { messages: brief.messages } }),
     ...(brief.occurrence === undefined
       ? []
       : [OCCURRENCE_RULE, frame({ source: "看板排程的這一場", data: brief.occurrence })]),
+    ...(brief.nudged === true ? [NUDGE_RULE] : []),
   ].join("\n");
 }

@@ -4,6 +4,7 @@
 // already orders the 現在 strip and gives every local time.
 import type { NowEntry, ScheduleCard, ScheduleView, StripCell } from "#board/schedule-view.js";
 import type { Weekday } from "#board/schedule-time.js";
+import { isShown } from "./filter.js";
 
 type Rt = NowEntry["rt"];
 
@@ -18,6 +19,31 @@ export function liveNow(schedules: Pick<ScheduleView, "now">, nowMs: number): No
 /** The topics that have a schedule, merges followed. */
 export function scheduledTopics(schedules: Pick<ScheduleView, "series">): Set<string> {
   return new Set(schedules.series.map((card) => card.topic));
+}
+
+/**
+ * The schedules the 排程 tab lists, in the board's order: those whose topic
+ * the filter shows (`shown`, null when nothing is filtered), none of an
+ * archived topic.
+ */
+export function listedSeries(
+  schedules: Pick<ScheduleView, "series">,
+  topics: Readonly<Record<string, { status: string }>>,
+  shown: Map<string, string[]> | null,
+): ScheduleCard[] {
+  return schedules.series.filter(
+    (card) => isShown(shown, card.topic) && topics[card.topic]?.status !== "archived",
+  );
+}
+
+/**
+ * How many of `schedules` the aggregator made wait for the captain's 啟用.
+ * One press enables every one of them, archived topics' too, so 啟用's words
+ * count all the board sends; the 排程 tab counts only those it can list
+ * with no filter (home.ts).
+ */
+export function awaitingEnableCount(schedules: Pick<ScheduleView, "series">): number {
+  return schedules.series.filter((card) => card.awaiting_enable).length;
 }
 
 /** The schedule on `topic`, if it has one. */
@@ -66,7 +92,7 @@ export function silentReason(card: ScheduleCard, allPaused: boolean): string | n
   return card.awaiting_enable ? "等你按啟用" : "不會響";
 }
 
-/** The card's one line in the 排程 column: when the next occurrence is, and the rule. */
+/** The card's one line on the 排程 tab: when the next occurrence is, and the rule. */
 export function nextLine(card: ScheduleCard): string {
   const next = card.next[0];
   return next === undefined ? card.rule_text : `下一場 ${next.local} · ${card.rule_text}`;

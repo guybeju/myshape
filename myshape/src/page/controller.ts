@@ -12,7 +12,7 @@ import type { Filter, Tab } from "./filter.js";
 import { ORDER_KEY, parseOrder } from "./sort.js";
 import { QUEUES, agentName, currentTopic, setAgentLabel } from "./state.js";
 import type { Actions, Page, Pending, View } from "./state.js";
-import { withAgentTopic, withMove } from "./optimistic.js";
+import { withAgentTopic, withMove, withSnooze } from "./optimistic.js";
 
 const NOTIFY_SECONDS = 30;
 const FAILURES_BEFORE_DOWN = 3;
@@ -384,7 +384,11 @@ export function createController(token: string, screen: Screen): Controller {
       else void post("writes/resend", { write_id: write.id });
     },
     ignore: (write) => void post("writes/ignore", { write_id: write.id }),
-    send: (path, body) => void post(path, body),
+    send: (path, body) => {
+      if (path === "cards/snooze" && page.view !== null)
+        page.view = withSnooze(page.view, body, Date.now());
+      void post(path, body);
+    },
     setFilter,
     setTab,
     setSegment: (segment) => {

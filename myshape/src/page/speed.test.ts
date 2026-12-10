@@ -63,18 +63,13 @@ const VIEW: View = liveSizeView();
 const TOPIC = VIEW.updates.find((update) => update.topic !== null)?.topic ?? "";
 
 const SCREENS: Screen[] = [
-  ...(["wait", "queue", "activity", "more"] as const).map((tab) => ({
+  ...TABS.map((tab) => ({
     name: `tab ${tab}`,
     hash: "",
     setup: (page: Page) => {
       page.tab = tab;
     },
   })),
-  {
-    name: "schedules",
-    hash: "",
-    setup: (page) => Object.assign(page, { tab: "queue", segment: "schedules" }),
-  },
   ...(["menu", "archive", "merge"] as const).map((panel) => ({
     name: `panel ${panel}`,
     hash: "",
@@ -381,6 +376,31 @@ function boardReplies(rounds: View[]): void {
     }),
   );
 }
+
+describe("what a control that changes the board shows before the board answers", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("puts a card off on 延後 and brings it back on 取消延後, each in one redraw", () => {
+    const page = harness(SCREENS[0] as Screen);
+    const snoozed = (): number => page.control.page.view?.snoozes.length ?? 0;
+    const press = (label: RegExp): void => {
+      const button = walk(page.root).find(
+        (element) => element.tagName === "button" && label.test(textOf(element)),
+      ) as FakeElement;
+      const draws = page.draws;
+      button.listeners.get("click")?.({ target: button });
+      expect(page.draws - draws).toBe(1);
+    };
+    const before = snoozed();
+    press(/^延後/);
+    expect(snoozed()).toBe(before + 1);
+    press(/^取消延後$/);
+    expect(snoozed()).toBe(before);
+  });
+});
 
 describe("updates from every home while the captain uses the page", () => {
   afterEach(() => {

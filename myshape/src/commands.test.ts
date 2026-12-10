@@ -4,10 +4,14 @@ import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   CommandRefused,
+  MAX_OUTPUT_BYTES,
   PROGRAM_ENV_NAMES,
+  absolutePath,
   commandRunner,
   directTextProblem,
   invocationFor,
+  launchFor,
+  programOptions,
   programEnv,
   roleFor,
 } from "./commands.js";
@@ -120,19 +124,74 @@ describe("programEnv", () => {
     const env = programEnv(
       { PATH: "/usr/bin", HOME: "/h", SSH_AUTH_SOCK: "/decoy", FM_DATA_OVERRIDE: "/decoy" },
       "/the/home",
+      "linux",
     );
     expect(env).toEqual({ PATH: "/usr/bin", HOME: "/h", MYSHAPE_HOME: "/the/home" });
     expect(PROGRAM_ENV_NAMES).toEqual(["PATH", "HOME", "LANG", "TMPDIR"]);
   });
 
   it("drops empty and relative PATH entries and keeps the rest in order", () => {
-    expect(programEnv({ PATH: ":/usr/bin::.:bin:/bin:" }, "/h")["PATH"]).toBe("/usr/bin:/bin");
-    expect(programEnv({ PATH: "" }, "/h")["PATH"]).toBe("");
+    expect(programEnv({ PATH: ":/usr/bin::.:bin:/bin:" }, "/h", "linux")["PATH"]).toBe(
+      "/usr/bin:/bin",
+    );
+    expect(programEnv({ PATH: "" }, "/h", "linux")["PATH"]).toBe("");
+  });
+
+  it("splits a Windows PATH on ';' and keeps only its absolute entries", () => {
+    expect(programEnv({ PATH: "C:/Windows;;.;bin;D:/tools;" }, "/h", "win32")["PATH"]).toBe(
+      "C:/Windows;D:/tools",
+    );
   });
 
   it("does not let the starter's MYSHAPE_HOME through", () => {
     expect(programEnv({ MYSHAPE_HOME: "/other" }, "/the/home")).toEqual({
       MYSHAPE_HOME: "/the/home",
+    });
+  });
+});
+
+describe("absolutePath", () => {
+  it("keeps absolute POSIX entries split on ':'", () => {
+    expect(absolutePath(":/usr/bin::.:bin:/bin:", "linux")).toBe("/usr/bin:/bin");
+  });
+
+  it("splits a Windows PATH on ';' and keeps its drive-letter entries", () => {
+    expect(absolutePath("C:\\Windows;;.;bin;D:\\tools\\bin;", "win32")).toBe(
+      "C:\\Windows;D:\\tools\\bin",
+    );
+  });
+
+  it("drops a Windows entry that is UNC or rooted on the current drive", () => {
+    expect(
+      absolutePath(
+        "C:\\Windows;\\tools;/usr/bin;\\\\host\\share\\bin;//host/share;C:tools",
+        "win32",
+      ),
+    ).toBe("C:\\Windows");
+  });
+});
+
+describe("launchFor", () => {
+  it("starts the program itself off Windows", () => {
+    expect(launchFor("/x/agg.mjs", ["feed"], "linux")).toEqual({
+      file: "/x/agg.mjs",
+      args: ["feed"],
+    });
+  });
+
+  it("runs a JavaScript program under node on Windows", () => {
+    for (const program of ["C:\\x\\agg.mjs", "C:\\x\\agg.js", "C:\\x\\agg.CJS"]) {
+      expect(launchFor(program, ["deliver"], "win32")).toEqual({
+        file: process.execPath,
+        args: [program, "deliver"],
+      });
+    }
+  });
+
+  it("starts any other program itself on Windows", () => {
+    expect(launchFor("C:\\x\\agg.exe", ["feed"], "win32")).toEqual({
+      file: "C:\\x\\agg.exe",
+      args: ["feed"],
     });
   });
 });
@@ -164,6 +223,18 @@ describe("commandRunner", () => {
   };
   const run = commandRunner(config, gate);
   afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  it("runs a JavaScript program: by its shebang off Windows, under node on Windows", async () => {
+    const script = path.join(root, "bin", "agg.mjs");
+    fs.writeFileSync(
+      script,
+      '#!/usr/bin/env node\nprocess.stdout.write(process.argv.slice(2).join("|"));\n',
+      { mode: 0o755 },
+    );
+    const node = commandRunner(config, () => ({ program: script }));
+    const result = await node({ kind: "feed", home: "main", offset: 0, sha: "-" }, 10000);
+    expect(result).toEqual({ code: 0, stdout: "feed|main|0|-", stderr: "" });
+  });
 
   it("runs the program the gate names with MYSHAPE_HOME, the arguments, and stdin", async () => {
     program('printf "%s|" "$MYSHAPE_HOME" "$@"; cat');
@@ -246,5 +317,16 @@ describe("commandRunner", () => {
     program("sleep 5");
     const slow = await run({ kind: "feed", home: "main", offset: 0, sha: "-" }, 200);
     expect(slow.code).toBeNull();
+  });
+});
+
+describe("programOptions", () => {
+  it("runs every program with no window, the fixed environment and the limits", () => {
+    const options = programOptions("/the/home", 5000);
+    expect(options.windowsHide).toBe(true);
+    expect(options.env?.["MYSHAPE_HOME"]).toBe("/the/home");
+    expect(options.timeout).toBe(5000);
+    expect(options.maxBuffer).toBe(MAX_OUTPUT_BYTES);
+    expect(options.encoding).toBe("utf8");
   });
 });

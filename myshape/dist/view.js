@@ -306,6 +306,7 @@ function holdsOf(home, stale, placer, nowMs) {
                 on_answer: outcome.on_answer,
                 on_answer_recorded: outcome.recorded,
                 ...holdTiming(hold, nowMs),
+                hold_until: hold.hold_until,
                 bucket: hold.hold_bucket,
                 blockers: [...hold.unresolved_blocker_ids],
                 topic: placement.topic,

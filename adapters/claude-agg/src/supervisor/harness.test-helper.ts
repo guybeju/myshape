@@ -20,11 +20,18 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
 import type { CommandRequest, CommandResult, PlainEnv, RunCommand } from "./commands.js";
 import { removeHomes, writeHome } from "./fixtures.test-helper.js";
+import { checkGitIdentity } from "./git-identity.js";
 import { PLUGIN_DIR, PLUGIN_NAME, STATUS_SKILL, WORKER_SKILL } from "./plugin.js";
 import type { QueryFn, QueryOptions, UserMessage } from "./sdk.js";
 import { PLANNER_DIR } from "./supervisor.js";
 
 export const CANARY = "sk-ant-oat01-CANARY-not-a-real-token";
+
+/** The author of the test workers' commits. */
+export const TEST_IDENTITY = checkGitIdentity(
+  { name: "claude-agg test", email: "agg-test@example.invalid" },
+  "the test",
+);
 
 export const ENV: PlainEnv = {
   PATH: "/usr/bin:/bin",

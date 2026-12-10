@@ -604,6 +604,95 @@ C67 之後，頁面上「待辦」是首頁第一個分頁、第三個佇列叫�
 - 規則範本「議題進待辦或封存」改成「議題進暫緩或封存」：主 home v18 → v19、共用 v5 → v6，位元組數不變，三個範本合計仍是 1618 token（上限 1620）。真的 home 要由使用者明講之後重跑 `install-rules`。
 - 防呆：`ops.test.ts`、`schedules.test.ts`、`lineage.test.ts` 與 claude-agg 的測試照新的文字；Bash 的 `stage-2-topics.sh`、`stage-7-aggregator.sh`、契約 `action-notice.json`、`fm-board` 的 `stage-2-deliver.sh`、`stage-4-writes.sh`、`stage-6-rules.sh` 與 dispatch-plan 的 `stage-1-order.sh`、`stage-2-sources.sh`。
 
+### C69　「佇列」分頁把整個左欄搬了進去
+
+C67 把左欄搬進「佇列」分頁時，左欄的東西全部跟著進去：用量、現在、排程、已封存都在佇列旁邊，「用量」在窄的畫面上又在「更多」。使用者 2026-12-01：「佇列」分頁沒做對，把整個側欄搬進了分頁；用量要放在一直看得到的地方；排程可以是另一個分頁。
+
+**做法**（[stage-5](stage-5-browser.markdown) 首頁的分頁、「佇列」分頁、「排程」分頁）：
+
+- 「佇列」分頁只放三個佇列：「優先順序」、並排的三欄，與只為三欄服務的排列說明與窄的畫面上的分段鈕「高」「一般」「暫緩」（沒有「排程」鈕）。拖曳、手指長按、落點提示都不變。有排程的議題照舊存在「暫緩」，「暫緩」的標題下面寫有幾個、在「排程」分頁，按了換過去。
+- 新的「排程」分頁，順序是待辦、佇列、排程、動態、更多（排程緊接著佇列，因為它的議題是「暫緩」的一部分）；fragment 是 `tab=schedules`。放排程那一行（從「更多」搬過來，不是複製）、「現在」、每一筆排程的卡。
+- 「用量」只畫一次，在首頁的頁首：一行寫每一個數字與它的標記（嚴重程度的顏色、不是現在的變淡並寫「（舊）」、讀不到或舊的一組、看板沒用或略過的資料），按一下打開原本的面板。寬的畫面在「篩選」左邊；窄的畫面固定在底部分頁的正上方、最多兩行。議題頁沒有。
+- 「已封存」搬到「更多」最下面，行為不變（重開放回「一般」）。「更多」放等確認的程式、hashtag 那一行、期限設定與已封存。
+- 不改的：指令、程式的環境、引數、確認與 SHA-256 的綁定、存的資料；只改頁面的版面。
+- 防呆：`page/queues.test.ts`（佇列分頁沒有用量、現在、排程與已封存，分段鈕只有三個，暫緩的那一行與它的按鈕、跟著篩選的筆數）、`page/frame.test.ts`（每一個分頁都只有一份用量、在頁首；議題頁沒有；排程分頁的內容只在那裡；更多的內容與重開）、`page/usage.test.ts`（那一行的每一種標記）、`page/schedules.test.ts`（排程分頁列哪些）、`page/filter.test.ts`（`tab=schedules`）、`page/home.test.ts`（五個分頁）、`page/drop.test.ts`（分段鈕只有三個佇列）；瀏覽器的 `stage-7-page.mjs`（用量在每一個分頁、打開面板、五個分頁排成一列）、`stage-7-layout.mjs`（排程設定在「排程」、用量那一行在兩種寬度的位置，`stage-7-page.sh` 給這一輪接上 stub-plain 與用量數字）與 `fm-board/test/stage-5-page.mjs`（用量在頁首、已封存在更多、現在與排程在「排程」分頁）。
+
+### C70　延後的決定藏在「動態」
+
+使用者 2026-12-02，附「動態」分頁「排定的」的截圖，兩個「暫緩：延到 2026-12-31」的待決事項：「這些要我決定，卻藏在『動態』分頁。給一個更好的做法。」
+
+**做法**（[stage-5](stage-5-browser.markdown) 首頁的第 3、6、7 項與「待辦」的數字，[卡片排列](card-sort.markdown)第 13 條，[lifecycle](lifecycle.markdown) 第 2.2 節）：
+
+- 還沒到期的決定從「動態」搬到「待辦」最下面、「沒送到」之下的「之後再決定（N）」，預設收合，開著或收著在每 5 秒重畫之後留著（`<details data-key="later-decisions">`，和其他摺疊一樣只在頁面裡）。N 是通過篩選的筆數，篩選時沒有議題的不列。沒有時整段不顯示。
+- 算進去的：頁面原本就分出來的非 live 待決事項（`HoldView.live` 是 false），也就是 `dated` 而且日期還沒到（卡上「暫緩：延到 <日期>」，日期是讀來的 `hold_until`，現在也放進 `/api/state` 的每一筆 hold）；`dated` 沒有日期、`blocked`、讀不懂的分類也在這裡，因為「動態」不再有決定的卡，而它們照樣要能作答。沒有新的讀取欄位。
+- 每一筆用「等你決定」同一種卡：日期在「暫緩：延到 …」、議題名稱、問題與同樣的選項按鈕；提早作答是一般的作答，送的寫入一樣。
+- 照日期排，早的在上，不論排列；沒有日期的在最後。
+- 日期到了（只寫日期的是那一天 00:00 UTC，帶時區的是那一刻；沒有改成看板那台機器的當地時間，另案）就是「等你決定」裡一般的卡，照那裡的排列、算進「待辦」的數字與「這個篩選之外還有」，沒有另外的標記。這兩個數字原本就只算 live 的，沒有改，加了測試釘住。
+- 「動態」的「排定的」只列「暫緩」裡沒有排程的議題，最後一行寫延後的決定有幾個、在「待辦」的「之後再決定」，按了換過去；未分類區也不再畫沒有議題的延後決定。「動態」沒有任何決定的卡。
+- 議題頁的「暫緩 N」照舊（那個議題自己的延後決定，摺起來），沒有改。
+- 不改的：指令、程式的環境、引數、確認與 SHA-256 的綁定、存的資料、看板什麼時候交什麼給 aggregator 或船長；只改頁面的版面，`/api/state` 的 hold 多一個 `hold_until`。
+- 防呆：`view.test.ts`（日期前、當天 00:00 UTC 的前一毫秒與那一刻、之後、帶時區的那一刻；不到期不算進決定佇列）、`page/wait.test.ts`（只取不到期的、照時刻排、沒有日期的在後、篩選、每一種排列都一樣）、`page/home.test.ts`（在「沒送到」之下、收合、數字、篩選、沒有時不顯示、提早作答送的和 live 的卡一樣、「待辦」的數字不算、「動態」沒有決定的卡、「排定的」那一行與按鈕）、`page/filter.test.ts`（「這個篩選之外還有」不算）；`fm-board/test/stage-5-page.mjs` 走一次：延後的決定不在「動態」、在「待辦」的「之後再決定」、打開後可以作答。
+
+### C71　「待辦」的卡先延後
+
+使用者 2026-12-02：「每張卡加一個延後的按鈕，1 天或 3 天。用在我現在不想回、但這件事還是要保持高優先的卡。有時同一件事開了很多張卡，只有一張要緊，我沒時間每張都回，就把它們延後。這是只有我的狀態，aggregator 不用看到。」
+
+**做法**（[stage-5](stage-5-browser.markdown) 首頁的第 3 項「延後」與「待辦」的數字，[卡片排列](card-sort.markdown)第 14 條，[lifecycle](lifecycle.markdown) 第 4 節，[contracts](contracts.markdown) 第 3.10、6.1 節）：
+
+- 哪些卡：「待辦」裡等船長的每一張：還沒按「做完了」的要你動手、等你決定的決定、提議關閉、看板的「沒人處理的議題」與「沒人接」。「沒送到」的寫入與「之後再決定」裡的卡沒有。
+- 按鈕：卡底右邊「延後 1 天」「延後 3 天」，不顯眼，按一下就好，不用確認。正好是按下起 24 或 72 小時。
+- 延後的卡列在「待辦」裡「之後再決定」正上方的「已延後（N）」：預設收合，開或收在 5 秒的重畫之後留著、不存；每一張和原來一樣可以作答，寫「<日期 時間> 回來」與「取消延後」；沒有就不顯示。
+- 數字：延後中的卡不算進「待辦」的數字，也不算進「這個篩選之外還有」。時間到了自己回到原來的位置，照那裡的排列，沒有標記；頁面自己重畫，不等看板有新東西。
+- 卡的身分：決定是 home、task 加問題的雜湊；要你動手是 id；提議關閉與看板的兩種卡是種類加議題。問題換了，延後就不算了；卡離開了「待辦」，下一次寫檔時拿掉。只在寫的時候丟，所以卡離開之後、下一次寫之前又以同一個身分回來（做完了被退回、提議關閉又提一次），到期之前還在「已延後」。
+- 存在 `data/myshape/snoozes.json`（0600），只有 `myshape/src/snoozes.ts` 經頁面才有的 `POST /api/cards/snooze` 寫；socket 的 `card-snooze` 和 `lifecycle-settings` 一樣拒絕，token、`Host` 與 `Origin` 的檢查照舊，body 上限 64 KiB。還沒回來的卡放進頁面的 `GET /api/state`；不進 `events.jsonl`、`outbox`、讀取或寫入，從不交給 aggregator；aggregator 讀的檔（`topics.json`、`topics-archive.json`、`hashtags.json`、`schedules.json`、`todos.json`、`summaries.jsonl`、`events.jsonl`）一個都沒改。每次寫之前丟掉到期的。檔不在或讀不懂就是沒有延後，不是錯誤。
+- 生命週期不變：延後中的卡照樣計時、照樣提醒、照樣交給船長。
+- 議題頁不變：它的待決佇列用的是另一組卡（`queueCards`），沒有延後的按鈕。
+- 不改的：指令表、程式的環境變數、引數的形狀、確認與 SHA-256 的綁定、看板什麼時候交什麼給 aggregator；規則範本不用寫延後（延後從不交給 aggregator）。
+- 防呆：`snoozes.test.ts`（24、72 小時的前一毫秒、那一刻與之後；取消；再延一次；問題換了、卡不在了、到期的都丟掉；已做完的與不在的卡拒絕；body 的檢查與 512、513 字；檔不在、讀不懂、部分讀得懂；0600；沒改就不寫；寫失敗；其他檔一個位元組都沒變、`events.jsonl` 沒有多一行）、`ops.test.ts`（socket 拒絕，什麼都不改）、`api.test.ts`（路由只交給延後，400、409，GET 是 404）、`page/snooze.test.ts`、`page/wait.test.ts`、`page/filter.test.ts`、`page/cards.test.ts`、`page/home.test.ts`（每種卡都有按鈕、做完了的與「之後再決定」沒有；按下送的內容；段落的順序、收合；「回來」的時間與「取消延後」；延後的卡照樣作答；到期回來；篩選；數字）；`fm-board/test/stage-5-http.sh` 打一次路由並看 `snoozes.json`；`myshape/test/state-writers.mjs` 釘住只有 `snoozes.ts` 寫它。
+
+### C72　確認程式藏在「更多」，等你啟用的排程只在議題頁有鈕
+
+每一個分頁上方都寫「沒有接上 aggregator（…要先在頁面上確認才會執行）」，卻沒說在哪裡確認：確認的那段說明只在「更多」最上面，線索只有「更多」分頁鈕上的一個紅點。使用者 2026-12-02 覺得「更多」裡的確認 super confusing。
+同一類的還有排程：aggregator 建的、等你按啟用的排程，在「排程」分頁的卡上標「等你按啟用」，「啟用」鈕卻只在議題頁，「排程」的分頁鈕也沒有任何標記。
+
+**做法**（[stage-5](stage-5-browser.markdown) 首頁的分頁、「排程」分頁）：
+
+- 確認的那段說明（兩步、遠端名稱下的「只能在 PC 上確認」）緊接在「沒有接上 aggregator」那一行下面，在頁面最上面：首頁的每一個分頁與議題頁都看得到。兩者都是說明，不是警告，沒有改成 `.banner`（[contracts](contracts.markdown) 第 7 節「頁面只顯示一行說明，不是警告」）。「更多」裡不再有它，「更多」的分頁鈕也不再有紅點。
+- 「排程」的分頁鈕在有排程等你按啟用時帶一個紅色的數字（和「待辦」的同一種樣子），是沒有篩選時這個分頁列出、等你按啟用的筆數，不受篩選影響；沒有時不帶。已封存議題的排程這個分頁不列，所以也不算：封存只把排程暫停，不標成看過，算進去的話數字一直是紅的，分頁上卻沒有卡、沒有鈕可以按，和這一條要修的是同一個問題。「啟用」鈕寫的筆數照樣算它們（按一次全部一起啟用，看板的 `schedules/seen` 不分議題），所以兩個數字只在這時不同。
+- 「排程」分頁上等你按啟用的卡，加上和議題頁同一個「啟用」鈕：同樣的字（多筆時寫明會一起啟用）、同樣送 `/api/schedules/seen`。
+- 不改的：兩步確認、第二步的 SHA-256 與設定檔的文字、遠端名稱下拒絕確認、確認綁定的內容；「啟用」的動作與文字；看板交給 aggregator 的東西；只改頁面的版面。
+- 防呆：`page/frame.test.ts`（每一個分頁與議題頁上，確認的說明緊接在「沒有接上」那一行之後、在 `main` 之前，不在任何分頁裡、沒有 `.banner`；第一步送的、第二步在同一個位置與它的全文；遠端名稱下的文字、沒有「確認…」；接上之後兩個都沒有）、`frame.test.ts` 的「排程」分頁（卡上的「啟用」、送的內容、多筆時的字，不等的卡沒有；已封存議題的排程沒有卡，「啟用」的字照樣算它）、`page/home.test.ts`（「排程」的數字與它的提示、零時沒有、已封存議題的排程不算、「更多」沒有標記）、`page/schedules.test.ts`（等你按啟用的筆數）；瀏覽器的 `stage-7-page.mjs`（接上之前，每一個分頁與議題頁上確認的說明都緊接在「沒有接上」那一行之後；遠端名稱下每一個分頁上也是；分頁裡沒有，「更多」沒有標記；`stage-7-page.sh` 的訊息照新的位置）。「排程」的數字與卡上的「啟用」只有單元測試，瀏覽器沒有跑過（見 [handover](handover.markdown) 第 3 節）。
+
+### C73　看板在原生 Windows 上起不來
+
+2026-12-02，在 Windows 11 的 Git Bash 上跑 `bin/myshape.sh open`：Node 不能把 socket 綁在檔案路徑上（`listen EACCES … board.sock`）；過了這一關，aggregator 的程式也過不了設定檔與程式的檔案檢查（Windows 回報每個檔都是 0666、uid 0），也啟動不了（Windows 不看 shebang）。guybeju/myshape#68。
+
+**做法**（[contracts](contracts.markdown) 第 3、6.1、7、8 節，[第二段](stage-2-service.markdown)的 client 流程、啟動的方式與服務啟動的順序）：
+
+- `myshape.sh` 與服務之間在 Windows 上是 named pipe `\\.\pipe\myshape-board-<雜湊>`。名稱來自 `state/myshape/pipe-key`（32 位元組亂數，0600），不從 home 的路徑算；服務每次成為看板時寫一把新的、聽它命名的那一個名稱，停止時刪掉（只在檔裡還是它寫的那一把時），所以一個名稱在一次執行時被別人看到，之後也不會再被用。沒有 key 時 client 用一個沒人聽的亂數名稱。不刪 pipe、不查路徑長度。
+- `health` 在 Windows 上要證明 key（`pipe-proof.ts`）：client 每次送一個新的 32 位元組亂數 `nonce`，服務在回答裡帶 `proof` = HMAC-SHA256（key 的 32 個位元組，`nonce`），client 用它算 pipe 名稱時讀的同一把 key 驗，固定時間比較，在看回答之前驗：回了任何位元組卻沒有對得上的證明（`ok:false`、不是 JSON、`{}`、`ok` 不是布林值）都不是這個 home 的看板，只有一個位元組都沒回的算沒有回應（算的是讀到的位元組，不是解出的文字）。client 與埠被佔時的新服務用同一個判定（`health-probe.ts`）與同一個傳送（`ipc.ts`）。Windows 上 `stop` 的回答不印也不當成停了，送出之後 `health` 說 pipe 上沒有人了，才印自己的「ok stop 看板服務已停止」；pipe 的 key 與名稱在 `pipe.ts`，`layout.ts` 只剩不變的路徑。名稱可以被列出、key 在看板沒經 `stop` 就結束時（登出、重開機、工作管理員）會留著，所以名稱本身不算證明。驗不過（沒有 `proof`、不是 64 個十六進位字、用別的 key 算的、答的是上一次的 `nonce`）就不是這個 home 的看板：`status` 只問 `health`、回報狀態，`stop` 只問過 `health` 就以 69 結束，其他指令（`restart`、`open` 等）再對它送一次 `stop`（萬一它是這個 home 還不會證明的舊看板），它還在就以 69 結束，原因與「刪掉 `state/myshape/pipe-key` 再試」寫在 stderr，不印 token 與它的回答，也不送別的要求。啟動新服務之後，client 只把驗過的回答當成就緒；埠被佔時新服務的 `health` 探測也要驗過才讓位，否則寫「埠被別的程式佔用」。`open` 印的網址用設定的埠（`config.port`），不用回答裡的。Linux 與 macOS 沒有 key，不送 `nonce`、不驗（0700 目錄裡的 socket 就是證明）。
+- 服務給每個連線 `REQUEST_TIMEOUT_MS`（12 秒）送完一行要求，送不完就關掉（`request-line.ts`），所以能開 pipe 的別的帳號不能一直佔著連線；每個平台都一樣，收到一行之後不再計時。
+- 設定檔與程式的擁有者、權限位元檢查在 Windows 上不做（NTFS 的權限在 ACL 裡）。換成更嚴的：沒有程式不用確認，`bin/` 底下等於 HEAD 的也要在頁面上確認；程式只能是 `.exe`、`.js`、`.mjs`、`.cjs`，JavaScript 由看板自己的 `node` 執行。兩件事共用一個副檔名的定義（`binding.ts` 的 `NODE_PROGRAM`）。
+- 程式的完整路徑在 Windows 上只認磁碟機代號、冒號與斜線開頭、之後沒有別的 `:` 的（`C:/…` 或 `C:\…`，`binding.ts` 的 `WINDOWS_PATH`；`:` 在那之後是 NTFS 的替代資料流，拒絕）。相對路徑接到 code root 之後也要合這個規則：code root 在網路路徑上時拒絕，不提供確認。Windows 自己的規則（`path.win32.isAbsolute`）還認 UNC（`\\host\share\…`）與目前磁碟機的根（`\agg\…`、`/opt/…`），看板都拒絕，不提供確認，原因寫「<路徑> 在 Windows 上要寫成以磁碟機代號開頭的完整路徑（例如 C:/agg/feed.mjs），或 code root 裡的相對路徑」；`C:feed.exe` 也拒絕。檢查程式、頁面確認與讀回 `confirmations.json`（`confirmations.ts` 的 `isProgramPath`）用同一個樣式，頁面說明的 `confirmReason`（`page/frame.ts`）也是。Linux 與 macOS 照舊只認 `/` 開頭。`PATH` 在 Windows 上也只留合這個規則的項目（`commands.ts` 的 `absolutePath`）。
+- `PATH` 照平台的分隔字元切（Windows 是 `;`，原本一律切 `:`，把 Windows 的 `PATH` 切空了）。Windows 上 Node 另外補上 Windows 程序需要的環境變數，看板擋不掉也不擋（contracts 第 7 節「固定的環境」）。
+- 服務與它執行的程式都帶 `windowsHide`，不閃主控台視窗。
+- `.gitattributes` 讓每個文字檔都以 LF 取出，`check-dist.sh` 與頁面確認的 SHA-256 在 Windows 的 clone 上和 repository 的位元組相同。這之前的 clone 要重新取出一次（README）。
+- 頁面與指令在 Windows 上說對的話：確認程式的第一步寫「Windows 上看板執行的每一支程式都要你確認一次才會執行。」；卡死時 client 在 Windows 上不跑 `ps`（Git Bash 的 `ps` 不支援 `-o args=`，而且 Windows 先在目前目錄找它），直接叫使用者在工作管理員結束那個 node 程序，沒有這樣的程序時刪 `pipe-key`（不回答的也可能是別人佔著舊的名稱），不叫他刪 pipe；綁不起來寫「named pipe 綁不起來」。
+- 在 Windows 上改了的（安全審查要看的就是這幾項）：
+  - 執行的檔與 argv：`.js`、`.mjs`、`.cjs` 執行的是執行看板的那個 `node`（`process.execPath`），argv 是 `<程式> <參數…>`；`.exe` 照舊直接執行，argv 是 `<參數…>`；其他副檔名拒絕。頁面確認的 SHA-256 是程式那一個檔的，不是 `node` 的。
+  - 不用確認的規則：沒有不用確認的程式。`myshape.sh` 照樣把查到的 `--exempt` 交給服務，Windows 上服務不用它；`bin/` 底下追蹤、等於 HEAD 的也要確認。
+  - 擁有者與權限位元：設定檔與程式的「擁有者是執行看板的帳號」「別的帳號不能寫」，程式的「可執行」「群組能寫的要確認的程式拒絕」，都不查；「一般檔」「不是符號連結」、設定檔的大小上限照查。取代它們的是每一支都要確認、只收 `.exe` 與 JavaScript，與 home、checkout、程式都放在 `C:\Users\<你>\` 底下（README）。
+  - 完整路徑：只認磁碟機代號開頭、沒有替代資料流的，接上 code root 之後也一樣（上面）；`PATH` 的項目同一個規則。
+- 每個平台都改了的，Linux 與 macOS 也是（正常使用看不出差別）：
+  - 連線 12 秒沒送完一行要求會被關掉。
+  - `open` 印設定的埠，不是回答裡的埠。
+  - 不是正常格式的回答（例如 `{}`）算沒有回應。
+  - 埠被佔時，新服務要收到完整的回答才讓位；以前收到任何資料就讓位。
+- 沒改的：Linux 與 macOS 的其他行為（`board.sock`、所有檢查、不用確認的程式、只認 `/` 開頭的完整路徑、`PATH` 的 `:`，`health` 不帶 `nonce`）；交給程式的參數（contracts 第 7 節 F、T、D 三種的參數部分與它們的檢查）、確認的兩步、確認綁程式與設定檔的 SHA-256；存的資料的格式。
+- 2026-12-03 版本擁有者的審查（guybeju/myshape#68）定這幾件合併前要改：`health` 的挑戰與回應、編號從 C72 改成 C73（#69 先用了 C72）、這裡寫清楚 Windows 上改了什麼；建議的四件也一起做：README 寫明放在使用者資料夾底下、只認磁碟機代號開頭的路徑、Windows 上不跑 `ps`、連線的期限，加上 CI 的 Windows job。同一天在這個 head 上的安全審查找到：回 `ok:false` 的假 pipe 被當成卡死的看板而跳過證明（改成先驗證明），以及 code root 在網路路徑上、`PATH` 的規則、只刪自己的 key、替代資料流、測試的缺口，都在這一條裡改了。遇到證明不了的 pipe 時怎麼做，等版本擁有者定（現在 `stop` 只問 `health`、以 69 結束；`restart`、`open` 與其他指令送一次 `stop`，等約 5 秒，以 69 結束；`status` 只問 `health`，回 0）。第三輪審查又找到：回的不是 JSON、`{}` 或 `ok` 不是布林值的假 pipe 被當成沒有回應而跳過證明，`stop` 接著印了它的話並以 0 結束；改成任何位元組都要證明，Windows 上 `stop` 的回答不印也不信，只信之後的 `health`。也把只刪自己的 key 搬進 `pipe.ts`（`removeOwnPipeKey`）、`isWindows` 搬進 `files.ts`、`exchange` 與 `probeHealth` 共用 `ipc.ts`。對什麼都不回的 pipe 要不要送 `stop`，同樣等版本擁有者定（現在 `stop` 送一次、以 1 結束；`restart`、`open` 與其他指令不送，以 69 結束）。
+- 防呆：`pipe-proof.test.ts`（對的回答、別的 key 算的、沒有或格式不對的回答、上一次 `nonce` 的回答都不過；只對 64 個十六進位字的 `nonce` 而且有 key 時才回）、`health-probe.test.ts`（每個平台都跑：證明對的才算回答，`ok` 或 `ok:false` 沒有證明都不算，有 key 時不是 JSON、沒有換行、`{}`、`{"hello":1}`、`{"ok":"yes"}`、JSON 字串與陣列都不算，只有空的或不回的算沒有回應；沒有 key 時不是回應的算沒有回應，別的 key、別的 `nonce` 的不算，每次送新的 `nonce`、沒有 key 時不送也不驗，沒人聽、不回答、回的不是回應）、`request-line.test.ts`（什麼都不送或送不完一行的連線在期限後被關掉、收到一行之後回答可以晚於期限、太大的要求）、`binding.test.ts`（Windows 上不查擁有者與權限位元、不用確認的也要確認、只收 `.exe` 與 JavaScript、設定檔任何權限都讀、UNC 與目前磁碟機的根與 `C:feed.mjs` 拒絕、code root 在網路路徑上與替代資料流（含 `:x.exe`、`1:x.exe`）拒絕、`\\?\C:\…` 與 `\\host\share\a:b` 拿的是根路徑的原因、相對路徑接到磁碟機上的 code root 在每個平台都測；碰真的檔的幾項只在 Windows 上跑）、`confirmations.test.ts` 與 `storage.test.ts`（兩種平台的完整路徑，UNC 與根路徑不算，確認與讀回 `confirmations.json`）、`commands.test.ts`（`launchFor`、兩種平台的 `PATH`（Windows 去掉 UNC 與根路徑）、`programOptions`，與 `commandRunner` 真的跑一支 `.mjs`：Linux 經 shebang、Windows 經 `node`）、`pipe.test.ts`（pipe 的名稱、key 的輪替、刪除與暫存檔名、讀回 key、`removeOwnPipeKey` 只刪自己的那一把、`endpointOf` 的名稱與 key 同一把、Linux 上沒有 key）、`page/frame.test.ts`（確認的說明，Windows 的路徑寫 Windows 的原因，而且正好是 `WINDOWS_PATH` 認的那些）、`checkout.test.ts`（工作目錄裡的檔是 LF）；只在 Windows 跑的 `pipe.win32.test.ts`：真的服務啟動兩次、用 key 回 `nonce` 的 HMAC 而 client 的 `open` 印出設定的埠與 token；一個不知道 key 的假 pipe 在留下的 key 的名稱上，對 `health` 回 `ok`、`ok:false`、不是 JSON 的一行、`{}` 或 `{"ok":"yes"}`，`open`、`stop`、`restart` 都以 69 結束、不印 token 也不印它的話、提到 `pipe-key`，`status` 寫「不是這個 home 的看板」，它只收到 `health` 與 `stop`；埠被佔而舊名稱上是假 pipe 時，新服務以 1 結束、寫「埠被別的程式佔用」；一個不回答的 pipe，`open` 叫使用者在工作管理員結束 node 程序，沒有的話刪 `pipe-key`；對 `health` 什麼都不回、對 `stop` 回 `ok:true` 的 pipe，`stop` 以 1 結束、不印它的話。CI 的「Board on Windows」job（windows-latest）跑 `check-dist.sh`、`pipe.win32.test.ts` 與上面這些測試裡 Windows 的部分；其他單元測試與 Bash 整合測試只在 Linux 跑（第 4 節）。
+- 已知限制在 [handover](handover.markdown) 第 4 節與 README 的「Running the board on Windows」。
+
 ### C28　使用者的 ub-mode 與全域規範裡沒有做到的
 
 - 測試不是每一步都先寫：第一段與之後的修正是測試先行；第二段起多半是程式與測試一起寫，再用測試把問題找出來（找到的都記在上面）。單元測試是全部寫完之後才補的。

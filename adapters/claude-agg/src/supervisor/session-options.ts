@@ -18,6 +18,8 @@
 // session takes its prompts as written (`verbatimPrompts`): no `@path` file
 // mention in them is expanded and no slash command runs.
 
+import { dirname } from "node:path";
+
 import {
   createSdkMcpServer,
   tool,
@@ -30,6 +32,7 @@ import type { PlainEnv } from "./commands.js";
 import { AUTH_VARIABLE, CREDENTIAL_PATHS, type Credential } from "./credential.js";
 import type { Forge, ToolAnswer } from "./forge.js";
 import { preToolUseHook, type GuardContext } from "./guard.js";
+import { identityEnvCommand } from "./git-identity.js";
 import { WORKER_SKILL } from "./plugin.js";
 import type { QueryOptions } from "./sdk.js";
 
@@ -139,7 +142,7 @@ export const PLANNER_OUTPUT_SCHEMA: Record<string, unknown> = {
  * credential under its mode's name, never `ANTHROPIC_AUTH_TOKEN` or a cloud
  * provider name, and the subprocess scrub always on, so the credential is
  * taken out of every Bash command, hook and stdio MCP server the session
- * starts.
+ * starts. A worker's environment also has workerGitEnv.
  */
 export function sessionEnv(
   base: PlainEnv,
@@ -157,6 +160,15 @@ export function sessionEnv(
     CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: MAX_SUBAGENT_DEPTH,
     CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: MAX_CONCURRENT_SUBAGENTS,
   };
+}
+
+/**
+ * What a worker's environment adds to sessionEnv: git's global configuration
+ * is only the identity file `identityFile` the supervisor wrote for the
+ * session (git-identity.ts), and no system configuration is read.
+ */
+export function workerGitEnv(identityFile: string): Record<string, string> {
+  return { GIT_CONFIG_GLOBAL: identityFile, GIT_CONFIG_NOSYSTEM: "1" };
 }
 
 /**
@@ -280,6 +292,11 @@ export interface WorkerSession {
    * may push nothing and start no subagent (plan section 4.3).
    */
   forge: Forge | null;
+  /**
+   * The session's git identity file, absolute: in a folder of its own that
+   * lies under no path the worker's commands may write (makeIdentityDir).
+   */
+  identityFile: string;
 }
 
 export interface SessionContext {
@@ -326,7 +343,10 @@ export function credentialReadRules(credentialFile: string): string[] {
  * checkout is also listed in workingDirectoriesExclude; the SDK documents
  * that a listed path that is itself a working directory is still let
  * through, so whether `projectConfigRoot` makes it one is what real-binary
- * check 7 settles. Its .git stays readable for the worktree's git.
+ * check 7 settles. Its .git stays readable for the worktree's git. Its
+ * commands read the folder of its git identity file, which lies outside every
+ * path they may write, and denyWrite names the file too: git outside the
+ * sandbox (Claude Code's own) reads it.
  */
 export function workerSettings(session: WorkerSession, ctx: SessionContext): Settings {
   return {
@@ -353,9 +373,21 @@ export function workerSettings(session: WorkerSession, ctx: SessionContext): Set
           ...DENIED_ROOTS,
           ...(ctx.platform === "darwin" ? DENIED_ROOTS_MACOS : []),
         ],
-        allowRead: [session.worktree, `${session.mainCheckout}/.git`, ctx.tmpdir, ...ctx.readPaths],
+        allowRead: [
+          session.worktree,
+          `${session.mainCheckout}/.git`,
+          ctx.tmpdir,
+          dirname(session.identityFile),
+          ...ctx.readPaths,
+        ],
         allowWrite: [ctx.tmpdir],
+        denyWrite: [session.identityFile],
       },
+    },
+    hooks: {
+      SessionStart: [
+        { hooks: [{ type: "command", command: identityEnvCommand(session.identityFile) }] },
+      ],
     },
   } satisfies Settings;
 }
@@ -414,6 +446,14 @@ export function worktreeGitRules(worktree: string): string[] {
   return [`Edit(${git})`, `Edit(${git}/**)`, `Write(${git})`, `Write(${git}/**)`];
 }
 
+/**
+ * The worker's git identity file `identityFile`: the file tools never change
+ * it, as the sandbox keeps its commands from it.
+ */
+export function identityFileRules(identityFile: string): string[] {
+  return [`Edit(/${identityFile})`, `Write(/${identityFile})`];
+}
+
 /** The project settings files of a main checkout that could hold sandbox settings. */
 const PROJECT_SETTINGS = [".claude/settings.json", ".claude/settings.local.json"];
 
@@ -455,6 +495,7 @@ export function workerOptions(session: WorkerSession, ctx: SessionContext): Quer
     ...denyRules(guard.home, guard.port, guard.defaultBranch),
     ...credentialReadRules(ctx.credentialFile),
     ...worktreeGitRules(session.worktree),
+    ...identityFileRules(session.identityFile),
     "WebFetch",
     "WebSearch",
   ];
@@ -474,7 +515,10 @@ export function workerOptions(session: WorkerSession, ctx: SessionContext): Quer
     settings: workerSettings(session, ctx),
     sandbox: { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false },
     verbatimPrompts: true,
-    env: sessionEnv(ctx.env, ctx.credential, ctx.tmpdir),
+    env: {
+      ...sessionEnv(ctx.env, ctx.credential, ctx.tmpdir),
+      ...workerGitEnv(session.identityFile),
+    },
     maxTurns: WORKER_MAX_TURNS,
     outputFormat: { type: "json_schema", schema: WORKER_OUTPUT_SCHEMA },
     persistSession: true,

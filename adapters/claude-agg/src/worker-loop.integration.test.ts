@@ -44,6 +44,7 @@ import { spawnCommand, type PlainEnv, type RunCommand } from "./supervisor/comma
 import { existingRealPath } from "./supervisor/guard.js";
 import {
   CANARY,
+  TEST_IDENTITY,
   FakeCommands,
   Gate,
   init,
@@ -324,11 +325,13 @@ function startSupervisor(query: ScriptedQuery, fake: FakeCommands): Promise<Supe
       model: undefined,
       credentialFile: join(scratch.dir, "no-credential"),
       readPaths: [],
+      gitIdentity: undefined,
     },
     {
       query: query.query,
       run: runner(fake),
       credential: { mode: "subscription-token", secret: CANARY },
+      gitIdentity: TEST_IDENTITY,
       env: scratch.env,
       nowMs: () => Date.now(),
       log: (line) => logs.push(line),
@@ -564,7 +567,7 @@ describe.skipIf(!IN_CI)(
         }
         expect(boardFile("data/myshape/events.jsonl")).not.toContain(CANARY);
         expect(
-          logs.filter((line) => !/^(proposed closing|task ask-1: (the captain|passed))/.test(line)),
+          logs.filter((line) => !/^(proposed closing|task ask-1: (the user|passed))/.test(line)),
           serviceLog(),
         ).toEqual([]);
         supervisor.close();

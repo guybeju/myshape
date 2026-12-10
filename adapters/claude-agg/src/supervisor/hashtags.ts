@@ -57,14 +57,14 @@ export type HashtagCheck =
 export const HASHTAG_REASON = {
   name: (name: string) => `#${name} 不是 hashtag 的名稱：只能是文字、數字與底線，1 到 32 個字。`,
   topic: (topic: string) => `議題 ${topic} 不在看板上。`,
-  mayTag: "captain 在頁面上關掉了 aggregator 貼撕 hashtag。",
-  locked: (name: string) => `#${name} 鎖上了，只有 captain 能在頁面上貼撕。`,
+  mayTag: "使用者在頁面上關掉了 aggregator 貼撕 hashtag。",
+  locked: (name: string) => `#${name} 鎖上了，只有使用者能在頁面上貼撕。`,
   hourly: (made: number, cap: number) => `一小時內已經改了 ${made} 次，上限是 ${cap} 次。`,
   already: (name: string) => `議題已經有 #${name}。`,
   absent: (name: string) => `議題沒有 #${name}。`,
   perTopic: (cap: number) => `議題已經有 ${cap} 個 hashtag，到上限了。`,
   mayCreate: (name: string) =>
-    `#${name} 還不存在，captain 在頁面上關掉了 aggregator 開新的 hashtag。`,
+    `#${name} 還不存在，使用者在頁面上關掉了 aggregator 開新的 hashtag。`,
   boardMax: (cap: number) => `看板已經有 ${cap} 個 hashtag，到上限了。`,
 } as const;
 
@@ -404,7 +404,7 @@ export const PICK_REASON = {
   notOnTopic: (raw: string) => `${quoted(raw)} is not on the topic`,
   both: (name: string) => `${quoted(name)} was asked to be put on and taken off in one plan`,
   reverted: (change: HashtagChange, name: string) =>
-    `the captain reverted ${change === "add" ? "putting on" : "taking off"} ${quoted(name)} on this topic`,
+    `the user reverted ${change === "add" ? "putting on" : "taking off"} ${quoted(name)} on this topic`,
 } as const;
 
 /** A change resolved to the board's spelling, with its key, or why it was dropped. */

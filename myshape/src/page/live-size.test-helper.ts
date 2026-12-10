@@ -9,6 +9,7 @@ import { NO_METRICS } from "#board/metrics.js";
 import type { HomeReport, ReportHold, ReportQueued, ReportTask } from "#board/report.js";
 import { scheduleView } from "#board/schedule-view.js";
 import { emptySchedules } from "#board/schedules.js";
+import { pageSnoozes, snoozableCards } from "#board/snoozes.js";
 import { emptyState } from "#board/topics.js";
 import type { TopicState } from "#board/topics.js";
 import { emptyTodos } from "#board/todos.js";
@@ -28,6 +29,9 @@ export const LIVE = {
 };
 
 const NOW = Date.parse("2026-12-10T08:00:00Z");
+/** Every SNOOZE_EVERY-th card of 待辦 is put off for a day, so 已延後 holds cards too. */
+const SNOOZE_EVERY = 10;
+const DAY_MS = 86_400_000;
 const DAY_S = 86_400;
 
 function topicState(): TopicState {
@@ -212,12 +216,24 @@ export function liveSizeInput(round = 0, burst = 0): ViewInput {
 }
 
 /** A whole page view the size of the live board, after `round` rounds of `burst` lines from every home. */
+/** Every SNOOZE_EVERY-th card 待辦 can put off, put off for a day, as the board sends them. */
+function putOff(board: ReturnType<typeof buildView>): View["snoozes"] {
+  const cards = snoozableCards(board);
+  const at = new Date(NOW).toISOString();
+  const until = new Date(NOW + DAY_MS).toISOString();
+  const entries = [...cards.values()]
+    .filter((_identity, index) => index % SNOOZE_EVERY === 0)
+    .map((identity) => [identity, { until, at }] as const);
+  return pageSnoozes(Object.fromEntries(entries), cards, NOW);
+}
+
 export function liveSizeView(round = 0, burst = 0): View {
   const input = liveSizeInput(round, burst);
   const { topics } = input;
   const board = buildView(input);
   return {
     ...board,
+    snoozes: putOff(board),
     boot_id: "boot",
     code_commit: "c",
     version: String(round),
