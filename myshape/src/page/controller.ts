@@ -90,8 +90,15 @@ export function createController(token: string, screen: Screen): Controller {
   const showing = new Map<(view: View) => View, number | null>();
   /** The board's last view, without the changes drawn over it. */
   let boardView: View | null = null;
-  /** How many state requests the page has sent. */
+  /** How many state requests the page has sent: the number of each one orders their replies. */
   let stateAsks = 0;
+  /**
+   * The first state request whose reply is newer than the page's view. Two
+   * requests can be on their way at once (the 5-second poll and the one
+   * hashChanged starts); a reply to an earlier one is older, and leaves the
+   * view as it is.
+   */
+  let newerFrom = 1;
 
   /** `view` with every change in `showing` drawn over it. */
   function withShowing(view: View): View {
@@ -115,6 +122,7 @@ export function createController(token: string, screen: Screen): Controller {
     }
     for (const [shows, takenAt] of showing)
       if (takenAt !== null && asked > takenAt) showing.delete(shows);
+    newerFrom = asked + 1;
     boardView = view;
     page.view = withShowing(view);
     if (!filterChosen) {
@@ -140,11 +148,11 @@ export function createController(token: string, screen: Screen): Controller {
 
   /**
    * Takes in the reply to the `asked`th state request, which holds `topic`'s
-   * updates; returns whether it redrew the page.
+   * updates, unless the page's view is newer; returns whether it redrew the page.
    */
   function pollAnswered(reply: Reply, topic: string, asked: number): boolean {
     failures = 0;
-    const changed = reply.data["changed"] === true;
+    const changed = reply.data["changed"] === true && asked >= newerFrom;
     const drawn = changed || page.down || reply.status === 401;
     page.down = false;
     page.tokenBad = reply.status === 401;
