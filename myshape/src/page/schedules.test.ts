@@ -58,6 +58,7 @@ function card(extra: Partial<ScheduleCard> = {}): ScheduleCard {
     rt_locked: false,
     locked: true,
     state: "on",
+    until: null,
     by: "captain",
     new: false,
     awaiting_enable: false,
@@ -181,11 +182,23 @@ describe("the words", () => {
     expect(silentReason(card({ rings: false }), true)).toBe("所有排程暫停中");
     expect(silentReason(card({ rings: false, awaiting_enable: true }), false)).toBe("等你按啟用");
     expect(silentReason(card({ rings: false }), false)).toBe("不會響");
+    expect(silentReason(card({ rings: false, state: "ended", until: "2026-12-10" }), true)).toBe(
+      "已結束（到 2026-12-10 為止）",
+    );
+    expect(settingWords("end_notice", "notice")).toBe("送一則通知");
+    expect(settingWords("end_notice", "record")).toBe("只記錄");
+    expect(settingWords("keep_runs", 30)).toBe("30 場");
   });
 
   it("names the next occurrence, and the last one when it was missed", () => {
     expect(nextLine(card())).toBe("下一場 11-30（一）10:00 · 每週一 10:00");
     expect(nextLine(card({ next: [] }))).toBe("每週一 10:00");
+    expect(nextLine(card({ until: "2026-12-31" }))).toBe(
+      "下一場 11-30（一）10:00 · 每週一 10:00 · 到 2026-12-31 為止",
+    );
+    expect(nextLine(card({ next: [], until: "2026-11-29" }))).toBe(
+      "沒有下一場 · 每週一 10:00 · 到 2026-11-29 為止",
+    );
     const cell = {
       key: "k",
       local: "",
@@ -242,6 +255,7 @@ describe("the add and edit form", () => {
     drafts.set("schedule-lead:mail", "20");
     drafts.set("schedule-duration:mail", "30");
     drafts.set("schedule-rt:mail", "hard-rt");
+    drafts.set("schedule-until:mail", "2026-12-31");
     expect(formBody(drafts, "mail", undefined)).toEqual({
       topic: "mail",
       at: "06:00",
@@ -249,6 +263,7 @@ describe("the add and edit form", () => {
       tz: "Asia/Taipei",
       lead: 20,
       duration: 30,
+      until: "2026-12-31",
       rt: "hard-rt",
     });
     // Editing: the time stays unless typed, and rt has its own control.
@@ -261,6 +276,8 @@ describe("the add and edit form", () => {
       at: "10:00",
       weekly: "mon",
     });
+    editing.set("schedule-until:sync", "none");
+    expect(formBody(editing, "sync", card())).toMatchObject({ until: "none" });
     expect(formBody(new Map(), "x", undefined)).toEqual({ topic: "x", at: "", daily: true });
   });
 
@@ -270,6 +287,7 @@ describe("the add and edit form", () => {
       tz: "時區（這台機器的時區）",
       lead: "提前幾分鐘（15）",
       duration: "時段長度（60 分）",
+      until: "最後一天 YYYY-MM-DD（沒有）",
       save: "建立排程",
     });
     expect(
@@ -283,8 +301,12 @@ describe("the add and edit form", () => {
       tz: "時區（Asia/Taipei）",
       lead: "提前幾分鐘（7）",
       duration: "時段長度（30 分）",
+      until: "最後一天 YYYY-MM-DD（沒有）",
       save: "儲存",
     });
+    expect(formHints(card({ until: "2026-12-31" }), DEFAULT_SETTINGS).until).toBe(
+      "最後一天 YYYY-MM-DD（2026-12-31）",
+    );
   });
 });
 

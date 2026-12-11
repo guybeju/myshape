@@ -59,6 +59,7 @@ export const RECORD_KINDS = [
   "schedule.reverted",
   "schedule.settings_changed",
   "schedule.all_paused",
+  "schedule.ended",
   "occurrence.opened",
   "occurrence.due",
   "occurrence.taken",

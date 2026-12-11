@@ -111,15 +111,26 @@ export function rtHint(rt: Rt, agent: string): string | null {
 /** Why a schedule does not ring now, or null when it does. */
 export function silentReason(card: ScheduleCard, allPaused: boolean): string | null {
   if (card.rings) return null;
+  if (card.state === "ended") return `已結束（到 ${card.until ?? ""} 為止）`;
   if (card.state === "paused") return "暫停中";
   if (allPaused) return "所有排程暫停中";
   return card.awaiting_enable ? "等你按啟用" : "不會響";
 }
 
-/** The card's one line on the 排程 tab: when the next occurrence is, and the rule. */
+/** The words for a schedule's end date: none, or 到 <date> 為止. */
+export function untilLine(card: Pick<ScheduleCard, "until">): string {
+  return card.until === null ? "" : `到 ${card.until} 為止`;
+}
+
+/** The card's one line on the 排程 tab: when the next occurrence is, the rule, and its end date. */
 export function nextLine(card: ScheduleCard): string {
   const next = card.next[0];
-  return next === undefined ? card.rule_text : `下一場 ${next.local} · ${card.rule_text}`;
+  const parts = [
+    next === undefined ? (card.until === null ? "" : "沒有下一場") : `下一場 ${next.local}`,
+    card.rule_text,
+    untilLine(card),
+  ];
+  return parts.filter((part) => part !== "").join(" · ");
 }
 
 /** Whether the latest of the last ten was missed, so the column says 上一場錯過. */
@@ -165,6 +176,7 @@ const NEW_FIELDS = [
   ["lead", true],
   ["duration", true],
   ["tz", false],
+  ["until", false],
   ["rt", false],
 ] as const;
 // rt has its own control once a schedule exists.
@@ -206,31 +218,21 @@ interface FormHints {
   tz: string;
   lead: string;
   duration: string;
+  until: string;
   save: string;
-}
-
-function hintsFor(at: string, tz: string, lead: number, duration: number, save: string): FormHints {
-  return {
-    at,
-    tz: `時區（${tz}）`,
-    lead: `提前幾分鐘（${lead}）`,
-    duration: `時段長度（${duration} 分）`,
-    save,
-  };
 }
 
 /** The form's placeholders: what each field is now, or what a new schedule would take. */
 export function formHints(card: ScheduleCard | undefined, settings: Settings): FormHints {
-  if (card !== undefined)
-    return hintsFor(`時間（現在 ${card.at}）`, card.tz, card.lead, card.duration, "儲存");
-  const tz = settings.default_tz ?? "這台機器的時區";
-  return hintsFor(
-    "時間 HH:MM，例如 10:00",
-    tz,
-    settings.lead_min,
-    settings.duration_min,
-    "建立排程",
-  );
+  const tz = card?.tz ?? settings.default_tz ?? "這台機器的時區";
+  return {
+    at: card === undefined ? "時間 HH:MM，例如 10:00" : `時間（現在 ${card.at}）`,
+    tz: `時區（${tz}）`,
+    lead: `提前幾分鐘（${card?.lead ?? settings.lead_min}）`,
+    duration: `時段長度（${card?.duration ?? settings.duration_min} 分）`,
+    until: `最後一天 YYYY-MM-DD（${card?.until ?? "沒有"}）`,
+    save: card === undefined ? "建立排程" : "儲存",
+  };
 }
 
 // ---------------------------------------------------------------- the settings panel and buttons
@@ -242,6 +244,10 @@ const BOOLEAN_WORDS: Partial<Record<keyof Settings, readonly [string, string]>> 
 const MISSED_WORDS: Record<string, string> = {
   notice: "送一則「錯過」",
   due: "補送晚了的「到了」",
+  record: "只記錄",
+};
+const END_NOTICE_WORDS: Record<string, string> = {
+  notice: "送一則通知",
   record: "只記錄",
 };
 const MINUTE_SETTINGS: ReadonlySet<keyof Settings> = new Set<keyof Settings>([
@@ -260,6 +266,8 @@ export function settingWords<K extends keyof Settings>(name: K, value: Settings[
   }
   if (value === null) return "這台機器的時區";
   if (name === "missed") return MISSED_WORDS[String(value)] ?? String(value);
+  if (name === "end_notice") return END_NOTICE_WORDS[String(value)] ?? String(value);
+  if (name === "keep_runs") return `${value} 場`;
   return MINUTE_SETTINGS.has(name) ? `${value} 分` : String(value);
 }
 

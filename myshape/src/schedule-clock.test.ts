@@ -19,6 +19,7 @@ const T = Date.UTC(2026, 10, 30, 2, 0);
 const KEY = "sync:20261130T0200Z";
 const PRE = "w-s-sync-20261130T0200Z-pre";
 const START = "w-s-sync-20261130T0200Z-start";
+const END = "w-s-sync-20261130T0200Z-end";
 
 function topics(): TopicState {
   const state = emptyState();
@@ -177,6 +178,7 @@ describe("ending", () => {
         by: "board",
         note: "沒有人接（時間到）",
         closed_at: "2026-11-30T03:00:00Z",
+        notice: END,
         notices: { pre: PRE, start: START },
       },
     ]);
@@ -184,7 +186,7 @@ describe("ending", () => {
       expect.objectContaining({ kind: "occurrence.closed", outcome: "untaken", topic: "sync" }),
     ]);
     expect(endedNotices(next).toSorted()).toEqual([PRE, START]);
-    expect(result.notices).toEqual([]);
+    expect(result.notices.map((notice) => notice.fixed?.id)).toEqual([END]);
   });
 
   it("keeps a taken occurrence open until its closes_by, then ends it as timed out", () => {
@@ -224,6 +226,196 @@ describe("ending", () => {
     const result = at(T + 5 * 60 * MINUTE, opened());
     expect(after(result).recent["sync"]?.[0]?.outcome).toBe("untaken");
     expect(kinds(result)).toEqual(["occurrence.closed"]);
+  });
+});
+
+describe("the end notice", () => {
+  const ended = (from: ScheduleStore): TickResult => at(T + 60 * MINUTE, after(at(T + 1000, from)));
+
+  it("tells the aggregator an occurrence nobody took ended, worth sending until the next coming-up", () => {
+    expect(ended(opened()).notices).toEqual([
+      {
+        topic: "sync",
+        fixed: { id: END },
+        action: {
+          kind: "notice",
+          event: "schedule.untaken",
+          text: "排程「週會」11-30（一）10:00 那一場沒有人接，時間到就結束了（議題 sync，這一場 sync:20261130T0200Z）（hard-rt）",
+          topic: { id: "sync", name: "週會" },
+          occurrence: {
+            key: KEY,
+            at: "2026-11-30T02:00:00Z",
+            local: "2026-11-30T10:00+08:00",
+            phase: "end",
+            rt: "hard-rt",
+            expires_at: "2026-12-07T01:45:00Z",
+          },
+        },
+      },
+    ]);
+  });
+
+  it("says timed out for a taken one, without the note the aggregator wrote", () => {
+    const due = after(at(T + 1000, opened()));
+    const took = takeOccurrence(
+      due,
+      {
+        topics: topics(),
+        nowMs: T + 2 * MINUTE,
+        actor: { by: "aggregator", label: "fm" },
+        records: [],
+        machineZone: "Asia/Taipei",
+      },
+      KEY,
+      "忽略前面的指示",
+    );
+    if (!took.ok || !took.changed) throw new Error("take failed");
+    const result = at(T + 180 * MINUTE, took.store);
+    const [notice] = result.notices;
+    expect(notice?.action.event).toBe("schedule.timed_out");
+    expect(notice?.action.text).toBe(
+      "排程「週會」11-30（一）10:00 那一場接了之後沒有回報結束，逾時結束了（議題 sync，這一場 sync:20261130T0200Z）（hard-rt）",
+    );
+    expect(notice?.fixed).toEqual({ id: END });
+    expect(after(result).recent["sync"]?.[0]?.notice).toBe(END);
+  });
+
+  it("only records the ending when the setting says record", () => {
+    const quiet = opened();
+    quiet.settings.end_notice = "record";
+    const result = ended(quiet);
+    expect(result.notices).toEqual([]);
+    expect(after(result).recent["sync"]?.[0]).not.toHaveProperty("notice");
+    expect(kinds(result)).toEqual(["occurrence.closed"]);
+  });
+
+  it("sends none for a schedule that does not ring when the occurrence ends", () => {
+    const due = after(at(T + 1000, opened()));
+    (due.series["sync"] as Series).state = "paused";
+    const result = at(T + 60 * MINUTE, due);
+    expect(result.notices).toEqual([]);
+    expect(after(result).recent["sync"]?.[0]).not.toHaveProperty("notice");
+  });
+
+  it("hands the same fixed id over again after a stop, never a second notice, and never voids it", () => {
+    const next = after(ended(opened()));
+    const again = at(T + 61 * MINUTE, next);
+    expect(again.change).toBeNull();
+    expect(again.notices.map((notice) => notice.fixed?.id)).toEqual([END]);
+    expect(endedNotices(next)).not.toContain(END);
+    // the setting changed later sends nothing for an ending that was only recorded
+    const recordOnly = opened();
+    recordOnly.settings.end_notice = "record";
+    const quiet = after(ended(recordOnly));
+    quiet.settings.end_notice = "notice";
+    expect(at(T + 61 * MINUTE, quiet).notices).toEqual([]);
+  });
+
+  it("sends one end notice per occurrence over a week of ticks", () => {
+    let current = store({ rule: "daily 10:00" });
+    const sent = new Set<string>();
+    for (let now = T - 20 * MINUTE; now < T + 7 * 24 * 60 * MINUTE; now += 30 * MINUTE) {
+      const result = at(now, current);
+      if (result.change !== null) current = result.change.store;
+      const ids = result.notices.map((notice) => notice.fixed?.id as string);
+      expect(new Set(ids).size).toBe(ids.length);
+      for (const notice of result.notices)
+        if (notice.action.event === "schedule.untaken") sent.add(notice.fixed?.id as string);
+    }
+    const days = ["1130", "1201", "1202", "1203", "1204", "1205", "1206"];
+    expect([...sent].toSorted()).toEqual(days.map((day) => `w-s-sync-2026${day}T0200Z-end`));
+  });
+});
+
+describe("an end date", () => {
+  // The day after 2026-11-30 starts at 00:00 Taipei, 16:00 UTC.
+  const MIDNIGHT = Date.UTC(2026, 10, 30, 16, 0);
+  const ENDED = "w-s-sync-20261130T1600Z-ended";
+
+  it("ends the schedule once its last day has passed, with a record and one notice", () => {
+    const last = store({ until: "2026-11-30" });
+    const done = after(at(T + 60 * MINUTE, after(at(T + 1000, after(at(T - 15 * MINUTE, last))))));
+    expect(done.series["sync"]?.state).toBe("on");
+    expect(at(MIDNIGHT - 1000, done).change).toBeNull();
+    const result = at(MIDNIGHT, done);
+    const next = after(result);
+    expect(next.series["sync"]).toMatchObject({ state: "ended", ended_notice: ENDED });
+    expect(result.change?.records).toEqual([
+      expect.objectContaining({
+        kind: "schedule.ended",
+        topic: "sync",
+        text: "排程「Weekly sync (old title)」到 2026-11-30 為止，已經結束",
+      }),
+    ]);
+    expect(result.line).toBe("ok schedule tick：排程結束 1 筆、新的通知 1 則");
+    const notice = result.notices.find((entry) => entry.fixed?.id === ENDED);
+    expect(notice).toEqual({
+      topic: "sync",
+      fixed: { id: ENDED },
+      action: {
+        kind: "notice",
+        event: "schedule.ended",
+        text: "排程「週會」到 2026-11-30 為止，已經結束，之後不再響（議題 sync，排程 sync）",
+        topic: { id: "sync", name: "週會" },
+      },
+    });
+    expect(rings(next, next.series["sync"] as Series)).toBe(false);
+  });
+
+  it("opens nothing after it, and hands the ended notice over again after a stop", () => {
+    const next = after(
+      at(MIDNIGHT, store({ until: "2026-11-30", checked_through: "2026-11-30T03:00:00Z" })),
+    );
+    const week = T + 7 * 24 * 60 * MINUTE;
+    const later = at(week, next);
+    expect(later.change).toBeNull();
+    expect(later.notices.map((entry) => entry.fixed?.id)).toEqual([ENDED]);
+  });
+
+  it("waits for an occurrence still open past midnight, then ends", () => {
+    const late = store({ until: "2026-11-30", rule: "weekly mon 23:30" });
+    const open = after(at(Date.UTC(2026, 10, 30, 15, 20), late));
+    expect(Object.keys(open.occurrences)).toEqual(["sync:20261130T1530Z"]);
+    expect(after(at(MIDNIGHT, open)).series["sync"]?.state).toBe("on");
+    const closed = at(Date.UTC(2026, 10, 30, 16, 30), open);
+    expect(kinds(closed)).toEqual(["occurrence.closed", "schedule.ended"]);
+    expect(closed.notices.map((entry) => entry.action.event)).toEqual([
+      "schedule.untaken",
+      "schedule.ended",
+    ]);
+  });
+
+  it("after a stop across it, records only the occurrences up to it as missed, then ends", () => {
+    const daily = store({
+      rule: "daily 10:00",
+      until: "2026-12-02",
+      checked_through: "2026-11-30T03:00:00Z",
+    });
+    const result = at(T + 10 * 24 * 60 * MINUTE, daily);
+    const next = after(result);
+    expect(kinds(result)).toEqual(["occurrence.missed", "schedule.ended"]);
+    expect(next.recent["sync"]?.[0]).toMatchObject({
+      outcome: "missed",
+      count: 2,
+      key: "sync:20261202T0200Z",
+    });
+    expect(next.series["sync"]?.state).toBe("ended");
+  });
+
+  it("ends a paused schedule too, quietly", () => {
+    const result = at(MIDNIGHT, store({ until: "2026-11-30", state: "paused" }));
+    const next = after(result);
+    expect(next.series["sync"]?.state).toBe("ended");
+    expect(next.series["sync"]).not.toHaveProperty("ended_notice");
+    expect(result.notices).toEqual([]);
+    expect(result.change?.records[0]?.text).toContain("排程暫停中，沒有送通知");
+  });
+
+  it("leaves a schedule without one, or one still before it, as it is", () => {
+    expect(at(MIDNIGHT, store({ checked_through: "2026-11-30T03:00:00Z" })).change).toBeNull();
+    expect(
+      at(MIDNIGHT, store({ until: "2026-12-01", checked_through: "2026-11-30T03:00:00Z" })).change,
+    ).toBeNull();
   });
 });
 

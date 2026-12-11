@@ -2,7 +2,9 @@
 // `myshape.sh schedule tick` once, run `tick`: it opens an occurrence at its
 // time less the lead, makes it due at its time, ends it at its closes_by, and
 // after the board was not running records the occurrences whose whole window
-// passed, with one missed notice for each schedule's latest. Pure: it takes
+// passed, with one missed notice for each schedule's latest. A schedule with
+// an end date opens nothing after it and ends once that day has passed and
+// nothing of it is open. Pure: it takes
 // the store and returns the next one with its records and the notices to hand
 // over; the service saves first and hands over after (design section 5.4).
 //
@@ -10,10 +12,11 @@
 // aggregator's or the captain's reports.
 import type { Draft, Frozen } from "./records.js";
 import { isoSeconds, localLabel, occurrenceAfter, occurrenceKey } from "./schedule-time.js";
-import { clockNotice, missedNotice, noticeId } from "./schedule-notices.js";
+import { clockNotice, endNotice, endedNotice, missedNotice, noticeId } from "./schedule-notices.js";
 import type { ScheduleNotice } from "./schedule-notices.js";
 import {
   effective,
+  endOf,
   hasEnded,
   instantOf,
   isNew,
@@ -55,7 +58,7 @@ interface Work {
   records: Draft[];
   fresh: ScheduleNotice[];
   touched: Set<string>;
-  counts: { opened: number; closed: number; missed: number };
+  counts: { opened: number; closed: number; missed: number; ended: number };
 }
 
 /**
@@ -81,12 +84,23 @@ function titleOf(series: Frozen<Series> | undefined, seriesId: string): string {
   return series?.title ?? seriesId;
 }
 
-/** Ends an open occurrence at its closes_by: nobody took it, or the taker never closed it. */
+/** Whether an occurrence of `series` that ends by time is sent as a notice: it rings, and the setting says so. */
+function endsAloud(store: Frozen<ScheduleStore>, series: Frozen<Series> | undefined): boolean {
+  return series !== undefined && rings(store, series) && store.settings.end_notice === "notice";
+}
+
+/**
+ * Ends an open occurrence at its closes_by: nobody took it, or the taker
+ * never closed it. Its end notice's id goes into the entry before the notice
+ * is handed over, as a missed one's does.
+ */
 function endByTime(work: Work, key: string, occurrence: Occurrence): void {
   const series = work.next.series[occurrence.series];
   const taken = occurrence.state === "taken";
   const outcome = taken ? "timed_out" : "untaken";
   const words = taken ? "逾時結束" : "沒有人接（時間到）";
+  const atMs = Date.parse(occurrence.at);
+  const aloud = endsAloud(work.next, series);
   delete work.next.occurrences[key];
   const entry: RecentEntry = {
     key,
@@ -94,14 +108,19 @@ function endByTime(work: Work, key: string, occurrence: Occurrence): void {
     by: "board",
     note: taken && occurrence.note !== undefined ? occurrence.note : words,
     closed_at: isoSeconds(work.env.nowMs),
+    ...(aloud ? { notice: noticeId(occurrence.series, atMs, "end") } : {}),
     ...(occurrence.notices === undefined ? {} : { notices: { ...occurrence.notices } }),
   };
   pushRecent(work.next, occurrence.series, entry);
+  if (aloud)
+    work.fresh.push(
+      endNotice(work.next, work.env.topics, { series: occurrence.series, key, atMs, outcome }),
+    );
   work.records.push({
     kind: "occurrence.closed",
     topic: topicOf(work, occurrence.series),
     outcome,
-    text: `排程「${titleOf(series, occurrence.series)}」${when(series, Date.parse(occurrence.at))} 那一場${words}`,
+    text: `排程「${titleOf(series, occurrence.series)}」${when(series, atMs)} 那一場${words}`,
   });
   work.touched.add(occurrence.series);
   work.counts.closed += 1;
@@ -174,10 +193,11 @@ function findDue(store: Frozen<ScheduleStore>, seriesId: string, nowMs: number):
   const rule = ruleOf(series);
   const { lead, duration } = effective(series, store.settings);
   const handled = new Set((store.recent[seriesId] ?? []).map((entry) => entry.key));
+  const endMs = endOf(series) ?? Number.POSITIVE_INFINITY;
   const found: Found = { inWindow: null, missed: [] };
   for (
     let at = occurrenceAfter(rule, series.tz, scanBase(store, seriesId, series));
-    at - lead * MINUTE_MS <= nowMs;
+    at - lead * MINUTE_MS <= nowMs && at < endMs;
     at = occurrenceAfter(rule, series.tz, at)
   ) {
     if (handled.has(occurrenceKey(seriesId, at))) continue;
@@ -302,6 +322,34 @@ function hasOpen(store: Frozen<ScheduleStore>, seriesId: string): boolean {
   return Object.values(store.occurrences).some((occurrence) => occurrence.series === seriesId);
 }
 
+/** Whether `series` has passed its end date with nothing of it open, so the clock ends it now. */
+function isPastUntil(work: Work, seriesId: string, series: Frozen<Series>): boolean {
+  const endMs = endOf(series);
+  if (endMs === null || series.state === "ended") return false;
+  return endMs <= work.env.nowMs && !hasOpen(work.next, seriesId);
+}
+
+/**
+ * Ends a schedule past its end date: it rings no more. A schedule that rang
+ * until then says so with one schedule.ended notice, its id saved first.
+ */
+function endSchedule(work: Work, seriesId: string, series: Series): void {
+  const aloud = rings(work.next, series);
+  series.state = "ended";
+  if (aloud) {
+    const notice = endedNotice(work.next, work.env.topics, seriesId);
+    series.ended_notice = notice.fixed.id;
+    work.fresh.push(notice);
+  }
+  work.records.push({
+    kind: "schedule.ended",
+    topic: topicOf(work, seriesId),
+    text: `排程「${series.title}」到 ${series.until} 為止，已經結束${aloud ? "" : "（排程暫停中，沒有送通知）"}`,
+  });
+  work.touched.add(seriesId);
+  work.counts.ended += 1;
+}
+
 /** The notices the store says were handed over and may still be wanted, built again. */
 function recorded(store: Frozen<ScheduleStore>, env: ClockEnv): ScheduleNotice[] {
   const notices: ScheduleNotice[] = [];
@@ -338,21 +386,51 @@ function recorded(store: Frozen<ScheduleStore>, env: ClockEnv): ScheduleNotice[]
         ),
       );
   }
-  return [...notices, ...recordedMissed(store, env)];
+  return [...notices, ...recordedEntries(store, env), ...recordedEnded(store, env)];
 }
 
-function recordedMissed(store: Frozen<ScheduleStore>, env: ClockEnv): ScheduleNotice[] {
+/**
+ * Whether the notices a schedule's entries say were handed over are still
+ * wanted: it rings, or it ended after them, so its last occurrence's end
+ * notice survives a stop between saving and handing over.
+ */
+function stillWanted(store: Frozen<ScheduleStore>, series: Frozen<Series> | undefined): boolean {
+  return series !== undefined && (series.state === "ended" || rings(store, series));
+}
+
+/** The notice an entry in `recent` says was handed over: missed, or ended by time; null for none. */
+function entryNotice(
+  store: Frozen<ScheduleStore>,
+  env: ClockEnv,
+  seriesId: string,
+  entry: Frozen<RecentEntry>,
+): ScheduleNotice | null {
+  if (entry.notice === undefined) return null;
+  const occurrence = { series: seriesId, key: entry.key, atMs: instantOf(entry.key) };
+  const { outcome } = entry;
+  if (outcome === "missed") return missedNotice(store, env.topics, occurrence);
+  if (outcome === "untaken" || outcome === "timed_out")
+    return endNotice(store, env.topics, { ...occurrence, outcome });
+  return null;
+}
+
+function recordedEntries(store: Frozen<ScheduleStore>, env: ClockEnv): ScheduleNotice[] {
   const notices: ScheduleNotice[] = [];
   for (const [seriesId, entries] of Object.entries(store.recent)) {
-    const series = store.series[seriesId];
-    if (series === undefined || !rings(store, series)) continue;
+    if (!stillWanted(store, store.series[seriesId])) continue;
     for (const entry of entries) {
-      if (entry.outcome !== "missed" || entry.notice === undefined) continue;
-      const atMs = instantOf(entry.key);
-      notices.push(missedNotice(store, env.topics, { series: seriesId, key: entry.key, atMs }));
+      const notice = entryNotice(store, env, seriesId, entry);
+      if (notice !== null) notices.push(notice);
     }
   }
   return notices;
+}
+
+/** The schedule.ended notices the store says were handed over. */
+function recordedEnded(store: Frozen<ScheduleStore>, env: ClockEnv): ScheduleNotice[] {
+  return Object.entries(store.series)
+    .filter(([, series]) => series.state === "ended" && series.ended_notice !== undefined)
+    .map(([seriesId]) => endedNotice(store, env.topics, seriesId));
 }
 
 /**
@@ -382,6 +460,7 @@ function summary(counts: Work["counts"], notices: number): string {
     counts.opened > 0 ? `開了 ${counts.opened} 場` : "",
     counts.closed > 0 ? `結束 ${counts.closed} 場` : "",
     counts.missed > 0 ? `錯過 ${counts.missed} 場` : "",
+    counts.ended > 0 ? `排程結束 ${counts.ended} 筆` : "",
     notices > 0 ? `新的通知 ${notices} 則` : "",
   ].filter((part) => part !== "");
   return parts.length === 0
@@ -397,11 +476,12 @@ export function tick(store: Frozen<ScheduleStore>, env: ClockEnv): TickResult {
     records: [],
     fresh: [],
     touched: new Set(),
-    counts: { opened: 0, closed: 0, missed: 0 },
+    counts: { opened: 0, closed: 0, missed: 0, ended: 0 },
   };
   advanceOpen(work);
   for (const [seriesId, series] of Object.entries(work.next.series)) {
     if (rings(work.next, series) && !hasOpen(work.next, seriesId)) openOrMiss(work, seriesId);
+    if (isPastUntil(work, seriesId, series)) endSchedule(work, seriesId, series);
   }
   for (const seriesId of work.touched) {
     const series = work.next.series[seriesId];

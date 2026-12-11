@@ -47,6 +47,9 @@ export type NoticeEvent =
   | "schedule.due"
   | "schedule.missed"
   | "schedule.closed"
+  | "schedule.untaken"
+  | "schedule.timed_out"
+  | "schedule.ended"
   | "stall.nudge"
   | "summary.missing";
 
@@ -58,14 +61,15 @@ export interface NoticeItem {
 
 /**
  * The occurrence a schedule notice is about. `phase` is pre (coming up), start
- * (due), missed, or closed (the captain ended it on the page); `expires_at`
- * is when the clock's notices stop being worth sending.
+ * (due), missed, closed (the captain ended it on the page), or end (it ended
+ * by time, untaken or timed out); `expires_at` is when the clock's notices
+ * stop being worth sending.
  */
 export interface OccurrenceRef {
   key: string;
   at: string;
   local: string;
-  phase: "pre" | "start" | "missed" | "closed";
+  phase: "pre" | "start" | "missed" | "closed" | "end";
   late_min?: number;
   rt: Rt;
   expires_at?: string;

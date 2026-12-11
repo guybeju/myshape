@@ -222,6 +222,21 @@ export function localIso(zone, ms) {
         `T${pad(wall.getUTCHours())}:${pad(wall.getUTCMinutes())}` +
         `${sign}${pad(Math.floor(size / 60))}:${pad(size % 60)}`);
 }
+const LOCAL_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+/** Whether `text` is a calendar date written YYYY-MM-DD, as a schedule's end date is. */
+export function isLocalDate(text) {
+    const match = LOCAL_DATE.exec(text);
+    if (match === null)
+        return false;
+    const [, year, month, day] = match.map(Number);
+    const date = new Date(Date.UTC(year, month - 1, day));
+    return date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+/** The instant the local day after `date` (YYYY-MM-DD) starts in `zone`. */
+export function dayAfterStart(zone, date) {
+    const [year, month, day] = date.split("-").map(Number);
+    return zonedInstant(zone, Date.UTC(year, month - 1, day + 1));
+}
 /** An ISO instant without milliseconds, the way the board's files store times. */
 export function isoSeconds(ms) {
     return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");

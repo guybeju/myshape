@@ -386,7 +386,7 @@ interface CommandShape {
 /** schedule add and edit: the topic, then the rule's parts, each optional for edit. */
 const SCHEDULE_SHAPE: CommandShape = {
   positional: ["topic"],
-  valued: ["weekly", "at", "tz", "duration", "lead", "rt"],
+  valued: ["weekly", "at", "tz", "duration", "lead", "rt", "until"],
   bare: ["daily"],
 };
 

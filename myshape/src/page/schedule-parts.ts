@@ -26,6 +26,7 @@ import {
   listedSeries,
   liveNow,
   nextLine,
+  untilLine,
   outcomeLabel,
   rtHint,
   scheduleOn,
@@ -171,6 +172,9 @@ const SETTING_LABEL: Record<Exclude<keyof Settings, "all_paused">, () => string>
   duration_min: () => "時段長度：沒人接的在 T 加這麼久結束",
   max_open_min: () => `${agentName()} 接了之後最長開多久`,
   missed: () => "看板沒在跑而錯過的場次",
+  end_notice: () =>
+    `沒人接或接了沒結束、時間到結束的場次（每一場告訴 ${agentName()}；連續幾場的仍照期限設定交給你）`,
+  keep_runs: () => "每筆排程留幾場紀錄（「沒有人接」的期限最多算到 10 場）",
   late_after_min: () => "晚多久才標「晚了」",
   aggregator_may_create: () => `${agentName()} 可以建立排程`,
   aggregator_needs_enable: () => `${agentName()} 建的排程要你先按啟用`,
@@ -184,15 +188,19 @@ const SETTING_LABEL: Record<Exclude<keyof Settings, "all_paused">, () => string>
 };
 type SettingName = keyof typeof SETTING_LABEL;
 
-function choiceControl(
-  view: View,
-  name: "missed" | "default_rt",
-  apply: (value: unknown) => void,
-): Child {
-  const choices =
-    name === "missed"
-      ? view.schedules.missed_modes.map((mode) => [mode, settingWords("missed", mode)] as const)
-      : view.schedules.rt_values.map((rt) => [rt, rt] as const);
+type ChoiceName = "missed" | "end_notice" | "default_rt";
+
+/** The choices a setting offers, with their words. */
+function choicesOf(view: View, name: ChoiceName): (readonly [string, string])[] {
+  if (name === "missed")
+    return view.schedules.missed_modes.map((mode) => [mode, settingWords(name, mode)] as const);
+  if (name === "end_notice")
+    return view.schedules.end_notice_modes.map((mode) => [mode, settingWords(name, mode)] as const);
+  return view.schedules.rt_values.map((rt) => [rt, rt] as const);
+}
+
+function choiceControl(view: View, name: ChoiceName, apply: (value: unknown) => void): Child {
+  const choices = choicesOf(view, name);
   const current = view.schedules.settings[name];
   return h(
     "select",
@@ -225,7 +233,8 @@ function settingControl(page: Page, view: View, actions: Actions, name: SettingN
   const apply = (value: unknown): void => actions.send("schedules/settings", { [name]: value });
   if (typeof current === "boolean")
     return h("button", { onclick: () => apply(!current) }, `改成${settingWords(name, !current)}`);
-  if (name === "missed" || name === "default_rt") return choiceControl(view, name, apply);
+  if (name === "missed" || name === "end_notice" || name === "default_rt")
+    return choiceControl(view, name, apply);
   if (name === "default_tz")
     return [
       typedControl(page, actions, name, "例如 Asia/Taipei", apply),
@@ -355,7 +364,7 @@ function dayBoxes(page: Page, actions: Actions, id: string, card: ScheduleCard |
 }
 
 function clearForm(page: Page, actions: Actions, id: string): void {
-  for (const field of ["days", "at", "tz", "lead", "duration", "rt"])
+  for (const field of ["days", "at", "tz", "lead", "duration", "until", "rt"])
     page.drafts.delete(`schedule-${field}:${id}`);
   actions.toggle(`schedule-form:${id}`);
 }
@@ -389,7 +398,7 @@ function newRt(view: View, actions: Actions, id: string): Child {
 function scheduleForm(page: Page, view: View, actions: Actions, id: string): Child {
   const card = scheduleOn(view.schedules, id);
   const hints = formHints(card, view.schedules.settings);
-  const input = (field: "at" | "tz" | "lead" | "duration"): HTMLElement =>
+  const input = (field: "at" | "tz" | "lead" | "duration" | "until"): HTMLElement =>
     draftInput(page, actions, `schedule-${field}:${id}`, hints[field]);
   const save = (): void => {
     actions.send(
@@ -410,6 +419,7 @@ function scheduleForm(page: Page, view: View, actions: Actions, id: string): Chi
       input("duration"),
       card === undefined ? newRt(view, actions, id) : null,
     ),
+    h("div", { class: "btns" }, input("until"), clearUntil(actions, card)),
     h(
       "div",
       { class: "btns" },
@@ -417,6 +427,13 @@ function scheduleForm(page: Page, view: View, actions: Actions, id: string): Chi
       h("button", { onclick: () => clearForm(page, actions, id) }, "取消"),
     ),
   );
+}
+
+/** Clears the end date of a schedule that has one: it rings for ever again, on again when it ended. */
+function clearUntil(actions: Actions, card: ScheduleCard | undefined): Child {
+  if (card?.until === undefined || card.until === null) return null;
+  const clear = (): void => actions.send("schedules/edit", { topic: card.topic, until: null });
+  return h("button", { onclick: clear }, "清除結束日期");
 }
 
 function lockButton(actions: Actions, card: ScheduleCard, lock: "schedule" | "rt"): Child {
@@ -460,19 +477,28 @@ function deleteControl(page: Page, actions: Actions, card: ScheduleCard): Child 
   );
 }
 
-function controls(page: Page, view: View, actions: Actions, card: ScheduleCard): Child {
+/** Pause or resume, and skip the next one; an ended schedule has neither, its end date is what changes. */
+function ringingControls(actions: Actions, card: ScheduleCard): Child {
+  if (card.state === "ended") return null;
   const topic = card.topic;
   const paused = card.state === "paused";
-  return h(
-    "div",
-    { class: "btns" },
-    enableButton(view, actions, card),
+  return [
     h(
       "button",
       { onclick: () => actions.send(paused ? "schedules/resume" : "schedules/pause", { topic }) },
       paused ? "恢復" : "暫停",
     ),
     h("button", { onclick: () => actions.send("schedules/skip", { topic }) }, "跳過下一場"),
+  ];
+}
+
+function controls(page: Page, view: View, actions: Actions, card: ScheduleCard): Child {
+  const topic = card.topic;
+  return h(
+    "div",
+    { class: "btns" },
+    enableButton(view, actions, card),
+    ringingControls(actions, card),
     rtChoice(
       view.schedules.rt_values,
       card.rt,
@@ -481,9 +507,17 @@ function controls(page: Page, view: View, actions: Actions, card: ScheduleCard):
     ),
     lockButton(actions, card, "schedule"),
     lockButton(actions, card, "rt"),
-    h("button", { onclick: () => actions.toggle(`schedule-form:${topic}`) }, "改時間…"),
+    h("button", { onclick: () => actions.toggle(`schedule-form:${topic}`) }, "改時間或結束日期…"),
     deleteControl(page, actions, card),
   );
+}
+
+/** The coming occurrences, and the end date that stops them. */
+function upcomingLine(card: ScheduleCard): string {
+  const coming = card.next.map((entry) => entry.local).join("、");
+  const until = untilLine(card);
+  if (coming === "") return `接下來：沒有了（${until}）`;
+  return until === "" ? `接下來：${coming}` : `接下來：${coming}（${until}）`;
 }
 
 function whose(value: number | null): string {
@@ -524,14 +558,14 @@ function scheduleDetails(page: Page, view: View, actions: Actions, card: Schedul
       card.by === "aggregator" ? h("span", { class: "note" }, `${agentName()} 建的`) : null,
     ),
     rtNote(card.rt),
-    h("div", { class: "note" }, `接下來：${card.next.map((entry) => entry.local).join("、")}`),
+    h("div", { class: "note" }, upcomingLine(card)),
     h("div", { class: "note" }, minutesLine(card)),
     open === undefined ? null : nowCard(page, view, actions, open),
     controls(page, view, actions, card),
     page.open.has(`schedule-form:${card.topic}`)
       ? scheduleForm(page, view, actions, card.topic)
       : null,
-    h("h3", {}, "最近十場"),
+    h("h3", {}, `最近 ${view.schedules.settings.keep_runs} 場`),
     recordStrip(card),
   ];
 }

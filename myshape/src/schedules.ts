@@ -12,8 +12,10 @@ import type { WatchedRecord } from "./oversight.js";
 import { isRecord, stringField } from "./files.js";
 import type { Draft, Frozen, RecordKind } from "./records.js";
 import {
+  dayAfterStart,
   describeRule,
   formatRule,
+  isLocalDate,
   isOccurrence,
   isTimeZone,
   isoSeconds,
@@ -30,12 +32,14 @@ import type { TopicState } from "./topics.js";
 
 export const RT_VALUES = ["none", "soft-rt", "hard-rt"] as const;
 export type Rt = (typeof RT_VALUES)[number];
-export const SERIES_STATES = ["on", "paused"] as const;
+export const SERIES_STATES = ["on", "paused", "ended"] as const;
 export type SeriesState = (typeof SERIES_STATES)[number];
 export const OCCURRENCE_STATES = ["upcoming", "due", "taken"] as const;
 export type OccurrenceState = (typeof OCCURRENCE_STATES)[number];
 export const MISSED_MODES = ["notice", "due", "record"] as const;
 export type MissedMode = (typeof MISSED_MODES)[number];
+export const END_NOTICE_MODES = ["notice", "record"] as const;
+export type EndNoticeMode = (typeof END_NOTICE_MODES)[number];
 export const CLOSE_OUTCOMES = ["done", "skipped"] as const;
 export type CloseOutcome = (typeof CLOSE_OUTCOMES)[number];
 
@@ -45,6 +49,10 @@ export interface Settings {
   duration_min: number;
   max_open_min: number;
   missed: MissedMode;
+  /** Whether an occurrence that ends untaken or timed out is sent as a notice, or only recorded. */
+  end_notice: EndNoticeMode;
+  /** How many ended occurrences each schedule keeps in `recent`. */
+  keep_runs: number;
   late_after_min: number;
   aggregator_may_create: boolean;
   aggregator_needs_enable: boolean;
@@ -68,6 +76,7 @@ export interface Series {
   lead_min: number | null;
   rt: Rt;
   rt_locked: boolean;
+  /** on or paused; ended once its last local date (`until`) has passed, written only by the clock. */
   state: SeriesState;
   locked: boolean;
   by: "captain" | "aggregator";
@@ -76,6 +85,10 @@ export interface Series {
   created_at: string;
   /** How far the clock has checked; written only by the clock (PR 2). */
   checked_through?: string;
+  /** The last local date it rings on, YYYY-MM-DD in its zone; none rings for ever. */
+  until?: string;
+  /** The fixed id of the schedule.ended notice the clock handed over when it ended it. */
+  ended_notice?: string;
 }
 
 /** An occurrence the clock opened and that has not ended. */
@@ -159,6 +172,8 @@ export const DEFAULT_SETTINGS: Settings = {
   duration_min: 60,
   max_open_min: 180,
   missed: "notice",
+  end_notice: "notice",
+  keep_runs: 10,
   late_after_min: 5,
   aggregator_may_create: true,
   aggregator_needs_enable: false,
@@ -172,7 +187,7 @@ export const DEFAULT_SETTINGS: Settings = {
   all_paused: false,
 };
 
-/** The whole-minute ranges of the settings (design section 5.1). */
+/** The whole-number ranges of the settings (design section 5.1): minutes, or counts. */
 export const RANGES = {
   lead_min: [0, 120],
   duration_min: [5, 480],
@@ -181,6 +196,7 @@ export const RANGES = {
   first_bell_min_ahead: [0, 1440],
   max_active: [1, 100],
   aggregator_changes_per_hour: [1, 100],
+  keep_runs: [10, 100],
 } as const satisfies Partial<Record<keyof Settings, readonly [number, number]>>;
 type NumberSetting = keyof typeof RANGES;
 
@@ -191,7 +207,6 @@ const BOOLEAN_SETTINGS = [
   "aggregator_may_set_rt",
 ] as const;
 
-const RECENT_KEEP = 10;
 const NOTE_MAX = GOAL_MAX;
 const MINUTE_MS = 60_000;
 /** How long a deleted schedule is kept so it can be undone. */
@@ -265,6 +280,7 @@ function parseSettings(raw: unknown): Settings {
     if (typeof given[name] === "boolean") settings[name] = given[name];
   }
   settings.missed = oneOf(MISSED_MODES, given["missed"], DEFAULT_SETTINGS.missed);
+  settings.end_notice = oneOf(END_NOTICE_MODES, given["end_notice"], DEFAULT_SETTINGS.end_notice);
   settings.default_rt = isRt(given["default_rt"])
     ? given["default_rt"]
     : DEFAULT_SETTINGS.default_rt;
@@ -353,8 +369,14 @@ function parseSeries(raw: unknown): Series | null {
     by,
     ...(by === "aggregator" ? { seen: raw["seen"] === true } : {}),
     created_at: text.created_at,
-    ...present(raw, ["checked_through"]),
+    ...present(raw, ["checked_through", "ended_notice"]),
+    ...untilOf(raw["until"]),
   };
+}
+
+/** A stored end date when it is one; any other value reads as none. */
+function untilOf(raw: unknown): { until?: string } {
+  return typeof raw === "string" && isLocalDate(raw) ? { until: raw } : {};
 }
 
 function parseOccurrence(raw: unknown): Occurrence | null {
@@ -449,6 +471,20 @@ export function ruleOf(series: Frozen<Series>): Rule {
   const rule = parseRule(series.rule);
   if (rule === null) throw new Error(`排程的規則讀不懂：${series.rule}`);
   return rule;
+}
+
+/**
+ * When `series` stops ringing: the start of the local day after its end date
+ * in its zone, or null when it has none. No occurrence at or after it opens.
+ */
+export function endOf(series: Pick<Frozen<Series>, "until" | "tz">): number | null {
+  return series.until === undefined ? null : dayAfterStart(series.tz, series.until);
+}
+
+/** Whether occurrence `atMs` of `series` falls after its end date. */
+export function isPastEnd(series: Pick<Frozen<Series>, "until" | "tz">, atMs: number): boolean {
+  const endMs = endOf(series);
+  return endMs !== null && atMs >= endMs;
 }
 
 /** The lead, duration and longest open time that apply to `series`. */
@@ -622,6 +658,7 @@ function comparable(series: Frozen<Series>): Frozen<Series> {
     locked: series.locked,
     by: series.by,
     created_at: series.created_at,
+    ...(series.until === undefined ? {} : { until: series.until }),
   };
 }
 
@@ -653,9 +690,9 @@ export function restartCount(series: Series, nowMs: number): void {
   series.checked_through = isoSeconds(nowMs);
 }
 
-/** Adds an entry to a schedule's last ten. */
+/** Adds an entry to a schedule's last `keep_runs`. */
 export function pushRecent(store: ScheduleStore, id: string, entry: RecentEntry): void {
-  store.recent[id] = [...(store.recent[id] ?? []), entry].slice(-RECENT_KEEP);
+  store.recent[id] = [...(store.recent[id] ?? []), entry].slice(-store.settings.keep_runs);
 }
 
 /** The topic id a schedule shows under now. */
@@ -768,7 +805,9 @@ function earliestLine(
   held: number,
 ): string {
   const series = store.series[id] as Frozen<Series>;
-  const first = when(series, nextOccurrence(store, id, env.nowMs));
+  const next = nextOccurrence(store, id, env.nowMs);
+  if (isPastEnd(series, next)) return `到 ${series.until} 為止，之後沒有場次`;
+  const first = when(series, next);
   if (held === 0) return `最快的一場是 ${first}`;
   return `${store.settings.first_bell_min_ahead} 分鐘內的 ${held} 場略過，最快的一場是 ${first}`;
 }
@@ -785,10 +824,15 @@ export interface ScheduleInput {
   duration?: number;
   lead?: number;
   rt?: Rt;
+  /** The last local date it rings on; null clears it. */
+  until?: string | null;
 }
+
+const UNTIL_WORDS = "--until 要是 YYYY-MM-DD 的日期（排程時區的那一天是最後一天），或 none 清除";
 
 /** The input's problem with the ranges, or null. */
 function inputProblem(input: ScheduleInput): string | null {
+  if (typeof input.until === "string" && !isLocalDate(input.until)) return UNTIL_WORDS;
   if (input.tz !== undefined && !isTimeZone(input.tz))
     return `--tz 要是 IANA 時區名稱，例如 Asia/Taipei：${input.tz}`;
   if (input.duration !== undefined && !inRange(input.duration, RANGES.duration_min))
@@ -796,6 +840,17 @@ function inputProblem(input: ScheduleInput): string | null {
   if (input.lead !== undefined && !inRange(input.lead, RANGES.lead_min))
     return `--lead 要是 ${RANGES.lead_min[0]} 到 ${RANGES.lead_min[1]} 的整數（分鐘）；0 表示不送「快到了」`;
   return null;
+}
+
+/** Why the end date `input` sets on `series` is refused: it has already passed in its zone. */
+function untilProblem(input: ScheduleInput, series: Frozen<Series>, nowMs: number): string | null {
+  if (typeof input.until !== "string" || !isPastEnd(series, nowMs)) return null;
+  return `--until ${input.until} 已經過了（${series.tz} 現在是 ${when(series, nowMs)}）；要是今天或之後的日期`;
+}
+
+/** The words a reply adds for an end date: none, or 到 <date> 為止. */
+function untilWords(series: Frozen<Series>): string {
+  return series.until === undefined ? "" : `，到 ${series.until} 為止`;
 }
 
 function ruleFrom(input: ScheduleInput, current: Rule | null): Rule | null {
@@ -859,7 +914,8 @@ function sameSchedule(series: Frozen<Series>, rule: Rule, input: ScheduleInput):
     series.tz === (input.tz ?? series.tz) &&
     (input.duration === undefined || series.duration_min === input.duration) &&
     (input.lead === undefined || series.lead_min === input.lead) &&
-    (input.rt === undefined || series.rt === input.rt)
+    (input.rt === undefined || series.rt === input.rt) &&
+    (input.until === undefined || (series.until ?? null) === input.until)
   );
 }
 
@@ -879,12 +935,14 @@ export function addSchedule(
   if (rule === null) return usage("schedule add 需要 --daily 或 --weekly <星期>，與 --at HH:MM");
   const topic = placeFor(store, env, input, rule);
   if ("ok" in topic) return topic;
+  const series = newSeries(store, env, input, rule, topic);
+  const late = untilProblem(input, series, env.nowMs);
+  if (late !== null) return usage(late);
   const next = clone(store);
   const id = mintId(store, topic.id);
-  next.series[id] = newSeries(store, env, input, rule, topic);
+  next.series[id] = series;
   const held = env.actor.by === "aggregator" ? holdBackFirstRing(next, id, env) : 0;
-  const series = next.series[id] as Series;
-  const what = `${describeRule(rule)}（${series.tz}）${RT_WORDS[series.rt]}`;
+  const what = `${describeRule(rule)}（${series.tz}）${RT_WORDS[series.rt]}${untilWords(series)}`;
   const tail = earliestLine(next, id, env, held);
   const text = `議題「${topic.name}」加了排程：${what}，${tail}${suffix(env)}`;
   return capped(
@@ -947,6 +1005,7 @@ function newSeries(
     by: env.actor.by,
     ...(byAggregator ? { seen: false } : {}),
     created_at: isoSeconds(env.nowMs),
+    ...(typeof input.until === "string" ? { until: input.until } : {}),
   };
 }
 
@@ -984,13 +1043,18 @@ export function editSchedule(
   const gate = gateProblem(store, env, series, {});
   if (gate !== null) return refused(gate);
   const updated = edited(series, rule, input);
+  const late = untilProblem(input, updated, env.nowMs);
+  if (late !== null) return usage(late);
   const overlap = overlapProblem(rule, effective(updated, store.settings));
   if (overlap !== null) return refused(overlap);
+  const reopens = series.state === "ended" && !isPastEnd(updated, env.nowMs);
+  const blocked = reopens ? resumeProblem(store, env, series) : null;
+  if (blocked !== null) return refused(blocked);
   const next = clone(store);
-  next.series[id] = updated;
+  next.series[id] = reopens ? reopened(updated, env.nowMs) : updated;
   dropStaleSkips(next, id);
   const held = isRetime(series, updated) ? retimed(next, id, env) : 0;
-  const what = `${describeRule(rule)}（${updated.tz}）`;
+  const what = `${describeRule(rule)}（${updated.tz}）${untilWords(updated)}${reopens ? "，排程重新開始" : ""}`;
   const tail = earliestLine(next, id, env, held);
   const topic = topicOf(env, series);
   return capped(
@@ -1009,15 +1073,29 @@ export function editSchedule(
   );
 }
 
-/** `series` with the parts `input` names changed. */
+/** `series` with the parts `input` names changed; a null end date clears it. */
 function edited(series: Frozen<Series>, rule: Rule, input: ScheduleInput): Series {
-  return {
+  const updated: Series = {
     ...(structuredClone(series) as Series),
     rule: formatRule(rule),
     tz: input.tz ?? series.tz,
     duration_min: input.duration ?? series.duration_min,
     lead_min: input.lead ?? series.lead_min,
   };
+  if (input.until === null) delete updated.until;
+  else if (input.until !== undefined) updated.until = input.until;
+  return updated;
+}
+
+/**
+ * An ended schedule whose end date moved past now or was cleared: on again,
+ * counting from now, so nothing between its end and now reads as missed.
+ */
+function reopened(series: Series, nowMs: number): Series {
+  const on: Series = { ...series, state: "on" };
+  delete on.ended_notice;
+  restartCount(on, nowMs);
+  return on;
 }
 
 /**
@@ -1047,6 +1125,7 @@ export function setPaused(
   const topic = topicOf(env, series);
   const state: SeriesState = paused ? "paused" : "on";
   const word = paused ? "暫停" : "恢復";
+  if (series.state === "ended") return endedReply(store, series, topic, paused);
   if (series.state === state)
     return unchanged(store, `ok ${topic} 排程本來就${paused ? "暫停了" : "開著"}`);
   const blocked = pauseProblem(store, env, series, paused);
@@ -1068,6 +1147,25 @@ export function setPaused(
       ),
     ]),
   );
+}
+
+/**
+ * Pausing an ended schedule changes nothing; resuming it is refused, since
+ * only a later end date or none switches it on again.
+ */
+function endedReply(
+  store: Frozen<ScheduleStore>,
+  series: Frozen<Series>,
+  topic: string,
+  paused: boolean,
+): ScheduleResult {
+  if (paused) return unchanged(store, `ok ${topic} 排程已經結束（到 ${series.until} 為止）`);
+  return refused(endedProblem(series, topic));
+}
+
+/** What a change that needs a ringing schedule says about an ended one. */
+function endedProblem(series: Frozen<Series>, topic: string): string {
+  return `議題 ${topic} 的排程已經結束（到 ${series.until} 為止）；要再響，用 schedule edit ${topic} --until <日期> 改到之後，或 --until none 清除`;
 }
 
 /** Why the aggregator may not pause or resume `series`, or null. */
@@ -1114,6 +1212,7 @@ export function skipNext(
   const schedule = scheduleOn(store, env, raw);
   if ("ok" in schedule) return schedule;
   const { id, series } = schedule;
+  if (series.state === "ended") return refused(endedProblem(series, topicOf(env, series)));
   const recent = store.recent[id] ?? [];
   const withoutAsked = {
     ...store,
@@ -1122,6 +1221,8 @@ export function skipNext(
   const at = nextOccurrence(withoutAsked, id, env.nowMs);
   const key = occurrenceKey(id, at);
   const topic = topicOf(env, series);
+  if (isPastEnd(series, at))
+    return refused(`議題 ${topic} 的排程到 ${series.until} 為止，之後沒有場次可以跳過`);
   if (recent.some((entry) => entry.key === key && isAskedSkip(entry)))
     return unchanged(store, `ok ${topic} 本來就已跳過 ${when(series, at)} 那一場`);
   const gate = gateProblem(store, env, series, {});
@@ -1133,7 +1234,10 @@ export function skipNext(
     by: env.actor.by,
     closed_at: isoSeconds(env.nowMs),
   });
-  const after = when(series, nextOccurrence(next, id, env.nowMs));
+  const following = nextOccurrence(next, id, env.nowMs);
+  const after = isPastEnd(series, following)
+    ? `沒有了（到 ${series.until} 為止）`
+    : when(series, following);
   const text = `排程「${series.title}」跳過 ${when(series, at)} 那一場，下一場是 ${after}`;
   return capped(
     store,
@@ -1383,6 +1487,8 @@ const SETTING_LABEL: Record<Exclude<keyof Settings, "all_paused">, string> = {
   duration_min: "時段長度",
   max_open_min: "接了之後最長開多久",
   missed: "錯過的場次",
+  end_notice: "沒人接或逾時結束的場次",
+  keep_runs: "每筆排程留幾場紀錄",
   late_after_min: "晚多久才標「晚了」",
   aggregator_may_create: "aggregator 可以建立排程",
   aggregator_needs_enable: "aggregator 建的排程要 captain 先按啟用",
@@ -1425,6 +1531,10 @@ const SETTING_CHECKS: Record<SettingName, { check: Check; wanted: string }> = {
     check: (raw) => (MISSED_MODES as readonly unknown[]).includes(raw),
     wanted: MISSED_MODES.join("、"),
   },
+  end_notice: {
+    check: (raw) => (END_NOTICE_MODES as readonly unknown[]).includes(raw),
+    wanted: END_NOTICE_MODES.join("、"),
+  },
   default_rt: { check: isRt, wanted: RT_VALUES.join("、") },
   default_tz: { check: isZoneOrNull, wanted: "IANA 時區名稱，或 null（這台機器的時區）" },
 };
@@ -1462,6 +1572,8 @@ export function updateSettings(
   }
   const next = clone(store);
   next.settings = settings;
+  for (const [id, entries] of Object.entries(next.recent))
+    next.recent[id] = entries.slice(-settings.keep_runs);
   if (store.settings.aggregator_needs_enable && !settings.aggregator_needs_enable)
     for (const series of Object.values(next.series))
       if (isNew(series)) restartCount(series, env.nowMs);
@@ -1641,6 +1753,8 @@ function changedSince(
   after: Snapshot,
   afterText: string,
 ): string | null {
+  if (store.series[before.id]?.state === "ended")
+    return `排程 ${before.id} 已經過了結束日期而結束；要再響，請直接改結束日期或清除。`;
   if (after.id !== before.id || snapshot(store, before.id) !== afterText)
     return `排程 ${before.id} 在那之後又改過；先撤回較新的改動。`;
   if (after.series === null && store.removed[before.id] === undefined)
@@ -1658,7 +1772,7 @@ function restoreSnapshot(
   const { id } = before;
   const others = (next.recent[id] ?? []).filter((entry) => !isAdvanceSkip(entry));
   const recent = [...others, ...before.skips.map((entry) => structuredClone(entry) as RecentEntry)];
-  if (recent.length > 0) next.recent[id] = recent.slice(-RECENT_KEEP);
+  if (recent.length > 0) next.recent[id] = recent.slice(-next.settings.keep_runs);
   else delete next.recent[id];
   forgetOldRemoved(next, env.nowMs);
   if (before.series === null) {
@@ -1694,12 +1808,12 @@ export function pauseForArchive(
   const schedule = scheduleOfTopic(store, env.topics, topic);
   if (schedule === null) return null;
   const { id, series } = schedule;
-  if (series.state === "paused" && openOf(store, id) === null) return null;
+  if (series.state !== "on" && openOf(store, id) === null) return null;
   const next = clone(store);
   const closed = closeOpen(next, id, env, "議題已封存");
-  (next.series[id] as Series).state = "paused";
+  if (series.state === "on") (next.series[id] as Series).state = "paused";
   const paused =
-    series.state === "paused"
+    series.state !== "on"
       ? []
       : [
           record(

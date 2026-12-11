@@ -167,6 +167,22 @@ describe("a schedule's card", () => {
     });
   });
 
+  it("lists no occurrence after its end date, and none once it ended", () => {
+    const store = emptySchedules();
+    store.series["sync"] = series("sync", { rule: "weekly mon,thu 10:00", until: "2026-12-07" });
+    const [card] = scheduleView(store, topics(), [], T + 1).series;
+    expect(card?.until).toBe("2026-12-07");
+    expect(card?.next.map((entry) => entry.local)).toEqual([
+      "12-03（四）10:00",
+      "12-07（一）10:00",
+    ]);
+    store.series["sync"] = series("sync", { state: "ended", until: "2026-11-29" });
+    const [ended] = scheduleView(store, topics(), [], T + 1).series;
+    expect(ended).toMatchObject({ state: "ended", until: "2026-11-29", next: [], rings: false });
+    store.series["sync"] = series("sync");
+    expect(scheduleView(store, topics(), [], T + 1).series[0]?.until).toBeNull();
+  });
+
   it("marks the aggregator's unseen schedule 新, and as waiting for 啟用 when the setting says so", () => {
     const store = emptySchedules();
     store.series["mail"] = series("mail", { by: "aggregator", seen: false, locked: false });
@@ -249,6 +265,8 @@ describe("the settings and the recent changes", () => {
     expect(view.defaults.lead_min).toBe(15);
     expect(view.ranges.lead_min).toEqual([0, 120]);
     expect(view.missed_modes).toEqual(["notice", "due", "record"]);
+    expect(view.end_notice_modes).toEqual(["notice", "record"]);
+    expect(view.ranges.keep_runs).toEqual([10, 100]);
     expect(view.rt_values).toEqual(["none", "soft-rt", "hard-rt"]);
     expect(view.active).toBe(1);
     expect(view.series.map((entry) => entry.id)).toEqual(["mail", "sync"]);

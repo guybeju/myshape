@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_SETTINGS, MISSED_MODES, RANGES, RT_VALUES } from "#board/schedules.js";
+import {
+  DEFAULT_SETTINGS,
+  END_NOTICE_MODES,
+  MISSED_MODES,
+  RANGES,
+  RT_VALUES,
+} from "#board/schedules.js";
 import { WINDOWS_PATH } from "#board/binding.js";
 import { FakeElement, byClass, elements, stubDocument, textOf } from "./fake-dom.test-helper.js";
 import { frame } from "./frame.js";
@@ -101,6 +107,7 @@ function board(): View {
           next: [],
           rule_text: "每週一 09:00",
           rings: true,
+          until: null,
           strip: [],
         },
       ],
@@ -482,6 +489,7 @@ describe("the 排程 tab's line and list", () => {
           Object.assign(view.schedules, {
             ranges: RANGES,
             missed_modes: MISSED_MODES,
+            end_notice_modes: END_NOTICE_MODES,
             rt_values: RT_VALUES,
           });
           at.schedulePanel = panel;
@@ -496,6 +504,33 @@ describe("the 排程 tab's line and list", () => {
     expect(setSchedulePanel).toHaveBeenLastCalledWith("settings");
     click("settings");
     expect(setSchedulePanel).toHaveBeenLastCalledWith(null);
+  });
+
+  it("offers the end notice and the history length in 排程設定", () => {
+    const send = vi.fn();
+    const pane = schedulesPane(
+      (view, at) => {
+        view.schedules.settings = { ...DEFAULT_SETTINGS };
+        view.schedules.defaults = { ...DEFAULT_SETTINGS };
+        Object.assign(view.schedules, {
+          ranges: RANGES,
+          missed_modes: MISSED_MODES,
+          end_notice_modes: END_NOTICE_MODES,
+          rt_values: RT_VALUES,
+        });
+        at.schedulePanel = "settings";
+      },
+      { send } as unknown as Actions,
+    );
+    const text = textOf(pane);
+    expect(text).toContain("沒人接或接了沒結束、時間到結束的場次");
+    expect(text).toContain("每筆排程留幾場紀錄");
+    expect(text).toContain("10 場");
+    const choice = elements(pane).find(
+      (element) => element.tagName === "select" && textOf(element) === "送一則通知只記錄",
+    );
+    choice?.listeners.get("change")?.({ target: { value: "record" } });
+    expect(send).toHaveBeenLastCalledWith("schedules/settings", { end_notice: "record" });
   });
 
   it("pauses everything, or says it is paused and resumes", () => {

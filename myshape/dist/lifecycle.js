@@ -71,6 +71,7 @@ export const LIFECYCLE = {
     S4: captain,
     S5: captain,
     S6: timed("S6"),
+    S7: end,
     // 沒人接 cards (stored)
     N1: { owner: "aggregator", deadline: "members" },
     N2: captain,
@@ -289,6 +290,8 @@ function todoCards(view) {
 }
 /** A schedule's state, first match wins (spec/lifecycle.markdown, 排程). */
 function scheduleState(context, line) {
+    if (line.state === "ended")
+        return "S7";
     if (context.allPaused)
         return "S5";
     if (line.waitsEnable)
@@ -341,7 +344,7 @@ const TOPIC_RULES = [
 function topicState(view, context, id, busy) {
     const facts = {
         topic: view.topics[id],
-        scheduled: context.schedules.some((line) => line.topic === id),
+        scheduled: context.schedules.some((line) => line.topic === id && line.state !== "ended"),
         kept: Object.hasOwn(context.store.kept, id) &&
             Date.parse(context.store.kept[id]) > context.nowMs,
         busy,
