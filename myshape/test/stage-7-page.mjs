@@ -16,7 +16,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 /** True when the first element `css` matches is on screen, not only in the page. */
 const visible = (css) =>
   `(() => { const el = document.querySelector(${JSON.stringify(css)}); return el !== null && el.getClientRects().length > 0; })()`;
-const TABS = ["待辦", "佇列", "排程", "動態", "更多"];
+const TABS = ["待辦", "佇列", "排程", "動態", "機器", "更多"];
 
 /** Shows a part of the home page by its tab, as the captain does. */
 async function showTab(page, label) {
@@ -303,6 +303,27 @@ async function confirmTheProgram(page) {
   await page.waitFor("the offer gone", `document.querySelector(".program-confirm") === null`, 15000);
 }
 
+/**
+ * 機器: one card per machine in the aggregator's order; the current one lists its
+ * work by name and links the one with a topic, the one the aggregator cannot
+ * reach says 問不到 in its words, and the tab carries a dot.
+ */
+async function machines(page) {
+  const card = (id) => `(document.querySelector('.mcard[data-machine="${id}"]')?.innerText ?? "")`;
+  await page.waitFor("the 機器 tab's dot", `document.querySelector('.tabs button[data-tab="machines"] .dot') !== null`);
+  await showTab(page, "機器");
+  await page.waitFor("the two machine cards", `[...document.querySelectorAll(".mcard")].map((el) => el.dataset.machine).join() === "PC-1,PC-2"`);
+  for (const text of ["本 PC", "算力 100", "j1", "建置", "nightly", "SER-1", "被 j1 占用"]) {
+    if (!(await page.evaluate(`${card("PC-1")}.includes(${JSON.stringify(text)})`))) throw new Error(`the PC-1 card must show ${text}:\n${await page.evaluate(card("PC-1"))}`);
+  }
+  for (const text of ["問不到", "連不上 PC-2。"]) {
+    if (!(await page.evaluate(`${card("PC-2")}.includes(${JSON.stringify(text)})`))) throw new Error(`the PC-2 card must show ${text}`);
+  }
+  const links = await page.evaluate(`[...document.querySelectorAll('.mcard[data-machine="PC-1"] button')].map((el) => el.textContent).join()`);
+  if (links !== "建置") throw new Error(`only the work with a topic links to it: ${links}`);
+  await noFirstmate(page, "the 機器 tab");
+}
+
 async function connected(page) {
   await confirmTheProgram(page);
   await page.waitFor("the fed work", has("建置"));
@@ -339,6 +360,7 @@ async function connected(page) {
   if (marks !== "1,0,1") throw new Error(`one current warn metric, none stale, one meter for the one percentage: ${marks}`);
   await page.click(".usage-spot > summary", "用量");
   await page.waitFor("the 用量 panel closed", `!${opened}`);
+  await machines(page);
   // The drag below is done on the 佇列 tab.
   await showTab(page, "佇列");
 
@@ -413,14 +435,14 @@ async function connected(page) {
 }
 
 /**
- * On a phone the five parts are tabs at the bottom, in one row that does not
+ * On a phone the six parts are tabs at the bottom, in one row that does not
  * scroll, the 佇列 tab shows one lane at a time, and a topic page has no tabs. The tab stays in the URL
  * fragment, and the home page comes back to it.
  */
 async function phoneTabs(page) {
   await page.waitFor("the tabs at the bottom", `(() => { const tabs = document.querySelector(".tabs"); return tabs !== null && Math.abs(tabs.getBoundingClientRect().bottom - innerHeight) < 2; })()`);
-  const oneRow = `(() => { const tabs = document.querySelector(".tabs"); const tops = [...tabs.querySelectorAll("button")].map((button) => Math.round(button.getBoundingClientRect().top)); return tops.length === 5 && new Set(tops).size === 1 && tabs.scrollWidth <= tabs.clientWidth; })()`;
-  if (!(await page.evaluate(oneRow))) throw new Error("the five tabs must fit one row at the bottom");
+  const oneRow = `(() => { const tabs = document.querySelector(".tabs"); const tops = [...tabs.querySelectorAll("button")].map((button) => Math.round(button.getBoundingClientRect().top)); return tops.length === 6 && new Set(tops).size === 1 && tabs.scrollWidth <= tabs.clientWidth; })()`;
+  if (!(await page.evaluate(oneRow))) throw new Error("the six tabs must fit one row at the bottom");
   if (await page.evaluate(visible(".lanes"))) throw new Error("on a phone 佇列 is a tab of its own, not shown under 待辦");
   await everyTab(page, "the home page on a phone");
   await showTab(page, "更多");

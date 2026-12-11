@@ -38,7 +38,14 @@ function board(): View {
     aggregator: { confirm: [] },
     schedules: { series: [] },
     hashtags: { views: [{ id: "w", name: "工作", order: "newest" }], topics: {}, hashtags: [] },
-    machines: { problem: null, note: "", stale_after_s: 120, dropped: [], machines: [] },
+    machines: {
+      problem: null,
+      note: "",
+      stale_after_s: 120,
+      score_stale_after_s: 691_200,
+      dropped: [],
+      machines: [],
+    },
   } as unknown as View;
 }
 

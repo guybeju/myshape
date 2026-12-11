@@ -3,8 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   ID_MAX,
   MAX_DISKS,
-  MAX_HOMES,
   MAX_MACHINES,
+  MAX_USED_BY,
+  MAX_WORK_ITEMS,
+  NAME_MAX,
   NO_MACHINES,
   STALE_AFTER_S,
   VALUE_MAX,
@@ -13,7 +15,7 @@ import {
 } from "./machines.js";
 import type { Machines } from "./machines.js";
 
-const FIXTURE = new URL("../test/contract/report-main.json", import.meta.url);
+const FIXTURE = new URL("../test/contract/machines.json", import.meta.url);
 
 /** One machine as the aggregator sends it, with `change` merged over it. */
 function machine(change: Record<string, unknown> = {}): Record<string, unknown> {
@@ -22,19 +24,15 @@ function machine(change: Record<string, unknown> = {}): Record<string, unknown> 
     label: "本 PC",
     measured_epoch: 1000,
     wsl: true,
-    homes: ["main", "sm1"],
     resources: {
       load1: 4,
       threads: 8,
-      fleet_threads: 8,
+      usable_threads: 8,
       memory: { linux: { avail_gb: 4, total_gb: 16 } },
       disks: [{ label: "home", free_gb: 100, total_gb: 400 }],
       work: {
         count: 2,
-        items: [
-          { home: "main", task: "run-a" },
-          { home: "far", task: "run-b" },
-        ],
+        items: [{ name: "run-a", topic: "t1" }, { name: "run-b" }],
       },
     },
     ...change,
@@ -52,15 +50,16 @@ function ok(parsed: Machines): Extract<Machines, { kind: "ok" }> {
 
 describe("parseMachines", () => {
   it("reads the contract fixture's block with nothing dropped", () => {
-    const report = JSON.parse(fs.readFileSync(FIXTURE, "utf8")) as Record<string, unknown>;
-    const parsed = ok(parseMachines(report["machines"]));
+    const parsed = ok(parseMachines(JSON.parse(fs.readFileSync(FIXTURE, "utf8"))));
     expect(parsed.dropped).toEqual([]);
-    expect(parsed.machines.map((entry) => [entry.id, entry.label, entry.homes])).toEqual([
-      ["MACHINE-A", "本 PC", ["main", "sm1"]],
+    expect(parsed.machines.map((entry) => [entry.id, entry.label])).toEqual([
+      ["MACHINE-A", "本 PC"],
     ]);
-    expect(parsed.machines[0]?.phones?.devices[0]?.claimed_by).toEqual([
-      { home: "main", task: "run-a" },
+    expect(parsed.machines[0]?.work).toEqual([
+      { name: "run-a", topic: "build" },
+      { name: "nightly-check", topic: null },
     ]);
+    expect(parsed.machines[0]?.phones?.devices[0]?.used_by).toEqual(["run-a"]);
   });
 
   it("is none when the report has no block or a null one", () => {
@@ -97,7 +96,6 @@ describe("parseMachines", () => {
       state: "ok",
       measured_epoch: null,
       wsl: null,
-      homes: [],
       load1: null,
       linux: null,
       disks: [],
@@ -138,7 +136,7 @@ describe("parseMachines", () => {
         free_gb: 0,
         total_gb: VALUE_MAX,
       }));
-    const homes = (count: number) => Array.from({ length: count }, (_, at) => `h${at}`);
+    const items = (count: number, name = "w") => Array.from({ length: count }, () => ({ name }));
     const parsed = ok(
       parseMachines(
         block([
@@ -147,12 +145,18 @@ describe("parseMachines", () => {
           machine({
             id: "EDGE",
             measured_epoch: 0,
-            homes: homes(MAX_HOMES),
-            resources: { disks: disks(MAX_DISKS) },
+            resources: {
+              disks: disks(MAX_DISKS),
+              work: { items: items(MAX_WORK_ITEMS, "n".repeat(NAME_MAX)) },
+            },
           }),
           machine({ id: "BIG", resources: { load1: VALUE_MAX + 1 } }),
           machine({ id: "DISKS", resources: { disks: disks(MAX_DISKS + 1) } }),
-          machine({ id: "HOMES", homes: homes(MAX_HOMES + 1) }),
+          machine({ id: "WORK", resources: { work: { items: items(MAX_WORK_ITEMS + 1) } } }),
+          machine({
+            id: "NAME",
+            resources: { work: { items: items(1, "n".repeat(NAME_MAX + 1)) } },
+          }),
           machine({ id: "EPOCH", measured_epoch: -1 }),
           machine({ id: "WORD", measured_epoch: "x" }),
           machine({ id: "LABEL", resources: { disks: [{ label: "", free_gb: 1 }] } }),
@@ -163,15 +167,17 @@ describe("parseMachines", () => {
     expect(parsed.machines.map((entry) => entry.id)).toEqual(["A".repeat(ID_MAX), "EDGE"]);
     expect(parsed.machines[1]).toMatchObject({ measured_epoch: 0, load1: null });
     expect(parsed.machines[1]?.disks).toHaveLength(MAX_DISKS);
+    expect(parsed.machines[1]?.work).toHaveLength(MAX_WORK_ITEMS);
     expect(parsed.dropped).toEqual([
       { which: "A".repeat(ID_MAX), why: "id 不是合格的 id" },
       { which: "BIG", why: "resources.load1 不是 0 以上的數字" },
       { which: "DISKS", why: `resources.disks 超過 ${MAX_DISKS} 筆` },
-      { which: "HOMES", why: `homes 超過 ${MAX_HOMES} 筆` },
+      { which: "WORK", why: `resources.work.items 超過 ${MAX_WORK_ITEMS} 筆` },
+      { which: "NAME", why: `resources.work.items[0].name 不是 1 到 ${NAME_MAX} 字的一行字` },
       { which: "EPOCH", why: "measured_epoch 不是 epoch 秒" },
       { which: "WORD", why: "measured_epoch 不是 epoch 秒" },
       { which: "LABEL", why: "disks[0].label 不是 1 到 80 字的一行字" },
-      { which: "第 10 台", why: "id 不是合格的 id" },
+      { which: "第 11 台", why: "id 不是合格的 id" },
     ]);
   });
 
@@ -199,9 +205,9 @@ describe("parseMachines", () => {
     expect(ok(parseMachines(block([], { stale_after_s: 99_999 }))).stale_after_s).toBe(
       STALE_AFTER_S.max,
     );
-    expect(ok(parseMachines(block([], { stale_after_s: "x" }))).stale_after_s).toBe(
-      STALE_AFTER_S.fallback,
-    );
+    expect(ok(parseMachines(block([], { stale_after_s: "x" }))).stale_after_s).toBe(120);
+    expect(ok(parseMachines(block([], { stale_after_s: 30 }))).stale_after_s).toBe(30);
+    expect(ok(parseMachines(block([], { stale_after_s: 3600 }))).stale_after_s).toBe(3600);
     expect(ok(parseMachines(block([], { generated_epoch: -1 }))).generated_epoch).toBeNull();
   });
 
@@ -229,10 +235,10 @@ describe("parseMachines", () => {
     ]);
   });
 
-  it("counts a missing single-core score as 0 when the machine has a total", () => {
+  it("keeps a missing single-core score unknown when the machine has a total", () => {
     const parsed = ok(parseMachines(block([machine({ cpu: { score: { multi: 2000 } } })])));
     expect(parsed.machines[0]?.score).toEqual({
-      single: 0,
+      single: null,
       multi: 2000,
       threads: null,
       measured_epoch: null,
@@ -247,7 +253,7 @@ describe("parseMachines", () => {
       state: "ok",
       note: "",
       measured_epoch: null,
-      devices: [{ serial: "SER-9", state: "", source: "", claimed_by: [] }],
+      devices: [{ serial: "SER-9", state: "", source: "", used_by: [] }],
     });
   });
 
@@ -261,25 +267,122 @@ describe("parseMachines", () => {
           serial: "SER-1",
           state: "device",
           source: "usb",
-          claimed_by: [{ home: "main", task: "run-a" }],
+          used_by: ["run-a"],
         },
       ],
     };
     const parsed = ok(parseMachines(block([machine({ phones })])));
     expect(parsed.machines[0]?.phones).toEqual(phones);
   });
+
+  it("drops a machine whose phone is used by a bad name or too many", () => {
+    const phone = (used_by: unknown) => ({ devices: [{ serial: "S", used_by }] });
+    const names = (count: number) => Array.from({ length: count }, (_, at) => `w${at}`);
+    const parsed = ok(
+      parseMachines(
+        block([
+          machine({ id: "MOST", phones: phone(names(MAX_USED_BY)) }),
+          machine({ id: "MANY", phones: phone(names(MAX_USED_BY + 1)) }),
+          machine({ id: "EMPTY", phones: phone([""]) }),
+          machine({ id: "OBJECT", phones: phone([{ name: "w" }]) }),
+        ]),
+      ),
+    );
+    expect(parsed.machines.map((entry) => entry.id)).toEqual(["MOST"]);
+    expect(parsed.dropped).toEqual([
+      { which: "MANY", why: `phones.devices[0].used_by 超過 ${MAX_USED_BY} 筆` },
+      { which: "EMPTY", why: `phones.devices[0].used_by[0] 不是 1 到 ${NAME_MAX} 字的一行字` },
+      { which: "OBJECT", why: `phones.devices[0].used_by[0] 不是 1 到 ${NAME_MAX} 字的一行字` },
+    ]);
+  });
+
+  it("keeps a work item's topic only when it is a usable topic id", () => {
+    const items = [
+      { name: "a", topic: "build" },
+      { name: "b" },
+      { name: "c", topic: null },
+      { name: "d", topic: "not an id" },
+      { name: "e", topic: 7 },
+      { name: "f", topic: "constructor" },
+    ];
+    const parsed = ok(parseMachines(block([machine({ resources: { work: { items } } })])));
+    expect(parsed.dropped).toEqual([]);
+    expect(parsed.machines[0]?.work).toEqual([
+      { name: "a", topic: "build" },
+      { name: "b", topic: null },
+      { name: "c", topic: null },
+      { name: "d", topic: null },
+      { name: "e", topic: null },
+      { name: "f", topic: null },
+    ]);
+  });
+
+  it("drops a machine with a work item that is not an object or has no name", () => {
+    const parsed = ok(
+      parseMachines(
+        block([
+          machine({ id: "TEXT", resources: { work: { items: ["run-a"] } } }),
+          machine({ id: "NONAME", resources: { work: { items: [{ topic: "build" }] } } }),
+        ]),
+      ),
+    );
+    expect(parsed.machines).toEqual([]);
+    expect(parsed.dropped).toEqual([
+      { which: "TEXT", why: "resources.work.items[0] 不是物件" },
+      { which: "NONAME", why: `resources.work.items[0].name 不是 1 到 ${NAME_MAX} 字的一行字` },
+    ]);
+  });
+
+  it("reads a section that is null as empty, and drops a machine whose section is not an object", () => {
+    const parsed = ok(
+      parseMachines(
+        block([
+          machine({ id: "NULLS", resources: null, cpu: null, phones: null }),
+          machine({ id: "INNER", resources: { memory: null, work: null } }),
+          machine({ id: "RES", resources: [] }),
+          machine({ id: "CPU", cpu: 1 }),
+          machine({ id: "MEM", resources: { memory: "x" } }),
+          machine({ id: "WORK", resources: { work: [] } }),
+          machine({ id: "DISK", resources: { disks: [null] } }),
+        ]),
+      ),
+    );
+    expect(parsed.machines.map((entry) => entry.id)).toEqual(["NULLS", "INNER"]);
+    expect(parsed.machines[0]).toMatchObject({ load1: null, score: null, phones: null, work: [] });
+    expect(parsed.dropped).toEqual([
+      { which: "RES", why: "resources 不是物件" },
+      { which: "CPU", why: "cpu 不是物件" },
+      { which: "MEM", why: "resources.memory 不是物件" },
+      { which: "WORK", why: "resources.work 不是物件" },
+      { which: "DISK", why: "disks[0] 不是物件" },
+    ]);
+  });
+
+  it("keeps the block's note as one line, and an empty one when it is not usable", () => {
+    const note = (value: unknown) => ok(parseMachines(block([], { note: value }))).note;
+    expect(note("  第一次讀取  ")).toBe("第一次讀取");
+    expect(note("")).toBe("");
+    expect(note(7)).toBe("");
+    expect(note(undefined)).toBe("");
+  });
 });
 
 describe("machinesView", () => {
-  const view = (
-    machines: unknown[],
-    readHomes = ["main", "sm1"],
-    work = [{ home: "main", task: "run-a", topic: "t1" }],
-  ) => machinesView(parseMachines(block(machines)), readHomes, work);
+  const same = (topic: string): string | null => topic;
+  const view = (machines: unknown[], link = same) =>
+    machinesView(parseMachines(block(machines)), link);
+  const EIGHT_DAYS_S = 8 * 24 * 3600;
 
-  it("says why there are no machines", () => {
-    expect(machinesView(NO_MACHINES, [], []).problem).toBe("aggregator 沒有交機器的資料。");
-    expect(machinesView(parseMachines({ v: 3 }), [], []).problem).toBe(
+  it("says why there are no machines, with the default limits", () => {
+    expect(machinesView(NO_MACHINES, same)).toEqual({
+      problem: "aggregator 沒有交機器的資料。",
+      note: "",
+      stale_after_s: 120,
+      score_stale_after_s: EIGHT_DAYS_S,
+      dropped: [],
+      machines: [],
+    });
+    expect(machinesView(parseMachines({ v: 3 }), same).problem).toBe(
       "機器的資料不能用：格式版本是 3，看板只認得 1",
     );
   });
@@ -326,7 +429,7 @@ describe("machinesView", () => {
 
   it("uses the threads the work may use when the machine names them", () => {
     const [only] = view([
-      machine({ resources: { load1: 2, threads: 16, fleet_threads: 4 } }),
+      machine({ resources: { load1: 2, threads: 16, usable_threads: 4 } }),
     ]).machines;
     expect(only?.usable_threads).toBe(4);
     expect(only?.cpu_bar).toEqual({ base: 1, used: 0.5 });
@@ -355,7 +458,7 @@ describe("machinesView", () => {
     const [noLoad, noThreads, noFleet] = view([
       machine({ id: "L", resources: { threads: 8 } }),
       machine({ id: "T", resources: { load1: 1, threads: 0 } }),
-      machine({ id: "F", resources: { load1: 1, threads: 8, fleet_threads: 0 } }),
+      machine({ id: "F", resources: { load1: 1, threads: 8, usable_threads: 0 } }),
     ]).machines;
     expect([noLoad?.cpu_bar, noThreads?.cpu_bar, noFleet?.cpu_bar]).toEqual([null, null, null]);
     expect(noFleet?.usable_threads).toBe(0);
@@ -396,27 +499,52 @@ describe("machinesView", () => {
     expect(only?.disks[0]?.bar).toBeNull();
   });
 
-  it("puts the board's own work on the card of its home's machine and names the rest", () => {
-    const other = machine({
-      id: "PC-2",
-      homes: ["far2"],
-      resources: { work: { count: 0, items: [] } },
-    });
-    const [first, second] = view([machine(), other]).machines;
-    expect(first?.work_lines).toEqual([
-      { home: "main", task: "run-a", topic: "t1", read: true },
-      { home: "far", task: "run-b", topic: null, read: false },
+  it("lists each card's work as the aggregator gives it, linking only the topics the board holds", () => {
+    const held = (topic: string) => (topic === "t1" ? "t1-now" : null);
+    const work = (items: unknown[]) => ({ work: { items } });
+    const [first, second] = view(
+      [
+        machine({
+          resources: work([
+            { name: "run-a", topic: "t1" },
+            { name: "run-b", topic: "gone" },
+          ]),
+        }),
+        machine({ id: "PC-2", resources: work([]) }),
+      ],
+      held,
+    ).machines;
+    expect(first?.work).toEqual([
+      { name: "run-a", topic: "t1-now" },
+      { name: "run-b", topic: null },
     ]);
-    expect(second?.work_lines).toEqual([]);
+    expect(second?.work).toEqual([]);
   });
 
-  it("keeps the dropped machines, the note and the stale limit", () => {
+  it("shows the same work on every card the aggregator puts it on, and twice when it is listed twice", () => {
+    const items = [
+      { name: "run-a", topic: "t1" },
+      { name: "run-a", topic: "t1" },
+    ];
+    const [first, second] = view([
+      machine({ resources: { work: { items } } }),
+      machine({ id: "PC-2", resources: { work: { items: [{ name: "run-a" }] } } }),
+    ]).machines;
+    expect(first?.work).toEqual(items);
+    expect(second?.work).toEqual([{ name: "run-a", topic: null }]);
+  });
+
+  it("keeps the dropped machines, the note and the stale limits", () => {
     const shaped = machinesView(
       parseMachines(block([{ id: "x" }], { note: "第一次讀取", stale_after_s: 300 })),
-      [],
-      [],
+      same,
     );
-    expect(shaped).toMatchObject({ problem: null, note: "第一次讀取", stale_after_s: 300 });
+    expect(shaped).toMatchObject({
+      problem: null,
+      note: "第一次讀取",
+      stale_after_s: 300,
+      score_stale_after_s: EIGHT_DAYS_S,
+    });
     expect(shaped.dropped).toEqual([{ which: "x", why: "label 不是 1 到 80 字的一行字" }]);
   });
 });

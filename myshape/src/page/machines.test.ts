@@ -19,17 +19,14 @@ const NOW_S = 1_800_000_000;
 const NOW = NOW_S * 1000;
 const LIMIT_S = 180;
 const DAY_S = 24 * 3600;
+const SCORE_LIMIT_S = 8 * DAY_S;
 
-/** The machines view of `machines`, read as the aggregator would send them, with the board reading main and sm1. */
-function shaped(
-  machines: Record<string, unknown>[],
-  work = [{ home: "main", task: "run-a", topic: "t1" }],
-): MachinesView {
-  return machinesView(
-    parseMachines({ v: 1, stale_after_s: LIMIT_S, machines }),
-    ["main", "sm1"],
-    work,
-  );
+/** The board holds every topic a work item names. */
+const held = (topic: string): string | null => topic;
+
+/** The machines view of `machines`, read as the aggregator would send them. */
+function shaped(machines: Record<string, unknown>[]): MachinesView {
+  return machinesView(parseMachines({ v: 1, stale_after_s: LIMIT_S, machines }), held);
 }
 
 function machine(change: Record<string, unknown> = {}): Record<string, unknown> {
@@ -38,13 +35,12 @@ function machine(change: Record<string, unknown> = {}): Record<string, unknown> 
     label: "本 PC",
     measured_epoch: NOW_S - 10,
     wsl: true,
-    homes: ["main"],
     resources: {
       load1: 4,
       threads: 8,
       memory: { linux: { avail_gb: 4, total_gb: 16 } },
       disks: [{ label: "home", free_gb: 100, total_gb: 400 }],
-      work: { count: 1, items: [] },
+      work: { count: 1, items: [{ name: "run-a", topic: "t1" }] },
     },
     ...change,
   };
@@ -62,14 +58,12 @@ const actions = { open: vi.fn() } as unknown as Actions;
 
 function card(change: Record<string, unknown> = {}, openedMs = NOW - 600_000): FakeElement {
   const machines = shaped([machine(change)]);
-  return machineCard(
-    machines.machines[0] as MachineView,
-    LIMIT_S,
-    board(machines),
-    actions,
-    NOW,
-    openedMs,
-  ) as unknown as FakeElement;
+  return cardOf(machines, openedMs);
+}
+
+function cardOf(machines: MachinesView, openedMs = NOW - 600_000): FakeElement {
+  const first = machines.machines[0] as MachineView;
+  return machineCard(first, board(machines), actions, NOW, openedMs) as unknown as FakeElement;
 }
 
 describe("a machine's reading", () => {
@@ -92,6 +86,20 @@ describe("a machine's reading", () => {
 
   it("is 問不到 at once when the aggregator says so, however fresh", () => {
     expect(readingOf(one({ state: "unreachable" }), LIMIT_S, NOW, NOW)).toBe("unreachable");
+  });
+
+  it("goes old a millisecond past the limit, and a reading ahead of the page's clock is current", () => {
+    const exact = one({ measured_epoch: NOW_S - LIMIT_S });
+    expect(readingOf(exact, LIMIT_S, NOW + 1, opened)).toBe("unreachable");
+    expect(readingOf(one({ measured_epoch: NOW_S + 60 }), LIMIT_S, NOW, opened)).toBe("ok");
+  });
+
+  it("measures 更新中 from when the page opened, against the limit it is given", () => {
+    const old = one({ measured_epoch: NOW_S - 3600 });
+    expect(readingOf(old, 60, NOW, NOW - 59_999)).toBe("updating");
+    expect(readingOf(old, 60, NOW, NOW - 60_000)).toBe("unreachable");
+    expect(readingOf(one({ measured_epoch: NOW_S - 61 }), 60, NOW, opened)).toBe("unreachable");
+    expect(readingOf(one({ measured_epoch: NOW_S - 60 }), 60, NOW, opened)).toBe("ok");
   });
 
   it("puts the dot on the tab only for an unreachable machine", () => {
@@ -128,19 +136,15 @@ describe("the words on a card", () => {
   });
 
   it("count the work: the list when the aggregator counts no more, else both", () => {
+    const items = [{ name: "run-a" }];
     expect(workTotal(one())).toBe("這台共 1 件");
-    expect(workTotal(one({ resources: { work: { count: 0 } } }))).toBe("這台共 1 件");
-    expect(workTotal(one({ resources: { work: { count: 5 } } }))).toBe(
-      "這台共 5 件，看板列出 1 件，其餘在看板沒有讀的 home",
+    expect(workTotal(one({ resources: { work: { count: 0, items } } }))).toBe("這台共 1 件");
+    expect(workTotal(one({ resources: { work: { count: 1, items } } }))).toBe("這台共 1 件");
+    expect(workTotal(one({ resources: { work: { count: 2, items } } }))).toBe(
+      "這台共 2 件，aggregator 列出 1 件",
     );
-    expect(
-      workTotal(shaped([machine({ resources: {} })], []).machines[0] as MachineView),
-    ).toBeNull();
-    expect(
-      workTotal(
-        shaped([machine({ resources: { work: { count: 0 } } })], []).machines[0] as MachineView,
-      ),
-    ).toBe("這台共 0 件");
+    expect(workTotal(one({ resources: {} }))).toBeNull();
+    expect(workTotal(one({ resources: { work: { count: 0 } } }))).toBe("這台共 0 件");
   });
 });
 
@@ -149,41 +153,61 @@ describe("the power line", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("is absent without a speed score", () => {
-    expect(powerLine(one(), NOW)).toBeNull();
+    expect(powerLine(one(), SCORE_LIMIT_S, NOW)).toBeNull();
   });
 
-  it("gives power, the single-core score times threads, and what is idle", () => {
+  it("gives power, the single-core score times the usable threads, and what is idle", () => {
     const line = powerLine(
       one({ cpu: { score: { single: 512, multi: 4000, measured_epoch: NOW_S - DAY_S } } }),
+      SCORE_LIMIT_S,
       NOW,
     );
     expect(textOf(line as unknown as FakeElement)).toBe(
-      "算力 100（最強 = 100） · 單核 512 × 8 執行緒 · 空著約 50（fleet 用得到的）",
+      "算力 100（最強 = 100） · 單核 512 × 可用 8 執行緒 · 空著約 50",
     );
     expect((line as unknown as FakeElement).className).toBe("mpower");
+  });
+
+  it("writes ? for a single-core score the aggregator does not give", () => {
+    const line = powerLine(one({ cpu: { score: { multi: 4000 } } }), SCORE_LIMIT_S, NOW);
+    expect(textOf(line as unknown as FakeElement)).toBe(
+      "算力 100（最強 = 100） · 單核 ? × 可用 8 執行緒 · 空著約 50",
+    );
   });
 
   it("is absent when either the power or the score is missing", () => {
     const scored = one({ cpu: { score: { single: 512, multi: 4000 } } });
-    expect(powerLine({ ...scored, power: null }, NOW)).toBeNull();
-    expect(powerLine({ ...scored, score: null }, NOW)).toBeNull();
+    expect(powerLine({ ...scored, power: null }, SCORE_LIMIT_S, NOW)).toBeNull();
+    expect(powerLine({ ...scored, score: null }, SCORE_LIMIT_S, NOW)).toBeNull();
   });
 
-  it("is not stale at exactly eight days", () => {
+  it("is not stale at exactly the limit", () => {
     const line = powerLine(
       one({ cpu: { score: { single: 512, multi: 4000, measured_epoch: NOW_S - 8 * DAY_S } } }),
+      SCORE_LIMIT_S,
       NOW,
     );
     expect((line as unknown as FakeElement).className).toBe("mpower");
   });
 
-  it("is dimmed and dated when the score is more than eight days old", () => {
+  it("is dimmed and dated when the score is older than the limit", () => {
     const line = powerLine(
       one({ cpu: { score: { single: 512, multi: 4000, measured_epoch: NOW_S - 9 * DAY_S } } }),
+      SCORE_LIMIT_S,
       NOW,
     );
     expect((line as unknown as FakeElement).className).toBe("mpower dim");
     expect(textOf(line as unknown as FakeElement)).toContain("，測速是 9 天前量的");
+  });
+
+  it("on a card, takes the score's limit from the view", () => {
+    const scored = {
+      cpu: { score: { single: 1, multi: 4000, measured_epoch: NOW_S - 2 * DAY_S } },
+    };
+    const view = shaped([machine(scored)]);
+    const power = (machines: MachinesView) => byClass(cardOf(machines), "mpower")[0] as FakeElement;
+    expect(power(view).className).toBe("mpower");
+    expect(power({ ...view, score_stale_after_s: DAY_S }).className).toBe("mpower dim");
   });
 });
 
@@ -215,24 +239,33 @@ describe("a machine's card", () => {
   it("leaves out the CPU part and every bar when nothing is known, and writes ? for a missing load", () => {
     const bare = card({ resources: {} });
     expect(byClass(bare, "mbar")).toEqual([]);
-    expect(byClass(bare, "mrow").map(textOf)).toEqual(["正在跑的工作這台共 1 件"]);
+    expect(byClass(bare, "mrow").map(textOf)).toEqual([]);
     const noLoad = card({ resources: { threads: 8 } });
-    expect(byClass(noLoad, "mrow").map(textOf)).toEqual([
-      "CPU負載 ? / 8 執行緒還沒測速",
-      "正在跑的工作這台共 1 件",
-    ]);
-    const one = card({ resources: { load1: 2, threads: 1 } });
-    expect(byClass(one, "mrow").map(textOf)[0]).toBe("CPU負載 2 / 1 執行緒，每執行緒 2.00還沒測速");
+    expect(byClass(noLoad, "mrow").map(textOf)).toEqual(["CPU負載 ? / 8 執行緒還沒測速"]);
+    const single = card({ resources: { load1: 2, threads: 1 } });
+    expect(byClass(single, "mrow").map(textOf)[0]).toBe(
+      "CPU負載 2 / 1 執行緒，每執行緒 2.00還沒測速",
+    );
+    const noThreadCount = card({ resources: { load1: 2 } });
+    expect(byClass(noThreadCount, "mrow").map(textOf)[0]).toBe("CPU負載 2 / ? 執行緒還沒測速");
     const noThreads = card({ resources: { load1: 2, threads: 0 } });
-    expect(byClass(noThreads, "mrow").map(textOf)).toEqual([
-      "CPU負載 2 / 0 執行緒還沒測速",
-      "正在跑的工作這台共 1 件",
-    ]);
+    expect(byClass(noThreads, "mrow").map(textOf)).toEqual(["CPU負載 2 / 0 執行緒還沒測速"]);
   });
 
-  it("links the board's own work to its topic", () => {
-    const link = elements(card()).find((element) => element.tagName === "button");
-    expect(link === undefined ? null : textOf(link)).toBe("議題一");
+  it("lists the work by name, linking only an item with a topic", () => {
+    const items = [{ name: "run-a", topic: "t1" }, { name: "nightly" }];
+    const shown = card({ resources: { work: { count: 2, items } } });
+    const lines = elements(shown).filter((element) => element.tagName === "li");
+    expect(lines.map(textOf)).toEqual(["run-a · 議題一", "nightly"]);
+    const links = elements(shown).filter((element) => element.tagName === "button");
+    expect(links.map(textOf)).toEqual(["議題一"]);
+    links[0]?.click();
+    expect(actions.open).toHaveBeenCalledWith("t1");
+  });
+
+  it("shows no 未分類 mark for work without a topic", () => {
+    const shown = card({ resources: { work: { items: [{ name: "nightly" }] } } });
+    expect(byClass(shown, "pill")).toEqual([]);
   });
 
   it("says 問不到 with the aggregator's words and dims the old numbers", () => {
@@ -262,12 +295,12 @@ describe("a machine's card", () => {
         serial: "SER-1",
         state: "device",
         source: "usb",
-        claimed_by: [{ home: "main", task: "run-a" }],
+        used_by: ["run-a", "run-b"],
       },
     ];
     const good = card({ phones: { state: "ok", measured_epoch: NOW_S, devices } });
     expect(textOf(byClass(good, "mphones")[0] as FakeElement)).toBe(
-      "手機1 支SER-1 · device · usb · 被 run-a 占用",
+      "手機1 支SER-1 · device · usb · 被 run-a、run-b 占用",
     );
     const stale = card({
       phones: {
@@ -278,12 +311,12 @@ describe("a machine's card", () => {
       },
     });
     expect(textOf(byClass(stale, "mphones")[0] as FakeElement)).toBe(
-      "手機手機清單 6 分鐘沒更新SER-1 · device · usb · 被 run-a 占用清單是 6 分鐘前的",
+      "手機手機清單 6 分鐘沒更新SER-1 · device · usb · 被 run-a、run-b 占用清單是 6 分鐘前的",
     );
   });
 
   it("says the list is unreadable when a fault gives no words, and lists a phone missing its fields", () => {
-    const devices = [{ serial: "SER-2", claimed_by: [] }];
+    const devices = [{ serial: "SER-2", used_by: [] }];
     const shown = card({ phones: { state: "fault", devices } });
     expect(textOf(byClass(shown, "mphones")[0] as FakeElement)).toBe(
       "手機手機清單讀不到SER-2 · ? · ?",
@@ -291,6 +324,15 @@ describe("a machine's card", () => {
     expect(
       textOf(byClass(card({ phones: { state: "ok", devices: [] } }), "mphones")[0] as FakeElement),
     ).toBe("手機0 支");
+  });
+
+  it("does not date a list that is current, nor a fault with no time", () => {
+    const devices = [{ serial: "SER-3" }];
+    const current = card({ phones: { state: "ok", measured_epoch: NOW_S - 360, devices } });
+    expect(textOf(byClass(current, "mphones")[0] as FakeElement)).toBe("手機1 支SER-3 · ? · ?");
+    expect(byClass(current, "mphones", "dim")).toEqual([]);
+    const undated = card({ phones: { state: "fault", note: "讀不到", devices } });
+    expect(textOf(byClass(undated, "mphones")[0] as FakeElement)).toBe("手機讀不到SER-3 · ? · ?");
   });
 
   it("has no phone part for a machine with no phone list", () => {
@@ -316,18 +358,25 @@ describe("the 機器 tab", () => {
   });
 
   it("says why there are no cards, and which machines it left out", () => {
-    const none = machinesView(parseMachines(undefined), [], []);
+    const none = machinesView(parseMachines(undefined), held);
     expect(byClass(machinesPart(board(none), actions, NOW, NOW), "note").map(textOf)).toEqual([
       "aggregator 沒有交機器的資料。",
     ]);
     const some = machinesView(
       parseMachines({ v: 1, note: "第一次讀取已經開始", machines: [{ id: "x" }] }),
-      [],
-      [],
+      held,
     );
     expect(byClass(machinesPart(board(some), actions, NOW, NOW), "note").map(textOf)).toEqual([
       "第一次讀取已經開始",
       "沒有顯示：x（label 不是 1 到 80 字的一行字）",
     ]);
+  });
+
+  it("shows nothing but the empty grid for a good block with no machines and no note", () => {
+    const empty = machinesView(parseMachines({ v: 1, machines: [] }), held);
+    const tab = machinesPart(board(empty), actions, NOW, NOW);
+    expect(byClass(tab, "note")).toEqual([]);
+    expect(byClass(tab, "mgrid")).toHaveLength(1);
+    expect(byClass(tab, "mcard")).toEqual([]);
   });
 });

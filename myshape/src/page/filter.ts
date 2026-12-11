@@ -25,7 +25,7 @@ export const NO_FILTER: Filter = { any: [], none: [], untagged: false, text: "",
 
 const PREFIX = "#/f/";
 
-/** The home page's five parts: 待辦, 佇列, 排程, 動態 and 更多. */
+/** The home page's six parts: 待辦, 佇列, 排程, 動態, 機器 and 更多. */
 export type Tab = "wait" | "queue" | "schedules" | "activity" | "machines" | "more";
 
 export const TABS: readonly Tab[] = ["wait", "queue", "schedules", "activity", "machines", "more"];

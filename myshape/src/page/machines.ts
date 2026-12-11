@@ -5,8 +5,15 @@
 // reading older than its limit, is 問不到; for that long after the page opened
 // an old reading is 更新中 instead, since the first fresh one is on its way.
 // Times are written relative to now, so the page redraws them (board.ts).
-import { SCORE_STALE_S } from "#board/machines.js";
-import type { Bar, DiskView, MachineView, MachinesView, Phone, WorkLine } from "#board/machines.js";
+import type {
+  Bar,
+  DiskView,
+  MachineView,
+  MachinesView,
+  Phone,
+  Phones,
+  WorkItem,
+} from "#board/machines.js";
 import { h } from "./dom.js";
 import type { Child } from "./dom.js";
 import { topicLink } from "./parts.js";
@@ -83,21 +90,24 @@ function row(label: string, text: Child, extra: Child = null): Child {
   );
 }
 
-/** The power line: 算力 N（最強 = 100）· 單核 S × T 執行緒 · 空著約 M; none without a score. */
-export function powerLine(machine: MachineView, nowMs: number): Child {
+/**
+ * The power line: 算力 N（最強 = 100）· 單核 S × 可用 T 執行緒 · 空著約 M; none
+ * without a score. A score older than `scoreStaleS` seconds is dimmed and says when it was measured.
+ */
+export function powerLine(machine: MachineView, scoreStaleS: number, nowMs: number): Child {
   if (machine.power === null || machine.score === null) return null;
   const score = machine.score;
   const stale =
-    score.measured_epoch !== null && nowMs / SECOND_MS - score.measured_epoch > SCORE_STALE_S;
+    score.measured_epoch !== null && nowMs / SECOND_MS - score.measured_epoch > scoreStaleS;
   const parts = [
     `算力 ${machine.power}（最強 = 100）`,
-    `單核 ${figure(score.single)} × ${figure(machine.usable_threads)} 執行緒`,
+    `單核 ${figure(score.single)} × 可用 ${figure(machine.usable_threads)} 執行緒`,
     machine.power_free === null ? null : `空著約 ${machine.power_free}`,
   ].filter((part): part is string => part !== null);
   return h(
     "div",
     { class: stale ? "mpower dim" : "mpower" },
-    `${parts.join(" · ")}（fleet 用得到的）`,
+    parts.join(" · "),
     stale && score.measured_epoch !== null
       ? `，測速是 ${agoText(score.measured_epoch, nowMs)}量的`
       : null,
@@ -138,27 +148,27 @@ function diskPart(disk: DiskView): Child {
   return [row(`磁碟 ${disk.label}`, `剩 ${figure(disk.free_gb)}${total} GB`), bar(disk.bar)];
 }
 
-function workLine(line: WorkLine, view: View, actions: Actions): Child {
+/** One piece of work: its name, and a link to its topic when it has one the board holds. */
+function workLine(item: WorkItem, view: View, actions: Actions): Child {
   return h(
     "li",
     {},
-    h("span", { class: "mtask" }, line.task),
-    h("span", { class: "note" }, ` · ${line.home}`),
-    line.read ? [" · ", topicLink(view, line.topic, actions)] : null,
+    h("span", { class: "mtask" }, item.name),
+    item.topic === null ? null : [" · ", topicLink(view, item.topic, actions)],
   );
 }
 
 /**
- * The total line: 這台共 N 件. When the aggregator counts more than the card
- * lists, the rest are in homes the board does not read; when it counts fewer
- * or none, the card's list is the better count and stands alone.
+ * The total line: 這台共 N 件. When the aggregator counts more than it lists,
+ * the line says both; when it counts fewer or none, the list is the better
+ * count and stands alone.
  */
 export function workTotal(machine: MachineView): string | null {
-  const listed = machine.work_lines.length;
+  const listed = machine.work.length;
   const count = machine.work_count;
   if (count === null || count <= listed)
     return listed === 0 && count === null ? null : `這台共 ${listed} 件`;
-  return `這台共 ${count} 件，看板列出 ${listed} 件，其餘在看板沒有讀的 home`;
+  return `這台共 ${count} 件，aggregator 列出 ${listed} 件`;
 }
 
 function workPart(machine: MachineView, view: View, actions: Actions): Child {
@@ -168,44 +178,50 @@ function workPart(machine: MachineView, view: View, actions: Actions): Child {
     "div",
     { class: "mwork" },
     row("正在跑的工作", total),
-    machine.work_lines.length === 0
+    machine.work.length === 0
       ? null
       : h(
           "ul",
           {},
-          machine.work_lines.map((line) => workLine(line, view, actions)),
+          machine.work.map((item) => workLine(item, view, actions)),
         ),
   );
 }
 
 function phoneLine(phone: Phone): Child {
-  const claims = phone.claimed_by.map((claim) => claim.task).join("、");
+  const users = phone.used_by.join("、");
   return h(
     "li",
     {},
     `${phone.serial} · ${phone.state || "?"} · ${phone.source || "?"}`,
-    claims === "" ? null : h("span", { class: "note" }, ` · 被 ${claims} 占用`),
+    users === "" ? null : h("span", { class: "note" }, ` · 被 ${users} 占用`),
   );
 }
 
-/** The phones part: how many, or the fault, then the list; none for a machine with no phone list. */
+/** The phones row: how many, or the fault in the aggregator's words. */
+function phonesRow(phones: Phones): Child {
+  if (phones.state !== "fault") return row("手機", `${phones.devices.length} 支`);
+  return row("手機", h("span", { class: "mfault" }, phones.note || "手機清單讀不到"));
+}
+
+/** How old a list that could not be read again is; none for a current list. */
+function phonesAge(phones: Phones, nowMs: number): Child {
+  if (phones.state !== "fault" || phones.measured_epoch === null) return null;
+  return h("div", { class: "note" }, `清單是 ${agoText(phones.measured_epoch, nowMs)}的`);
+}
+
+/** The phones part: the row, the list (dimmed when it could not be read again), its age; none without a phone list. */
 function phonesPart(machine: MachineView, nowMs: number): Child {
   const phones = machine.phones;
   if (phones === null) return null;
-  const fault = phones.state === "fault";
-  const count = `${phones.devices.length} 支`;
-  const age =
-    fault && phones.measured_epoch !== null
-      ? `清單是 ${agoText(phones.measured_epoch, nowMs)}的`
-      : null;
   return h(
     "div",
     { class: "mphones" },
-    row("手機", fault ? h("span", { class: "mfault" }, phones.note || "手機清單讀不到") : count),
+    phonesRow(phones),
     phones.devices.length === 0
       ? null
-      : h("ul", { class: fault ? "dim" : "" }, phones.devices.map(phoneLine)),
-    age === null ? null : h("div", { class: "note" }, age),
+      : h("ul", { class: phones.state === "fault" ? "dim" : "" }, phones.devices.map(phoneLine)),
+    phonesAge(phones, nowMs),
   );
 }
 
@@ -229,24 +245,24 @@ function unreachableNote(machine: MachineView, staleAfterS: number): string {
 /** One machine's card. */
 export function machineCard(
   machine: MachineView,
-  staleAfterS: number,
   view: View,
   actions: Actions,
   nowMs: number,
   openedMs: number,
 ): HTMLElement {
-  const reading = readingOf(machine, staleAfterS, nowMs, openedMs);
+  const limits = view.machines;
+  const reading = readingOf(machine, limits.stale_after_s, nowMs, openedMs);
   return h(
     "div",
     { class: "mcard", "data-machine": machine.id, "data-reading": reading },
     headLine(machine, reading, nowMs),
     reading === "unreachable"
-      ? h("div", { class: "mfault" }, unreachableNote(machine, staleAfterS))
+      ? h("div", { class: "mfault" }, unreachableNote(machine, limits.stale_after_s))
       : null,
     h(
       "div",
       { class: reading === "ok" ? "mbody" : "mbody dim" },
-      powerLine(machine, nowMs),
+      powerLine(machine, limits.score_stale_after_s, nowMs),
       cpuPart(machine),
       memoryPart(machine),
       machine.disks.map(diskPart),
@@ -279,9 +295,7 @@ export function machinesPart(
     h(
       "div",
       { class: "mgrid" },
-      machines.machines.map((machine) =>
-        machineCard(machine, machines.stale_after_s, view, actions, nowMs, openedMs),
-      ),
+      machines.machines.map((machine) => machineCard(machine, view, actions, nowMs, openedMs)),
     ),
   );
 }

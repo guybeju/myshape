@@ -10,7 +10,9 @@
 #     named after every other Firstmate script and library, which must leave
 #     the trip log empty, and a check that those tripwires do fire;
 #   - two further homes that differ only in being called remote are read and
-#     written alike, and no board type has a machine field;
+#     written alike, and no board type has a machine field; the machines
+#     block (contracts section 4.2) is allowed, but no part of it says which
+#     home is on which machine, and a check shows that scan does fire;
 #   - nothing in the command or its help that dictates what to dispatch.
 # The board's unit tests (*.test.ts) are not in the name scan: the board never
 # loads them. The word scan covers them too, with no exception.
@@ -148,15 +150,57 @@ test_the_word_scan_catches_a_word() {
   pass "the word scan reports Firstmate's name in a string and only there"
 }
 
-# AT3.5: no type of the board's has a machine field, and the feed schema documents none.
+# Lines of TypeScript files that give a type a home or homes field or read one
+# from what the aggregator sent: `homes: string[];`, `home?: string`, `raw["home"]`.
+home_fields() {  # <file...>
+  grep -nE '^[[:space:]]*(readonly[[:space:]]+)?homes?\??:|\[[[:space:]]*["'"'"'`]homes?["'"'"'`][[:space:]]*\]' "$@" || true
+}
+
+# The keys named home or homes anywhere in a JSON document, by their path.
+home_keys() {  # <json-file>
+  jq -c '[paths | select(.[-1] == "home" or .[-1] == "homes")]' "$1"
+}
+
+# Contracts section 4.2, the machines block, without its heading.
+machines_contract() {
+  awk '/^### 4\.2 /{on=1; next} /^##/{on=0} on' "$ROOT/myshape/spec/contracts.markdown"
+}
+
+# AT3.5: the board does not know which machine a home is on. No type of the
+# board's has a remote, machine, host or placement field, and the feed schema
+# documents none. The machines block of the main report (contracts section
+# 4.2) is allowed: it is each machine's own resources and the work the
+# aggregator lists on it by name, so its types, its parser, its page, its
+# contract and its fixture must name no home.
 test_no_machine_field() {
   local found
   found=$(cd "$ROOT/myshape/src" && grep -nE '^[[:space:]]*(readonly[[:space:]]+)?(remote|machine|host|placement)\??:' \
-    report.ts view.ts topics.ts writes.ts actions.ts poller.ts commands.ts binding.ts confirmations.ts || true)
+    report.ts view.ts topics.ts writes.ts actions.ts poller.ts commands.ts binding.ts confirmations.ts machines.ts || true)
   assert_equals "" "$found" "no board type may have a remote, machine, host or placement field"
   found=$(awk '/^## 4\. /{on=1; next} /^## /{on=0} on' "$ROOT/myshape/spec/contracts.markdown" | grep -nE '"(remote|machine|host|placement)"' || true)
   assert_equals "" "$found" "the feed schema must document no machine field"
-  pass "no board type or feed field knows a machine (AT3.5)"
+  found=$(cd "$ROOT/myshape/src" && home_fields machines.ts page/machines.ts)
+  assert_equals "" "$found" "no machine type may have a home field, and the parser may read none"
+  assert_contains "$(machines_contract)" '"stale_after_s"' "contracts section 4.2 must be the machines block"
+  assert_equals "" "$(machines_contract | grep -nE '"homes?"[[:space:]]*:|`homes?`' || true)" \
+    "the machines block's contract must document no home field"
+  assert_equals "[]" "$(home_keys "$ROOT/myshape/test/contract/machines.json")" \
+    "the machines block's fixture must carry no home field"
+  pass "no board type or feed field knows a machine, and the machines block names no home (AT3.5)"
+}
+
+# The scans of AT3.5 must see a home field in a type, a read of one, and one in JSON.
+test_the_home_scan_catches_a_home() {
+  local copy=$TMP_ROOT/home-copy found
+  mkdir -p "$copy"
+  printf '%s\n' 'export interface Machine {' '  id: string;' '  homes: string[];' '  readonly home?: string;' '}' \
+    'const where = raw["home"];' "const all = raw['homes'];" 'const homeCount = 1;' > "$copy/a.ts"
+  found=$(home_fields "$copy/a.ts" | cut -d: -f1 | tr '\n' ' ')
+  assert_equals "3 4 6 7 " "$found" "the scan must find both fields and both reads, and nothing else"
+  printf '%s\n' '{"machines": [{"id": "a", "homes": ["main"], "work": {"items": [{"home": "main"}]}}]}' > "$copy/a.json"
+  assert_equals '[["machines",0,"homes"],["machines",0,"work","items",0,"home"]]' "$(home_keys "$copy/a.json")" \
+    "the JSON scan must find a home field at any depth"
+  pass "the AT3.5 scans report a home field in a type, a read of one, and one in JSON"
 }
 
 # AT3.4: two further homes that differ only in what the aggregator calls them.
@@ -294,5 +338,5 @@ test_nothing_dictates_the_dispatcher() {
 }
 
 fm_test_run test_the_scan_finds_only_pinned_lines test_the_scan_catches_a_new_name test_no_firstmate_words \
-  test_the_word_scan_catches_a_word test_no_machine_field test_the_board_trips_no_wire \
+  test_the_word_scan_catches_a_word test_no_machine_field test_the_home_scan_catches_a_home test_the_board_trips_no_wire \
   test_the_tripwires_fire test_nothing_dictates_the_dispatcher test_remote_means_nothing_to_the_board

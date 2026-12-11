@@ -915,6 +915,11 @@ function prForSummary(summary: Summary, prEvents: Map<string, LedgerEvent[]>): s
   return latest === undefined ? null : prOf(latest);
 }
 
+/** `id` when the view holds that topic, else null. */
+function heldTopic(view: BoardView, id: string): string | null {
+  return Object.hasOwn(view.topics, id) ? id : null;
+}
+
 function topicViews(topics: Frozen<TopicState>): Record<string, TopicView> {
   const views: Record<string, TopicView> = {};
   for (const [id, topic] of Object.entries(topics.doc.topics)) {
@@ -1004,7 +1009,7 @@ function baseView(input: ViewInput): BoardView {
       })),
       input.nowMs,
     ),
-    machines: machinesView(NO_MACHINES, [], []),
+    machines: machinesView(NO_MACHINES, () => null),
     summaries: input.summaries
       .map((summary) => ({
         ...summary,
@@ -1041,10 +1046,7 @@ function baseView(input: ViewInput): BoardView {
   view.todos = todoViews(input, view);
   view.machines = machinesView(
     input.homes.find((home) => home.id === MAIN_HOME)?.report?.machines ?? NO_MACHINES,
-    input.homes.map((home) => home.id),
-    view.agents
-      .filter((agent) => !agent.finished)
-      .map((agent) => ({ home: agent.home, task: agent.task, topic: agent.topic })),
+    (topic) => heldTopic(view, resolveTopicId(input.topics.doc, topic)),
   );
   return view;
 }

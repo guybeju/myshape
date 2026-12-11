@@ -81,6 +81,17 @@ JSON
               {id: "cost", label: "今天的花費", value: 3.25, unit: "USD", measured_at: $now},
               {id: "bad id", label: "x", value: 1}]}}' "$agg/plain/main.json" > "$agg/plain/main.json.tmp"
   mv "$agg/plain/main.json.tmp" "$agg/plain/main.json"
+  # 機器: a machine read now, with work named by the aggregator (one with a topic)
+  # and a phone in use, and one the aggregator cannot reach.
+  jq --argjson now "$(date +%s)" '. + {machines: {v: 1, stale_after_s: 3600, machines: [
+      {id: "PC-1", label: "本 PC", measured_epoch: $now,
+       resources: {load1: 2, threads: 8, memory: {linux: {avail_gb: 8, total_gb: 16}},
+                   work: {count: 2, items: [{name: "j1", topic: "solo"}, {name: "nightly"}]}},
+       cpu: {score: {single: 500, multi: 4000, measured_epoch: $now}},
+       phones: {devices: [{serial: "SER-1", state: "device", source: "usb", used_by: ["j1"]}]}},
+      {id: "PC-2", label: "PC-2", state: "unreachable", note: "連不上 PC-2。", measured_epoch: $now}]}}' \
+    "$agg/plain/main.json" > "$agg/plain/main.json.tmp"
+  mv "$agg/plain/main.json.tmp" "$agg/plain/main.json"
   printf '%s\n' '{ "tasks": [ { "id": "w2-job", "kind": "job", "state": "working" } ] }' > "$agg/plain/w2.json"
   printf '%s\n' '{"ts":1795000000,"event":"task.pr_ready","task":"j1","pr":"https://example.invalid/pr/9"}' > "$agg/plain/main.events"
   topic_wrapper "$TMP_ROOT/topic" "$SA_ROOT" "$home" "${SA_ENV[@]}"
@@ -100,7 +111,7 @@ SH
   assert_equals 0 "$rc" "the browser walk with an aggregator failed: $out"
   sa "$home" stop >/dev/null
   sa_check_decoys "$home"
-  pass "the program's confirmation, drag, topic page, answer, banners, the agent's name and the reload all work with stub-plain on the other side (AT9.2, AT10.1-10.5, 10.7, 10.8)"
+  pass "the program's confirmation, drag, topic page, answer, banners, the 機器 cards, the agent's name and the reload all work with stub-plain on the other side (AT9.2, AT10.1-10.5, 10.7, 10.8)"
 }
 
 test_the_page_with_nothing_connected() {

@@ -1,29 +1,30 @@
 // The machines the aggregator reads (machines.markdown, contracts section
 // 4.2): each machine's load, memory, disks, work and phones, from the main
 // home's report. They are parsed and checked once, where the report enters
-// the service, and shaped here for the 機器 tab: one scale for the whole
-// fleet, the power figure, and the work the board itself reads placed on the
-// card of the machine its home is on. The board only shows them: nothing it
-// decides, orders or sends reads them. Whether a reading is current depends on
-// the page's clock and when the page opened, so the page judges that
-// (page/machines.ts).
+// the service, and shaped here for the 機器 tab: one scale for all the
+// machines, and the power figure. Which work is on which machine is the
+// aggregator's to say: the board lists each card's work by the names it is
+// given, and never learns which home runs where. The board only shows them:
+// nothing it decides, orders or sends reads them. Whether a reading is
+// current depends on the page's clock and when the page opened, so the page
+// judges that (page/machines.ts).
 import { isRecord } from "./files.js";
-import { oneLine } from "./topics.js";
+import { isValidTopicId, oneLine } from "./topics.js";
 export const MACHINES_VERSION = 1;
 export const MAX_MACHINES = 16;
 export const MAX_DISKS = 16;
 export const MAX_WORK_ITEMS = 128;
 export const MAX_PHONES = 32;
-export const MAX_CLAIMS = 8;
-export const MAX_HOMES = 64;
+export const MAX_USED_BY = 8;
 export const ID_MAX = 128;
+export const NAME_MAX = 128;
 export const LABEL_MAX = 80;
 export const NOTE_MAX = 300;
 export const FIELD_MAX = 80;
 /** The largest number a resource figure may be. */
 export const VALUE_MAX = 1e9;
 /** How old a machine's reading may be before it reads as unreachable, in seconds. */
-export const STALE_AFTER_S = { min: 30, max: 3600, fallback: 180 };
+export const STALE_AFTER_S = { min: 30, max: 3600, fallback: 120 };
 /** How old a speed score may be before it reads as stale: a week, plus a day. */
 export const SCORE_STALE_S = 8 * 24 * 3600;
 /** The power figure of the strongest machine. */
@@ -66,11 +67,21 @@ function epochOf(value, name) {
     need(isNumber(value) && value >= 0, `${name} 不是 epoch 秒`);
     return value;
 }
+function entryOf(value, name) {
+    need(isRecord(value), `${name} 不是物件`);
+    return value;
+}
+/** An optional object: null when missing or null. */
 function objectOf(value, name) {
     if (value === undefined || value === null)
         return null;
-    need(isRecord(value), `${name} 不是物件`);
-    return value;
+    return entryOf(value, name);
+}
+/** An optional object whose fields are each optional: empty when missing or null. */
+function sectionOf(value, name) {
+    if (value === undefined || value === null)
+        return {};
+    return entryOf(value, name);
 }
 function listOf(value, name, max) {
     if (value === undefined || value === null)
@@ -97,20 +108,24 @@ function memoryOf(value, name) {
     };
 }
 function diskOf(value, index) {
-    const raw = objectOf(value, `disks[${index}]`);
-    need(raw !== null, `disks[${index}] 不是物件`);
-    const disk = raw;
+    const disk = entryOf(value, `disks[${index}]`);
     return {
         label: textOf(disk["label"], `disks[${index}].label`, FIELD_MAX, false),
         free_gb: figureOf(disk["free_gb"], `disks[${index}].free_gb`),
         total_gb: figureOf(disk["total_gb"], `disks[${index}].total_gb`),
     };
 }
-function workItemOf(value, name) {
-    const raw = objectOf(value, name);
-    need(raw !== null, `${name} 不是物件`);
-    const item = raw;
-    return { home: idOf(item["home"], `${name}.home`), task: idOf(item["task"], `${name}.task`) };
+/** A topic id to link to, or null when it is missing or not a usable topic id. */
+function topicOf(value) {
+    return typeof value === "string" && isValidTopicId(value) ? value : null;
+}
+function workItemOf(value, index) {
+    const name = `resources.work.items[${index}]`;
+    const item = entryOf(value, name);
+    return {
+        name: textOf(item["name"], `${name}.name`, NAME_MAX, false),
+        topic: topicOf(item["topic"]),
+    };
 }
 /** A speed score, or null when there is none yet: missing, or a multi of null or 0. */
 function scoreOf(value) {
@@ -122,7 +137,7 @@ function scoreOf(value) {
     if (multi === null || multi === 0)
         return null;
     return {
-        single: single ?? 0,
+        single,
         multi,
         threads: figureOf(raw["threads"], "cpu.score.threads"),
         measured_epoch: epochOf(raw["measured_epoch"], "cpu.score.measured_epoch"),
@@ -130,14 +145,12 @@ function scoreOf(value) {
 }
 function phoneOf(value, index) {
     const name = `phones.devices[${index}]`;
-    const raw = objectOf(value, name);
-    need(raw !== null, `${name} 不是物件`);
-    const phone = raw;
+    const phone = entryOf(value, name);
     return {
         serial: idOf(phone["serial"], `${name}.serial`),
         state: textOf(phone["state"], `${name}.state`, FIELD_MAX, true),
         source: textOf(phone["source"], `${name}.source`, FIELD_MAX, true),
-        claimed_by: listOf(phone["claimed_by"], `${name}.claimed_by`, MAX_CLAIMS).map((claim, at) => workItemOf(claim, `${name}.claimed_by[${at}]`)),
+        used_by: listOf(phone["used_by"], `${name}.used_by`, MAX_USED_BY).map((user, at) => textOf(user, `${name}.used_by[${at}]`, NAME_MAX, false)),
     };
 }
 function phonesOf(value) {
@@ -152,10 +165,10 @@ function phonesOf(value) {
     };
 }
 function parseMachine(raw) {
-    const resources = objectOf(raw["resources"], "resources") ?? {};
-    const memory = objectOf(resources["memory"], "resources.memory") ?? {};
-    const work = objectOf(resources["work"], "resources.work") ?? {};
-    const cpu = objectOf(raw["cpu"], "cpu") ?? {};
+    const resources = sectionOf(raw["resources"], "resources");
+    const memory = sectionOf(resources["memory"], "resources.memory");
+    const work = sectionOf(resources["work"], "resources.work");
+    const cpu = sectionOf(raw["cpu"], "cpu");
     const wsl = raw["wsl"];
     need(wsl === undefined || wsl === null || typeof wsl === "boolean", "wsl 不是是非");
     return {
@@ -165,15 +178,14 @@ function parseMachine(raw) {
         note: textOf(raw["note"], "note", NOTE_MAX, true),
         measured_epoch: epochOf(raw["measured_epoch"], "measured_epoch"),
         wsl: typeof wsl === "boolean" ? wsl : null,
-        homes: listOf(raw["homes"], "homes", MAX_HOMES).map((home, at) => idOf(home, `homes[${at}]`)),
         load1: figureOf(resources["load1"], "resources.load1"),
         threads: figureOf(resources["threads"], "resources.threads"),
-        fleet_threads: figureOf(resources["fleet_threads"], "resources.fleet_threads"),
+        usable_threads: figureOf(resources["usable_threads"], "resources.usable_threads"),
         linux: memoryOf(memory["linux"], "resources.memory.linux"),
         windows: memoryOf(memory["windows"], "resources.memory.windows"),
         disks: listOf(resources["disks"], "resources.disks", MAX_DISKS).map(diskOf),
         work_count: figureOf(work["count"], "resources.work.count"),
-        work: listOf(work["items"], "resources.work.items", MAX_WORK_ITEMS).map((item, at) => workItemOf(item, `resources.work.items[${at}]`)),
+        work: listOf(work["items"], "resources.work.items", MAX_WORK_ITEMS).map(workItemOf),
         score: scoreOf(cpu["score"]),
         phones: phonesOf(raw["phones"]),
     };
@@ -203,11 +215,11 @@ export function parseMachines(raw) {
 function blockFields(raw) {
     const limit = raw["stale_after_s"];
     const generated = raw["generated_epoch"];
-    const note = raw["note"];
+    const note = typeof raw["note"] === "string" ? oneLine(raw["note"], NOTE_MAX) : null;
     return {
         stale_after_s: isNumber(limit) ? clampSeconds(limit) : STALE_AFTER_S.fallback,
         generated_epoch: isNumber(generated) && generated >= 0 ? generated : null,
-        note: typeof note === "string" ? (oneLine(note, NOTE_MAX) ?? "") : "",
+        note: note === null ? "" : note,
     };
 }
 /** How a list entry is named when it is left out: its id, else its place. */
@@ -261,43 +273,42 @@ function loadShare(machine, threads) {
         return null;
     return Math.min(1, machine.load1 / threads);
 }
-function workLines(machine, readHomes, boardWork) {
-    const own = boardWork
-        .filter((work) => machine.homes.includes(work.home))
-        .map((work) => ({ ...work, read: true }));
-    const others = machine.work
-        .filter((item) => !readHomes.has(item.home))
-        .map((item) => ({ ...item, topic: null, read: false }));
-    return [...own, ...others];
-}
 /**
  * The 機器 tab's machines in the aggregator's order. The CPU, memory and disk
- * bars share one scale per kind across the fleet: the base is this machine's
- * total over the largest, and the used part is its share in use. Without a
- * speed score on this machine the CPU bar is its own percentage. The work the
- * board reads is placed on the card whose homes list its home; work of a home
- * the board does not read is listed by name.
+ * bars share one scale per kind across the machines: the base is this
+ * machine's total over the largest, and the used part is its share in use.
+ * Without a speed score on this machine the CPU bar is its own percentage.
+ * Each card lists the work the aggregator gives for that machine, as given:
+ * the same name on two machines is on both cards. A work item's topic is
+ * linked only when `link` finds a topic the board holds for it.
  */
-export function machinesView(machines, readHomes, boardWork) {
+export function machinesView(machines, link) {
     if (machines.kind !== "ok") {
         const problem = machines.kind === "none"
             ? "aggregator 沒有交機器的資料。"
             : `機器的資料不能用：${machines.reason}`;
-        return { problem, note: "", stale_after_s: STALE_AFTER_S.fallback, dropped: [], machines: [] };
+        return {
+            problem,
+            note: "",
+            stale_after_s: STALE_AFTER_S.fallback,
+            score_stale_after_s: SCORE_STALE_S,
+            dropped: [],
+            machines: [],
+        };
     }
     const list = machines.machines;
     const scale = {
-        score: largest(list.map((machine) => machine.score?.multi ?? null)),
-        memory: largest(list.map((machine) => machine.linux?.total_gb ?? null)),
+        score: largest(list.map((machine) => (machine.score === null ? null : machine.score.multi))),
+        memory: largest(list.map((machine) => (machine.linux === null ? null : machine.linux.total_gb))),
         disk: largest(list.flatMap((machine) => machine.disks.map((disk) => disk.total_gb))),
     };
-    const read = new Set(readHomes);
     return {
         problem: null,
         note: machines.note,
         stale_after_s: machines.stale_after_s,
+        score_stale_after_s: SCORE_STALE_S,
         dropped: machines.dropped,
-        machines: list.map((machine) => machineView(machine, scale, workLines(machine, read, boardWork))),
+        machines: list.map((machine) => machineView(machine, scale, link)),
     };
 }
 /**
@@ -319,24 +330,39 @@ function strengthOf(machine, scale) {
 function idlePower(power, share) {
     return power === null || share === null ? null : Math.round(power * (1 - share));
 }
-function machineView(machine, scale, lines) {
-    const threads = machine.fleet_threads ?? machine.threads;
+/** The CPU bar: on the shared scale with a score, else this machine's own percentage. */
+function cpuBar(share, strength) {
+    if (share === null)
+        return null;
+    return { base: strength === null ? 1 : strength, used: share };
+}
+function memoryBar(memory, scale) {
+    return memory === null ? null : barOf(memory.avail_gb, memory.total_gb, scale.memory);
+}
+/** The work items with each topic replaced by the one `link` finds, or null. */
+function linkedWork(work, link) {
+    return work.map((item) => ({
+        name: item.name,
+        topic: item.topic === null ? null : link(item.topic),
+    }));
+}
+function machineView(machine, scale, link) {
+    const threads = machine.usable_threads ?? machine.threads;
     const share = loadShare(machine, threads);
     const strength = strengthOf(machine, scale);
     const power = strength === null ? null : Math.round(strength * POWER_TOP);
-    const memory = machine.linux ?? { avail_gb: null, total_gb: null };
     return {
         ...machine,
         usable_threads: threads,
         power,
         power_free: idlePower(power, share),
-        cpu_bar: share === null ? null : { base: strength ?? 1, used: share },
+        cpu_bar: cpuBar(share, strength),
         cpu_own_scale: strength === null,
-        memory_bar: barOf(memory.avail_gb, memory.total_gb, scale.memory),
+        memory_bar: memoryBar(machine.linux, scale),
         disks: machine.disks.map((disk) => ({
             ...disk,
             bar: barOf(disk.free_gb, disk.total_gb, scale.disk),
         })),
-        work_lines: lines,
+        work: linkedWork(machine.work, link),
     };
 }
