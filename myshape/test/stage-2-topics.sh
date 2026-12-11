@@ -481,7 +481,47 @@ test_schedule_tick() {
   pass "schedule tick opens, sends under fixed ids, ends and reports missed, once"
 }
 
+test_recurring() {
+  local out
+  t create "Daily sweep" --goal "g" --id rsweep >/dev/null
+  t create "Weekly report" --goal "g" --id rweekly --queue high >/dev/null
+  out=$(t recurring rweekly --run-by rsweep --cadence "每週一")
+  assert_contains "$out" "ok rweekly 已標記：由議題「Daily sweep」跑（每週一），放進「暫緩」" \
+    "recurring must say who runs the topic and that it went to 暫緩"
+  assert_equals "topic|rsweep|每週一|aggregator" \
+    "$(field '.topics.rweekly.recurring | "\(.run_by.kind)|\(.run_by.id)|\(.cadence_text)|\(.by)"')" \
+    "the mark must be stored with its runner, cadence and setter"
+  case " $(queue later) " in *" rweekly "*) ;; *) fail "a marked topic must be in 暫緩" ;; esac
+  assert_contains "$(t recurring rweekly --run-by rsweep --cadence "每週一")" "本來就由議題「Daily sweep」跑" \
+    "repeating recurring must change nothing"
+  assert_equals "topic|rsweep" \
+    "$(t list --json | jq -r '.[] | select(.id == "rweekly") | "\(.recurring.run_by.kind)|\(.recurring.run_by.id)"')" \
+    "list --json must show the mark"
+  assert_equals "null" "$(t list --json | jq -r '.[] | select(.id == "rsweep") | .recurring')" \
+    "list --json must show no mark on an unmarked topic"
+  assert_equals 1 "$(jq -r 'select(.kind == "topic.recurring_set" and .topic == "rweekly") | .rid' \
+    "$HOME_DIR/data/myshape/events.jsonl" | wc -l | tr -d ' ')" "setting the mark must write one record"
+
+  expect_code 1 "$(code recurring rweekly --run-by nosuch)" "a runner that does not exist"
+  assert_contains "$(t recurring rweekly --run-by nosuch 2>&1)" "沒有 nosuch 這個議題或排程" "the refusal must name the id"
+  expect_code 1 "$(code recurring rweekly --run-by rweekly)" "a topic run by itself"
+  expect_code 2 "$(code recurring rweekly)" "recurring with neither --run-by nor --clear"
+  expect_code 2 "$(code recurring rweekly --clear --run-by rsweep)" "--clear with --run-by"
+  expect_code 2 "$(code recurring rweekly --run-by)" "--run-by without an id"
+
+  expect_code 1 "$(code move rweekly high)" "moving a marked topic out of 暫緩"
+  assert_contains "$(t move rweekly high 2>&1)" "這個議題由別的週期工作跑" "move must say why"
+
+  out=$(t recurring rweekly --clear)
+  assert_contains "$out" "ok rweekly 已清掉週期標記，放在「一般」" "clear must say where the topic went"
+  assert_equals "null" "$(field '.topics.rweekly.recurring')" "clear must take the mark off"
+  case " $(queue normal) " in *" rweekly "*) ;; *) fail "a cleared topic must go to 一般" ;; esac
+  assert_contains "$(t recurring rweekly --clear)" "沒有週期標記" "clearing again must change nothing"
+  expect_code 0 "$(code move rweekly high)" "a cleared topic moves like any other"
+  pass "recurring marks a topic, keeps it in 暫緩, shows in list --json, and clears"
+}
+
 fm_test_run test_create test_move test_rename_goal_and_close_propose \
   test_archive_and_reopen test_merge test_hashtags test_reset_token test_confirms_leftover_proposals \
-  test_secondmate_home_cannot_create test_schedules test_schedule_tick
+  test_secondmate_home_cannot_create test_schedules test_schedule_tick test_recurring
 t stop >/dev/null

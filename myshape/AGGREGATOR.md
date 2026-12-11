@@ -69,7 +69,16 @@ claude-agg.
 - When a topic's goal is met, or the board reminds you a topic has no open
   work and it is done, run
   `myshape.sh close-propose <topic> --reason <one line>`. The user decides
-  whether it closes. Never propose closing a topic that has a schedule.
+  whether it closes. Never propose closing a topic that has a schedule or a
+  recurring mark (`list --json` shows both).
+- When another recurring job of yours runs a topic's work (for example a
+  daily job that writes a weekly report on Mondays), mark the topic:
+  `myshape.sh recurring <topic> --run-by <id> [--cadence <one line>]`, where
+  `<id>` is the topic or schedule id of the job that runs it, never a name.
+  The board then keeps the topic in 暫緩, lists it on its 排程 tab and does
+  not remind you that it has no work. When that job stops running it, run
+  `myshape.sh recurring <topic> --clear`; the topic goes back to 一般 and
+  the ordinary reminders.
 - When the user asks what became of a topic or task, or the board refuses or
   cannot find a topic id, run `myshape.sh find <keyword>` and answer from what
   it prints.
