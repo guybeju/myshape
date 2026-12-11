@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { stubDocument, textOf } from "./fake-dom.test-helper.js";
+import { elements, stubDocument, textOf } from "./fake-dom.test-helper.js";
 import type { FakeElement } from "./fake-dom.test-helper.js";
 import { NO_FILTER } from "./filter.js";
 import { liveSizeView } from "./live-size.test-helper.js";
+import type { AgentView } from "#board/view.js";
 import type { Actions, Page } from "./state.js";
 import { topicPage } from "./topic.js";
 
@@ -54,5 +55,59 @@ describe("a topic page's updates", () => {
     expect(shown).not.toContain("更新載入中…");
     const update = view.updates.find((entry) => entry.topic === id);
     expect(shown).toContain(update?.text ?? "missing");
+  });
+});
+
+describe("a topic page's workers", () => {
+  beforeEach(() => {
+    stubDocument();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const base = liveSizeView();
+  const id = base.updates.find((update) => update.topic !== null)?.topic ?? "";
+  const worker = (extra: Partial<AgentView>): AgentView => ({
+    home: "main",
+    task: "t-main",
+    kind: "worker",
+    light: "working",
+    state: "working",
+    detail: "見 https://example.com/pr/7。",
+    topic: id,
+    unsorted_reason: null,
+    updated_at: null,
+    stale: false,
+    unstarted: false,
+    finished: false,
+    ...extra,
+  });
+  const agents = [
+    worker({}),
+    worker({ home: "second", task: "t-second", updated_at: Date.UTC(2026, 11, 10), stale: true }),
+  ];
+  const view = { ...base, agents };
+  const page = { view, drafts: new Map(), pending: new Map(), editing: new Set(), open: new Set() };
+  const cards = (): FakeElement[] => {
+    return elements(topicPage(page as unknown as Page, view, {} as Actions, id)).filter(
+      (element) =>
+        element.className === "card" &&
+        agents.some((agent) => textOf(element).includes(agent.task)),
+    );
+  };
+
+  it("show each worker's status with its addresses as links, and how a message reaches it", () => {
+    const [main, second] = cards();
+    expect(textOf(main as FakeElement)).toContain("working 見 https://example.com/pr/7。");
+    expect(textOf(main as FakeElement)).toContain("直送");
+    expect(textOf(main as FakeElement)).not.toContain("資料過期");
+    expect(textOf(main as FakeElement)).not.toContain("最後更新");
+    const link = elements(main).find((element) => element.tagName === "a");
+    expect(link?.getAttribute("href")).toBe("https://example.com/pr/7");
+    expect(textOf(second as FakeElement)).toContain("經 second 轉達");
+    expect(textOf(second as FakeElement)).toContain("資料過期");
+    expect(textOf(second as FakeElement)).toContain("最後更新");
+    expect(textOf(second as FakeElement)).toContain("「已送達」只代表訊息到了轉達的 second");
   });
 });

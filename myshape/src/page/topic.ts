@@ -2,11 +2,12 @@
 import type { AgentView, SummaryView, UpdateView } from "#board/view.js";
 import { h } from "./dom.js";
 import type { Child } from "./dom.js";
+import { draftInput } from "./fields.js";
+import { linked } from "./links.js";
 import { mergeConfirm, mergeMenu } from "./home.js";
 import {
   closedFold,
   closedTodoEntries,
-  draftInput,
   holdCard,
   light,
   liveTodos,
@@ -47,7 +48,7 @@ function editable(
   const shape = EDITABLE[field];
   if (!page.editing.has(key)) {
     return [
-      h(shape.tag, { class: shape.class }, text),
+      h(shape.tag, { class: shape.class }, field === "goal" ? linked(text) : text),
       h(
         "button",
         {
@@ -237,13 +238,18 @@ type Entry = { ts: number; row: Child; record: boolean };
  * missing its summary shows; other ledger lines and summaries past the newest
  * MAX_UPDATES fold into 更早的更新.
  */
-function updateRows(view: View, actions: Actions, id: string): { rows: Entry[]; older: Entry[] } {
+function updateRows(
+  page: Page,
+  view: View,
+  actions: Actions,
+  id: string,
+): { rows: Entry[]; older: Entry[] } {
   const entries: Entry[] = [
     ...view.summaries
       .filter((summary: SummaryView) => summary.topic === id)
       .map((summary) => ({
         ts: summary.ts,
-        row: summaryRow(view, actions, summary, false),
+        row: summaryRow(page, view, actions, summary, false),
         record: false,
       })),
     ...view.updates
@@ -265,7 +271,7 @@ function updateRows(view: View, actions: Actions, id: string): { rows: Entry[]; 
 function updates(page: Page, view: View, actions: Actions, id: string): Child {
   if (page.updatesOf !== id)
     return h("section", {}, h("h2", {}, "更新"), h("p", { class: "note" }, "更新載入中…"));
-  const { rows, older } = updateRows(view, actions, id);
+  const { rows, older } = updateRows(page, view, actions, id);
   const ledgerOff = view.homes
     .filter((home) => home.ledger_enabled === false)
     .map((home) => home.id);
@@ -309,7 +315,7 @@ function agentCard(page: Page, actions: Actions, agent: AgentView): Child {
         : h("span", { class: "note" }, `最後更新 ${when(agent.updated_at)}`),
       agent.stale ? h("span", { class: "pill warn" }, "資料過期") : null,
     ),
-    h("div", { class: "note" }, `${agent.state} ${agent.detail}`),
+    h("div", { class: "note" }, linked(`${agent.state} ${agent.detail}`)),
     h(
       "div",
       { class: "btns" },

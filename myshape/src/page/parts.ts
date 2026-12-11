@@ -12,7 +12,10 @@ import type {
 import type { RecentChange } from "#board/oversight.js";
 import { h, reuse } from "./dom.js";
 import type { Child } from "./dom.js";
-import { BAD_WRITES, LIGHT_LABEL, QUEUES, WRITE_LABEL, agentName } from "./state.js";
+import { linked } from "./links.js";
+import { cardTools } from "./card-menu.js";
+import { draftInput, topicName, writePill } from "./fields.js";
+import { BAD_WRITES, LIGHT_LABEL, QUEUES, agentName } from "./state.js";
 import type { Actions, Page, View, WriteView } from "./state.js";
 
 const SUMMARY_LABEL: Record<string, string> = {
@@ -59,40 +62,14 @@ function cardTimes(created: string | null, updated: string | null): Child {
   ];
 }
 
-/** A PR link, only for http(s) URLs: the text comes from a ledger and must not become a script link. */
+/** A PR link, only for http(s) URLs (links.ts): the text comes from a ledger and must not become a script link. */
 export function prLink(url: string | null): Child {
-  if (url === null) return null;
-  if (!/^https?:\/\//.test(url)) return url;
-  return h("a", { href: url, target: "_blank", rel: "noreferrer noopener" }, url);
-}
-
-export function topicName(view: View, topic: string | null): string {
-  return topic === null ? "未分類" : (view.topics[topic]?.name ?? topic);
+  return url === null ? null : linked(url);
 }
 
 export function topicLink(view: View, topic: string | null, actions: Actions): Child {
   if (topic === null) return h("span", { class: "pill" }, "未分類");
   return h("button", { class: "link", onclick: () => actions.open(topic) }, topicName(view, topic));
-}
-
-/** A text input whose content survives re-renders. */
-export function draftInput(
-  page: Page,
-  actions: Actions,
-  key: string,
-  placeholder: string,
-  onEnter?: () => void,
-): HTMLElement {
-  return h("input", {
-    type: "text",
-    "data-key": key,
-    placeholder,
-    value: page.drafts.get(key) ?? "",
-    oninput: (event) => actions.draft(key, (event.target as HTMLInputElement).value),
-    onkeydown: (event) => {
-      if ((event as KeyboardEvent).key === "Enter" && onEnter !== undefined) onEnter();
-    },
-  });
 }
 
 function writeRow(page: Page, actions: Actions, write: WriteView): Child {
@@ -102,7 +79,7 @@ function writeRow(page: Page, actions: Actions, write: WriteView): Child {
   return h(
     "div",
     { class: bad ? "wr bad" : "wr" },
-    h("span", { class: "pill" }, WRITE_LABEL[write.state] ?? write.state),
+    writePill(write),
     " ",
     write.text,
     write.state === "retrying"
@@ -192,7 +169,9 @@ function holdMeta(view: View, actions: Actions, hold: HoldView, showTopic: boole
     showTopic ? topicLink(view, hold.topic, actions) : null,
     h("span", { class: "pill" }, hold.home),
     cardTimes(hold.hold_set, null),
-    hold.live ? null : h("span", { class: "pill warn" }, `暫緩：${hold.deferred_reason ?? ""}`),
+    hold.live
+      ? null
+      : h("span", { class: "pill warn" }, linked(`暫緩：${hold.deferred_reason ?? ""}`)),
     hold.stale ? h("span", { class: "pill warn" }, "可能已過時") : null,
   );
 }
@@ -322,7 +301,7 @@ export function queuedRow(item: QueuedView): Child {
     "div",
     { class: "meta" },
     h("b", {}, item.task),
-    h("span", {}, item.title),
+    h("span", {}, linked(item.title)),
     h("span", { class: "pill" }, item.home),
     h("span", { class: "note" }, item.waiting === null ? "可以派" : item.waiting),
   );
@@ -383,14 +362,14 @@ function commandBlock(command: string): Child {
 
 /** One step of a card: its instruction, then the commands to copy for it. */
 function todoStep(step: NonNullable<TodoView["steps"]>[number]): Child {
-  return h("li", {}, h("div", {}, step.text), step.commands.map(commandBlock));
+  return h("li", {}, h("div", {}, linked(step.text)), step.commands.map(commandBlock));
 }
 
 const TODO_NOTE: Record<TodoView["state"], (reason: string) => Child> = {
   open: () => null,
   claimed: () => h("div", { class: "wr" }, `你已按做完了，等 ${agentName()} 驗證`),
-  rejected: (reason) => h("div", { class: "wr bad" }, `${agentName()} 驗證沒過：${reason}`),
-  obsolete: (reason) => h("div", { class: "wr" }, `${agentName()}：不再需要了。${reason}`),
+  rejected: (reason) => h("div", { class: "wr bad" }, linked(`${agentName()} 驗證沒過：${reason}`)),
+  obsolete: (reason) => h("div", { class: "wr" }, linked(`${agentName()}：不再需要了。${reason}`)),
   unknown: (word) => h("div", { class: "wr bad" }, `看板不認得這個項目的狀態：${word}`),
 };
 
@@ -453,23 +432,32 @@ export function todoCard(
   showTopic: boolean,
 ): Child {
   const key = `todo:${todo.task}`;
+  const subject = {
+    kind: "要你動手",
+    title: todo.title,
+    topic: todo.topic,
+    ids: [`項目 ${todo.task}`],
+  };
+  const tools = cardTools(page, view, actions, subject, true);
   return h(
     "div",
     { class: "card todo", "data-todo": todo.task, "data-key": `card:${key}` },
+    tools.buttons,
     h(
       "div",
       { class: "meta" },
       showTopic ? topicLink(view, todo.topic, actions) : null,
       cardTimes(todo.created_at, todo.updated_at),
     ),
-    h("b", {}, todo.title),
+    h("b", {}, linked(todo.title)),
     todoNote(todo),
-    h("div", {}, todo.what),
-    todo.guidance === "" ? null : h("div", { class: "guide" }, todo.guidance),
+    h("div", {}, linked(todo.what)),
+    todo.guidance === "" ? null : h("div", { class: "guide" }, linked(todo.guidance)),
     todo.commands.map(commandBlock),
     todo.steps === undefined ? null : h("ol", { class: "steps" }, todo.steps.map(todoStep)),
     todoButtons(actions, todo, key),
     todoConfirm(page, actions, key),
+    tools.panel,
   );
 }
 
@@ -492,12 +480,16 @@ export function holdCard(
       });
   };
   const askTyped = (): void => ask(page.drafts.get(draftKey) ?? "", "文字作答");
+  const ids = [`home ${hold.home}`, `task ${hold.task}`];
+  const subject = { kind: "決定", title: hold.title, topic: hold.topic, ids };
+  const tools = cardTools(page, view, actions, subject, false);
   return h(
     "div",
     { class: "card", "data-key": `card:${key}`, "data-hold": `${hold.home}/${hold.task}` },
+    tools.buttons,
     holdMeta(view, actions, hold, showTopic),
-    h("b", {}, hold.title),
-    h("pre", { class: "q" }, hold.question),
+    h("b", {}, linked(hold.title)),
+    h("pre", { class: "q" }, linked(hold.question)),
     h(
       "div",
       { class: "btns" },
@@ -515,6 +507,7 @@ export function holdCard(
       actions,
       (write) => write.kind === "answer" && write.home === hold.home && write.task === hold.task,
     ),
+    tools.panel,
   );
 }
 
@@ -528,7 +521,7 @@ export function questionRow(
     "div",
     { class: "row" },
     h("span", { class: "pill" }, `${agentName()} 處理中`),
-    h("span", { class: "grow" }, `${question.home}/${question.task}：${question.summary}`),
+    h("span", { class: "grow" }, linked(`${question.home}/${question.task}：${question.summary}`)),
     showTopic ? topicLink(view, question.topic, actions) : null,
   );
 }
@@ -543,41 +536,61 @@ function unstartedNote(agent: AgentView): string {
   return `${since}還沒開始第一輪，停太久就是卡在啟動畫面`;
 }
 
-export function agentRow(view: View, actions: Actions, agent: AgentView): Child {
+/** A worker's row; one with a topic has its card tools, their panels on a line of their own. */
+export function agentRow(page: Page, view: View, actions: Actions, agent: AgentView): Child {
+  const subject = {
+    kind: "工作",
+    title: null,
+    topic: agent.topic,
+    ids: [`home ${agent.home}`, `task ${agent.task}`],
+  };
+  const tools = cardTools(page, view, actions, subject, true);
   return h(
     "div",
-    { class: "row" },
+    { class: agent.topic === null ? "row" : "row tooled" },
     h("span", {}, light(agent)),
     h(
       "span",
       { class: "grow" },
       h("b", {}, agent.task),
       " ",
-      h("span", { class: "note" }, `${agent.state} ${agent.detail}`),
+      h("span", { class: "note" }, linked(`${agent.state} ${agent.detail}`)),
       agent.unstarted ? [" ", h("span", { class: "pill warn" }, unstartedNote(agent))] : null,
     ),
     h("span", { class: "pill" }, agent.home),
     agent.stale ? h("span", { class: "pill warn" }, "資料過期") : null,
     topicLink(view, agent.topic, actions),
+    tools.buttons,
+    tools.panel,
   );
 }
 
 export function summaryRow(
+  page: Page,
   view: View,
   actions: Actions,
   summary: SummaryView,
   showTopic: boolean,
 ): Child {
+  const subject = {
+    kind: "結果",
+    title: summary.text,
+    topic: summary.topic,
+    ids: [`home ${summary.home}`, `task ${summary.task}`],
+  };
+  const tools = cardTools(page, view, actions, subject, true);
   return h(
     "div",
     { class: summary.kind === "failed" ? "upd summary failed" : "upd summary" },
+    tools.buttons,
     h("span", { class: "t" }, when(summary.ts)),
     h("span", { class: "pill" }, SUMMARY_LABEL[summary.kind] ?? summary.kind),
     " ",
     showTopic ? [topicLink(view, summary.topic, actions), " "] : null,
     h("span", { class: "note" }, `${summary.home}/${summary.task}`),
-    h("div", {}, summary.text),
+    h("div", {}, linked(summary.text)),
     prLink(summary.pr),
+    tools.panel,
   );
 }
 
@@ -598,7 +611,7 @@ export function updateRow(update: UpdateView): Child {
     update.task === null
       ? null
       : h("span", { class: "note" }, `${update.home ?? ""}/${update.task} `),
-    [label, update.text].filter((part) => part !== "").join(" "),
+    linked([label, update.text].filter((part) => part !== "").join(" ")),
     update.pr === null ? null : [" ", prLink(update.pr)],
   );
 }
@@ -625,7 +638,7 @@ function closedRow(entry: ClosedEntry): Child {
       entry.task === null
         ? null
         : h("span", { class: "note" }, `${entry.home ?? ""}/${entry.task} `),
-      entry.text,
+      linked(entry.text),
     ),
     entry.records.map(updateRow),
   );

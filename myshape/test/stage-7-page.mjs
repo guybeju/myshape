@@ -200,6 +200,60 @@ async function handsOn(page) {
   await noFirstmate(page, "the home page after the items closed");
 }
 
+/** The message records the stub received whose text contains `words`. */
+const messagesWith = (words) => received().filter((entry) => entry.kind === "message" && entry.text.includes(words));
+
+/**
+ * C74: a web address on a card is a link to a new tab; ☰ opens a menu that
+ * Esc closes, and 需要更多資訊 reaches the stub as one message naming the
+ * card; ✎ sends typed words the same way; a press on a topic card's ☰ starts
+ * no drag. Ends on 待辦 with the card gone.
+ */
+async function cardTools(page) {
+  topic("todo", "add", "k4", "看報告", "--topic", "solo", "--do", "報告在 https://example.invalid/r/4。");
+  const card = `document.querySelector('[data-todo="k4"]')`;
+  await page.waitFor("the card with a link", `${card} !== null`, 15000);
+  const links = await page.evaluate(`JSON.stringify([...${card}.querySelectorAll("a")].map((a) => [a.getAttribute("href"), a.target, a.rel]))`);
+  if (links !== JSON.stringify([["https://example.invalid/r/4", "_blank", "noopener noreferrer"]]))
+    throw new Error(`the address on the card must be one link to a new tab, without the period: ${links}`);
+  await page.click('[data-todo="k4"] .card-tools button', "☰");
+  await page.waitFor("the card's menu", `${card}.querySelector(".card-menu") !== null`);
+  await noFirstmate(page, "a card's menu");
+  await page.evaluate(`${card}.querySelector(".card-menu button").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+  await page.waitFor("the menu closed by Esc", `${card}.querySelector(".card-menu") === null`);
+  await page.click('[data-todo="k4"] .card-tools button', "☰");
+  await page.waitFor("the card's menu again", `${card}.querySelector(".card-menu") !== null`);
+  await page.click('[data-todo="k4"] .card-menu button', "需要更多資訊");
+  for (let tries = 0; tries < 60 && messagesWith("「需要更多資訊」").length === 0; tries += 1) await sleep(150);
+  const asked = messagesWith("「需要更多資訊」");
+  if (asked.length !== 1 || asked[0].topic?.id !== "solo" || !asked[0].text.includes("要你動手卡「看報告」（議題「建置」，id solo，項目 k4）"))
+    throw new Error(`需要更多資訊 must reach the stub once, naming the card: ${JSON.stringify(asked)}`);
+  await page.waitFor("the request's state on the card", `${card}.querySelector(".wr")?.innerText.includes("需要更多資訊") === true`, 15000);
+  await page.click('[data-todo="k4"] .card-tools button', "✎");
+  await page.waitFor("the card's note box", `${card}.querySelector(".card-note input") !== null`);
+  await page.type('[data-todo="k4"] .card-note input', "先看第 2 頁");
+  await page.click('[data-todo="k4"] .card-note button', "送出");
+  for (let tries = 0; tries < 60 && messagesWith("先看第 2 頁").length === 0; tries += 1) await sleep(150);
+  const noted = messagesWith("先看第 2 頁");
+  if (noted.length !== 1 || noted[0].text !== "使用者在看板上對要你動手卡「看報告」（議題「建置」，id solo，項目 k4）寫了：先看第 2 頁")
+    throw new Error(`the typed note must reach the stub once, naming the card: ${JSON.stringify(noted)}`);
+  await noFirstmate(page, "a card's note box");
+  topic("todo", "done", "k4");
+  await page.waitFor("k4 gone", `${card} === null`, 15000);
+  await showTab(page, "佇列");
+  const dragged = await page.evaluate(`(() => {
+    const tool = document.querySelector(".topic .card-tools button");
+    const card = tool.closest(".topic");
+    tool.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    const start = new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: new DataTransfer() });
+    card.dispatchEvent(start);
+    tool.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+    return [start.defaultPrevented, document.querySelector(".topic.dragging") === null].join(",");
+  })()`);
+  if (dragged !== "true,true") throw new Error(`a press on a topic card's ☰ must start no drag: ${dragged}`);
+  await showTab(page, "待辦");
+}
+
 /** True when the offer to confirm a program is on screen right below the not-connected note. */
 const offerBelowNote = `${visible(".program-confirm")} && document.querySelector(".not-connected")?.nextElementSibling?.classList.contains("program-confirm") === true`;
 
@@ -335,6 +389,7 @@ async function connected(page) {
   if (answer?.task !== "h1" || answer?.answer !== "A") throw new Error(`the answer must reach the stub: ${JSON.stringify(answer)}`);
   await page.click("button.link", "回首頁");
   await handsOn(page);
+  await cardTools(page);
 
   // AT10.5: the service stopped, then back; a home that stops answering goes stale.
   topic("stop");

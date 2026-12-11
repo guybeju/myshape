@@ -131,7 +131,8 @@ export interface Actions {
   cancel: (key: string) => void;
   /** Says a hands-on item is done; the agent checks before it is closed. */
   claim: (task: string) => void;
-  message: (topic: string, key: string) => void;
+  /** Sends the draft at `key` to `topic`'s aggregator, as `wrap` words it when given. */
+  message: (topic: string, key: string, wrap?: (text: string) => string) => void;
   direct: (home: string, task: string, key: string) => void;
   tag: (home: string, task: string, topic: string) => void;
   resend: (write: WriteView) => void;

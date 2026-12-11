@@ -1,6 +1,8 @@
 import { h } from "./dom.js";
+import { draftInput } from "./fields.js";
+import { linked } from "./links.js";
 import { mergeConfirm, mergeMenu } from "./home.js";
-import { closedFold, closedTodoEntries, draftInput, holdCard, light, liveTodos, todoCard, queuedRow, questionRow, summaryRow, updateRow, when, writeRows, } from "./parts.js";
+import { closedFold, closedTodoEntries, holdCard, light, liveTodos, todoCard, queuedRow, questionRow, summaryRow, updateRow, when, writeRows, } from "./parts.js";
 import { QUEUE_LABEL, agentName } from "./state.js";
 import { topicTagEditor } from "./tags.js";
 import { topicSchedule } from "./schedule-parts.js";
@@ -19,7 +21,7 @@ function editable(page, actions, id, field, text) {
     const shape = EDITABLE[field];
     if (!page.editing.has(key)) {
         return [
-            h(shape.tag, { class: shape.class }, text),
+            h(shape.tag, { class: shape.class }, field === "goal" ? linked(text) : text),
             h("button", {
                 class: "link edit",
                 "aria-label": shape.label,
@@ -125,13 +127,13 @@ function decisions(page, view, actions, id) {
  * missing its summary shows; other ledger lines and summaries past the newest
  * MAX_UPDATES fold into 更早的更新.
  */
-function updateRows(view, actions, id) {
+function updateRows(page, view, actions, id) {
     const entries = [
         ...view.summaries
             .filter((summary) => summary.topic === id)
             .map((summary) => ({
             ts: summary.ts,
-            row: summaryRow(view, actions, summary, false),
+            row: summaryRow(page, view, actions, summary, false),
             record: false,
         })),
         ...view.updates
@@ -151,7 +153,7 @@ function updateRows(view, actions, id) {
 function updates(page, view, actions, id) {
     if (page.updatesOf !== id)
         return h("section", {}, h("h2", {}, "更新"), h("p", { class: "note" }, "更新載入中…"));
-    const { rows, older } = updateRows(view, actions, id);
+    const { rows, older } = updateRows(page, view, actions, id);
     const ledgerOff = view.homes
         .filter((home) => home.ledger_enabled === false)
         .map((home) => home.id);
@@ -166,7 +168,7 @@ function agentCard(page, actions, agent) {
     const send = () => actions.direct(agent.home, agent.task, key);
     return h("div", { class: "card" }, h("div", { class: "meta" }, h("span", {}, light(agent)), h("b", {}, agent.task), h("span", { class: "pill" }, agent.home), agent.updated_at === null
         ? null
-        : h("span", { class: "note" }, `最後更新 ${when(agent.updated_at)}`), agent.stale ? h("span", { class: "pill warn" }, "資料過期") : null), h("div", { class: "note" }, `${agent.state} ${agent.detail}`), h("div", { class: "btns" }, draftInput(page, actions, key, "只給這個 agent 的訊息", send), h("button", { onclick: send }, agent.home === "main" ? "直送" : `經 ${agent.home} 轉達`)), agent.home === "main"
+        : h("span", { class: "note" }, `最後更新 ${when(agent.updated_at)}`), agent.stale ? h("span", { class: "pill warn" }, "資料過期") : null), h("div", { class: "note" }, linked(`${agent.state} ${agent.detail}`)), h("div", { class: "btns" }, draftInput(page, actions, key, "只給這個 agent 的訊息", send), h("button", { onclick: send }, agent.home === "main" ? "直送" : `經 ${agent.home} 轉達`)), agent.home === "main"
         ? null
         : h("div", { class: "note" }, `「已送達」只代表訊息到了轉達的 ${agent.home}，它再轉給這個 agent 可能還要一點時間。`), writeRows(page, actions, (write) => write.kind === "direct" && write.home === agent.home && write.task === agent.task));
 }

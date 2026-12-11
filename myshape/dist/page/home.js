@@ -1,5 +1,7 @@
 import { h, hold as holdChildren } from "./dom.js";
-import { agentRow, closedFold, closedTodoEntries, fileMenu, holdCard, queuedRow, questionRow, summaryRow, topicLink, topicName, untaggedQueued, } from "./parts.js";
+import { linked } from "./links.js";
+import { agentRow, closedFold, closedTodoEntries, fileMenu, holdCard, queuedRow, questionRow, summaryRow, topicLink, untaggedQueued, } from "./parts.js";
+import { topicName } from "./fields.js";
 import { QUEUES, QUEUE_LABEL } from "./state.js";
 import { TABS, isShown, resolveFilter, shownTopics } from "./filter.js";
 import { ORDER_LABEL } from "./sort.js";
@@ -64,17 +66,17 @@ function summariesOf(view, agents) {
  * finished work that never got one: it waits for nothing. A decision with no
  * topic is on 待辦, in 等你決定 or 之後再決定.
  */
-function unsorted(view, actions) {
+function unsorted(page, view, actions) {
     const { open, finished } = untaggedAgents(view);
-    return section("未分類", open.map((agent) => unsortedRow(view, actions, agent)), summariesOf(view, open).map((summary) => summaryRow(view, actions, summary, false)), view.questions
+    return section("未分類", open.map((agent) => unsortedRow(view, actions, agent)), summariesOf(view, open).map((summary) => summaryRow(page, view, actions, summary, false)), view.questions
         .filter((question) => question.topic === null)
-        .map((question) => questionRow(view, actions, question, false)), untaggedList(view), finishedList(view, actions, finished));
+        .map((question) => questionRow(view, actions, question, false)), untaggedList(view), finishedList(page, view, actions, finished));
 }
 /** Finished work with no topic, folded: kept so its history can still be filed under a topic. */
-function finishedList(view, actions, agents) {
+function finishedList(page, view, actions, agents) {
     if (agents.length === 0)
         return null;
-    return h("details", { "data-key": "finished:untagged" }, h("summary", {}, `已結束、沒標議題 ${agents.length}`), agents.map((agent) => unsortedRow(view, actions, agent)), summariesOf(view, agents).map((summary) => summaryRow(view, actions, summary, false)));
+    return h("details", { "data-key": "finished:untagged" }, h("summary", {}, `已結束、沒標議題 ${agents.length}`), agents.map((agent) => unsortedRow(view, actions, agent)), summariesOf(view, agents).map((summary) => summaryRow(page, view, actions, summary, false)));
 }
 /** Queued work nobody gave a topic, folded: it is there to be noticed, not to crowd the page. */
 function untaggedList(view) {
@@ -147,24 +149,24 @@ function laterNote(actions, count) {
     return h("p", { class: "note" }, `延後的決定 ${count} 個，列在`, h("button", { class: "link", onclick: () => actions.setTab("wait") }, "「待辦」分頁"), "最下面的「之後再決定」");
 }
 /** 動態: what came back and what is under way; no decision card, those are all on 待辦. */
-export function activityPart(view, actions, shown) {
+export function activityPart(page, view, actions, shown) {
     const active = ["working", "stuck", "unknown", "decide"];
     const mine = (items) => items.filter((item) => isShown(shown, item.topic));
     return [
         section("最近的結果", mine(view.summaries)
             .slice(0, RECENT_SUMMARIES)
-            .map((summary) => summaryRow(view, actions, summary, true))),
+            .map((summary) => summaryRow(page, view, actions, summary, true))),
         section("進行中", mine(view.agents)
             .filter((agent) => agent.topic !== null && active.includes(agent.light))
-            .map((agent) => agentRow(view, actions, agent))),
+            .map((agent) => agentRow(page, view, actions, agent))),
         section("排定的", queueTopics(view, "later", shown).map((id) => h("div", { class: "row" }, topicLink(view, id, actions), h("span", { class: "note" }, `${QUEUE_LABEL.later}，不自動開工`))), laterNote(actions, laterHolds(view, (topic) => isShown(shown, topic)).length)),
-        shown === null ? unsorted(view, actions) : null,
+        shown === null ? unsorted(page, view, actions) : null,
     ];
 }
 /** The archived topics the filter shows, folded; each can be reopened into 一般. */
 function archivedBox(view, actions, shown) {
     const archived = Object.entries(view.topics).filter(([id, topic]) => topic.status === "archived" && isShown(shown, id));
-    return h("details", { "data-key": "archived" }, h("summary", {}, `已封存 ${archived.length}`), archived.map(([id, topic]) => h("div", { class: "card" }, h("button", { class: "link", onclick: () => actions.open(id) }, topic.name), h("div", { class: "goal" }, topic.goal), h("div", { class: "btns" }, h("button", { onclick: () => actions.topic("reopen", { id }) }, "重開（放「一般」）")))));
+    return h("details", { "data-key": "archived" }, h("summary", {}, `已封存 ${archived.length}`), archived.map(([id, topic]) => h("div", { class: "card" }, h("button", { class: "link", onclick: () => actions.open(id) }, topic.name), h("div", { class: "goal" }, linked(topic.goal)), h("div", { class: "btns" }, h("button", { onclick: () => actions.topic("reopen", { id }) }, "重開（放「一般」）")))));
 }
 /**
  * 更多: the settings and 已封存. The programs waiting for the captain's
@@ -224,7 +226,7 @@ const PANE_PARTS = {
     wait: waitPart,
     queue: queuePart,
     schedules: schedulesPart,
-    activity: (_page, view, actions, shown) => activityPart(view, actions, shown),
+    activity: (page, view, actions, shown) => activityPart(page, view, actions, shown),
     more: morePart,
 };
 /** What a tab's pane holds. */

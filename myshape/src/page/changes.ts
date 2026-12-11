@@ -75,8 +75,8 @@ export class Changes {
     void this.post("todos/claim", { task });
   }
 
-  message(topic: string, key: string): void {
-    void this.sendDraft("messages", { topic }, key);
+  message(topic: string, key: string, wrap?: (text: string) => string): void {
+    void this.sendDraft("messages", { topic }, key, wrap);
   }
 
   direct(home: string, task: string, key: string): void {
@@ -140,13 +140,21 @@ export class Changes {
     return reply.status === 200 ? reply.data : null;
   }
 
-  /** Sends the draft at `key`; its box empties at once, and gets the text back if the board refuses it. */
-  private async sendDraft(path: string, body: Record<string, unknown>, key: string): Promise<void> {
+  /**
+   * Sends the draft at `key`, as `wrap` words it; its box empties at once,
+   * and gets the text back if the board refuses it.
+   */
+  private async sendDraft(
+    path: string,
+    body: Record<string, unknown>,
+    key: string,
+    wrap: (text: string) => string = (text) => text,
+  ): Promise<void> {
     const { page, screen } = this.context;
     const text = page.drafts.get(key);
     if (text === undefined || text.trim() === "") return;
     page.drafts.delete(key);
-    if ((await this.post(path, { ...body, text })) === null && !page.drafts.has(key)) {
+    if ((await this.post(path, { ...body, text: wrap(text) })) === null && !page.drafts.has(key)) {
       page.drafts.set(key, text);
       screen.draw();
     }

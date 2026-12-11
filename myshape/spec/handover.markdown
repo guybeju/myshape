@@ -116,6 +116,7 @@ trash "$H"                                        # 再把暫時的 home 丟進�
 | C71 | 完成：「待辦」每張等你的卡可以延後 1 天或 3 天，延後的列在「已延後」、不算進數字、到時自己回來；看板存在只有頁面寫的 `snoozes.json`、放進頁面的 `GET /api/state`，從不交給 aggregator；同步進 `carry` 在下一步（FORK-SETUP 第 7 節退版那一段補一行 `snoozes.json`） | 這一條進 `carry` 的 PR |
 | C72 | 完成：確認程式的說明緊接在「沒有接上 aggregator」那一行下面，首頁每一個分頁與議題頁都看得到，「更多」不再有它與紅點；「排程」分頁鈕帶等你按啟用的紅色數字（不算已封存議題的；和「待辦」的一樣不受篩選影響，篩掉的寫在「這個篩選之外還有」），等你按啟用的卡上有「啟用」鈕；同步進 `carry` 在下一步 | 這一條進 `carry` 的 PR |
 | C73 | 完成：看板在原生 Windows 的 Git Bash 上跑：`myshape.sh` 經 named pipe 連服務，名稱來自每次啟動換新的 `pipe-key`，`health` 要用它回 `nonce` 的 HMAC，驗不過的 client 不理；不查擁有者與權限位元，換成每一支程式都要確認、只收 `.exe` 與 JavaScript、完整路徑只認磁碟機代號開頭的；`.gitattributes` 讓 clone 是 LF；已知限制在第 4 節；同步進 `carry` 在下一步 | guybeju/myshape#68 |
+| C74 | 完成：卡上的網址是在新分頁開的連結；有議題的卡右上角有 ☰（「需要更多資訊」「還要做嗎？」各送一則 `message`，句子在 contracts 第 7.1 節；「改議題優先順序」送拖曳的那個 `move`）與 ✎（打的字送一則 `message`，決定用自己的作答框所以沒有）；沒有議題的卡沒有這兩個鈕（`message` 要有議題，要不要讓它們也能送由使用者另外決定）；沒有新的寫入種類、沒有改規則範本；同步進 `carry` 在下一步（FORK-SETUP 不用改） | 這一條進 `carry` 的 PR |
 
 C19 在 2026-11-18 改定：作答時送 `done` 還是 `release`，照開 hold 時記下的處理方式，卡片只剩一個送出鈕（見 C19）。
 
@@ -182,7 +183,7 @@ C19 在 2026-11-18 改定：作答時送 `done` 還是 `release`，照開 hold �
 
 - 看板給程式的環境只有五個名稱（contracts 第 7 節）；框架的指令改成需要別的環境變數時，測試裡的替身拿不到也看不出來，真的 home 上那個指令才會壞。要加名稱就加在 `myshape/src/commands.ts` 的那張表。
 - `fm-board.sh deliver` 跑的四支框架指令（`fm-inbox.sh`、`fm-send.sh`、`fm-on.sh`、`fm-captain-hold.sh answers`）在測試裡是替身。框架改了它們的輸出或 exit code，測試不會失敗。細節與每一項對應的測試在 [adapter](../../fm-board/spec/adapter.markdown) 第 7 節。
-- 進入點 `board-server.ts`、`board-client.ts` 與頁面的 `src/page/board.ts` 沒有單元測試，由 Bash 與瀏覽器的整合測試覆蓋；CRAP 與 mutation 的關卡管函式庫模組與頁面的 controller（`src/page/controller.ts` 與它接起來的 `polling.ts`、`drawn-changes.ts`、`changes.ts`、`two-step.ts`、`navigation.ts`、`page-controls.ts`），`src/page/` 其他的檔還不在關卡內（C28）。
+- 進入點 `board-server.ts`、`board-client.ts` 與頁面的 `src/page/board.ts` 沒有單元測試，由 Bash 與瀏覽器的整合測試覆蓋；CRAP 與 mutation 的關卡管函式庫模組與頁面的 controller（`src/page/controller.ts` 與它接起來的 `polling.ts`、`drawn-changes.ts`、`changes.ts`、`two-step.ts`、`navigation.ts`、`page-controls.ts`）與卡上的 `links.ts`、`card-menu.ts`、`fields.ts`（C74），`src/page/` 其他的檔還不在關卡內（C28）。
 - 窄視窗與深色的版面，`stage-7-page.sh` 只量東西有沒有超出 390 px 的視窗、深色的背景是不是深的、有沒有留著白底，看不出好不好看；觸控尺寸（`pointer: coarse`）沒有自動測試。
 - 底部分頁、分段鈕與「更多」只有 `stage-7-page` 在 390 px 下的兩輪（沒有接上、遠端名稱）走過；底部分頁上方的「用量」那一行由 `stage-7-layout.mjs` 在 390 px 量位置與寬度。遠端名稱那一輪經 `test/kit/serve-stand-in.mjs` 這個替身打開頁面，不是真的 `tailscale serve`。
 - 頁面的速度：`src/page/speed.test.ts` 在一個忙的看板那麼大的資料上（7 個 home、119 個排隊項目、94 個議題、2,852 筆更新）量每一個控制項與每一次更新，用的是假的 DOM，主機負載超過 8 時不檢查時間；Chrome 裡的排版與繪製沒有自動測試，只在 guybeju/myshape#77 手動量過。

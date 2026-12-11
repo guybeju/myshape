@@ -8,6 +8,8 @@ import type { Queue } from "#board/topics.js";
 import type { AgentView } from "#board/view.js";
 import { h } from "./dom.js";
 import type { Child } from "./dom.js";
+import { linked } from "./links.js";
+import { cardTools } from "./card-menu.js";
 import { liveTodos, needsCaptain } from "./parts.js";
 import { BAD_WRITES, LIGHT_LABEL, QUEUES, QUEUE_LABEL } from "./state.js";
 import type { Actions, Page, View } from "./state.js";
@@ -39,7 +41,7 @@ function matchedFields(shown: Shown, id: string): Child {
 
 /** The topic's goal under its name, cut to two lines by board.css and whole on hover; none when empty. */
 function subtitle(goal: string): Child {
-  return goal.trim() === "" ? null : h("div", { class: "goal sub", title: goal }, goal);
+  return goal.trim() === "" ? null : h("div", { class: "goal sub", title: goal }, linked(goal));
 }
 
 function topicMeta(view: View, id: string, proposed: boolean): Child {
@@ -64,19 +66,34 @@ function topicMeta(view: View, id: string, proposed: boolean): Child {
 }
 
 /** A topic's card in a lane: its name, its goal as the subtitle, its counts and hashtags. */
-export function topicCard(view: View, actions: Actions, id: string, shown: Shown): Child {
+export function topicCard(
+  page: Page,
+  view: View,
+  actions: Actions,
+  id: string,
+  shown: Shown,
+): Child {
   const topic = view.topics[id];
   if (topic === undefined) return null;
+  const tools = cardTools(
+    page,
+    view,
+    actions,
+    { kind: "議題", title: null, topic: id, ids: [] },
+    true,
+  );
   return h(
     "div",
     { class: "card topic", draggable: "true", "data-topic": id, "data-key": `topic:${id}` },
     // Shown on a touch screen only: a long press on it drags the card (board.ts, touch.ts).
     h("span", { class: "handle", role: "img", "aria-label": "按住拖曳" }, "⠿"),
+    tools.buttons,
     h("button", { class: "link name", onclick: () => actions.open(id) }, topic.name),
     subtitle(topic.goal),
     topicMeta(view, id, topic.close_reason !== null),
     topicChips(view, id),
     matchedFields(shown, id),
+    tools.panel,
   );
 }
 
@@ -106,13 +123,8 @@ function scheduledNote(view: View, actions: Actions, shown: Shown): Child {
  * is on and `data-by-time` whether the cards are listed by creation time,
  * which the drop reads.
  */
-function queueBox(
-  view: View,
-  actions: Actions,
-  queue: Queue,
-  shown: Shown,
-  order: CardOrder,
-): Child {
+function queueBox(page: Page, view: View, actions: Actions, queue: Queue, shown: Shown): Child {
+  const order = cardOrder(page, view.hashtags.views);
   const createdAt = (id: string): string | undefined => view.topics[id]?.created_at;
   const listed = sortCards(queueTopics(view, queue, shown), order, createdAt);
   const unlisted = view.queues[queue].length - listed.length;
@@ -130,7 +142,7 @@ function queueBox(
     h(
       "div",
       { class: "list" },
-      listed.map((id) => topicCard(view, actions, id, shown)),
+      listed.map((id) => topicCard(page, view, actions, id, shown)),
       h("div", { class: "empty" }, dropHint(listed.length, unlisted, shown !== null, byTime)),
     ),
   );
@@ -186,7 +198,7 @@ export function queuePart(page: Page, view: View, actions: Actions, shown: Shown
         h(
           "div",
           { class: "lane", "data-lane": queue },
-          queueBox(view, actions, queue, shown, order),
+          queueBox(page, view, actions, queue, shown),
         ),
       ),
     ),

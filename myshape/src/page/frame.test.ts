@@ -399,24 +399,24 @@ describe("the 排程 tab's line and list", () => {
       send,
     } as unknown as Actions);
     expect(textOf(waiting!)).toContain("等你按啟用");
-    expect(buttons(waiting!).map(textOf)).toEqual(["Weekly", "啟用（並把它標成看過）"]);
+    expect(buttons(waiting!).map(textOf)).toEqual(["☰", "✎", "Weekly", "啟用（並把它標成看過）"]);
     buttons(waiting!)
       .find((button) => textOf(button) === "啟用（並把它標成看過）")
       ?.click();
     expect(send).toHaveBeenCalledWith("schedules/seen", {});
-    expect(buttons(other!).map(textOf)).toEqual(["Parked"]);
+    expect(buttons(other!).map(textOf)).toEqual(["☰", "✎", "Parked"]);
     expect(byClass(other!, "btns")).toEqual([]);
   });
 
   it("says 啟用 enables every waiting schedule, an archived topic's too, which has no card", () => {
     const both = scheduleCards(["weekly", "parked"], ["weekly", "parked"]);
     for (const card of both)
-      expect(buttons(card).map(textOf).slice(1)).toEqual([
+      expect(buttons(card).map(textOf).slice(3)).toEqual([
         "啟用（aggregator 建的 2 筆新排程會一起啟用，並標成看過）",
       ]);
     const archived = scheduleCards(["weekly", "old"], ["weekly", "old"]);
     expect(archived.map((card) => card.getAttribute("data-schedule"))).toEqual(["weekly"]);
-    expect(buttons(archived[0]!).map(textOf).slice(1)).toEqual([
+    expect(buttons(archived[0]!).map(textOf).slice(3)).toEqual([
       "啟用（aggregator 建的 2 筆新排程會一起啟用，並標成看過）",
     ]);
   });

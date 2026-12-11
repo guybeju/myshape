@@ -6,6 +6,7 @@ import type { CardOrder } from "#board/hashtags.js";
 import type { AgentView, HoldView, SummaryView } from "#board/view.js";
 import { h, hold as holdChildren } from "./dom.js";
 import type { Child } from "./dom.js";
+import { linked } from "./links.js";
 import {
   agentRow,
   closedFold,
@@ -16,9 +17,9 @@ import {
   questionRow,
   summaryRow,
   topicLink,
-  topicName,
   untaggedQueued,
 } from "./parts.js";
+import { topicName } from "./fields.js";
 import { QUEUES, QUEUE_LABEL } from "./state.js";
 import type { Actions, Page, View } from "./state.js";
 import { TABS, isShown, resolveFilter, shownTopics } from "./filter.js";
@@ -137,29 +138,29 @@ function summariesOf(view: View, agents: AgentView[]): SummaryView[] {
  * finished work that never got one: it waits for nothing. A decision with no
  * topic is on 待辦, in 等你決定 or 之後再決定.
  */
-function unsorted(view: View, actions: Actions): Child {
+function unsorted(page: Page, view: View, actions: Actions): Child {
   const { open, finished } = untaggedAgents(view);
   return section(
     "未分類",
     open.map((agent) => unsortedRow(view, actions, agent)),
-    summariesOf(view, open).map((summary) => summaryRow(view, actions, summary, false)),
+    summariesOf(view, open).map((summary) => summaryRow(page, view, actions, summary, false)),
     view.questions
       .filter((question) => question.topic === null)
       .map((question) => questionRow(view, actions, question, false)),
     untaggedList(view),
-    finishedList(view, actions, finished),
+    finishedList(page, view, actions, finished),
   );
 }
 
 /** Finished work with no topic, folded: kept so its history can still be filed under a topic. */
-function finishedList(view: View, actions: Actions, agents: AgentView[]): Child {
+function finishedList(page: Page, view: View, actions: Actions, agents: AgentView[]): Child {
   if (agents.length === 0) return null;
   return h(
     "details",
     { "data-key": "finished:untagged" },
     h("summary", {}, `已結束、沒標議題 ${agents.length}`),
     agents.map((agent) => unsortedRow(view, actions, agent)),
-    summariesOf(view, agents).map((summary) => summaryRow(view, actions, summary, false)),
+    summariesOf(view, agents).map((summary) => summaryRow(page, view, actions, summary, false)),
   );
 }
 
@@ -304,7 +305,7 @@ function laterNote(actions: Actions, count: number): Child {
 }
 
 /** 動態: what came back and what is under way; no decision card, those are all on 待辦. */
-export function activityPart(view: View, actions: Actions, shown: Shown): Child {
+export function activityPart(page: Page, view: View, actions: Actions, shown: Shown): Child {
   const active = ["working", "stuck", "unknown", "decide"];
   const mine = <T extends { topic: string | null }>(items: T[]): T[] =>
     items.filter((item) => isShown(shown, item.topic));
@@ -313,13 +314,13 @@ export function activityPart(view: View, actions: Actions, shown: Shown): Child 
       "最近的結果",
       mine(view.summaries)
         .slice(0, RECENT_SUMMARIES)
-        .map((summary) => summaryRow(view, actions, summary, true)),
+        .map((summary) => summaryRow(page, view, actions, summary, true)),
     ),
     section(
       "進行中",
       mine(view.agents)
         .filter((agent) => agent.topic !== null && active.includes(agent.light))
-        .map((agent) => agentRow(view, actions, agent)),
+        .map((agent) => agentRow(page, view, actions, agent)),
     ),
     section(
       "排定的",
@@ -333,7 +334,7 @@ export function activityPart(view: View, actions: Actions, shown: Shown): Child 
       ),
       laterNote(actions, laterHolds(view, (topic) => isShown(shown, topic)).length),
     ),
-    shown === null ? unsorted(view, actions) : null,
+    shown === null ? unsorted(page, view, actions) : null,
   ];
 }
 
@@ -351,7 +352,7 @@ function archivedBox(view: View, actions: Actions, shown: Shown): Child {
         "div",
         { class: "card" },
         h("button", { class: "link", onclick: () => actions.open(id) }, topic.name),
-        h("div", { class: "goal" }, topic.goal),
+        h("div", { class: "goal" }, linked(topic.goal)),
         h(
           "div",
           { class: "btns" },
@@ -436,7 +437,7 @@ const PANE_PARTS: Record<Tab, (page: Page, view: View, actions: Actions, shown: 
   wait: waitPart,
   queue: queuePart,
   schedules: schedulesPart,
-  activity: (_page, view, actions, shown) => activityPart(view, actions, shown),
+  activity: (page, view, actions, shown) => activityPart(page, view, actions, shown),
   more: morePart,
 };
 

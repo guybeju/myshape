@@ -215,7 +215,30 @@ function endDrag(): void {
   render();
 }
 
+/**
+ * Whether the press now down began on a card's tools (card-menu.ts): a
+ * drag's start names the card, not the button or box it began on, so the
+ * press tells. A press there moves no card.
+ */
+let pressOnTools = false;
+app.addEventListener(
+  "pointerdown",
+  (event) => {
+    pressOnTools =
+      (event.target as Element).closest(".card-tools, .card-menu, .card-note") !== null;
+  },
+  true,
+);
+for (const type of ["pointerup", "pointercancel"])
+  app.addEventListener(type, () => {
+    pressOnTools = false;
+  });
+
 app.addEventListener("dragstart", (event) => {
+  if (pressOnTools) {
+    event.preventDefault();
+    return;
+  }
   const card = topicCardAt(event);
   const start = card === null ? null : slotOf(card);
   if (card === null || start === null || event.dataTransfer === null) return;

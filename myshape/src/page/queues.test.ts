@@ -256,9 +256,14 @@ describe("the 佇列 tab under a filter", () => {
 
   it("shows no matched line for a topic the keyword did not match in, or that the filter does not name", () => {
     expect(
-      byClass(topicCard(board(), actions, "billing", new Map([["billing", []]])), "matched"),
+      byClass(
+        topicCard(page(), board(), actions, "billing", new Map([["billing", []]])),
+        "matched",
+      ),
     ).toEqual([]);
-    expect(byClass(topicCard(board(), actions, "billing", new Map()), "matched")).toEqual([]);
+    expect(byClass(topicCard(page(), board(), actions, "billing", new Map()), "matched")).toEqual(
+      [],
+    );
   });
 
   it("skips a queued id the board has no topic for, in any order", () => {
@@ -279,7 +284,7 @@ describe("a topic card in a lane", () => {
     vi.unstubAllGlobals();
   });
 
-  const card = (id: string): Child => topicCard(board(), actions, id, null);
+  const card = (id: string): Child => topicCard(page(), board(), actions, id, null);
 
   it("shows the goal under the name as a two-line subtitle with the whole goal as its title", () => {
     const all = card("billing");
@@ -290,6 +295,7 @@ describe("a topic card in a lane", () => {
     const children = (all as unknown as FakeElement).childNodes as FakeElement[];
     expect(children.map((child) => child.className)).toEqual([
       "handle",
+      "card-tools",
       "link name",
       "goal sub",
       "meta",
@@ -300,7 +306,7 @@ describe("a topic card in a lane", () => {
     expect(byClass(card("blank"), "sub")).toEqual([]);
     const board2 = board();
     board2.topics["login"] = topic("Login", "") as View["topics"][string];
-    expect(byClass(topicCard(board2, actions, "login", null), "sub")).toEqual([]);
+    expect(byClass(topicCard(page(), board2, actions, "login", null), "sub")).toEqual([]);
   });
 
   it("counts the topic's agents by light, its queued work, what waits on the captain and what did not arrive", () => {
@@ -331,7 +337,7 @@ describe("a topic card in a lane", () => {
         { topic: "billing", state: "undelivered" },
       ],
     });
-    const [meta] = byClass(topicCard(view, actions, "login", null), "meta");
+    const [meta] = byClass(topicCard(page(), view, actions, "login", null), "meta");
     const parts = (meta!.childNodes as FakeElement[]).map((entry) => [
       entry.className,
       textOf(entry),
@@ -352,10 +358,10 @@ describe("a topic card in a lane", () => {
   it("marks a close proposal, and shows nothing for a topic the board does not have", () => {
     const view = board();
     view.topics["login"] = topic("Login", "g", { close_reason: "done" }) as View["topics"][string];
-    const pills = byClass(topicCard(view, actions, "login", null), "pill", "warn");
+    const pills = byClass(topicCard(page(), view, actions, "login", null), "pill", "warn");
     expect(pills.map(textOf)).toEqual(["提議關閉"]);
     const [meta] = byClass(card("login"), "meta");
     expect(meta!.childNodes.map(textOf)).toEqual(["0 個 agent"]);
-    expect(topicCard(board(), actions, "gone", null)).toBeNull();
+    expect(topicCard(page(), board(), actions, "gone", null)).toBeNull();
   });
 });
