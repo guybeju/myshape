@@ -17,6 +17,7 @@
 | [drag-under-filter](drag-under-filter.markdown) | 設計紀錄：篩選中拖曳議題怎麼排 |
 | [card-sort](card-sort.markdown) | 設計紀錄：「佇列」分頁與「待辦」的卡片照優先順序或建立時間排列，與這時候拖曳怎麼算 |
 | [status-metrics](status-metrics.markdown) | 設計紀錄：aggregator 在回報裡帶的狀態數字（用量面板），看板只顯示 |
+| [machines](machines.markdown) | 設計紀錄：「機器」分頁，aggregator 在主 home 的回報裡帶的每台機器的資源，看板只顯示 |
 | [stage-6-rules](stage-6-rules.markdown) | 第六段：`install-rules` 與規則範本 |
 | [rollout](../../fm-board/spec/rollout.markdown) | 上線的前提與步驟（fork 這一側的，放在 `fm-board/spec/`） |
 | [verification](verification.markdown) | 哪些事實測過、哪些只讀過原始碼、哪些還沒驗 |
