@@ -28,7 +28,8 @@ export const LIVE = {
   updatesPerTask: 11,
 };
 
-const NOW = Date.parse("2026-12-10T08:00:00Z");
+/** The board's clock when the view was read; its snoozes last a day from here. */
+export const NOW = Date.parse("2026-12-10T08:00:00Z");
 /** Every SNOOZE_EVERY-th card of 待辦 is put off for a day, so 已延後 holds cards too. */
 const SNOOZE_EVERY = 10;
 const DAY_MS = 86_400_000;
