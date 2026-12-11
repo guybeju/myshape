@@ -1273,6 +1273,16 @@ describe("updates and summaries", () => {
     });
   });
 
+  it("takes the task's last PR line in ledger order when the ledger is out of time order", () => {
+    const events: JournalEvent[] = [
+      ledger("t", "task.pr_ready", day(4), { pr: "https://x/pull/3" }),
+      ledger("t", "task.merged", day(2), { pr: "https://x/pull/4" }),
+    ];
+    const summary: Summary = { ts: day(5), home: "main", task: "t", kind: "ready", text: "r" };
+    const view = buildView(input({ homes, events, summaries: [summary] }));
+    expect(view.summaries.map((entry) => entry.pr)).toEqual(["https://x/pull/4"]);
+  });
+
   it("links a ready or landed summary to the task's latest PR at that time", () => {
     const events: JournalEvent[] = [
       ledger("t", "task.pr_ready", day(2), { pr: "https://x/pull/1" }),

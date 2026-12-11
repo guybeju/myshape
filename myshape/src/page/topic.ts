@@ -262,7 +262,9 @@ function updateRows(view: View, actions: Actions, id: string): { rows: Entry[]; 
   return { rows: sorted.filter((entry) => !folded.has(entry)), older };
 }
 
-function updates(view: View, actions: Actions, id: string): Child {
+function updates(page: Page, view: View, actions: Actions, id: string): Child {
+  if (page.updatesOf !== id)
+    return h("section", {}, h("h2", {}, "更新"), h("p", { class: "note" }, "更新載入中…"));
   const { rows, older } = updateRows(view, actions, id);
   const ledgerOff = view.homes
     .filter((home) => home.ledger_enabled === false)
@@ -365,7 +367,7 @@ export function topicPage(page: Page, view: View, actions: Actions, id: string):
       topicSchedule(page, view, actions, id),
       handsOn(page, view, actions, id),
       decisions(page, view, actions, id),
-      updates(view, actions, id),
+      updates(page, view, actions, id),
       h(
         "section",
         {},

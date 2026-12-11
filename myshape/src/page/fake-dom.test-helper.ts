@@ -5,29 +5,94 @@ import { vi } from "vitest";
 
 export class FakeNode {
   readonly childNodes: FakeNode[] = [];
+  parentNode: FakeNode | null = null;
+  /** Set on the node that stands for the page's document; every node under it is connected. */
+  isDocument = false;
+  get isConnected(): boolean {
+    return this.isDocument || (this.parentNode?.isConnected ?? false);
+  }
+  contains(other: FakeNode): boolean {
+    for (let node: FakeNode | null = other; node !== null; node = node.parentNode) {
+      if (node === this) return true;
+    }
+    return false;
+  }
+  get lastChild(): FakeNode | null {
+    return this.childNodes.at(-1) ?? null;
+  }
+  /** How many times a node left this one, so a test can tell a kept node was never taken out. */
+  removals = 0;
+  private detach(child: FakeNode): void {
+    const parent = child.parentNode;
+    if (parent === null) return;
+    // As in a browser, an element that leaves the page takes the focus with it.
+    const page = globalThis.document as unknown as { activeElement?: FakeNode | null } | undefined;
+    const focused = page?.activeElement ?? null;
+    if (focused !== null && child.contains(focused) && page !== undefined)
+      page.activeElement = null;
+    parent.childNodes.splice(parent.childNodes.indexOf(child), 1);
+    parent.removals += 1;
+    child.parentNode = null;
+  }
   appendChild(child: FakeNode): FakeNode {
-    this.childNodes.push(child);
+    return this.insertBefore(child, null);
+  }
+  insertBefore(child: FakeNode, before: FakeNode | null): FakeNode {
+    this.detach(child);
+    const at = before === null ? this.childNodes.length : this.childNodes.indexOf(before);
+    this.childNodes.splice(at, 0, child);
+    child.parentNode = this;
+    return child;
+  }
+  replaceChild(child: FakeNode, old: FakeNode): FakeNode {
+    this.insertBefore(child, old);
+    this.detach(old);
+    return old;
+  }
+  removeChild(child: FakeNode): FakeNode {
+    this.detach(child);
     return child;
   }
 }
 
 export class FakeText extends FakeNode {
-  constructor(readonly data: string) {
+  readonly nodeType = 3;
+  constructor(public data: string) {
     super();
   }
 }
 
+export class FakeComment extends FakeNode {
+  readonly nodeType = 8;
+}
+
 export class FakeElement extends FakeNode {
-  className = "";
+  readonly nodeType = 1;
   readonly attributes = new Map<string, string>();
   constructor(readonly tagName: string) {
     super();
+  }
+  /** The class attribute, as a real element reflects it. */
+  get className(): string {
+    return this.attributes.get("class") ?? "";
+  }
+  set className(value: string) {
+    this.attributes.set("class", value);
   }
   setAttribute(name: string, value: string): void {
     this.attributes.set(name, value);
   }
   getAttribute(name: string): string | null {
     return this.attributes.get(name) ?? null;
+  }
+  hasAttribute(name: string): boolean {
+    return this.attributes.has(name);
+  }
+  removeAttribute(name: string): void {
+    this.attributes.delete(name);
+  }
+  getAttributeNames(): string[] {
+    return [...this.attributes.keys()];
   }
   readonly listeners = new Map<string, (event: unknown) => void>();
   addEventListener(name: string, listener: (event: unknown) => void): void {
@@ -37,14 +102,56 @@ export class FakeElement extends FakeNode {
   click(): void {
     this.listeners.get("click")?.({ target: this });
   }
+  /** A box's selection, as setSelectionRange left it. */
+  selectionStart: number | null = null;
+  selectionEnd: number | null = null;
+  setSelectionRange(start: number, end: number): void {
+    this.selectionStart = start;
+    this.selectionEnd = end;
+  }
+  focus(): void {
+    if (this.isConnected)
+      (document as unknown as { activeElement: FakeNode | null }).activeElement = this;
+  }
+  blur(): void {
+    const page = document as unknown as { activeElement: FakeNode | null };
+    if (page.activeElement === this) page.activeElement = null;
+  }
+  /** The elements under this one that `selector` matches: a tag and [name] or [name="value"] tests. */
+  querySelectorAll(selector: string): FakeElement[] {
+    const matches = (element: FakeElement): boolean => selectorMatches(element, selector);
+    const under = (node: FakeNode): FakeElement[] =>
+      node.childNodes.flatMap((child) =>
+        child instanceof FakeElement ? [...(matches(child) ? [child] : []), ...under(child)] : [],
+      );
+    return under(this);
+  }
+  querySelector(selector: string): FakeElement | null {
+    return this.querySelectorAll(selector)[0] ?? null;
+  }
+}
+
+/** Whether `element` matches a selector of a tag and [name] or [name="value"] tests, values escaped as CSS.escape does. */
+function selectorMatches(element: FakeElement, selector: string): boolean {
+  const tag = /^[a-z]+/.exec(selector)?.[0];
+  if (tag !== undefined && element.tagName !== tag) return false;
+  for (const [, name, value] of selector.matchAll(/\[([a-z-]+)(?:="((?:[^"\\]|\\.)*)")?\]/g)) {
+    const own = element.getAttribute(name ?? "");
+    if (own === null) return false;
+    if (value !== undefined && own !== value.replaceAll(/\\(.)/g, "$1")) return false;
+  }
+  return true;
 }
 
 /** Makes h() build fake nodes; undo with vi.unstubAllGlobals(). */
 export function stubDocument(): void {
   vi.stubGlobal("Node", FakeNode);
+  vi.stubGlobal("CSS", { escape: (value: string) => value.replaceAll(/["\\]/g, "\\$&") });
   vi.stubGlobal("document", {
     createElement: (tag: string) => new FakeElement(tag),
     createTextNode: (data: string) => new FakeText(data),
+    createComment: () => new FakeComment(),
+    activeElement: null,
   });
 }
 

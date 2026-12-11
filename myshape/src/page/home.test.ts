@@ -9,9 +9,14 @@ import {
   activityPart,
   mergeConfirm,
   mergeMenu,
+  panes,
   tabBar,
   waitPart,
 } from "./home.js";
+import { h, morph } from "./dom.js";
+import { TABS } from "./filter.js";
+import type { Tab } from "./filter.js";
+import { FakeElement as Root } from "./fake-dom.test-helper.js";
 import type { Actions, Page, View } from "./state.js";
 import { owedLine } from "./tags.js";
 
@@ -970,5 +975,59 @@ describe("merging a topic into another", () => {
     buttons[1]?.click();
     expect(confirm).toHaveBeenCalledWith("merge:a");
     expect(cancel).toHaveBeenCalledWith("merge:a");
+  });
+});
+
+describe("a redraw of the home page", () => {
+  beforeEach(stubDocument);
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const draw = (root: Root, tab: Tab, round: string, built: string[]): void => {
+    morph(
+      root as unknown as Element,
+      panes(tab, (pane) => {
+        built.push(pane);
+        return `${pane} ${round}`;
+      }),
+    );
+  };
+  const texts = (root: Root): string[] => root.childNodes.map((pane) => textOf(pane as Root));
+
+  it("builds every pane the first time, then only the shown tab's, leaving the others as the page has them", () => {
+    const root = new Root("div");
+    root.isDocument = true;
+    const built: string[] = [];
+    draw(root, "queue", "1", built);
+    expect(built.toSorted()).toEqual(TABS.toSorted());
+    expect(texts(root)).toEqual(TABS.map((tab) => `${tab} 1`));
+    const panesBefore = [...root.childNodes];
+    built.length = 0;
+    draw(root, "wait", "2", built);
+    expect(built).toEqual(["wait"]);
+    expect(texts(root)).toEqual(TABS.map((tab) => `${tab} ${tab === "wait" ? 2 : 1}`));
+    expect(root.childNodes).toEqual(panesBefore);
+    expect(root.childNodes.map((pane) => (pane as Root).getAttribute("data-pane"))).toEqual(TABS);
+  });
+
+  it("builds the hidden panes too when the page has none, as after a topic page", () => {
+    const root = new Root("div");
+    root.isDocument = true;
+    morph(root as unknown as Element, "a topic page");
+    const built: string[] = [];
+    morph(
+      root as unknown as Element,
+      h(
+        "div",
+        { class: "home" },
+        panes("more", (pane) => {
+          built.push(pane);
+          return pane;
+        }),
+      ),
+    );
+    expect(built.toSorted()).toEqual(TABS.toSorted());
+    expect(textOf(root)).toBe(TABS.join(""));
   });
 });

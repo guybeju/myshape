@@ -885,17 +885,28 @@ function closedDecisions(input: ViewInput): ClosedDecisionView[] {
     .toSorted((a, b) => b.ts - a.ts);
 }
 
-/** The PR a `ready` or `landed` summary refers to: the task's latest PR event at or before it. */
-function prForSummary(summary: Summary, events: LedgerEvent[]): string | null {
+/** Each task's PR events (task.pr_ready, task.merged), in ledger order, by home and task. */
+function prEventsByTask(events: LedgerEvent[]): Map<string, LedgerEvent[]> {
+  const byTask = new Map<string, LedgerEvent[]>();
+  for (const event of events) {
+    if (event.event !== "task.pr_ready" && event.event !== "task.merged") continue;
+    const key = `${event.home}\n${event.task}`;
+    const list = byTask.get(key);
+    if (list === undefined) byTask.set(key, [event]);
+    else list.push(event);
+  }
+  return byTask;
+}
+
+/**
+ * The PR a `ready` or `landed` summary refers to: the last of the task's PR
+ * events (prEventsByTask), in ledger order, at or before it.
+ */
+function prForSummary(summary: Summary, prEvents: Map<string, LedgerEvent[]>): string | null {
   if (summary.kind !== "ready" && summary.kind !== "landed") return null;
-  const candidates = events.filter(
-    (event) =>
-      event.home === summary.home &&
-      event.task === summary.task &&
-      event.ts <= summary.ts &&
-      (event.event === "task.pr_ready" || event.event === "task.merged"),
-  );
-  const latest = candidates.at(-1);
+  const latest = prEvents
+    .get(`${summary.home}\n${summary.task}`)
+    ?.findLast((event) => event.ts <= summary.ts);
   return latest === undefined ? null : prOf(latest);
 }
 
@@ -964,6 +975,7 @@ function baseView(input: ViewInput): BoardView {
   const ledger = ledgerEvents(input);
   const last = lastEvents(ledger);
   const runs = currentRuns(ledger);
+  const prEvents = prEventsByTask(ledger);
   const homes = input.homes.map((home) => homeView(home, input));
   const view: BoardView = {
     homes,
@@ -990,7 +1002,7 @@ function baseView(input: ViewInput): BoardView {
     summaries: input.summaries
       .map((summary) => ({
         ...summary,
-        pr: prForSummary(summary, ledger),
+        pr: prForSummary(summary, prEvents),
         topic: placer.current(summary.home, summary.task).topic,
       }))
       .toSorted((a, b) => b.ts - a.ts),

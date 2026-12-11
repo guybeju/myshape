@@ -12,7 +12,7 @@
     "format": "oxfmt src",
     "format:check": "oxfmt --check src",
     "test": "vitest run",
-    "coverage": "vitest run --coverage.enabled --coverage.reporter=lcov --coverage.include='src/**' --coverage.reportsDirectory=coverage"
+    "coverage": "SPEED_TIMES=0 vitest run --coverage.enabled --coverage.reporter=lcov --coverage.include='src/**' --coverage.reportsDirectory=coverage"
   },
   "devDependencies": {
     "@types/node": "22.20.5",

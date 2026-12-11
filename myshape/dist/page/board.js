@@ -1,83 +1,66 @@
-import { getJson, postJson, takeToken, tokenInHash } from "./api.js";
+import { takeToken } from "./api.js";
+import { createController } from "./controller.js";
 import { h, replaceChildren } from "./dom.js";
 import { dropPlace } from "./drop.js";
-import { frame } from "./frame.js";
-import { NO_FILTER, filterHash, parseFilterHash, parseTab, viewFilter } from "./filter.js";
+import { TABS } from "./filter.js";
+import { frame, homePane } from "./frame.js";
+import { resizeMenus, sizeMenus } from "./parts.js";
+import { redraw } from "./redraw.js";
+import { currentTopic } from "./state.js";
 import { snoozeEnded } from "./snooze.js";
-import { ORDER_KEY, parseOrder } from "./sort.js";
-import { QUEUES, agentName, currentTopic, setAgentLabel } from "./state.js";
 import { indexAt, listenForTouchDrag } from "./touch.js";
 const POLL_MS = 5000;
 /** How often 用量 is redrawn so its times stay current. */
 const USAGE_REDRAW_MS = 30_000;
 const TOAST_MS = 6000;
-const NOTIFY_SECONDS = 30;
-const FAILURES_BEFORE_DOWN = 3;
-/** The page's own card order; a browser that will not lend its storage lists by priority. */
-function storedOrder() {
-    try {
-        return parseOrder(localStorage.getItem(ORDER_KEY));
-    }
-    catch (error) {
-        console.warn("myshape: localStorage cannot be read, so the cards are listed by priority", error);
-        return "priority";
-    }
-}
 const app = document.getElementById("app");
 const toastBox = document.getElementById("toast");
 const token = takeToken();
-const page = {
-    view: null,
-    down: false,
-    tokenBad: token === "",
-    drafts: new Map(),
-    pending: new Map(),
-    editing: new Set(),
-    panel: null,
-    notice: null,
-    filter: parseFilterHash(location.hash) ?? NO_FILTER,
-    tab: parseTab(location.hash),
-    segment: "high",
-    order: storedOrder(),
-    tagPanel: null,
-    schedulePanel: null,
-    open: new Set(),
-};
-/** Whether the page has applied a filter yet: the URL's, or the default view once the board names it. */
-let filterChosen = parseFilterHash(location.hash) !== null;
-let failures = 0;
-/** The code the board ran when this page first heard from it. */
-let loadedCommit = null;
+const control = createController(token, { draw: () => render(), toast });
+const { page, actions, poll } = control;
 /** The card being dragged, and where it was when the drag started. */
 let dragged = null;
 let toastTimer;
 /** When the page was last drawn: a card put off that came back since then needs a redraw. */
 let renderedAt = Date.now();
-/** What a redraw would otherwise lose: which input has focus, its caret, and the opened <details>. */
-function uiState() {
-    const active = document.activeElement;
-    const focusKey = active?.getAttribute("data-key") ?? null;
-    return {
-        focusKey,
-        caret: focusKey === null ? null : (active?.selectionStart ?? null),
-        opened: [...app.querySelectorAll("details[open][data-key]")].map((element) => element.getAttribute("data-key") ?? ""),
-    };
+/** Counts redraws, so a pane update a later redraw made needless is skipped. */
+let redraws = 0;
+/** Brings the hidden pane of `tab` up to what a full redraw would build now. */
+function updatePane(tab) {
+    const pane = app.querySelector(`.home > .pane[data-pane="${tab}"]`);
+    if (pane !== null)
+        redraw(pane, homePane(page, actions, tab));
 }
-/** Redraws the page, keeping the focused input, its caret, and any opened <details>. */
+/**
+ * A redraw builds only the shown tab's pane (home.ts panes): once the redraw
+ * is on screen, bring each hidden pane up to date, one pane per task, so the
+ * page answers in between and every pane matches what a full redraw would
+ * have built. A later redraw, or a drag, makes the update needless.
+ */
+function updateHiddenPanes() {
+    redraws += 1;
+    const round = redraws;
+    const hidden = TABS.filter((tab) => tab !== page.tab);
+    window.requestAnimationFrame(() => {
+        for (const tab of hidden) {
+            window.setTimeout(() => {
+                if (round === redraws && dragged === null && page.tab !== tab)
+                    updatePane(tab);
+            }, 0);
+        }
+    });
+}
+/**
+ * Redraws the page, keeping the focused input, its caret, and any opened
+ * <details> (redraw.ts).
+ */
 function render() {
     if (dragged !== null)
         return;
     renderedAt = Date.now();
-    const { focusKey, caret, opened } = uiState();
-    replaceChildren(app, frame(page, actions));
-    for (const key of opened)
-        app.querySelector(`details[data-key="${CSS.escape(key)}"]`)?.setAttribute("open", "");
-    if (focusKey === null)
-        return;
-    const input = app.querySelector(`[data-key="${CSS.escape(focusKey)}"]`);
-    input?.focus();
-    if (caret !== null)
-        input?.setSelectionRange(caret, caret);
+    redraw(app, frame(page, actions));
+    sizeMenus(app);
+    updateHiddenPanes();
 }
 function toast(text, countdownUntil) {
     window.clearInterval(toastTimer);
@@ -99,242 +82,6 @@ function toast(text, countdownUntil) {
     else
         toastTimer = window.setInterval(draw, 1000);
 }
-function accept(view) {
-    loadedCommit ??= view.code_commit;
-    // The board now runs other code: this page's scripts may not understand its data.
-    if (view.code_commit !== loadedCommit) {
-        location.reload();
-        return;
-    }
-    setAgentLabel(view.aggregator.label);
-    if (page.view !== null && page.view.boot_id !== view.boot_id && page.pending.size > 0) {
-        page.pending.clear();
-        page.notice = "看板服務重啟過，進行到一半的確認已作廢，請重做一次。";
-    }
-    page.view = view;
-    if (!filterChosen) {
-        // The board's default view applies once, when the page opens without a filter of its own.
-        filterChosen = true;
-        const { views, settings } = view.hashtags;
-        const saved = views.find((entry) => entry.id === settings.default_view);
-        if (saved !== undefined)
-            keepFilter(viewFilter(saved));
-    }
-}
-/** One failed poll; after a few in a row the page says the board is not answering. */
-function pollFailed() {
-    failures += 1;
-    if (failures < FAILURES_BEFORE_DOWN || page.down)
-        return;
-    page.down = true;
-    render();
-}
-function pollAnswered(reply) {
-    failures = 0;
-    const changed = reply.data["changed"] === true;
-    const redraw = changed || page.down || reply.status === 401;
-    page.down = false;
-    page.tokenBad = reply.status === 401;
-    if (changed)
-        accept(reply.data);
-    if (redraw)
-        render();
-}
-async function poll() {
-    if (page.tokenBad || document.hidden)
-        return;
-    const version = page.view === null ? "" : `${page.view.boot_id}:${page.view.version}`;
-    try {
-        pollAnswered(await getJson(token, `state?v=${encodeURIComponent(version)}`));
-    }
-    catch {
-        pollFailed();
-    }
-}
-/** Sends a change to the board. Returns the reply's data when the board accepted it. */
-async function post(path, body) {
-    if (page.down) {
-        toast("看板服務沒有回應，這次沒有送出。");
-        return null;
-    }
-    let reply;
-    try {
-        reply = await postJson(token, path, body);
-    }
-    catch {
-        toast("連不上看板服務，這次沒有送出。");
-        return null;
-    }
-    page.tokenBad = reply.status === 401;
-    page.notice =
-        reply.status === 200 ? null : String(reply.data["message"] ?? "看板拒絕了這個操作。");
-    await poll();
-    render();
-    return reply.status === 200 ? reply.data : null;
-}
-function currentTopicHash() {
-    return location.hash.startsWith("#/topic/") ? location.hash : null;
-}
-/** Puts the filter and the tab in the home page's URL fragment, without a scroll or a history entry. */
-function keepHash() {
-    if (currentTopicHash() === null)
-        history.replaceState(null, "", `${location.pathname}${filterHash(page.filter, page.tab)}`);
-}
-function keepFilter(filter) {
-    page.filter = filter;
-    keepHash();
-}
-function setFilter(filter) {
-    keepFilter(filter);
-    render();
-}
-/** Like the filter, a tab adds no history entry: the browser's back still leaves the page. */
-function setTab(tab) {
-    page.tab = tab;
-    keepHash();
-    render();
-    window.scrollTo(0, 0);
-}
-function queueOf(topic) {
-    return QUEUES.find((queue) => page.view?.queues[queue].includes(topic)) ?? null;
-}
-/** Says what a move will and will not do, so nobody expects work to start or stop at once. */
-function moveFeedback(from, to) {
-    if (from === "later" && to !== "later") {
-        toast(`會通知 ${agentName()}；拖回「暫緩」就不通知。`, Date.now() + NOTIFY_SECONDS * 1000);
-    }
-    else if (to === "later") {
-        toast(`已移到「暫緩」。已經在跑的 worker 不會停；還在排隊的項目要等 ${agentName()} 下次重新評估才會被停住。`);
-    }
-    else {
-        toast(`順序已更新。${agentName()} 下次重新評估派工時才會照新順序，不會馬上開工。`);
-    }
-}
-async function sendDraft(path, body, key) {
-    const text = page.drafts.get(key) ?? "";
-    if (text.trim() === "")
-        return;
-    if ((await post(path, { ...body, text })) !== null) {
-        page.drafts.delete(key);
-        render();
-    }
-}
-const actions = {
-    open: (topic) => {
-        location.hash =
-            topic === null ? filterHash(page.filter, page.tab) : `#/topic/${encodeURIComponent(topic)}`;
-    },
-    refresh: () => void post("refresh", {}),
-    draft: (key, value) => {
-        page.drafts.set(key, value);
-    },
-    setPanel: (panel) => {
-        page.panel = panel;
-        render();
-    },
-    edit: (key, on) => {
-        const [field, id] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)];
-        const topic = page.view?.topics[id];
-        if (on) {
-            page.editing.add(key);
-            page.drafts.set(key, (field === "name" ? topic?.name : topic?.goal) ?? "");
-        }
-        else {
-            page.editing.delete(key);
-            page.drafts.delete(key);
-        }
-        render();
-    },
-    topic: (op, body) => {
-        void post(`topics/${op}`, body).then((data) => {
-            if (data !== null && op === "reopen")
-                moveFeedback("later", "normal");
-        });
-    },
-    move: (topic, queue, anchor) => {
-        const from = queueOf(topic);
-        const where = "last" in anchor ? {} : anchor;
-        void post("topics/move", { id: topic, queue, ...where }).then((data) => {
-            if (data !== null)
-                moveFeedback(from, queue);
-        });
-    },
-    ask: (key, path, body) => {
-        void post(path, body).then((data) => {
-            if (data === null || typeof data["confirm"] !== "string")
-                return;
-            page.pending.set(key, {
-                path,
-                body,
-                confirm: data["confirm"],
-                expiresAt: Number(data["expires_at"]),
-                data,
-            });
-            render();
-        });
-    },
-    confirm: (key) => {
-        const pending = page.pending.get(key);
-        if (pending === undefined)
-            return;
-        page.pending.delete(key);
-        page.panel = null;
-        void post(pending.path, { ...pending.body, confirm: pending.confirm }).then((data) => {
-            if (data !== null && key.startsWith("answer:"))
-                page.drafts.delete(key.replace("answer:", "answer-text:"));
-            render();
-        });
-    },
-    cancel: (key) => {
-        if (key === "notice")
-            page.notice = null;
-        page.pending.delete(key);
-        render();
-    },
-    claim: (task) => void post("todos/claim", { task }),
-    message: (topic, key) => void sendDraft("messages", { topic }, key),
-    direct: (home, task, key) => void sendDraft("direct", { home, task }, key),
-    tag: (home, task, topic) => void post("agents/tag", { home, task, topic }),
-    resend: (write) => {
-        if (write.state === "unknown")
-            actions.ask(`resend:${write.id}`, "writes/resend", { write_id: write.id });
-        else
-            void post("writes/resend", { write_id: write.id });
-    },
-    ignore: (write) => void post("writes/ignore", { write_id: write.id }),
-    send: (path, body) => void post(path, body),
-    setFilter,
-    setTab,
-    setSegment: (segment) => {
-        page.segment = segment;
-        render();
-    },
-    setOrder: (order) => {
-        // A chosen saved view keeps its own order; otherwise this page does (spec/card-sort.markdown).
-        const saved = page.view?.hashtags.views.find((entry) => entry.id === page.filter.view);
-        if (saved !== undefined) {
-            const { id, name, any, none, text, untagged } = saved;
-            void post("views/save", { id, name, any, none, text, untagged, order });
-            return;
-        }
-        page.order = order;
-        render();
-        localStorage.setItem(ORDER_KEY, order);
-    },
-    setTagPanel: (panel) => {
-        page.tagPanel = panel;
-        render();
-    },
-    setSchedulePanel: (panel) => {
-        page.schedulePanel = panel;
-        render();
-    },
-    toggle: (key) => {
-        if (!page.open.delete(key))
-            page.open.add(key);
-        render();
-    },
-};
 function topicCardAt(event) {
     return event.target.closest(".topic[data-topic]");
 }
@@ -524,22 +271,19 @@ function fingerUp(x, y) {
     endDrag();
 }
 listenForTouchDrag(app, { lift: liftCard, hover: fingerAt, release: fingerUp, cancel: endDrag }, band);
-window.addEventListener("hashchange", () => {
-    // A link from `open` pasted into this tab changes only the fragment; loading
-    // the page again takes its token the way the first load does.
-    if (tokenInHash(location.hash) !== null) {
-        location.reload();
-        return;
-    }
-    page.panel = null;
-    if (currentTopicHash() === null) {
-        page.filter = parseFilterHash(location.hash) ?? NO_FILTER;
-        page.tab = parseTab(location.hash);
-    }
-    render();
-    window.scrollTo(0, 0);
-});
+window.addEventListener("hashchange", () => control.hashChanged());
 document.addEventListener("visibilitychange", () => void poll());
+let resizing = false;
+window.addEventListener("resize", () => {
+    // The menus' widths follow the page's fonts and width: measure again once a frame at most.
+    if (resizing)
+        return;
+    resizing = true;
+    window.requestAnimationFrame(() => {
+        resizing = false;
+        resizeMenus(app);
+    });
+});
 window.setInterval(() => void poll(), POLL_MS);
 window.setInterval(() => {
     // A card put off comes back by the page's clock; the board sends nothing then.
@@ -554,15 +298,6 @@ window.setInterval(() => {
         return;
     render();
 }, USAGE_REDRAW_MS);
-window.setInterval(() => {
-    // Keeps the confirmation countdown current and drops confirmations that ran out.
-    if (page.pending.size === 0)
-        return;
-    for (const [key, pending] of page.pending) {
-        if (pending.expiresAt <= Date.now())
-            page.pending.delete(key);
-    }
-    render();
-}, 1000);
+window.setInterval(() => control.expirePending(), 1000);
 render();
 void poll();

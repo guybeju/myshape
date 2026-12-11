@@ -3,9 +3,9 @@
 // the captain's confirmation go right below the not-connected note, so every
 // tab and topic page shows them; 用量 goes in the home page's header, so every
 // tab shows it.
-import { h } from "./dom.js";
+import { h, startRender } from "./dom.js";
 import { hasFilter } from "./filter.js";
-import { home } from "./home.js";
+import { home, paneContent } from "./home.js";
 import { currentTopic } from "./state.js";
 import { FILTER_PANEL } from "./tags.js";
 import { topicPage } from "./topic.js";
@@ -134,7 +134,7 @@ function homeUsage(page, topic) {
     return page.view === null || topic !== null ? null : usageSpot(page.view.metrics, Date.now());
 }
 function header(page, actions, topic) {
-    return h("header", {}, h("h1", {}, h("button", { class: "link", onclick: () => actions.open(null) }, "議題看板")), h("span", { class: "spacer" }), homeUsage(page, topic), h("span", { class: "note poll-note" }, "每 5 秒自動更新"), onTheHomePage(page, topic) ? filterButton(page, actions) : null, h("button", { onclick: actions.refresh }, "立刻更新"));
+    return h("header", {}, h("h1", {}, h("button", { class: "link", onclick: () => actions.open(null) }, "議題看板")), h("span", { class: "spacer" }), homeUsage(page, topic), h("span", { class: "note poll-note" }, page.sending > 0 ? "送出中…" : "每 5 秒自動更新"), onTheHomePage(page, topic) ? filterButton(page, actions) : null, h("button", { onclick: actions.refresh }, "立刻更新"));
 }
 function loading(page) {
     return h("p", { class: "note" }, page.tokenBad || page.down ? "" : "載入中…");
@@ -142,7 +142,14 @@ function loading(page) {
 function content(page, view, actions, topic) {
     return topic === null ? home(page, view, actions) : topicPage(page, view, actions, topic);
 }
+/** One pane of the home page as a full redraw would build it now (board.ts brings hidden panes up to date). */
+export function homePane(page, actions, tab) {
+    if (page.view === null)
+        return null;
+    return paneContent(page, page.view, actions, tab);
+}
 export function frame(page, actions) {
+    startRender();
     const topic = currentTopic();
     return [
         header(page, actions, topic),

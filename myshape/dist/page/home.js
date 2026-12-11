@@ -1,4 +1,4 @@
-import { h } from "./dom.js";
+import { h, hold as holdChildren } from "./dom.js";
 import { agentRow, closedFold, closedTodoEntries, fileMenu, holdCard, queuedRow, questionRow, summaryRow, topicLink, topicName, untaggedQueued, } from "./parts.js";
 import { QUEUES, QUEUE_LABEL } from "./state.js";
 import { TABS, isShown, resolveFilter, shownTopics } from "./filter.js";
@@ -44,7 +44,7 @@ export function mergeConfirm(page, view, actions, key) {
     return h("div", { class: "confirm" }, `併入之後不能拆開，「${from}」的 agent 與更新都會顯示在「${into}」底下。`, mergeTagNote(view, String(pending.body["from"]), String(pending.body["into"])), h("div", { class: "btns" }, h("button", { class: "danger", onclick: () => actions.confirm(key) }, `併入「${into}」`), h("button", { onclick: () => actions.cancel(key) }, "取消")));
 }
 function unsortedRow(view, actions, agent) {
-    return h("div", { class: "row" }, h("span", { class: "grow" }, h("b", {}, agent.task), " ", h("span", { class: "note" }, UNSORTED_REASON[agent.unsorted_reason ?? ""] ?? "")), h("span", { class: "pill" }, agent.home), fileMenu(view, actions, agent, "歸併到…"));
+    return h("div", { class: "row", "data-key": `row:${agent.home}/${agent.task}` }, h("span", { class: "grow" }, h("b", {}, agent.task), " ", h("span", { class: "note" }, UNSORTED_REASON[agent.unsorted_reason ?? ""] ?? "")), h("span", { class: "pill" }, agent.home), fileMenu(view, actions, agent, "歸併到…"));
 }
 /** The agents with no valid topic, split into running and finished. */
 function untaggedAgents(view) {
@@ -219,14 +219,36 @@ export function tabBar(page, view, actions) {
         onclick: () => actions.setTab(tab),
     }, TAB_LABEL[tab], marks[tab])));
 }
-function pane(tab, content) {
-    return h("div", { class: "pane", "data-pane": tab }, content);
+/** What each tab's pane holds. */
+const PANE_PARTS = {
+    wait: waitPart,
+    queue: queuePart,
+    schedules: schedulesPart,
+    activity: (_page, view, actions, shown) => activityPart(view, actions, shown),
+    more: morePart,
+};
+/** What a tab's pane holds. */
+export function paneContent(page, view, actions, tab, shown = shownOf(page, view)) {
+    return PANE_PARTS[tab](page, view, actions, shown);
+}
+/**
+ * The home page's tab panes. Only the shown tab's pane is built: a hidden one keeps
+ * what the page has (board.ts brings it up to date right after the redraw),
+ * and is built only when the page has none.
+ */
+export function panes(shownTab, content) {
+    return TABS.map((tab) => {
+        const props = { class: "pane", "data-pane": tab };
+        return tab === shownTab
+            ? h("div", props, content(tab))
+            : holdChildren(h("div", props), () => content(tab));
+    });
 }
 /** The home page, below the banners and notes frame.ts draws. */
 export function home(page, view, actions) {
     const shown = shownOf(page, view);
     return [
         page.open.has(FILTER_PANEL) ? filterPanel(page, view, actions) : null,
-        h("div", { class: "home", "data-tab": page.tab }, tabBar(page, view, actions), owedLine(view, actions, shown), pane("wait", waitPart(page, view, actions, shown)), pane("queue", queuePart(page, view, actions, shown)), pane("schedules", schedulesPart(page, view, actions, shown)), pane("activity", activityPart(view, actions, shown)), pane("more", morePart(page, view, actions, shown))),
+        h("div", { class: "home", "data-tab": page.tab }, tabBar(page, view, actions), owedLine(view, actions, shown), panes(page.tab, (tab) => paneContent(page, view, actions, tab, shown))),
     ];
 }

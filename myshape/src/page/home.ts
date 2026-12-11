@@ -4,7 +4,7 @@
 // every tab shows (frame.ts).
 import type { CardOrder } from "#board/hashtags.js";
 import type { AgentView, HoldView, SummaryView } from "#board/view.js";
-import { h } from "./dom.js";
+import { h, hold as holdChildren } from "./dom.js";
 import type { Child } from "./dom.js";
 import {
   agentRow,
@@ -102,7 +102,7 @@ export function mergeConfirm(page: Page, view: View, actions: Actions, key: stri
 function unsortedRow(view: View, actions: Actions, agent: AgentView): Child {
   return h(
     "div",
-    { class: "row" },
+    { class: "row", "data-key": `row:${agent.home}/${agent.task}` },
     h(
       "span",
       { class: "grow" },
@@ -431,8 +431,38 @@ export function tabBar(page: Page, view: View, actions: Actions): Child {
   );
 }
 
-function pane(tab: Tab, content: Child): Child {
-  return h("div", { class: "pane", "data-pane": tab }, content);
+/** What each tab's pane holds. */
+const PANE_PARTS: Record<Tab, (page: Page, view: View, actions: Actions, shown: Shown) => Child> = {
+  wait: waitPart,
+  queue: queuePart,
+  schedules: schedulesPart,
+  activity: (_page, view, actions, shown) => activityPart(view, actions, shown),
+  more: morePart,
+};
+
+/** What a tab's pane holds. */
+export function paneContent(
+  page: Page,
+  view: View,
+  actions: Actions,
+  tab: Tab,
+  shown: Shown = shownOf(page, view),
+): Child {
+  return PANE_PARTS[tab](page, view, actions, shown);
+}
+
+/**
+ * The home page's tab panes. Only the shown tab's pane is built: a hidden one keeps
+ * what the page has (board.ts brings it up to date right after the redraw),
+ * and is built only when the page has none.
+ */
+export function panes(shownTab: Tab, content: (tab: Tab) => Child): Child {
+  return TABS.map((tab) => {
+    const props = { class: "pane", "data-pane": tab };
+    return tab === shownTab
+      ? h("div", props, content(tab))
+      : holdChildren(h("div", props), () => content(tab));
+  });
 }
 
 /** The home page, below the banners and notes frame.ts draws. */
@@ -445,11 +475,7 @@ export function home(page: Page, view: View, actions: Actions): Child {
       { class: "home", "data-tab": page.tab },
       tabBar(page, view, actions),
       owedLine(view, actions, shown),
-      pane("wait", waitPart(page, view, actions, shown)),
-      pane("queue", queuePart(page, view, actions, shown)),
-      pane("schedules", schedulesPart(page, view, actions, shown)),
-      pane("activity", activityPart(view, actions, shown)),
-      pane("more", morePart(page, view, actions, shown)),
+      panes(page.tab, (tab) => paneContent(page, view, actions, tab, shown)),
     ),
   ];
 }

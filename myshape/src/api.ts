@@ -78,12 +78,32 @@ function topicRoute(op: string): Route {
   return (host, body) => fromTopicOp(host.topicOp(op, body));
 }
 
+/**
+ * The view a state reply carries. Without `topic` it is the whole view. With
+ * `topic` (the page asks so; empty on the home page) `updates` holds only that
+ * topic's, the only ones a page shows (page/topic.ts updateRows): most of a
+ * busy board's view is updates of topics nobody has open.
+ */
+export function stateView(
+  view: Record<string, unknown>,
+  topic: string | null,
+): Record<string, unknown> {
+  const updates = view["updates"];
+  if (topic === null || !Array.isArray(updates)) return view;
+  return {
+    ...view,
+    updates: updates.filter(
+      (update: { topic?: unknown }) => topic !== "" && update.topic === topic,
+    ),
+  };
+}
+
 const state: Route = (host, _body, query) => {
   host.touch();
   const current = `${host.bootId}:${host.version()}`;
   return query.get("v") === current
     ? ok({ changed: false })
-    : ok({ changed: true, ...host.view() });
+    : ok({ changed: true, ...stateView(host.view(), query.get("topic")) });
 };
 
 const refresh: Route = async (host) => {

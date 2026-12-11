@@ -10,7 +10,7 @@ import type {
   UpdateView,
 } from "#board/view.js";
 import type { RecentChange } from "#board/oversight.js";
-import { h } from "./dom.js";
+import { h, reuse } from "./dom.js";
 import type { Child } from "./dom.js";
 import { BAD_WRITES, LIGHT_LABEL, QUEUES, WRITE_LABEL, agentName } from "./state.js";
 import type { Actions, Page, View, WriteView } from "./state.js";
@@ -163,7 +163,9 @@ function answerOutcomeText(hold: HoldView): string {
 function answerConfirm(page: Page, actions: Actions, key: string, hold: HoldView): Child {
   const pending = page.pending.get(key);
   if (pending === undefined) return null;
+  // The step shows before the board's code comes (controller.ts ask); how long it holds comes with the code.
   const seconds = Math.max(0, Math.round((pending.expiresAt - Date.now()) / 1000));
+  const holds = Number.isFinite(pending.expiresAt) ? `這次確認還有 ${seconds} 秒有效。` : "";
   return h(
     "div",
     { class: "confirm" },
@@ -171,7 +173,7 @@ function answerConfirm(page: Page, actions: Actions, key: string, hold: HoldView
     h(
       "div",
       { class: "note" },
-      `會記成你的答覆並通知 ${agentName()}。看板自己不會合併或捨棄。這次確認還有 ${seconds} 秒有效。`,
+      `會記成你的答覆並通知 ${agentName()}。看板自己不會合併或捨棄。${holds}`,
     ),
     h("div", { class: "note outcome" }, answerOutcomeText(hold)),
     h(
@@ -195,25 +197,123 @@ function holdMeta(view: View, actions: Actions, hold: HoldView, showTopic: boole
   );
 }
 
-/** A menu that files one task of one home under the chosen topic, by a tag write. */
+/** What choosing a topic in each file menu does, as of the render that last placed it. */
+const menuChoices = new WeakMap<HTMLElement, (topic: string) => void>();
+
+/** A file menu's prompt and topics, by the menu's data-menu key (sizeMenus builds a full one from it). */
+const menuShapes = new Map<string, { words: string; ids: string[]; names: string[] }>();
+/** The data-menu key of each prompt and topics, as fileMenu's reuse inputs spell them. */
+const menuKeys = new Map<string, string>();
+/** How many prompts and topics the page remembers; the topics change a few times a day. */
+const MENU_SHAPES_KEPT = 64;
+let menuCount = 0;
+
+/** The data-menu key of a menu with this prompt and these topics. */
+function menuKeyOf(shape: string, words: string, ids: string[], names: string[]): string {
+  const known = menuKeys.get(shape);
+  if (known !== undefined) return known;
+  menuCount += 1;
+  const key = `m${menuCount}`;
+  menuKeys.set(shape, key);
+  menuShapes.set(key, { words, ids, names });
+  if (menuKeys.size > MENU_SHAPES_KEPT) {
+    const [oldShape, oldKey] = menuKeys.entries().next().value as [string, string];
+    menuKeys.delete(oldShape);
+    menuShapes.delete(oldKey);
+    menuWidths.delete(oldKey);
+  }
+  return key;
+}
+/** The width a full file menu of each data-menu key takes on this page, in px. */
+const menuWidths = new Map<string, number>();
+
+function topicOptions(ids: string[], names: string[]): HTMLElement[] {
+  return ids.map((id, index) => h("option", { value: id }, names[index]));
+}
+
+/**
+ * A menu that files one task of one home under the chosen topic, by a tag
+ * write. Its topics go in when the captain opens it (a page holds a hundred
+ * such menus of sixty topics each, and laying them out cost most of a tab
+ * switch); sizeMenus gives it the width the full menu has. It is kept
+ * between renders while the topics and their names stay the same (dom.ts
+ * reuse).
+ */
 export function fileMenu(
   view: View,
   actions: Actions,
   target: { home: string; task: string },
   words: string,
 ): Child {
-  const choose = (event: Event): void => {
-    const topic = (event.target as HTMLSelectElement).value;
-    if (topic !== "") actions.tag(target.home, target.task, topic);
+  const ids = QUEUES.flatMap((queue) => view.queues[queue]);
+  const names = ids.map((id) => topicName(view, id));
+  const shape = JSON.stringify([words, ids, names]);
+  const menuKey = menuKeyOf(shape, words, ids, names);
+  const build = (): HTMLElement => {
+    const fill = (): void => {
+      if (select.childNodes.length !== 1) return;
+      for (const option of topicOptions(ids, names)) select.appendChild(option);
+    };
+    const select = h(
+      "select",
+      {
+        class: "auto",
+        "data-menu": menuKey,
+        onchange: (event) => {
+          const topic = (event.target as HTMLSelectElement).value;
+          if (topic !== "") menuChoices.get(select)?.(topic);
+        },
+        onfocus: fill,
+        onpointerdown: fill,
+        onmousedown: fill,
+        onkeydown: fill,
+      },
+      h("option", { value: "" }, words),
+    );
+    return select;
   };
-  return h(
-    "select",
-    { class: "auto", onchange: choose },
-    h("option", { value: "" }, words),
-    QUEUES.flatMap((queue) => view.queues[queue]).map((id) =>
-      h("option", { value: id }, topicName(view, id)),
-    ),
-  );
+  const refresh = (menu: HTMLElement): void => {
+    menuChoices.set(menu, (topic) => actions.tag(target.home, target.task, topic));
+    // A kept menu shows its prompt again, as a new one does.
+    (menu as HTMLSelectElement).value = "";
+  };
+  return reuse(`file-menu:${target.home}\t${target.task}`, shape, build, refresh);
+}
+
+/**
+ * Gives each shown file menu under `root` the width its full menu takes,
+ * measured once per prompt and topics with a full menu put next to the
+ * first one; a menu not laid out (in a hidden tab) waits for its tab.
+ */
+export function sizeMenus(root: Element): void {
+  for (const select of root.querySelectorAll<HTMLSelectElement>("select[data-menu]")) {
+    if (select.style.width !== "") continue;
+    const key = select.dataset["menu"] ?? "";
+    let width = menuWidths.get(key);
+    if (width === undefined) {
+      const shape = menuShapes.get(key);
+      if (shape === undefined || select.offsetParent === null) continue;
+      const full = h(
+        "select",
+        { class: "auto" },
+        h("option", { value: "" }, shape.words),
+        topicOptions(shape.ids, shape.names),
+      );
+      select.after(full);
+      width = full.offsetWidth;
+      full.remove();
+      menuWidths.set(key, width);
+    }
+    select.style.width = `${width}px`;
+  }
+}
+
+/** Forgets the measured widths (the page's width or fonts changed) and measures again. */
+export function resizeMenus(root: Element): void {
+  menuWidths.clear();
+  for (const select of root.querySelectorAll<HTMLSelectElement>("select[data-menu]"))
+    select.style.width = "";
+  sizeMenus(root);
 }
 
 /** One backlog item that no worker has been dispatched for. */
@@ -263,18 +363,21 @@ function copyCommand(command: string, block: HTMLElement, button: HTMLElement): 
   );
 }
 
-/** One command in its own block, with a button that copies exactly that command. */
+/**
+ * One command in its own block, with a button that copies exactly that
+ * command. The button finds the block on the page itself: a render keeps the
+ * page's own block and drops the one it built.
+ */
 function commandBlock(command: string): Child {
-  const block = h("pre", { class: "cmd" }, command);
+  const copy = (event: Event): void => {
+    const button = event.currentTarget as HTMLElement;
+    copyCommand(command, button.previousElementSibling as HTMLElement, button);
+  };
   return h(
     "div",
     { class: "cmd-row" },
-    block,
-    h(
-      "button",
-      { onclick: (event) => copyCommand(command, block, event.currentTarget as HTMLElement) },
-      "複製指令",
-    ),
+    h("pre", { class: "cmd" }, command),
+    h("button", { onclick: copy }, "複製指令"),
   );
 }
 
@@ -352,7 +455,7 @@ export function todoCard(
   const key = `todo:${todo.task}`;
   return h(
     "div",
-    { class: "card todo", "data-todo": todo.task },
+    { class: "card todo", "data-todo": todo.task, "data-key": `card:${key}` },
     h(
       "div",
       { class: "meta" },
@@ -391,7 +494,7 @@ export function holdCard(
   const askTyped = (): void => ask(page.drafts.get(draftKey) ?? "", "文字作答");
   return h(
     "div",
-    { class: "card", "data-hold": `${hold.home}/${hold.task}` },
+    { class: "card", "data-key": `card:${key}`, "data-hold": `${hold.home}/${hold.task}` },
     holdMeta(view, actions, hold, showTopic),
     h("b", {}, hold.title),
     h("pre", { class: "q" }, hold.question),

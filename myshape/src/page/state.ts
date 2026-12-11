@@ -73,7 +73,8 @@ export type View = BoardView & {
 export interface Pending {
   path: string;
   body: Record<string, unknown>;
-  confirm: string;
+  /** The board's code for the second step; null while it is on its way. */
+  confirm: string | null;
   expiresAt: number;
   /** What the board answered with the code, such as the topics a whole-hashtag change touches. */
   data: Record<string, unknown>;
@@ -107,6 +108,13 @@ export interface Page {
   schedulePanel: "settings" | "recent" | null;
   /** Small in-page questions and forms that are open, by key, such as "close:<occurrence>". */
   open: Set<string>;
+  /**
+   * The topic whose updates view.updates holds ("" for none, null before the
+   * first reply): the board sends the open topic's only (api.ts stateView).
+   */
+  updatesOf: string | null;
+  /** How many changes the page sent that the board has not answered yet: the header says 送出中… meanwhile. */
+  sending: number;
 }
 
 export interface Actions {

@@ -36,7 +36,7 @@ export function topicCard(view, actions, id, shown) {
     const topic = view.topics[id];
     if (topic === undefined)
         return null;
-    return h("div", { class: "card topic", draggable: "true", "data-topic": id }, 
+    return h("div", { class: "card topic", draggable: "true", "data-topic": id, "data-key": `topic:${id}` }, 
     // Shown on a touch screen only: a long press on it drags the card (board.ts, touch.ts).
     h("span", { class: "handle", role: "img", "aria-label": "按住拖曳" }, "⠿"), h("button", { class: "link name", onclick: () => actions.open(id) }, topic.name), subtitle(topic.goal), topicMeta(view, id, topic.close_reason !== null), topicChips(view, id), matchedFields(shown, id));
 }
