@@ -23,18 +23,34 @@ function parseCloseProposal(raw) {
 }
 const MARK_SETTERS = ["captain", "aggregator"];
 /** A topic's recurring mark; undefined when it has none or it cannot be read (contracts 3.1). */
-function parseRecurring(raw) {
-    const runBy = isRecord(raw) ? raw["run_by"] : undefined;
-    if (!isRecord(raw) || !isRecord(runBy))
+function parseRunner(raw) {
+    if (!isRecord(raw))
         return undefined;
-    const kind = RUNNER_KINDS.find((name) => name === runBy["kind"]);
-    const id = stringField(runBy, "id");
+    const kind = RUNNER_KINDS.find((name) => name === raw["kind"]);
+    const id = stringField(raw, "id");
+    if (kind === undefined || id === null || !isValidTopicId(id))
+        return undefined;
+    return { kind, id };
+}
+function parseRecurring(raw) {
+    if (!isRecord(raw))
+        return undefined;
+    const runBy = parseRunner(raw["run_by"]);
     const by = MARK_SETTERS.find((name) => name === raw["by"]);
     const at = stringField(raw, "at");
-    if (kind === undefined || id === null || !isValidTopicId(id) || by === undefined || at === null)
+    if (runBy === undefined || by === undefined || at === null)
         return undefined;
     const cadence = oneLine(stringField(raw, "cadence_text") ?? "", CADENCE_MAX);
-    return { run_by: { kind, id }, ...(cadence === null ? {} : { cadence_text: cadence }), by, at };
+    return { run_by: runBy, ...(cadence === null ? {} : { cadence_text: cadence }), by, at };
+}
+/** A topic's optional parts that are kept only when well formed. */
+function optionalParts(raw) {
+    const close = parseCloseProposal(raw["close_proposal"]);
+    const recurring = parseRecurring(raw["recurring"]);
+    return {
+        ...(close === undefined ? {} : { close_proposal: close }),
+        ...(recurring === undefined ? {} : { recurring }),
+    };
 }
 function parseTopic(id, raw) {
     if (!isRecord(raw))
@@ -49,13 +65,8 @@ function parseTopic(id, raw) {
         goal,
         status: "confirmed",
         created_at: textField(raw, "created_at"),
+        ...optionalParts(raw),
     };
-    const close = parseCloseProposal(raw["close_proposal"]);
-    if (close !== undefined)
-        topic.close_proposal = close;
-    const recurring = parseRecurring(raw["recurring"]);
-    if (recurring !== undefined)
-        topic.recurring = recurring;
     const suggested = raw["suggested_queue"];
     const proposedFor = status === "confirmed" ? null : isQueue(suggested) ? suggested : "normal";
     return { topic, proposedFor };

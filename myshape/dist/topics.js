@@ -462,9 +462,18 @@ export function keepOpen(state, rawId) {
     ]);
 }
 function sameMark(mark, run_by, cadence) {
-    return (mark.run_by.kind === run_by.kind &&
+    return (mark !== undefined &&
+        mark.run_by.kind === run_by.kind &&
         mark.run_by.id === run_by.id &&
         mark.cadence_text === cadence);
+}
+/** The cadence as stored: none when none was given, null when it is not one short line. */
+function cadenceOf(text) {
+    return text === undefined ? undefined : oneLine(text, CADENCE_MAX);
+}
+/** How a line names who runs a marked topic, e.g. 由議題「每日整理」跑（每週一）. */
+function runsWords(runner, cadence) {
+    return `由${runner}跑${cadence === undefined ? "" : `（${cadence}）`}`;
 }
 /**
  * Marks a live topic as run by another recurring job and keeps it in 暫緩:
@@ -474,13 +483,13 @@ export function setRecurring(state, rawId, input, now) {
     const found = liveTopic(state, rawId);
     if ("ok" in found)
         return found;
-    const cadence = input.cadence_text === undefined ? undefined : oneLine(input.cadence_text, CADENCE_MAX);
+    const cadence = cadenceOf(input.cadence_text);
     if (cadence === null)
         return refuse(`頻率要是一行、不能是空的、最多 ${CADENCE_MAX} 個字。`);
     const { id, topic } = found;
     const parked = state.doc.queues.later.includes(id);
-    const runs = `由${input.runner_words}跑${cadence === undefined ? "" : `（${cadence}）`}`;
-    if (topic.recurring !== undefined && sameMark(topic.recurring, input.run_by, cadence) && parked)
+    const runs = runsWords(input.runner_words, cadence);
+    if (sameMark(topic.recurring, input.run_by, cadence) && parked)
         return unchanged(state, `ok ${id} 本來就${runs}`);
     const next = clone(state);
     next.doc.topics[id].recurring = {

@@ -434,16 +434,36 @@ function markRecurring(ctx: OpContext, id: string, runBy: string, cadence?: stri
  */
 function recurring(ctx: OpContext, args: Record<string, unknown>): TopicResult | Usage {
   const id = stringField(args, "id");
-  const runBy = args["run-by"];
-  const cadence = args["cadence"];
   const queue = optionalQueue(args);
   if (id === null || queue === null) return { usage: RECURRING_USAGE };
-  if (args["clear"] === true) {
-    if (runBy !== undefined || cadence !== undefined) return { usage: RECURRING_USAGE };
-    const target = scheduled(ctx, id) ? "later" : (queue ?? "normal");
-    return topics.clearRecurring(ctx.topics, id, target, ctx.now);
-  }
-  if (typeof runBy !== "string" || queue !== undefined) return { usage: RECURRING_USAGE };
+  return args["clear"] === true
+    ? clearMark(ctx, id, args, queue)
+    : setMark(ctx, id, args, queue !== undefined);
+}
+
+/** `--clear [--queue]`: a topic with its own schedule stays in 暫緩. */
+function clearMark(
+  ctx: OpContext,
+  id: string,
+  args: Record<string, unknown>,
+  queue: Queue | undefined,
+): TopicResult | Usage {
+  if (args["run-by"] !== undefined || args["cadence"] !== undefined)
+    return { usage: RECURRING_USAGE };
+  const target = scheduled(ctx, id) ? "later" : (queue ?? "normal");
+  return topics.clearRecurring(ctx.topics, id, target, ctx.now);
+}
+
+/** `--run-by <id> [--cadence <text>]`, which takes no `--queue`: a marked topic is in 暫緩. */
+function setMark(
+  ctx: OpContext,
+  id: string,
+  args: Record<string, unknown>,
+  queued: boolean,
+): TopicResult | Usage {
+  const runBy = args["run-by"];
+  const cadence = args["cadence"];
+  if (typeof runBy !== "string" || queued) return { usage: RECURRING_USAGE };
   if (cadence !== undefined && typeof cadence !== "string") return { usage: RECURRING_USAGE };
   return markRecurring(ctx, id, runBy, cadence);
 }
