@@ -254,6 +254,7 @@ describe("parseReport", () => {
       ],
       closed_cursor: { status: "delta", to_offset: 7, to_prefix_sha256: "s2", more: true },
       metrics: { kind: "none" },
+      machines: { kind: "none" },
     });
   });
 
@@ -361,6 +362,7 @@ describe("parseReport", () => {
       closed_holds: [],
       closed_cursor: null,
       metrics: { kind: "none" },
+      machines: { kind: "none" },
     });
   });
 
@@ -448,5 +450,27 @@ describe("metrics", () => {
     expect(parsed.kind).toBe("ok");
     expect(parsed.kind === "ok" && parsed.report.code_commit).toBe("c");
     expect(parsed.kind === "ok" && parsed.report.metrics.kind).toBe("unreadable");
+  });
+});
+
+describe("machines", () => {
+  const minimal = { schema: 1, ledger: { status: "absent", to_offset: 0, to_prefix_sha256: "-" } };
+
+  it("reads a report's machines block, and keeps the rest when it is unreadable", () => {
+    const parsed = parseReport(
+      JSON.stringify({
+        ...minimal,
+        machines: { v: 1, machines: [{ id: "PC-1", label: "本 PC" }] },
+      }),
+    );
+    expect(parsed.kind === "ok" && parsed.report.machines).toMatchObject({
+      kind: "ok",
+      machines: [{ id: "PC-1", label: "本 PC" }],
+    });
+    const unreadable = parseReport(
+      JSON.stringify({ ...minimal, code_commit: "c", machines: { v: 9 } }),
+    );
+    expect(unreadable.kind === "ok" && unreadable.report.code_commit).toBe("c");
+    expect(unreadable.kind === "ok" && unreadable.report.machines.kind).toBe("unreadable");
   });
 });

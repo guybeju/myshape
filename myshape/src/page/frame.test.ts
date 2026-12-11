@@ -57,6 +57,7 @@ function board(): View {
       over: [],
     },
     lifecycle: { settings: [] },
+    machines: { problem: null, note: "", stale_after_s: 120, dropped: [], machines: [] },
     metrics: [
       {
         home: "main",

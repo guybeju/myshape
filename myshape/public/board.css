@@ -170,14 +170,14 @@ table.settings tr{padding:6px 0;border-bottom:1px solid var(--line)}
 table.settings td{border:0;padding:2px 0}
 table.settings td[data-label]::before{content:attr(data-label) "：";color:var(--mute)}
 }
-/* The home page's five tabs: above the page on a wide screen, at the bottom of a narrow one. */
+/* The home page's six tabs: above the page on a wide screen, at the bottom of a narrow one. */
 .tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:12px}
 .tabs button{border:0;border-bottom:3px solid transparent;border-radius:0;background:none;padding:6px 14px;color:var(--mute);white-space:nowrap}
 .tabs button.on{color:var(--ink);border-bottom-color:var(--accent);font-weight:600}
 .tabs .count{margin-left:6px;border-radius:10px;padding:0 7px;font-size:12px;border:1px solid var(--line)}
 .tabs .count.red{background:var(--red);color:var(--on-color);border-color:var(--red)}
 .pane{display:none}
-.home[data-tab="wait"] .pane[data-pane="wait"],.home[data-tab="queue"] .pane[data-pane="queue"],.home[data-tab="schedules"] .pane[data-pane="schedules"],.home[data-tab="activity"] .pane[data-pane="activity"],.home[data-tab="more"] .pane[data-pane="more"]{display:block}
+.home[data-tab="wait"] .pane[data-pane="wait"],.home[data-tab="queue"] .pane[data-pane="queue"],.home[data-tab="schedules"] .pane[data-pane="schedules"],.home[data-tab="activity"] .pane[data-pane="activity"],.home[data-tab="machines"] .pane[data-pane="machines"],.home[data-tab="more"] .pane[data-pane="more"]{display:block}
 .order{margin-bottom:12px}
 .segs{display:none}
 /* 佇列: the three queues as lanes side by side, each as tall as the tallest so an empty one is still a place to drop. */
@@ -211,3 +211,13 @@ body:has(.usage-spot) #toast{bottom:calc(110px + env(safe-area-inset-bottom))}
 @media (max-width:640px) and (pointer:coarse){
 .usage-spot>summary{padding:11px 0}
 }
+/* 機器: one card per machine, two to a row on a wide screen. Bars share one scale per kind across the machines. */
+.mgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:10px}
+.mcard{border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.mcard[data-reading="unreachable"]{border-color:var(--red)}
+.mhead{margin-bottom:4px}.mstate{margin-left:8px;font-size:12px}
+.mfault{color:var(--red)}.dim{opacity:.55}
+.mrow{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}.mlabel{min-width:5em;color:var(--mute)}
+.mbar{height:6px;margin:2px 0 6px}.mbar-base{height:100%;background:var(--line);border-radius:3px;overflow:hidden}
+.mbar-used{height:100%;background:var(--blue)}
+.mpower{margin-bottom:4px}.mcard ul{margin:2px 0 4px 1.2em;padding:0}.mtask{font-family:monospace}

@@ -35,6 +35,7 @@ import {
   waitTodo,
   waitingCount,
 } from "./cards.js";
+import { machinesPart, machinesTabDot } from "./machines.js";
 import { queuePart, queueTopics } from "./queues.js";
 import type { Shown } from "./queues.js";
 import { snoozedAt } from "./snooze.js";
@@ -397,13 +398,14 @@ const TAB_LABEL: Record<Tab, string> = {
   queue: "佇列",
   schedules: "排程",
   activity: "動態",
+  machines: "機器",
   more: "更多",
 };
 
 /**
  * The tabs: above the page on a wide screen and at the bottom of a narrow one.
  * 待辦 always shows its count; 排程 shows how many schedules wait for 啟用,
- * only while one does.
+ * only while one does; 機器 shows a dot while a machine is unreachable.
  */
 export function tabBar(page: Page, view: View, actions: Actions): Child {
   const marks: Record<Tab, Child> = {
@@ -411,6 +413,9 @@ export function tabBar(page: Page, view: View, actions: Actions): Child {
     queue: null,
     schedules: enablePill(view),
     activity: null,
+    machines: machinesTabDot(view)
+      ? h("span", { class: "dot l-decide", title: "有機器問不到" })
+      : null,
     more: null,
   };
   return h(
@@ -449,6 +454,7 @@ export function home(page: Page, view: View, actions: Actions): Child {
       pane("queue", queuePart(page, view, actions, shown)),
       pane("schedules", schedulesPart(page, view, actions, shown)),
       pane("activity", activityPart(view, actions, shown)),
+      pane("machines", machinesPart(view, actions)),
       pane("more", morePart(page, view, actions, shown)),
     ),
   ];
