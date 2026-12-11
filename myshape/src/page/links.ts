@@ -22,16 +22,13 @@ const TRAILING = ".,;:!?";
 /** A closing bracket, and the opening one that makes it part of the address. */
 const OPENER: Record<string, string> = { ")": "(", "]": "[" };
 
-function count(text: string, char: string): number {
-  return text.split(char).length - 1;
-}
-
 /** Whether the address's last character belongs to the text around it. */
 function dangling(url: string): boolean {
   const last = url.slice(-1);
   if (TRAILING.includes(last)) return true;
   const opener = OPENER[last];
-  return opener !== undefined && count(url, last) > count(url, opener);
+  // More closing than opening brackets: each splits the address once more.
+  return opener !== undefined && url.split(last).length > url.split(opener).length;
 }
 
 function trimTail(url: string): string {
