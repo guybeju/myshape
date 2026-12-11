@@ -1,6 +1,7 @@
 import { h } from "./dom.js";
 import { NO_FILTER, cycleHashtag, isActive, owedOutside, viewFilter } from "./filter.js";
 import { snoozedAt } from "./snooze.js";
+import { hiddenAwaitingEnableCount } from "./schedules.js";
 import { draftInput, recentCard, settingsTable, topicName } from "./parts.js";
 import { cardOrder } from "./sort.js";
 import { agentName } from "./state.js";
@@ -91,11 +92,13 @@ export function owedLine(view, actions, shown) {
     if (shown === null)
         return null;
     const owed = owedOutside(view, shown, snoozedAt(view, Date.now()));
+    const enable = hiddenAwaitingEnableCount(view.schedules, view.topics, shown);
     const parts = [
         `等你決定 ${owed.decide}`,
         ...(owed.handsOn > 0 ? [`要你動手 ${owed.handsOn}`] : []),
+        ...(enable > 0 ? [`等你按啟用 ${enable}`] : []),
     ];
-    return h("p", { class: owed.decide + owed.handsOn > 0 ? "owed red" : "owed" }, h("button", { class: "link", onclick: () => actions.setFilter(NO_FILTER) }, `這個篩選之外還有：${parts.join("、")}`));
+    return h("p", { class: owed.decide + owed.handsOn + enable > 0 ? "owed red" : "owed" }, h("button", { class: "link", onclick: () => actions.setFilter(NO_FILTER) }, `這個篩選之外還有：${parts.join("、")}`));
 }
 /** The key the filter panel is open under, in `page.open`; the header's 篩選 opens it. */
 export const FILTER_PANEL = "filter-panel";
