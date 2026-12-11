@@ -4,6 +4,10 @@ import path from "node:path";
 import { BINDING_NAME } from "./binding.js";
 import { PIPE_KEY_NAME } from "./pipe.js";
 export const DEFAULT_PORT = 47819;
+/** Whether `value` is a TCP port number, 1 to 65535. */
+export function isPort(value) {
+    return Number.isInteger(value) && value >= 1 && value <= 65535;
+}
 export function boardPaths(config) {
     const runtimeDir = path.join(config.state, "myshape");
     const boardDataDir = path.join(config.data, "myshape");
@@ -83,7 +87,7 @@ export function parseConfigArgs(argv) {
         return value;
     };
     const port = Number(need("port"));
-    if (!Number.isInteger(port) || port < 1 || port > 65535)
+    if (!isPort(port))
         throw new Error("--port is not a port number");
     const binding = need("binding");
     if (!SHA_OR_NONE.test(binding))

@@ -7,14 +7,15 @@
 //                   --state <dir> --data <dir> -- <subcommand> [args...]
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CodedError, fileSize, isAlive, isRecord, isWindows, readPidFile } from "./files.js";
 import { probeHealth } from "./health-probe.js";
 import { exchange, request } from "./ipc.js";
-import { boardPaths, parseConfigArgs } from "./layout.js";
+import { boardPaths, isPort, parseConfigArgs } from "./layout.js";
 import { endpointOf, socketPath } from "./pipe.js";
-import { REQUEST_TIMEOUT_MS, STOPPED_LINE } from "./protocol.js";
+import { NOT_THIS_HOME_LINE, NO_LONGER_ANSWERS_LINE, REQUEST_TIMEOUT_MS, STOPPED_LINE, UNPROVEN_STATE_LINE, } from "./protocol.js";
 const EXIT_REFUSED = 1;
 const EXIT_USAGE = 2;
 const EXIT_UNKNOWN_OUTCOME = 3;
@@ -48,9 +49,58 @@ async function health(paths) {
         return { kind: "hung" };
     return { kind: "running", data: probe.response.data };
 }
-/** Why a client stops when the Windows pipe's name answers without this home's key. */
-function impostor(paths) {
-    return unavailable("named pipe 上回答的不是這個 home 的看板（它證明不了自己有 pipe-key）", `看板沒有在跑時，別的帳號可能佔用了舊的 pipe 名稱。確認這個 home 的看板沒有在跑（工作管理員裡沒有執行 board-server.js 的 node 程序）之後，刪掉 ${paths.pipeKey} 再試`);
+/**
+ * Whether what holds the Windows pipe's name may be sent nothing but
+ * health: it cannot prove the key (someone else), or it sends nothing back
+ * (someone else, or this home's board hung). A command that needs the board
+ * starts a fresh one instead (startPastPipe), whose new key names a new pipe.
+ */
+function isHealthOnlyPeer(state) {
+    return state.kind === "unproven" || (state.kind === "hung" && isWindows());
+}
+/**
+ * How the captain ends this home's board on Windows, where the client reads
+ * no command line and so kills nothing itself.
+ */
+function endBoardProcess(paths) {
+    return `在工作管理員結束執行 board-server.js 的 node 程序（pid 記在 ${paths.pid}）之後再跑一次這個指令`;
+}
+/** A port number read from the runtime port file, or null. */
+function recordedPort(paths) {
+    const port = Number(readTrimmed(paths.port));
+    return isPort(port) ? port : null;
+}
+/** Whether something already listens on 127.0.0.1:`port`, where the board binds. */
+function portTaken(port) {
+    return new Promise((resolve) => {
+        const probe = net.createServer();
+        probe.once("error", (error) => resolve(error.code === "EADDRINUSE"));
+        probe.listen(port, "127.0.0.1", () => probe.close(() => resolve(false)));
+    });
+}
+/**
+ * Starts a fresh board past a pipe that may be sent nothing but health,
+ * unless this home's board may still be running: the configured port is
+ * taken, most likely by this home's hung board, or the board in the pid file
+ * is alive and the port it recorded at its start (another one, after
+ * config/myshape-port changed) is taken. Nothing but the port keeps a second
+ * board off the same data, and only the captain can end a board on Windows.
+ */
+async function startPastPipe(config, paths) {
+    const noBoardOnPipe = "named pipe 上沒有這個 home 的看板回答";
+    if (await portTaken(config.port)) {
+        throw unavailable(`${noBoardOnPipe}，埠 ${config.port} 又被佔著`, `多半是這個 home 卡住的看板還在跑：${endBoardProcess(paths)}；沒有這樣的程序時，是別的程式佔著埠，在 config/myshape-port 寫另一個埠號`);
+    }
+    const pid = readPidFile(paths.pid);
+    const last = recordedPort(paths);
+    if (pid !== null &&
+        isAlive(pid) &&
+        last !== null &&
+        last !== config.port &&
+        (await portTaken(last))) {
+        throw unavailable(`${noBoardOnPipe}，而上次啟動的看板（pid ${pid}）還在跑，佔著埠 ${last}`, `多半是這個 home 卡住的看板，再啟動一個會和它寫同一份資料：${endBoardProcess(paths)}；pid ${pid} 不是執行 board-server.js 的 node 程序時，刪掉 ${paths.pid} 再跑一次這個指令`);
+    }
+    return start(config, paths);
 }
 function lastLogLines(paths, count) {
     if (!fs.existsSync(paths.log))
@@ -137,38 +187,24 @@ async function terminate(pid) {
         await sleep(POLL_MS);
 }
 /**
- * The fix text for a pipe on Windows that does not answer: end the board's
- * node process, or, when there is none, delete the key, since the one not
- * answering is someone else on a left-behind key's pipe name.
+ * Kills the board recorded in the pid file, but only when that process
+ * really is this home's board. ensureRunning routes a Windows pipe that hangs
+ * around first (startPastPipe), so this runs on Linux and macOS only.
  */
-function hungPipeFix(paths) {
-    return `在工作管理員結束執行 board-server.js 的 node 程序（pid 記在 ${paths.pid}）之後再試；沒有這樣的 node 程序時，別的程式佔著舊的 pipe 名稱，刪掉 ${paths.pipeKey} 再試`;
-}
-/** Kills the board recorded in the pid file, but only when that process really is this home's board. */
 async function killHung(config, paths) {
     const pid = readPidFile(paths.pid);
     const commandLine = pid === null ? "" : commandLineOf(pid);
     if (pid === null ||
         !commandLine.includes("board-server.js") ||
         !commandLine.includes(config.state)) {
-        // A named pipe is no file to delete, and the client reads no command
-        // line on Windows, so there the way out is ending the process itself, or,
-        // when no board runs, the left-behind key whose pipe someone else holds.
-        const fix = isWindows()
-            ? hungPipeFix(paths)
-            : `確認沒有別的程式佔著 ${socketPath(paths.runtimeDir)} 之後刪掉它再試`;
-        throw unavailable("看板服務沒有回應，而且找不到它的程序", fix);
+        throw unavailable("看板服務沒有回應，而且找不到它的程序", `確認沒有別的程式佔著 ${socketPath(paths.runtimeDir)} 之後刪掉它再試`);
     }
     await terminate(pid);
 }
+/** Sends stop to a proven running board and waits, like stop, until it no longer answers. */
 async function stopAndWait(paths) {
     await exchange(socketPath(paths.runtimeDir), request("stop"), HEALTH_TIMEOUT_MS);
-    const deadline = Date.now() + KILL_GRACE_MS;
-    while (Date.now() < deadline) {
-        if ((await health(paths)).kind === "absent")
-            return;
-        await sleep(POLL_MS);
-    }
+    await healthAfterStop(paths);
 }
 /**
  * Whether the running board is the one this command would start: the same
@@ -224,14 +260,15 @@ async function ensureRunning(config, paths) {
         const state = await health(paths);
         if (state.kind === "running" && matches(config, state.data))
             return state.data;
+        // Nothing is sent to a pipe that cannot prove the key or says nothing
+        // (Windows): the fresh board's new key names a new pipe, and whoever
+        // holds the old name is left behind.
+        if (isHealthOnlyPeer(state))
+            return await startPastPipe(config, paths);
         if (state.kind === "hung")
             await killHung(config, paths);
-        if (state.kind === "running" || state.kind === "unproven")
+        if (state.kind === "running")
             await stopAndWait(paths);
-        // A board of this home from before the proof answers stop and goes;
-        // anyone else on the pipe's name is still there.
-        if (state.kind === "unproven" && (await health(paths)).kind === "unproven")
-            throw impostor(paths);
         return await start(config, paths);
     }
     finally {
@@ -396,7 +433,7 @@ function readTrimmed(file) {
 const STATE_LINE = {
     hung: "看板服務：沒有回應",
     absent: "看板服務：沒在跑",
-    unproven: "看板服務：named pipe 上回答的不是這個 home 的看板（證明不了 pipe-key）",
+    unproven: UNPROVEN_STATE_LINE,
 };
 async function status(config, paths) {
     const state = await health(paths);
@@ -420,8 +457,11 @@ async function stop(paths) {
     const state = await health(paths);
     if (state.kind === "absent")
         finish({ ok: true, line: "ok stop 看板服務本來就沒在跑" });
+    // Windows: a pipe that cannot prove the key, or says nothing, is sent nothing.
     if (state.kind === "unproven")
-        throw impostor(paths);
+        finish({ ok: true, line: NOT_THIS_HOME_LINE });
+    if (state.kind === "hung" && isWindows())
+        throw new Exit(EXIT_REFUSED, `named pipe 上沒有看板回答（連上了，但什麼都沒回），所以沒有送 stop。這個 home 的看板卡住的話，${endBoardProcess(paths)}。`);
     const outcome = await exchange(socketPath(paths.runtimeDir), request("stop"), HEALTH_TIMEOUT_MS);
     if (!isWindows()) {
         if (outcome.kind === "answer")
@@ -433,11 +473,12 @@ async function stop(paths) {
     const after = await healthAfterStop(paths);
     if (after === "absent")
         finish({ ok: true, line: STOPPED_LINE });
+    // The proven board no longer answers; something else holds the old name.
     if (after === "unproven")
-        throw impostor(paths);
+        finish({ ok: true, line: NO_LONGER_ANSWERS_LINE });
     if (after === "running")
         throw new Exit(EXIT_REFUSED, "看板服務收到 stop 之後還在跑。跑 myshape.sh restart 會把它換掉。");
-    throw new Exit(EXIT_REFUSED, `看板服務沒有回應，stop 之後也沒有停下來。${hungPipeFix(paths)}。`);
+    throw new Exit(EXIT_REFUSED, `看板服務沒有回應，stop 之後也沒有停下來。${endBoardProcess(paths)}。`);
 }
 /**
  * Asks health until nothing listens on the pipe or what answers cannot
