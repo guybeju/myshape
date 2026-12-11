@@ -323,7 +323,7 @@ watcher 每 5 分鐘（`CHECK_INTERVAL`）跑一次，最多 30 秒，丟掉 exi
   遠端的紀錄整份照收，主 home 不再檢查，所以別台送來、說自己在主 home 的項目（主 home 只在這台）印「<那台的 second mate> 的紀錄說它在主 home，但主 home 在這台：不印轉過去的指令，由主 first mate 查。」；這台的項目 id 不合文法時印「它的 id 不合 task id 的格式：不印轉過去的指令，由主 first mate 查。」。
   兩者都不帶指令；那台 second mate 的名稱是這台的設定，可信，不可信的只有 id。
 - 補齊值不值得、要不要轉，由主 first mate 判斷：「幾分鐘，不用人」通常比在滿的那台等好；「要 captain 同意」的，短的項目可能不值得（設計第 1 節）。
-  補齊照它的主人：裝工具要 captain 同意，登入是 captain 的，權限經過 security second mate；被拒絕的指令仍然停下回報，不換別的路做。
+  補齊照它的主人：裝工具要 captain 同意，登入是 captain 的，權限照那個 home 或艦隊管權限的人或規則決定；被拒絕的指令仍然停下回報，不換別的路做。
 - 連不到或沒有紀錄的那一台不放，和「不算也不轉交」一樣；`rule-v1` 判成 `unknown` 的那一台照放，`load` 寫 `unknown`。
 
 ## 11. 測試
