@@ -179,6 +179,15 @@ function parseQueues(doc: Json, path: string): Record<Queue, string[]> {
 /** data/topics.json: the topics not archived, the queues and the merges. */
 export function readTopicsFile(path: string): TopicsFile {
   const doc = readDocument(path) ?? {};
+  const merged = new Map<string, string>();
+  for (const [from, to] of Object.entries(objectField(doc, "merged", path))) {
+    if (typeof to === "string") merged.set(from, to);
+  }
+  return { ...parseTopics(doc, path), queues: parseQueues(doc, path), merged };
+}
+
+/** topics.json's live topics, with the ones that carry a close proposal or a recurring mark. */
+function parseTopics(doc: Json, path: string): Pick<TopicsFile, "topics" | "proposed" | "marked"> {
   const topics = new Map<string, Topic>();
   const proposed = new Set<string>();
   const marked = new Set<string>();
@@ -192,11 +201,7 @@ export function readTopicsFile(path: string): TopicsFile {
     if (isRecord(raw["close_proposal"])) proposed.add(id);
     if (isRecord(raw["recurring"])) marked.add(id);
   }
-  const merged = new Map<string, string>();
-  for (const [from, to] of Object.entries(objectField(doc, "merged", path))) {
-    if (typeof to === "string") merged.set(from, to);
-  }
-  return { topics, queues: parseQueues(doc, path), merged, proposed, marked };
+  return { topics, proposed, marked };
 }
 
 /** data/topics-archive.json: the ids of the archived topics. */
