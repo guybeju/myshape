@@ -25,6 +25,8 @@ export FEED_ON_LOG="$TMP_ROOT/fm-on.log" FEED_ON_FAIL="$TMP_ROOT/fm-on-fail"
 # The stand-in quota-axi (helpers.sh) logs every call here.
 export TB_QUOTA_LOG="$TMP_ROOT/quota.log"
 QUOTA="$ROOT/fm-board/test/quota-axi"
+# The stand-in fm-fleet-capacity.sh (helpers.sh) logs every call here.
+export TB_FLEET_LOG="$TMP_ROOT/fleet.log"
 mkdir -p "$TB_PLAY" "$TB_REMOTES" "$FEED_ON_FAIL"
 : > "$TB_LOG"
 
@@ -199,6 +201,8 @@ test_main_report_carries_the_backlog() {
 test_main_report_has_the_contract_keys() {
   local out expected actual
   with_ledger_on "$MAIN"
+  fleet_one_machine > "$TMP_ROOT/fleet-one.json"
+  TB_FLEET_PLAY="$TMP_ROOT/fleet-one.json" refresh_machines
   out=$(feed "$FAKE" main 0 -) || fail "feed main failed"
   expected=$(key_paths < "$CONTRACT/report-main.json")
   actual=$(key_paths <<< "$out")
@@ -621,6 +625,140 @@ test_the_reader_asks_for_board_input_when_the_snapshot_offers_it() {
   pass "the reader asks the snapshot for --board-input when its parser offers it, else --json"
 }
 
+# --- the machines block -------------------------------------------------------
+
+MACHINES_DIR="$MAIN/state/myshape"
+
+# fleet_one_machine: a fleet document with this machine's route only, read now.
+fleet_one_machine() {
+  jq -n '{schema: "fm-fleet-capacity.v1", generated_epoch: 0, elapsed_s: 1, routes: [
+    {route: "main", via: null, source: "local", status: "ok", reason: null,
+     capacity: {machine: "MACHINE-A", home: "main", wsl: true, threads: 8,
+       lanes: {count: 1, ids: ["run-a"], machine: 3},
+       pressure: {load1: 3.84, avail_gb: 9.55, total_gb: 13.65,
+         disks: [{label: "home", free_gb: 863.9, total_gb: 1006.9}]}},
+     phones: {status: "ok", reason: null, age_s: 10, devices: [{serial: "SER-1", state: "device", source: "usb"}]},
+     claims: {status: "ok", reason: null, items: [{home: "main", task: "run-a", device: "SER-1"}]}}]}'
+}
+
+# wait_for_machines_lock: block until no refresh of the main home holds the lock.
+wait_for_machines_lock() {
+  mkdir -p "$MACHINES_DIR"
+  flock "$MACHINES_DIR/machines.lock" true
+}
+
+# refresh_machines: one refresh of the main home's machines reading, run here
+# after any running one ends, with the stand-in answering from $TB_FLEET_PLAY.
+refresh_machines() {
+  wait_for_machines_lock
+  MYSHAPE_HOME="$MAIN" FM_ROOT_OVERRIDE="$FAKE" "$FAKE/bin/fm-board.sh" machines-refresh ||
+    fail "machines-refresh failed"
+}
+
+# machines_of: the machines block of feed main.
+machines_of() {
+  local out
+  out=$(feed "$FAKE" main 0 -) || fail "feed main failed"
+  jq -c '.machines' <<< "$out"
+}
+
+test_the_main_report_carries_the_saved_machines_reading() {
+  local block now
+  fleet_one_machine > "$TMP_ROOT/fleet-one.json"
+  now=$(date +%s)
+  TB_FLEET_PLAY="$TMP_ROOT/fleet-one.json" refresh_machines
+  block=$(machines_of)
+  assert_equals '1|120|1' "$(jq -r '"\(.v)|\(.stale_after_s)|\(.machines | length)"' <<< "$block")" \
+    "the block must carry version 1, the 120 s staleness and one machine"
+  assert_equals 'MACHINE-A|本 PC|ok|true|main,sm1|3.84/8|9.55/13.65|home 863.9/1006.9|3:main/run-a|SER-1 usb main/run-a' \
+    "$(jq -r '.machines[0] | [.id, .label, .state, (.wsl | tostring), (.homes | join(",")),
+        "\(.resources.load1)/\(.resources.threads)",
+        "\(.resources.memory.linux.avail_gb)/\(.resources.memory.linux.total_gb)",
+        (.resources.disks[0] | "\(.label) \(.free_gb)/\(.total_gb)"),
+        (.resources.work | "\(.count):" + ([.items[] | "\(.home)/\(.task)"] | join(","))),
+        (.phones.devices[0] | "\(.serial) \(.source) " + ([.claimed_by[] | "\(.home)/\(.task)"] | join(",")))] | join("|")' <<< "$block")" \
+    "the machine must carry its resources, its homes (this machine's local homes), its work and its claimed phone"
+  [ "$(jq -r '.machines[0].measured_epoch' <<< "$block")" -ge "$now" ] ||
+    fail "the reading must be timed by this machine's clock when it was taken"
+  assert_equals 'null' "$(feed "$FAKE" sm1 0 - | jq -c '.machines')" "only the main report carries the machines block"
+  pass "the main report carries the saved machines reading with its homes, work and phones"
+}
+
+test_a_fresh_reading_starts_no_refresh() {
+  fleet_one_machine > "$TMP_ROOT/fleet-one.json"
+  TB_FLEET_PLAY="$TMP_ROOT/fleet-one.json" refresh_machines
+  : > "$TB_FLEET_LOG"
+  machines_of > /dev/null
+  wait_for_machines_lock
+  assert_equals '' "$(cat "$TB_FLEET_LOG")" "a reading younger than 60 s must start no refresh"
+  pass "a reading younger than 60 s starts no refresh"
+}
+
+test_feed_starts_one_background_refresh_and_does_not_wait() {
+  local block started took i
+  wait_for_machines_lock
+  rm -f "$MACHINES_DIR/machines.json"
+  { printf 'sleep3\n'; fleet_one_machine; } > "$TMP_ROOT/fleet-slow.json"
+  : > "$TB_FLEET_LOG"
+  started=$(date +%s)
+  block=$(TB_FLEET_PLAY="$TMP_ROOT/fleet-slow.json" machines_of)
+  TB_FLEET_PLAY="$TMP_ROOT/fleet-slow.json" machines_of > /dev/null
+  took=$(($(date +%s) - started))
+  [ "$took" -lt 3 ] || fail "feed main waited for the refresh (${took} s)"
+  assert_equals '0|null' "$(jq -r '"\(.machines | length)|\(.generated_epoch)"' <<< "$block")" \
+    "without a saved reading the block must have no machines"
+  assert_contains "$(jq -r '.note' <<< "$block")" "第一次讀取已經開始" "the block must say why it has no machines"
+  i=0
+  while [ ! -f "$MACHINES_DIR/machines.json" ] && [ "$i" -lt 100 ]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  wait_for_machines_lock
+  assert_equals 'MACHINE-A' "$(jq -r '.machines[0].id' "$MACHINES_DIR/machines.json")" \
+    "the background refresh must finish after feed returned and save its reading"
+  assert_equals 'fleet --json' "$(cat "$TB_FLEET_LOG")" "two feeds during one refresh must run the fleet reading once"
+  pass "feed main starts one background refresh and hands over the board without waiting for it"
+}
+
+test_a_failed_refresh_keeps_the_last_reading() {
+  local block
+  fleet_one_machine > "$TMP_ROOT/fleet-one.json"
+  TB_FLEET_PLAY="$TMP_ROOT/fleet-one.json" refresh_machines
+  fleet_one_machine | jq '.routes[0] |= (.route = "local" | .status = "unknown" | .reason = "timed out after 30 s" | .capacity = null)
+    | .routes += [{route: "far", via: null, source: "config", status: "unknown",
+        reason: "remote transport unavailable (ssh exit 255)", capacity: null,
+        phones: {status: "none"}, claims: {status: "unknown", items: []}}]' > "$TMP_ROOT/fleet-down.json"
+  TB_FLEET_PLAY="$TMP_ROOT/fleet-down.json" refresh_machines
+  block=$(machines_of)
+  assert_equals 'MACHINE-A|unreachable|3.84|far|unreachable|null' \
+    "$(jq -r '[.machines[0].id, .machines[0].state, .machines[0].resources.load1,
+        .machines[1].id, .machines[1].state, .machines[1].measured_epoch] | map(tostring) | join("|")' <<< "$block")" \
+    "a machine that fails keeps its last numbers, and a route never read is a card with none"
+  assert_equals '連不上 本 PC（逾時）。通常會自己恢復，不用做什麼；超過 10 分鐘還是這樣，請看 本 PC 有沒有開機。' \
+    "$(jq -r '.machines[0].note' <<< "$block")" "a timeout must say so plainly and what to do"
+  assert_contains "$(jq -r '.machines[1].note' <<< "$block")" '連不上 far（ssh 連線失敗）' "an ssh failure must say so plainly"
+  printf 'not json\n' > "$TMP_ROOT/fleet-garbage.json"
+  TB_FLEET_PLAY="$TMP_ROOT/fleet-garbage.json" refresh_machines
+  assert_equals '這次沒有讀完各機器（讀到的內容看不懂）。通常下一次會恢復；一直這樣請告訴 firstmate。|3.84' \
+    "$(machines_of | jq -r '.machines[0] | "\(.note)|\(.resources.load1)"')" \
+    "a fleet reading that cannot be read marks every machine unreachable and keeps its numbers"
+  pass "a failed refresh keeps each machine's last reading, marked unreachable with a plain reason"
+}
+
+test_phones_absent_or_stale() {
+  fleet_one_machine | jq '.routes[0].phones = {status: "absent", reason: null, age_s: null, devices: []}' > "$TMP_ROOT/fleet-nophones.json"
+  TB_FLEET_PLAY="$TMP_ROOT/fleet-nophones.json" refresh_machines
+  assert_equals 'null' "$(machines_of | jq -c '.machines[0].phones')" "a machine with no phone list must have no phones section"
+  fleet_one_machine > "$TMP_ROOT/fleet-one.json"
+  TB_FLEET_PLAY="$TMP_ROOT/fleet-one.json" refresh_machines
+  fleet_one_machine | jq '.routes[0].phones = {status: "unknown", reason: "host facts 420 s old", age_s: 420, devices: []}' > "$TMP_ROOT/fleet-stale.json"
+  TB_FLEET_PLAY="$TMP_ROOT/fleet-stale.json" refresh_machines
+  assert_equals 'fault|手機清單 7 分鐘沒更新|SER-1' \
+    "$(machines_of | jq -r '.machines[0].phones | "\(.state)|\(.note)|\([.devices[].serial] | join(","))"')" \
+    "a stale phone list is a fault line that keeps the last list"
+  pass "a machine without a phone list shows none; a stale list is a fault that keeps the last one"
+}
+
 fm_test_run test_main_report_carries_the_backlog test_main_report_has_the_contract_keys \
   test_aggregator_block_and_read_hints test_the_main_report_carries_this_machines_claude_usage \
   test_usage_of_several_accounts test_usage_that_cannot_be_read_shows_as_such test_only_the_main_report_carries_usage \
@@ -628,4 +766,7 @@ fm_test_run test_main_report_carries_the_backlog test_main_report_has_the_contra
   test_secondmates_are_read_in_their_own_homes test_remote_failures test_a_missing_capability_is_exit_4 \
   test_closed_decisions test_usage_errors test_topics_reads_the_tag_files_of_the_home \
   test_topics_leaves_a_remote_home_and_bad_arguments_to_the_full_read \
-  test_the_reader_asks_for_board_input_when_the_snapshot_offers_it
+  test_the_reader_asks_for_board_input_when_the_snapshot_offers_it \
+  test_the_main_report_carries_the_saved_machines_reading test_a_fresh_reading_starts_no_refresh \
+  test_feed_starts_one_background_refresh_and_does_not_wait test_a_failed_refresh_keeps_the_last_reading \
+  test_phones_absent_or_stale

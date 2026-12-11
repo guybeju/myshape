@@ -20,7 +20,8 @@
 # and adds what the board asks of an aggregator: the aggregator block (main
 # only), a ledger_hint for a home whose ledger is off, and read hints of 60 s
 # and 400 s for remote secondmates. The main home's report also carries the
-# metrics block with this machine's Claude usage (fmb_usage_metrics). Exit 0
+# metrics block with this machine's Claude usage (fmb_usage_metrics) and the
+# machines block of every machine's resources (fmb_machines_block). Exit 0
 # prints the report; 4 says the home cannot report, with one line on stderr:
 # the remote checkout has no reader, or
 # the reader found the Firstmate it runs on missing a capability it needs (the
@@ -50,6 +51,9 @@
 # A repeat of the same id is safe for every kind but direct: notes are keyed
 # by request id, an identical answer is answered "closed:" again, and a tag
 # already in place is rewritten to the same topic.
+#
+# machines-refresh takes one fleet reading for the machines block; a feed of
+# main starts it (fmb_machines_kick), and nothing else needs to.
 
 FMB_NOT_ON_FORK=(
   "command is not tracked by the configured remote root"
@@ -132,18 +136,20 @@ fmb_ledger_hint() {
   printf '%s\n' "home $1 的帳本未開，它的 task 不會有更新。在主 home 的終端機跑 $command"
 }
 
-# fmb_decorate <home> <remote> [<metrics>]: the reader's report on stdin, with
-# this side's additions; <metrics> is the metrics block to add, if any.
+# fmb_decorate <home> <remote> [<metrics> [<machines>]]: the reader's report on
+# stdin, with this side's additions; <metrics> and <machines> are the blocks to
+# add, if any.
 fmb_decorate() {
   jq -c --arg home "$1" --arg hint "$(fmb_ledger_hint "$1" "$2")" --argjson agg "$FMB_AGGREGATOR" \
-    --argjson metrics "${3:-null}" '
+    --argjson metrics "${3:-null}" --argjson machines "${4:-null}" '
     (if .ledger_enabled == false then . + {ledger_hint: $hint} else . end)
     | if $home == "main" then
         . + {aggregator: $agg}
         | .secondmates = [(.secondmates // [])[]
             | if .remote == true then . + {read_every_s: 60, read_timeout_s: 400} else . end]
       else . end
-    | if $metrics == null then . else . + {metrics: $metrics} end'
+    | if $metrics == null then . else . + {metrics: $metrics} end
+    | if $machines == null then . else . + {machines: $machines} end'
 }
 
 # fmb_usage_unavailable <note>: a metrics block that says the usage could not be read, and why.
@@ -187,6 +193,196 @@ fmb_usage_metrics() {
     fmb_usage_unavailable "quota-axi 的輸出讀不懂，這次沒有用量。"
 }
 
+# The machines block of the main home's report (myshape/spec/contracts.markdown
+# section 4.2): each machine's resources, read in the background from
+# fm-fleet-capacity.sh and saved in state/myshape/machines.json, so a feed
+# never waits for the fleet. A feed of main starts one refresh when the saved
+# reading is older than FMB_MACHINES_REFRESH_S and none is running, and hands
+# the board the saved reading as it stands. The refresh holds a lock (one run at
+# a time; a second exits at once), runs under nice -n 19, is bounded by
+# FMB_MACHINES_BOUND_S, and is started with setsid with its output on /dev/null,
+# so the board stopping a slow feed neither stops it nor waits for it. Without
+# setsid or flock the feed runs the refresh itself, still bounded.
+# A machine whose route fails keeps its last reading, marked unreachable with
+# a plain reason and what to do; a machine no route names any more is dropped.
+FMB_MACHINES_REFRESH_S=60
+FMB_MACHINES_BOUND_S=90
+FMB_MACHINES_STALE_S=120
+FMB_MACHINES_VERSION=1
+FMB_MACHINES_LOCAL_LABEL="本 PC"
+FMB_MACHINES_FILE_SCHEMA="fm-board-machines.v1"
+
+# The saved reading (or null), this run's fleet document (or null), the reason
+# the run failed as a whole, the time, this machine's label and its local homes,
+# to the next saved reading: {schema, attempt_epoch, route_of {route: machine},
+# machines [the block's machine entries, in card order]}.
+# shellcheck disable=SC2016 # jq variables, not shell ones.
+FMB_MACHINES_MERGE_JQ='
+  def plain: tostring | gsub("[[:cntrl:]‪-‮⁦-⁩]"; " ") | .[0:160];
+  def num: if type == "number" then . else null end;
+  def unreachable($label; $why):
+    $why | plain
+    | if startswith("timed out") then
+        "連不上 \($label)（逾時）。通常會自己恢復，不用做什麼；超過 10 分鐘還是這樣，請看 \($label) 有沒有開機。"
+      elif startswith("remote transport unavailable") then
+        "連不上 \($label)（ssh 連線失敗）。請看 \($label) 有沒有開機、網路通不通；恢復後這裡會自己更新。"
+      else "\($label) 的容量程式出錯（\(.)）。請告訴 firstmate 檢查 \($label)。" end;
+  def phones_fault($why):
+    ($why | plain) as $w
+    | ($w | capture("^host facts (?<s>[0-9]+) s old$")? // null) as $old
+    | if $old != null then "手機清單 \(($old.s | tonumber) / 60 | floor) 分鐘沒更新"
+      else "手機清單讀不到（\($w)）" end;
+  ($prev | if type == "object" and .schema == $schema then . else {route_of: {}, machines: []} end) as $p
+  | ([$p.machines[] | {key: .id, value: .}] | from_entries) as $old
+  | ($fleet | if type == "object" and (.routes | type) == "array" then .routes else null end) as $routes
+  | if $routes == null then
+      {schema: $schema, attempt_epoch: $now, route_of: $p.route_of,
+       machines: [$p.machines[] | . + {state: "unreachable",
+         note: "這次沒有讀完各機器（\($fail | plain)）。通常下一次會恢復；一直這樣請告訴 firstmate。"}]}
+    else
+      ([$routes | to_entries[] | .value + {pos: (if .value.source == "local" then -1
+          elif .value.source == "config" then .key else 1000 + .key end)}]) as $rs
+      | ([$rs[] | select(.status == "ok") | .claims.items[]?]) as $claims
+      | ([$rs[] | select(.status == "ok" and (.capacity.machine | type) == "string")
+          | .capacity as $c
+          | {id: $c.machine, pos, source,
+             # The local route is named "local" when it fails and by its home id when it reads.
+             route: (if .source == "local" then "local" else .route end),
+             label: (if .source == "local" then $label else .route end),
+             wsl: (if ($c.wsl | type) == "boolean" then $c.wsl else null end),
+             homes: ([$c.home] + (if .source == "local" then $local_homes else [] end)),
+             resources: {load1: ($c.pressure.load1 | num), threads: ($c.threads | num),
+               fleet_threads: ($c.threads | num),
+               memory: {linux: {avail_gb: ($c.pressure.avail_gb | num), total_gb: ($c.pressure.total_gb | num)}},
+               disks: [$c.pressure.disks[]? | {label: (.label | plain), free_gb: (.free_gb | num), total_gb: (.total_gb | num)}],
+               work: {count: ($c.lanes.machine | num), items: [$c.lanes.ids[]? | {home: $c.home, task: .}]}},
+             phones: .phones}]) as $readings
+      | ([$readings | group_by(.id)[] | sort_by(.pos)
+          | . as $g | $g[0] as $first
+          | ([$g[] | select(.source == "config")][0].label // $first.label) as $lab
+          | ([$g[] | .phones | select(.status == "ok")][0]
+             // [$g[] | .phones | select(.status == "unknown")][0] // null) as $ph
+          | {id: $first.id, label: (if $first.source == "local" then $label else $lab end),
+             state: "ok", note: "", measured_epoch: $now, wsl: $first.wsl, pos: $first.pos,
+             homes: ([$g[].homes[]] | reduce .[] as $h ([]; if index($h) then . else . + [$h] end)),
+             resources: ($first.resources + {work: {
+               count: ([$g[].resources.work.count | select(. != null)] | max),
+               items: [$g[].resources.work.items[]]}})}
+            + (if $ph == null then {}
+               elif $ph.status == "ok" then {phones: {state: "ok", note: "",
+                 measured_epoch: ($now - ($ph.age_s // 0)),
+                 devices: [$ph.devices[] | . as $d | $d + {claimed_by:
+                   [$claims[] | select(.device == $d.serial) | {home, task}]}]}}
+               else {phones: {state: "fault", note: phones_fault($ph.reason),
+                 measured_epoch: ($old[$first.id].phones.measured_epoch // null),
+                 devices: ($old[$first.id].phones.devices // [])}} end)]) as $ok
+      | ([$ok[].id]) as $ok_ids
+      | ($p.route_of + ([$readings[] | {key: .route, value: .id}] | from_entries)) as $route_of
+      | ([$rs[] | select(.status != "ok")
+          | . as $r
+          # A registered route is named by its home id, so a reading of that
+          # home through another route names its machine.
+          | ($route_of[$r.route] // ([$readings[] | select(.homes[0] == $r.route) | .id][0]) // null) as $mid
+          | if $mid != null and ($ok_ids | index($mid)) then empty
+            elif $mid != null and $old[$mid] != null then
+              $old[$mid] + {state: "unreachable", note: unreachable($old[$mid].label; $r.reason), pos: $r.pos}
+            else {id: $r.route, label: $r.route, state: "unreachable", note: unreachable($r.route; $r.reason),
+                  measured_epoch: null, wsl: null, homes: [], pos: $r.pos} end]
+         | group_by(.id) | map(.[0])) as $lost
+      | {schema: $schema, attempt_epoch: $now, route_of: $route_of,
+         machines: ([$ok[], $lost[]] | sort_by(.pos) | map(del(.pos)))}
+    end'
+
+fmb_machines_dir() { printf '%s\n' "$STATE/myshape"; }
+
+# fmb_local_home_ids: a JSON array of this machine's homes the board reads:
+# main and every local registered secondmate.
+fmb_local_home_ids() {
+  local reg="$DATA/secondmates.md" line ids="main"
+  if [ -f "$reg" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in '- '*) ;; *) continue ;; esac
+      secondmate_registry_parse_line "$line" || continue
+      [ "$SECONDMATE_REGISTRY_REMOTE" -eq 1 ] || ids="$ids $SECONDMATE_REGISTRY_ID"
+    done < "$reg"
+  fi
+  # shellcheck disable=SC2086 # one word per id
+  printf '%s\n' $ids | jq -Rsc 'split("\n") | map(select(. != ""))'
+}
+
+# fmb_file_age <file>: whole seconds since <file> changed; fails when it has no time.
+fmb_file_age() {
+  local m
+  m=$(stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null) || return 1
+  case "$m" in '' | *[!0-9]*) return 1 ;; esac
+  printf '%s\n' "$(($(date +%s) - m))"
+}
+
+# cmd_machines_refresh: one fleet reading merged into the saved one. It exits 0
+# at once when another run holds the lock; otherwise it always writes a saved
+# reading, so the next feed waits FMB_MACHINES_REFRESH_S before trying again.
+cmd_machines_refresh() {
+  local dir file fleet rc=0 fail="" prev next
+  [ "$#" -eq 0 ] || usage_error "machines-refresh 不收參數"
+  dir=$(fmb_machines_dir)
+  file="$dir/machines.json"
+  mkdir -p "$dir"
+  exec 9> "$dir/machines.lock"
+  flock -n 9 || return 0
+  fleet=$(fm_run_timed "$FMB_MACHINES_BOUND_S" "$SCRIPT_DIR/fm-fleet-capacity.sh" --json < /dev/null 2>/dev/null) || rc=$?
+  # Exit 1 is a board with a malformed route line, still a document.
+  if fm_timed_out "$rc"; then
+    fail="${FMB_MACHINES_BOUND_S} 秒內沒有讀完"
+  elif [ "$rc" -gt 1 ]; then
+    fail="讀取失敗，exit $rc"
+  elif ! jq -e 'type == "object"' <<< "$fleet" > /dev/null 2>&1; then
+    fail="讀到的內容看不懂"
+  fi
+  [ -z "$fail" ] || fleet=null
+  prev=$(jq -c . "$file" 2>/dev/null) || prev=null
+  [ -n "$prev" ] || prev=null
+  next=$(jq -cn --argjson prev "$prev" --argjson fleet "$fleet" --arg fail "$fail" \
+    --argjson now "$(date +%s)" --arg label "$FMB_MACHINES_LOCAL_LABEL" \
+    --argjson local_homes "$(fmb_local_home_ids)" --arg schema "$FMB_MACHINES_FILE_SCHEMA" \
+    "$FMB_MACHINES_MERGE_JQ") || return 1
+  printf '%s\n' "$next" > "$file.tmp.$$" && mv -f "$file.tmp.$$" "$file"
+}
+
+# fmb_machines_kick: start one background refresh when the saved reading is
+# missing or older than FMB_MACHINES_REFRESH_S and no run holds the lock.
+fmb_machines_kick() {
+  local dir age
+  dir=$(fmb_machines_dir)
+  if age=$(fmb_file_age "$dir/machines.json") && [ "$age" -ge 0 ] &&
+    [ "$age" -lt "$FMB_MACHINES_REFRESH_S" ]; then
+    return 0
+  fi
+  mkdir -p "$dir" 2> /dev/null || return 0
+  if command -v setsid > /dev/null 2>&1 && command -v flock > /dev/null 2>&1; then
+    flock -n "$dir/machines.lock" true 2> /dev/null || return 0
+    setsid nice -n 19 "$SELF" machines-refresh < /dev/null > /dev/null 2>&1 &
+  else
+    nice -n 19 "$SELF" machines-refresh < /dev/null > /dev/null 2>&1 || true
+  fi
+}
+
+# fmb_machines_block: the machines block from the saved reading; without one,
+# a block with no machines that says why.
+fmb_machines_block() {
+  local file
+  file="$(fmb_machines_dir)/machines.json"
+  if jq -ce --arg schema "$FMB_MACHINES_FILE_SCHEMA" --argjson v "$FMB_MACHINES_VERSION" \
+    --argjson stale "$FMB_MACHINES_STALE_S" '
+      select(type == "object" and .schema == $schema)
+      | {v: $v, stale_after_s: $stale, generated_epoch: .attempt_epoch, machines: .machines}' \
+    "$file" 2> /dev/null; then
+    return 0
+  fi
+  jq -cn --argjson v "$FMB_MACHINES_VERSION" --argjson stale "$FMB_MACHINES_STALE_S" \
+    '{v: $v, stale_after_s: $stale, generated_epoch: null, machines: [],
+      note: "還沒讀過各機器的資源；第一次讀取已經開始，約一分鐘後會出現。"}'
+}
+
 cmd_feed() {
   local home=${1:-} offset=${2:-} sha=${3:-} remote out err rc=0
   local -a closed=()
@@ -199,7 +395,8 @@ cmd_feed() {
   fi
   if [ "$home" = main ]; then
     out=$("$SCRIPT_DIR/fm-topic-board-read.sh" ${closed[@]+"${closed[@]}"} "$offset" "$sha") || exit $?
-    printf '%s\n' "$out" | fmb_decorate main 0 "$(fmb_usage_metrics)"
+    fmb_machines_kick
+    printf '%s\n' "$out" | fmb_decorate main 0 "$(fmb_usage_metrics)" "$(fmb_machines_block)"
     return
   fi
   remote=$(fmb_registry_remote "$home") || {
