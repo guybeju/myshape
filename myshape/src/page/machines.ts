@@ -38,11 +38,14 @@ export function readingOf(
   openedMs: number,
 ): Reading {
   if (machine.state === "unreachable") return "unreachable";
-  const old =
-    machine.measured_epoch === null ||
-    nowMs - machine.measured_epoch * SECOND_MS > staleAfterS * SECOND_MS;
-  if (!old) return "ok";
+  if (!isOld(machine.measured_epoch, staleAfterS, nowMs)) return "ok";
   return nowMs - openedMs < staleAfterS * SECOND_MS ? "updating" : "unreachable";
+}
+
+/** True when a reading taken at `epoch` (null: never) is older than `staleAfterS` at `nowMs`. */
+function isOld(epoch: number | null, staleAfterS: number, nowMs: number): boolean {
+  if (epoch === null) return true;
+  return nowMs - epoch * SECOND_MS > staleAfterS * SECOND_MS;
 }
 
 /** True when the tab button carries its dot: some machine is unreachable, 更新中 not counting. */
@@ -114,12 +117,15 @@ export function powerLine(machine: MachineView, scoreStaleS: number, nowMs: numb
   );
 }
 
+/** "，每執行緒 L" when the load and a positive thread count are known; else nothing. */
+function perThread(load1: number | null, threads: number | null): string {
+  if (load1 === null || threads === null || threads <= 0) return "";
+  return `，每執行緒 ${(load1 / threads).toFixed(2)}`;
+}
+
 function cpuPart(machine: MachineView): Child {
   if (machine.load1 === null && machine.usable_threads === null) return null;
-  const per =
-    machine.load1 !== null && machine.usable_threads !== null && machine.usable_threads > 0
-      ? `，每執行緒 ${(machine.load1 / machine.usable_threads).toFixed(2)}`
-      : "";
+  const per = perThread(machine.load1, machine.usable_threads);
   return [
     row(
       "CPU",

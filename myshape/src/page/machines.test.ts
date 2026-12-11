@@ -263,6 +263,14 @@ describe("a machine's card", () => {
     expect(actions.open).toHaveBeenCalledWith("t1");
   });
 
+  it("lists a single piece of work, and has no list when the aggregator lists none", () => {
+    const lists = (shown: FakeElement) =>
+      elements(shown).filter((element) => element.tagName === "ul");
+    const single = card({ resources: { work: { count: 1, items: [{ name: "only" }] } } });
+    expect(lists(single).map(textOf)).toEqual(["only"]);
+    expect(lists(card({ resources: { work: { count: 3 } } }))).toEqual([]);
+  });
+
   it("shows no 未分類 mark for work without a topic", () => {
     const shown = card({ resources: { work: { items: [{ name: "nightly" }] } } });
     expect(byClass(shown, "pill")).toEqual([]);
@@ -302,6 +310,11 @@ describe("a machine's card", () => {
     expect(textOf(byClass(good, "mphones")[0] as FakeElement)).toBe(
       "手機1 支SER-1 · device · usb · 被 run-a、run-b 占用",
     );
+    const listClass = (shown: FakeElement) =>
+      elements(byClass(shown, "mphones")[0] as FakeElement).find(
+        (element) => element.tagName === "ul",
+      )?.className;
+    expect(listClass(good)).toBe("");
     const stale = card({
       phones: {
         state: "fault",
@@ -313,6 +326,7 @@ describe("a machine's card", () => {
     expect(textOf(byClass(stale, "mphones")[0] as FakeElement)).toBe(
       "手機手機清單 6 分鐘沒更新SER-1 · device · usb · 被 run-a、run-b 占用清單是 6 分鐘前的",
     );
+    expect(listClass(stale)).toBe("dim");
   });
 
   it("says the list is unreadable when a fault gives no words, and lists a phone missing its fields", () => {
