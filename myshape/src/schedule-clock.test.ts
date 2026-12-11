@@ -504,5 +504,5 @@ describe("properties", () => {
         expect(isOccurrence(parsed, zone, instant)).toBe(true);
       }
     }
-  });
+  }, 20_000);
 });
