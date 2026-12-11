@@ -51,7 +51,7 @@ function pageActions({ navigation, controls, changes, steps }) {
         confirm: (key) => steps.confirm(key),
         cancel: (key) => steps.cancel(key),
         claim: (task) => changes.claim(task),
-        message: (topic, key) => changes.message(topic, key),
+        message: (topic, key, wrap) => changes.message(topic, key, wrap),
         direct: (home, task, key) => changes.direct(home, task, key),
         tag: (home, task, topic) => changes.tag(home, task, topic),
         resend: (write) => steps.resend(write),

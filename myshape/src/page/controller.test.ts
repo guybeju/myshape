@@ -791,6 +791,23 @@ describe("a change the page shows before the board answers", () => {
     expect(control.page.drafts.get("msg:a")).toBe("請先做 A");
   });
 
+  it("sends a card's note in its card's words, and puts back only what the captain typed", async () => {
+    const control = start();
+    control.page.drafts.set("note:a", "先等");
+    control.actions.message("a", "note:a", (text) => `關於這張卡：${text}`);
+    expect(sent).toEqual(['POST messages {"topic":"a","text":"關於這張卡：先等"}']);
+    await reply("messages", 409, { message: "看板拒絕了。" });
+    await state(null);
+    expect(control.page.drafts.get("note:a")).toBe("先等");
+  });
+
+  it("sends nothing for a card's note left empty", () => {
+    const control = start();
+    control.page.drafts.set("note:a", "  ");
+    control.actions.message("a", "note:a", (text) => `關於這張卡：${text}`);
+    expect(sent).toEqual([]);
+  });
+
   it("keeps what the captain typed since over the text of a refused message", async () => {
     const control = start();
     control.page.drafts.set("msg:a", "請先做 A");

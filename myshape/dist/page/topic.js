@@ -126,13 +126,13 @@ function decisions(page, view, actions, id) {
  * missing its summary shows; other ledger lines and summaries past the newest
  * MAX_UPDATES fold into 更早的更新.
  */
-function updateRows(view, actions, id) {
+function updateRows(page, view, actions, id) {
     const entries = [
         ...view.summaries
             .filter((summary) => summary.topic === id)
             .map((summary) => ({
             ts: summary.ts,
-            row: summaryRow(view, actions, summary, false),
+            row: summaryRow(page, view, actions, summary, false),
             record: false,
         })),
         ...view.updates
@@ -152,7 +152,7 @@ function updateRows(view, actions, id) {
 function updates(page, view, actions, id) {
     if (page.updatesOf !== id)
         return h("section", {}, h("h2", {}, "更新"), h("p", { class: "note" }, "更新載入中…"));
-    const { rows, older } = updateRows(view, actions, id);
+    const { rows, older } = updateRows(page, view, actions, id);
     const ledgerOff = view.homes
         .filter((home) => home.ledger_enabled === false)
         .map((home) => home.id);

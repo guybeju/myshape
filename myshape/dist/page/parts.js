@@ -1,5 +1,6 @@
 import { h, reuse } from "./dom.js";
 import { linked } from "./links.js";
+import { cardTools } from "./card-menu.js";
 import { BAD_WRITES, LIGHT_LABEL, QUEUES, WRITE_LABEL, agentName } from "./state.js";
 const SUMMARY_LABEL = {
     ready: "就緒",
@@ -294,7 +295,14 @@ function todoConfirm(page, actions, key) {
  */
 export function todoCard(page, view, actions, todo, showTopic) {
     const key = `todo:${todo.task}`;
-    return h("div", { class: "card todo", "data-todo": todo.task, "data-key": `card:${key}` }, h("div", { class: "meta" }, showTopic ? topicLink(view, todo.topic, actions) : null, cardTimes(todo.created_at, todo.updated_at)), h("b", {}, linked(todo.title)), todoNote(todo), h("div", {}, linked(todo.what)), todo.guidance === "" ? null : h("div", { class: "guide" }, linked(todo.guidance)), todo.commands.map(commandBlock), todo.steps === undefined ? null : h("ol", { class: "steps" }, todo.steps.map(todoStep)), todoButtons(actions, todo, key), todoConfirm(page, actions, key));
+    const subject = {
+        kind: "要你動手",
+        title: todo.title,
+        topic: todo.topic,
+        ids: [`項目 ${todo.task}`],
+    };
+    const tools = cardTools(page, view, actions, subject, true);
+    return h("div", { class: "card todo", "data-todo": todo.task, "data-key": `card:${key}` }, tools.buttons, h("div", { class: "meta" }, showTopic ? topicLink(view, todo.topic, actions) : null, cardTimes(todo.created_at, todo.updated_at)), h("b", {}, linked(todo.title)), todoNote(todo), h("div", {}, linked(todo.what)), todo.guidance === "" ? null : h("div", { class: "guide" }, linked(todo.guidance)), todo.commands.map(commandBlock), todo.steps === undefined ? null : h("ol", { class: "steps" }, todo.steps.map(todoStep)), todoButtons(actions, todo, key), todoConfirm(page, actions, key), tools.panel);
 }
 export function holdCard(page, view, actions, hold, showTopic) {
     const key = `answer:${hold.home}/${hold.task}`;
@@ -309,7 +317,10 @@ export function holdCard(page, view, actions, hold, showTopic) {
             });
     };
     const askTyped = () => ask(page.drafts.get(draftKey) ?? "", "文字作答");
-    return h("div", { class: "card", "data-key": `card:${key}`, "data-hold": `${hold.home}/${hold.task}` }, holdMeta(view, actions, hold, showTopic), h("b", {}, linked(hold.title)), h("pre", { class: "q" }, linked(hold.question)), h("div", { class: "btns" }, hold.options.map((option) => h("button", { onclick: () => ask(option, option) }, option))), h("div", { class: "btns" }, draftInput(page, actions, draftKey, "用文字回答", askTyped), h("button", { onclick: askTyped }, "送出")), answerConfirm(page, actions, key, hold), writeRows(page, actions, (write) => write.kind === "answer" && write.home === hold.home && write.task === hold.task));
+    const ids = [`home ${hold.home}`, `task ${hold.task}`];
+    const subject = { kind: "決定", title: hold.title, topic: hold.topic, ids };
+    const tools = cardTools(page, view, actions, subject, false);
+    return h("div", { class: "card", "data-key": `card:${key}`, "data-hold": `${hold.home}/${hold.task}` }, tools.buttons, holdMeta(view, actions, hold, showTopic), h("b", {}, linked(hold.title)), h("pre", { class: "q" }, linked(hold.question)), h("div", { class: "btns" }, hold.options.map((option) => h("button", { onclick: () => ask(option, option) }, option))), h("div", { class: "btns" }, draftInput(page, actions, draftKey, "用文字回答", askTyped), h("button", { onclick: askTyped }, "送出")), answerConfirm(page, actions, key, hold), writeRows(page, actions, (write) => write.kind === "answer" && write.home === hold.home && write.task === hold.task), tools.panel);
 }
 export function questionRow(view, actions, question, showTopic) {
     return h("div", { class: "row" }, h("span", { class: "pill" }, `${agentName()} 處理中`), h("span", { class: "grow" }, linked(`${question.home}/${question.task}：${question.summary}`)), showTopic ? topicLink(view, question.topic, actions) : null);
@@ -322,11 +333,26 @@ function unstartedNote(agent) {
     const since = agent.updated_at === null ? "" : `${when(agent.updated_at)} 派出後`;
     return `${since}還沒開始第一輪，停太久就是卡在啟動畫面`;
 }
-export function agentRow(view, actions, agent) {
-    return h("div", { class: "row" }, h("span", {}, light(agent)), h("span", { class: "grow" }, h("b", {}, agent.task), " ", h("span", { class: "note" }, linked(`${agent.state} ${agent.detail}`)), agent.unstarted ? [" ", h("span", { class: "pill warn" }, unstartedNote(agent))] : null), h("span", { class: "pill" }, agent.home), agent.stale ? h("span", { class: "pill warn" }, "資料過期") : null, topicLink(view, agent.topic, actions));
+/** A worker's row; one with a topic has its card tools, their panels on a line of their own. */
+export function agentRow(page, view, actions, agent) {
+    const subject = {
+        kind: "工作",
+        title: null,
+        topic: agent.topic,
+        ids: [`home ${agent.home}`, `task ${agent.task}`],
+    };
+    const tools = cardTools(page, view, actions, subject, true);
+    return h("div", { class: agent.topic === null ? "row" : "row tooled" }, h("span", {}, light(agent)), h("span", { class: "grow" }, h("b", {}, agent.task), " ", h("span", { class: "note" }, linked(`${agent.state} ${agent.detail}`)), agent.unstarted ? [" ", h("span", { class: "pill warn" }, unstartedNote(agent))] : null), h("span", { class: "pill" }, agent.home), agent.stale ? h("span", { class: "pill warn" }, "資料過期") : null, topicLink(view, agent.topic, actions), tools.buttons, tools.panel);
 }
-export function summaryRow(view, actions, summary, showTopic) {
-    return h("div", { class: summary.kind === "failed" ? "upd summary failed" : "upd summary" }, h("span", { class: "t" }, when(summary.ts)), h("span", { class: "pill" }, SUMMARY_LABEL[summary.kind] ?? summary.kind), " ", showTopic ? [topicLink(view, summary.topic, actions), " "] : null, h("span", { class: "note" }, `${summary.home}/${summary.task}`), h("div", {}, linked(summary.text)), prLink(summary.pr));
+export function summaryRow(page, view, actions, summary, showTopic) {
+    const subject = {
+        kind: "結果",
+        title: summary.text,
+        topic: summary.topic,
+        ids: [`home ${summary.home}`, `task ${summary.task}`],
+    };
+    const tools = cardTools(page, view, actions, subject, true);
+    return h("div", { class: summary.kind === "failed" ? "upd summary failed" : "upd summary" }, tools.buttons, h("span", { class: "t" }, when(summary.ts)), h("span", { class: "pill" }, SUMMARY_LABEL[summary.kind] ?? summary.kind), " ", showTopic ? [topicLink(view, summary.topic, actions), " "] : null, h("span", { class: "note" }, `${summary.home}/${summary.task}`), h("div", {}, linked(summary.text)), prLink(summary.pr), tools.panel);
 }
 /** What a ledger line is, with 「（還沒有摘要）」 while its summary has not come; "" for other lines. */
 export function ledgerLabel(update) {

@@ -8,6 +8,7 @@ import type { TodoView, TurnView } from "#board/view.js";
 import { h } from "./dom.js";
 import type { Child } from "./dom.js";
 import { linked } from "./links.js";
+import { cardTools } from "./card-menu.js";
 import { fileMenu, holdCard, needsCaptain, todoCard, topicLink, when, writeRows } from "./parts.js";
 import { snoozeKey } from "./snooze.js";
 import type { Snoozed } from "./snooze.js";
@@ -50,9 +51,12 @@ export function closeCard(page: Page, view: View, actions: Actions, id: string):
   if (topic === undefined || topic.close_reason === null) return null;
   const key = `keep-days:${id}`;
   const days = daysOf(page, key);
+  const subject = { kind: "提議關閉", title: null, topic: id, ids: [] };
+  const tools = cardTools(page, view, actions, subject, true);
   return h(
     "div",
     { class: "card", "data-close": id },
+    tools.buttons,
     h(
       "div",
       { class: "meta" },
@@ -76,6 +80,7 @@ export function closeCard(page: Page, view: View, actions: Actions, id: string):
         "先不關，移到暫緩",
       ),
     ),
+    tools.panel,
   );
 }
 
@@ -85,9 +90,12 @@ export function idleCard(page: Page, view: View, actions: Actions, id: string): 
   if (card === undefined) return null;
   const key = `idle-days:${id}`;
   const days = daysOf(page, key);
+  const subject = { kind: "沒人處理的議題", title: null, topic: id, ids: [] };
+  const tools = cardTools(page, view, actions, subject, true);
   return h(
     "div",
     { class: "card", "data-idle": id },
+    tools.buttons,
     h(
       "div",
       { class: "meta" },
@@ -107,6 +115,7 @@ export function idleCard(page: Page, view: View, actions: Actions, id: string): 
       daysBox(page, actions, key),
       h("button", { onclick: () => actions.topic("move", { id, queue: "later" }) }, "移到暫緩"),
     ),
+    tools.panel,
   );
 }
 
@@ -194,9 +203,13 @@ export function stallCard(page: Page, view: View, actions: Actions, stall: Stall
   const days = daysOf(page, key);
   const live = stall.topic !== null && view.topics[stall.topic]?.status !== "archived";
   const ask = askPart(actions, stall);
+  const members = `卡 ${stall.members.map((member) => member.label).join("、")}`;
+  const subject = { kind: "沒人接", title: null, topic: stall.topic, ids: [members] };
+  const tools = cardTools(page, view, actions, subject, true);
   return h(
     "div",
     { class: "card", "data-stall": stall.key },
+    tools.buttons,
     h(
       "div",
       { class: "meta" },
@@ -228,6 +241,7 @@ export function stallCard(page: Page, view: View, actions: Actions, stall: Stall
           )
         : null,
     ),
+    tools.panel,
   );
 }
 

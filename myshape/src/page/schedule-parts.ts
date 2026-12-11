@@ -8,6 +8,7 @@ import type { NowEntry, ScheduleCard } from "#board/schedule-view.js";
 import type { Weekday } from "#board/schedule-time.js";
 import { h } from "./dom.js";
 import type { Child } from "./dom.js";
+import { cardTools } from "./card-menu.js";
 import { draftInput, recentCard, settingsTable, topicLink } from "./parts.js";
 import type { SettingRow } from "./parts.js";
 import {
@@ -79,9 +80,17 @@ function takenLine(entry: NowEntry): Child {
 }
 
 function nowCard(page: Page, view: View, actions: Actions, entry: NowEntry): Child {
+  const subject = {
+    kind: "排程",
+    title: entry.title,
+    topic: entry.topic,
+    ids: [`這一場 ${entry.key}`],
+  };
+  const tools = cardTools(page, view, actions, subject, true);
   return h(
     "div",
     { class: `card occ ${entry.rt}`, "data-occurrence": entry.key },
+    tools.buttons,
     h(
       "div",
       { class: "meta" },
@@ -94,6 +103,7 @@ function nowCard(page: Page, view: View, actions: Actions, entry: NowEntry): Chi
     takenLine(entry),
     h("div", { class: "note" }, `最晚 ${entry.closes_local} 結束`),
     closeButtons(page, actions, entry.key),
+    tools.panel,
   );
 }
 
@@ -126,25 +136,30 @@ function marks(view: View, card: ScheduleCard): Child {
  * their time, not a drag, brings them into 現在. A card waiting for 啟用 has
  * the topic page's 啟用 button too.
  */
-function scheduleColumn(view: View, actions: Actions, cards: ScheduleCard[]): Child {
+function scheduleColumn(page: Page, view: View, actions: Actions, cards: ScheduleCard[]): Child {
   return h(
     "div",
     { class: "schedules", "data-column": "schedules" },
     h("h3", {}, "排程（照時間進「現在」）"),
     cards.length === 0 ? h("div", { class: "note" }, "沒有排程。") : null,
-    cards.map((card) =>
-      h(
-        "div",
-        { class: "card", "data-schedule": card.id },
-        topicLink(view, card.topic, actions),
-        h("div", { class: "note" }, nextLine(card)),
-        h("div", { class: "meta" }, marks(view, card)),
-        // checked here too, so a card that does not wait has no empty .btns row
-        card.awaiting_enable
-          ? h("div", { class: "btns" }, enableButton(view, actions, card))
-          : null,
-      ),
-    ),
+    cards.map((card) => scheduleCard(page, view, actions, card)),
+  );
+}
+
+/** One scheduled topic's card in 排程; one waiting for 啟用 has the topic page's 啟用 button too. */
+function scheduleCard(page: Page, view: View, actions: Actions, card: ScheduleCard): Child {
+  const subject = { kind: "排程", title: card.title, topic: card.topic, ids: [`排程 ${card.id}`] };
+  const tools = cardTools(page, view, actions, subject, true);
+  return h(
+    "div",
+    { class: "card", "data-schedule": card.id },
+    tools.buttons,
+    topicLink(view, card.topic, actions),
+    h("div", { class: "note" }, nextLine(card)),
+    h("div", { class: "meta" }, marks(view, card)),
+    // checked here too, so a card that does not wait has no empty .btns row
+    card.awaiting_enable ? h("div", { class: "btns" }, enableButton(view, actions, card)) : null,
+    tools.panel,
   );
 }
 
@@ -309,7 +324,7 @@ export function schedulesPart(
   return [
     scheduleBar(page, view, actions),
     nowStrip(page, view, actions),
-    scheduleColumn(view, actions, listedSeries(view.schedules, view.topics, shown)),
+    scheduleColumn(page, view, actions, listedSeries(view.schedules, view.topics, shown)),
   ];
 }
 

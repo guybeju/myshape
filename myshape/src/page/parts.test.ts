@@ -69,8 +69,8 @@ function shown(stamp: string): string {
 }
 
 function todoNode(todo: TodoView): FakeElement {
-  const page = { pending: new Map() } as unknown as Page;
-  return todoCard(page, {} as View, {} as Actions, todo, false) as unknown as FakeElement;
+  const page = { pending: new Map(), open: new Set() } as unknown as Page;
+  return todoCard(page, VIEW, {} as Actions, todo, false) as unknown as FakeElement;
 }
 
 function card(todo: TodoView): string[] {
@@ -79,9 +79,15 @@ function card(todo: TodoView): string[] {
 
 /** The meta line's notes: what the card says about itself above its title. */
 function notes(node: FakeElement): string[] {
-  const meta = node.childNodes[0] as FakeElement;
+  const meta = byClass(node, "meta")[0] as FakeElement;
   return meta.childNodes.map((child) => textOf(child));
 }
+
+/** What the page's view holds that a card's tools read: the topics' names. */
+const VIEW = { topics: {} } as unknown as View;
+
+/** A hands-on card's tools, closed: ☰ and ✎. */
+const TOOLS = ["  span.card-tools", '    button.tool "☰"', '    button.tool "✎"'];
 
 const BUTTONS = ["  div.btns", '    button "做完了"', '    button "不做了"'];
 
@@ -96,6 +102,7 @@ describe("a hands-on card", () => {
   it("without steps shows the action, the guidance and then every command, as before", () => {
     expect(card(hands({ guidance: "先關 VPN。", commands: ["sudo a", "sudo b\n  --x"] }))).toEqual([
       "div.card todo",
+      ...TOOLS,
       "  div.meta",
       `    span.note "建立 ${shown(CREATED)}"`,
       '  b "裝路由器金鑰"',
@@ -138,6 +145,7 @@ describe("a hands-on card", () => {
     ];
     expect(card(hands({ guidance: "在家做。", commands: ["date"], steps }))).toEqual([
       "div.card todo",
+      ...TOOLS,
       "  div.meta",
       `    span.note "建立 ${shown(CREATED)}"`,
       '  b "裝路由器金鑰"',
@@ -187,6 +195,7 @@ describe("a decision's confirmation step", () => {
     };
     const page = {
       pending: new Map([[key, pending]]),
+      open: new Set(),
       drafts: new Map(),
       view: null,
     } as unknown as Page;
@@ -200,7 +209,7 @@ describe("a decision's confirmation step", () => {
       on_answer: "release",
       on_answer_recorded: true,
     } as unknown as HoldView;
-    const drawn = holdCard(page, {} as View, {} as Actions, hold, false);
+    const drawn = holdCard(page, VIEW, {} as Actions, hold, false);
     return byClass(drawn, "confirm").map(textOf).join("");
   }
 
@@ -371,8 +380,13 @@ function decision(extra: Partial<HoldView> = {}): HoldView {
 }
 
 function holdNode(hold: HoldView): FakeElement {
-  const page = { pending: new Map(), drafts: new Map(), view: null } as unknown as Page;
-  return holdCard(page, {} as View, {} as Actions, hold, false) as unknown as FakeElement;
+  const page = {
+    pending: new Map(),
+    open: new Set(),
+    drafts: new Map(),
+    view: null,
+  } as unknown as Page;
+  return holdCard(page, VIEW, {} as Actions, hold, false) as unknown as FakeElement;
 }
 
 describe("a decision card's meta line", () => {
@@ -416,9 +430,14 @@ describe("answering on a decision card", () => {
   function answered(typed: string | null, writes: unknown[] = []) {
     const ask = vi.fn();
     const drafts = new Map(typed === null ? [] : [["answer-text:main/vuln-mac-batch", typed]]);
-    const page = { pending: new Map(), drafts, view: { writes } } as unknown as Page;
+    const page = {
+      pending: new Map(),
+      open: new Set(),
+      drafts,
+      view: { writes },
+    } as unknown as Page;
     const actions = { ask } as unknown as Actions;
-    const node = holdCard(page, {} as View, actions, decision(), false) as unknown as FakeElement;
+    const node = holdCard(page, VIEW, actions, decision(), false) as unknown as FakeElement;
     const press = (words: string): void =>
       elements(node)
         .find((element) => element.tagName === "button" && textOf(element) === words)!

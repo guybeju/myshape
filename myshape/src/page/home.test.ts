@@ -800,7 +800,7 @@ describe("the 動態 tab", () => {
       .map((section) => [textOf(section.childNodes[0]!), textOf(section)]);
 
   it("lists the last results, the work under way, 暫緩's unscheduled topics, and 未分類", () => {
-    const shown = sections(activityPart(busy(), {} as Actions, null));
+    const shown = sections(activityPart(page("priority"), busy(), {} as Actions, null));
     expect(shown.map(([title]) => title)).toEqual(["最近的結果", "進行中", "排定的", "未分類"]);
     const [results, active, planned] = shown.map(([, text]) => text);
     expect(results).toContain("摘要 0");
@@ -817,7 +817,7 @@ describe("the 動態 tab", () => {
   });
 
   it("holds no decision card, live or put off, with a topic or without", () => {
-    const part = activityPart(busy(), {} as Actions, null);
+    const part = activityPart(page("priority"), busy(), {} as Actions, null);
     expect(byClass(part, "card")).toEqual([]);
     const text = elements(part).map(textOf).join("\n");
     for (const title of ["晚點答的題", "現在的決定", "沒有議題的晚點答"])
@@ -826,12 +826,14 @@ describe("the 動態 tab", () => {
 
   it("sends the captain from 排定的 to 待辦 for the decisions put off, counting the filter's only", () => {
     const setTab = vi.fn();
-    const part = activityPart(busy(), { setTab } as unknown as Actions, null);
+    const part = activityPart(page("priority"), busy(), { setTab } as unknown as Actions, null);
     elements(part)
       .find((element) => textOf(element) === "「待辦」分頁")
       ?.click();
     expect(setTab).toHaveBeenCalledWith("wait");
-    const web = sections(activityPart(busy(), {} as Actions, new Map([["web", []]])));
+    const web = sections(
+      activityPart(page("priority"), busy(), {} as Actions, new Map([["web", []]])),
+    );
     expect(web).toEqual([
       ["最近的結果", expect.any(String) as string],
       ["進行中", expect.any(String) as string],
@@ -840,7 +842,9 @@ describe("the 動態 tab", () => {
   });
 
   it("says 目前沒有 for a section with nothing, and leaves 未分類 out under a filter", () => {
-    const shown = sections(activityPart(busy(), {} as Actions, new Map([["parked", []]])));
+    const shown = sections(
+      activityPart(page("priority"), busy(), {} as Actions, new Map([["parked", []]])),
+    );
     expect(shown).toEqual([
       ["最近的結果", "最近的結果目前沒有。"],
       ["進行中", "進行中目前沒有。"],
@@ -888,7 +892,7 @@ describe("the 動態 tab", () => {
       { home: "main", task: "q1", key: "q1", summary: "孤兒提問", topic: null },
       { home: "main", task: "q2", key: "q2", summary: "Web 提問", topic: "web" },
     ];
-    const part = activityPart(view as unknown as View, {} as Actions, null);
+    const part = activityPart(page("priority"), view as unknown as View, {} as Actions, null);
     const unsorted = elements(part)
       .filter((element) => element.tagName === "section")
       .at(-1)!;
@@ -917,7 +921,7 @@ describe("the 動態 tab", () => {
 
   it("says 目前沒有 under 未分類 when nothing lacks a topic", () => {
     const quiet = { ...busy(), agents: [], holds: [] } as unknown as View;
-    const shown = sections(activityPart(quiet, {} as Actions, null));
+    const shown = sections(activityPart(page("priority"), quiet, {} as Actions, null));
     expect(shown.at(-1)).toEqual(["未分類", "未分類目前沒有。"]);
   });
 });

@@ -13,6 +13,7 @@ import type { RecentChange } from "#board/oversight.js";
 import { h, reuse } from "./dom.js";
 import type { Child } from "./dom.js";
 import { linked } from "./links.js";
+import { cardTools } from "./card-menu.js";
 import { BAD_WRITES, LIGHT_LABEL, QUEUES, WRITE_LABEL, agentName } from "./state.js";
 import type { Actions, Page, View, WriteView } from "./state.js";
 
@@ -454,9 +455,17 @@ export function todoCard(
   showTopic: boolean,
 ): Child {
   const key = `todo:${todo.task}`;
+  const subject = {
+    kind: "要你動手",
+    title: todo.title,
+    topic: todo.topic,
+    ids: [`項目 ${todo.task}`],
+  };
+  const tools = cardTools(page, view, actions, subject, true);
   return h(
     "div",
     { class: "card todo", "data-todo": todo.task, "data-key": `card:${key}` },
+    tools.buttons,
     h(
       "div",
       { class: "meta" },
@@ -471,6 +480,7 @@ export function todoCard(
     todo.steps === undefined ? null : h("ol", { class: "steps" }, todo.steps.map(todoStep)),
     todoButtons(actions, todo, key),
     todoConfirm(page, actions, key),
+    tools.panel,
   );
 }
 
@@ -493,9 +503,13 @@ export function holdCard(
       });
   };
   const askTyped = (): void => ask(page.drafts.get(draftKey) ?? "", "文字作答");
+  const ids = [`home ${hold.home}`, `task ${hold.task}`];
+  const subject = { kind: "決定", title: hold.title, topic: hold.topic, ids };
+  const tools = cardTools(page, view, actions, subject, false);
   return h(
     "div",
     { class: "card", "data-key": `card:${key}`, "data-hold": `${hold.home}/${hold.task}` },
+    tools.buttons,
     holdMeta(view, actions, hold, showTopic),
     h("b", {}, linked(hold.title)),
     h("pre", { class: "q" }, linked(hold.question)),
@@ -516,6 +530,7 @@ export function holdCard(
       actions,
       (write) => write.kind === "answer" && write.home === hold.home && write.task === hold.task,
     ),
+    tools.panel,
   );
 }
 
@@ -544,10 +559,18 @@ function unstartedNote(agent: AgentView): string {
   return `${since}還沒開始第一輪，停太久就是卡在啟動畫面`;
 }
 
-export function agentRow(view: View, actions: Actions, agent: AgentView): Child {
+/** A worker's row; one with a topic has its card tools, their panels on a line of their own. */
+export function agentRow(page: Page, view: View, actions: Actions, agent: AgentView): Child {
+  const subject = {
+    kind: "工作",
+    title: null,
+    topic: agent.topic,
+    ids: [`home ${agent.home}`, `task ${agent.task}`],
+  };
+  const tools = cardTools(page, view, actions, subject, true);
   return h(
     "div",
-    { class: "row" },
+    { class: agent.topic === null ? "row" : "row tooled" },
     h("span", {}, light(agent)),
     h(
       "span",
@@ -560,18 +583,29 @@ export function agentRow(view: View, actions: Actions, agent: AgentView): Child 
     h("span", { class: "pill" }, agent.home),
     agent.stale ? h("span", { class: "pill warn" }, "資料過期") : null,
     topicLink(view, agent.topic, actions),
+    tools.buttons,
+    tools.panel,
   );
 }
 
 export function summaryRow(
+  page: Page,
   view: View,
   actions: Actions,
   summary: SummaryView,
   showTopic: boolean,
 ): Child {
+  const subject = {
+    kind: "結果",
+    title: summary.text,
+    topic: summary.topic,
+    ids: [`home ${summary.home}`, `task ${summary.task}`],
+  };
+  const tools = cardTools(page, view, actions, subject, true);
   return h(
     "div",
     { class: summary.kind === "failed" ? "upd summary failed" : "upd summary" },
+    tools.buttons,
     h("span", { class: "t" }, when(summary.ts)),
     h("span", { class: "pill" }, SUMMARY_LABEL[summary.kind] ?? summary.kind),
     " ",
@@ -579,6 +613,7 @@ export function summaryRow(
     h("span", { class: "note" }, `${summary.home}/${summary.task}`),
     h("div", {}, linked(summary.text)),
     prLink(summary.pr),
+    tools.panel,
   );
 }
 
