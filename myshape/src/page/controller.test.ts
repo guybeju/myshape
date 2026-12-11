@@ -138,6 +138,15 @@ function renamed(): View {
   return board({ version: "2", topics: { a: { name: "A2" }, b: { name: "B" } } });
 }
 
+/** Answers the page's state requests that wait, newest first, with `views` in that order. */
+async function newestFirst(...views: View[]): Promise<void> {
+  const waits = open.filter((entry) => entry.path === "state").toReversed();
+  for (const [index, view] of views.entries()) {
+    waits[index]?.answer(200, { changed: true, ...view });
+    await settle();
+  }
+}
+
 /** The second steps sent with a code. */
 function confirmed(): string[] {
   return sent.filter((line) => line.includes('"confirm"'));
@@ -208,6 +217,29 @@ describe("the page's polls", () => {
     expect(await failedPoll(control)).toBe(false);
     expect(await quietPoll(control)).toBe(true);
     expect(control.page.down).toBe(false);
+  });
+
+  it("keep the view of a later poll when an earlier one answers after it", async () => {
+    const control = start();
+    const earlier = control.poll();
+    const later = control.poll();
+    await newestFirst(board({ version: "3" }), board({ version: "2" }));
+    expect(control.page.view?.version).toBe("3");
+    expect([await later, await earlier]).toEqual([true, false]);
+    void control.poll();
+    expect(polls.at(-1)).toBe("v=boot%3A3&topic=");
+  });
+
+  it("keep a topic page's updates when the poll from before it opened answers last", async () => {
+    const control = start();
+    void control.poll();
+    location.hash = "#/topic/a";
+    control.hashChanged();
+    expect(polls).toEqual(["v=boot%3A1&topic=", "v=&topic=a"]);
+    const update = { topic: "a", text: "A 的更新" };
+    await newestFirst(board({ version: "2", updates: [update] }), board({ version: "2" }));
+    expect(control.page.updatesOf).toBe("a");
+    expect(control.page.view?.updates).toEqual([update]);
   });
 
   it("count failures again from an answer, and redraw for nothing new only on a refused token", async () => {
@@ -327,6 +359,22 @@ describe("a confirmation step whose code binds what the board reads itself", () 
       expect(confirmed()).toEqual([`POST ${path} ${JSON.stringify({ ...body, confirm: "code" })}`]);
     },
   );
+
+  it("sends nothing when a poll sent after its own read shows the item changed", async () => {
+    const control = start();
+    control.actions.ask("answer:main/t1", "holds/answer", {
+      home: "main",
+      task: "t1",
+      answer: "好",
+    });
+    control.actions.confirm("answer:main/t1");
+    await reply("holds/answer", 200, code());
+    void control.poll();
+    const asked = board({ version: "3", holds: [{ ...HOLD, question: "要捨棄嗎？" }] });
+    await newestFirst(asked, board({ version: "2" }));
+    expect(confirmed()).toEqual([]);
+    expect(control.page.notice).toMatch(/變了/);
+  });
 
   it("sends nothing when the board cannot be read once the code is here", async () => {
     const control = start();
@@ -684,6 +732,16 @@ describe("a change the page shows before the board answers", () => {
     const answered = board({ version: "3", queues: { high: [], normal: ["a", "b"], later: [] } });
     await state(answered);
     expect(control.page.view?.queues).toEqual(answered.queues);
+  });
+
+  it("keeps the board's view of a change it took over a reply to a poll sent before", async () => {
+    const control = start();
+    void control.poll();
+    control.actions.move("a", "normal", { last: true });
+    await reply("topics/move", 200, { ok: true });
+    const taken = board({ version: "3", queues: { high: [], normal: ["a", "b"], later: [] } });
+    await newestFirst(taken, board({ version: "2" }));
+    expect(control.page.view?.queues).toEqual(taken.queues);
   });
 
   it("takes a change off the page when the board refuses it after a reply came in between", async () => {
