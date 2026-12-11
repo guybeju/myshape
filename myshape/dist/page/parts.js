@@ -1,7 +1,8 @@
 import { h, reuse } from "./dom.js";
 import { linked } from "./links.js";
 import { cardTools } from "./card-menu.js";
-import { BAD_WRITES, LIGHT_LABEL, QUEUES, WRITE_LABEL, agentName } from "./state.js";
+import { draftInput, topicName, writePill } from "./fields.js";
+import { BAD_WRITES, LIGHT_LABEL, QUEUES, agentName } from "./state.js";
 const SUMMARY_LABEL = {
     ready: "就緒",
     report: "報告",
@@ -47,33 +48,16 @@ function cardTimes(created, updated) {
 export function prLink(url) {
     return url === null ? null : linked(url);
 }
-export function topicName(view, topic) {
-    return topic === null ? "未分類" : (view.topics[topic]?.name ?? topic);
-}
 export function topicLink(view, topic, actions) {
     if (topic === null)
         return h("span", { class: "pill" }, "未分類");
     return h("button", { class: "link", onclick: () => actions.open(topic) }, topicName(view, topic));
 }
-/** A text input whose content survives re-renders. */
-export function draftInput(page, actions, key, placeholder, onEnter) {
-    return h("input", {
-        type: "text",
-        "data-key": key,
-        placeholder,
-        value: page.drafts.get(key) ?? "",
-        oninput: (event) => actions.draft(key, event.target.value),
-        onkeydown: (event) => {
-            if (event.key === "Enter" && onEnter !== undefined)
-                onEnter();
-        },
-    });
-}
 function writeRow(page, actions, write) {
     const bad = BAD_WRITES.includes(write.state);
     const key = `resend:${write.id}`;
     const asking = page.pending.has(key);
-    return h("div", { class: bad ? "wr bad" : "wr" }, h("span", { class: "pill" }, WRITE_LABEL[write.state] ?? write.state), " ", write.text, write.state === "retrying"
+    return h("div", { class: bad ? "wr bad" : "wr" }, writePill(write), " ", write.text, write.state === "retrying"
         ? h("span", { class: "note" }, `（第 ${write.attempt} 次重試）`)
         : null, write.error === null ? null : h("div", { class: "note" }, write.error), bad && !asking
         ? h("span", { class: "btns" }, h("button", { onclick: () => actions.resend(write) }, "重送"), h("button", { onclick: () => actions.ignore(write) }, "忽略"))

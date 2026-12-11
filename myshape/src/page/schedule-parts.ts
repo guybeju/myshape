@@ -9,7 +9,8 @@ import type { Weekday } from "#board/schedule-time.js";
 import { h } from "./dom.js";
 import type { Child } from "./dom.js";
 import { cardTools } from "./card-menu.js";
-import { draftInput, recentCard, settingsTable, topicLink } from "./parts.js";
+import { draftInput } from "./fields.js";
+import { recentCard, settingsTable, topicLink } from "./parts.js";
 import type { SettingRow } from "./parts.js";
 import {
   FORM_DAYS,

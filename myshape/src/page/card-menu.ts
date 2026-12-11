@@ -11,7 +11,8 @@ import { h } from "./dom.js";
 import type { Child } from "./dom.js";
 import type { Anchor } from "./drop.js";
 import { scheduledTopics } from "./schedules.js";
-import { BAD_WRITES, QUEUES, QUEUE_LABEL, WRITE_LABEL, agentName } from "./state.js";
+import { draftInput, topicName, writePill } from "./fields.js";
+import { BAD_WRITES, QUEUES, QUEUE_LABEL, agentName } from "./state.js";
 import type { Actions, Page, View, WriteView } from "./state.js";
 
 /** What a card is about, as its notes name it. */
@@ -41,10 +42,10 @@ function shortTitle(title: string): string {
 }
 
 /** The words that name a card in a note: its kind, title, topic and ids. */
-export function cardRef(subject: CardSubject & { topic: string }, topicName: string): string {
+export function cardRef(subject: CardSubject & { topic: string }, name: string): string {
   const title = subject.title === null ? "" : `「${shortTitle(subject.title)}」`;
   const ids = subject.ids.map((id) => `，${id}`).join("");
-  return `${subject.kind}卡${title}（議題「${topicName}」，id ${subject.topic}${ids}）`;
+  return `${subject.kind}卡${title}（議題「${name}」，id ${subject.topic}${ids}）`;
 }
 
 export type Ask = "info" | "relevant";
@@ -87,25 +88,37 @@ export function sentAs(text: string, ref: string): Sent | null {
   return text.startsWith(noteText(ref, "")) ? "note" : null;
 }
 
+/** A message the card sent, and which of its requests it was. */
+export interface SentNote {
+  write: WriteView;
+  as: Sent;
+}
+
 /**
  * The newest message about the card on `topic`; a delivered one only for
  * SHOWN_MS after it was sent, one that did not arrive until it is ignored.
+ * `ref` names the card; it is asked for only when a message on `topic` is
+ * still in play.
  */
 export function latestSent(
   writes: WriteView[],
   topic: string,
-  ref: string,
+  ref: () => string,
   nowMs: number,
-): WriteView | null {
-  const mine = writes.filter(
+): SentNote | null {
+  const shown = writes.filter(
     (write) =>
       write.kind === "message" &&
       write.topic === topic &&
       write.state !== "ignored" &&
-      sentAs(write.text, ref) !== null &&
       (write.state !== "delivered" || nowMs - write.created_at <= SHOWN_MS),
   );
-  return mine.toSorted((a, b) => b.created_at - a.created_at)[0] ?? null;
+  const mine = shown.flatMap((write) => {
+    const as = sentAs(write.text, ref());
+    return as === null ? [] : [{ write, as }];
+  });
+  const [newest = null] = mine.toSorted((a, b) => b.write.created_at - a.write.created_at);
+  return newest;
 }
 
 /** One move of a topic's priority, with why it cannot be made, or null when it can. */
@@ -128,7 +141,7 @@ export function priorityMoves(
   const queue = QUEUES.find((name) => view.queues[name].includes(topic));
   if (queue === undefined) return [];
   const list = view.queues[queue];
-  const first = list[0] ?? topic;
+  const [first = topic] = list;
   const stays = scheduledTopics(view.schedules).has(topic) ? "有排程，位置由時間決定" : null;
   return [
     {
@@ -174,7 +187,8 @@ interface Tools {
   actions: Actions;
   subject: CardSubject & { topic: string };
   key: string;
-  ref: string;
+  /** The card's name for a message; built when something sends or reads one. */
+  ref: () => string;
 }
 
 function askButton(tools: Tools, ask: Ask): Child {
@@ -184,7 +198,7 @@ function askButton(tools: Tools, ask: Ask): Child {
   const press = (): void => {
     if (justSent(pressKey, Date.now())) return;
     pressedAt.set(pressKey, Date.now());
-    actions.send("messages", { topic: subject.topic, text: askText(ask, ref) });
+    actions.send("messages", { topic: subject.topic, text: askText(ask, ref()) });
     actions.toggle(`menu:${key}`);
   };
   const label = ASKS[ask].label;
@@ -261,35 +275,28 @@ function notePanel(tools: Tools): Child {
   const { page, actions, subject, key, ref } = tools;
   const draftKey = `note-text:${key}`;
   const send = (): void =>
-    actions.message(subject.topic, draftKey, (typed) => noteText(ref, typed));
+    actions.message(subject.topic, draftKey, (typed) => noteText(ref(), typed));
+  const box = draftInput(page, actions, draftKey, `給 ${agentName()} 的話（會附上這張卡）`, send);
+  box.setAttribute("maxlength", String(MESSAGE_MAX - [...noteText(ref(), "")].length));
   return h(
     "div",
     { class: "card-note btns", onkeydown: onEscape(() => actions.toggle(`note:${key}`)) },
-    h("input", {
-      type: "text",
-      "data-key": draftKey,
-      maxlength: MESSAGE_MAX - [...noteText(ref, "")].length,
-      placeholder: `給 ${agentName()} 的話（會附上這張卡）`,
-      value: page.drafts.get(draftKey) ?? "",
-      oninput: (event) => actions.draft(draftKey, (event.target as HTMLInputElement).value),
-      onkeydown: (event) => {
-        if ((event as KeyboardEvent).key === "Enter") send();
-      },
-    }),
+    box,
     h("button", { class: "primary", onclick: send }, "送出"),
   );
 }
 
-/** Where the card's last note among `writes` stands, in the words the topic page's lines use. */
-function sentLine(tools: Tools, writes: WriteView[]): Child {
-  const { subject, ref } = tools;
-  const write = latestSent(writes, subject.topic, ref, Date.now());
-  if (write === null) return null;
+/** Where the card's last note stands, in the words the topic page's lines use. */
+function sentLine(tools: Tools): Child {
+  const { view, subject, ref } = tools;
+  const sent = latestSent(view.writes, subject.topic, ref, Date.now());
+  if (sent === null) return null;
+  const { write, as } = sent;
   return h(
     "div",
     { class: BAD_WRITES.includes(write.state) ? "wr bad" : "wr" },
-    h("span", { class: "pill" }, WRITE_LABEL[write.state] ?? write.state),
-    ` ${SENT_WORDS[sentAs(write.text, ref) ?? "note"]}`,
+    writePill(write),
+    ` ${SENT_WORDS[as]}`,
     write.error === null ? null : h("span", { class: "note" }, write.error),
   );
 }
@@ -336,13 +343,8 @@ export function cardTools(
   const key = `${subject.kind}:${topic}:${subject.ids.join("/")}`;
   const menu = page.open.has(`menu:${key}`);
   const noting = note && page.open.has(`note:${key}`);
-  const writes = (page.view?.writes ?? []).filter(
-    (write) => write.kind === "message" && write.topic === topic,
-  );
-  // Named only when something reads the name: most cards on a big board have no panel and no note.
   const mine = { ...subject, topic };
-  const named = menu || noting || writes.length > 0;
-  const ref = named ? cardRef(mine, view.topics[topic]?.name ?? topic) : "";
+  const ref = (): string => cardRef(mine, topicName(view, topic));
   const tools: Tools = { page, view, actions, subject: mine, key, ref };
   return {
     buttons: h(
@@ -351,10 +353,6 @@ export function cardTools(
       toolButton(tools, "menu", "☰", "這張卡的選單"),
       note ? toolButton(tools, "note", "✎", `寫給 ${agentName()}`) : null,
     ),
-    panel: [
-      menu ? menuPanel(tools) : null,
-      noting ? notePanel(tools) : null,
-      writes.length > 0 ? sentLine(tools, writes) : null,
-    ],
+    panel: [menu ? menuPanel(tools) : null, noting ? notePanel(tools) : null, sentLine(tools)],
   };
 }

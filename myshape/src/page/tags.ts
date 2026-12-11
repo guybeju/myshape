@@ -11,7 +11,8 @@ import { NO_FILTER, cycleHashtag, isActive, owedOutside, viewFilter } from "./fi
 import { snoozedAt } from "./snooze.js";
 import { hiddenAwaitingEnableCount } from "./schedules.js";
 import type { Filter } from "./filter.js";
-import { draftInput, recentCard, settingsTable, topicName } from "./parts.js";
+import { draftInput, topicName } from "./fields.js";
+import { recentCard, settingsTable } from "./parts.js";
 import { cardOrder } from "./sort.js";
 import { agentName } from "./state.js";
 import type { Actions, Page, View } from "./state.js";

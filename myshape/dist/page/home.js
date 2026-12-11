@@ -1,6 +1,7 @@
 import { h, hold as holdChildren } from "./dom.js";
 import { linked } from "./links.js";
-import { agentRow, closedFold, closedTodoEntries, fileMenu, holdCard, queuedRow, questionRow, summaryRow, topicLink, topicName, untaggedQueued, } from "./parts.js";
+import { agentRow, closedFold, closedTodoEntries, fileMenu, holdCard, queuedRow, questionRow, summaryRow, topicLink, untaggedQueued, } from "./parts.js";
+import { topicName } from "./fields.js";
 import { QUEUES, QUEUE_LABEL } from "./state.js";
 import { TABS, isShown, resolveFilter, shownTopics } from "./filter.js";
 import { ORDER_LABEL } from "./sort.js";

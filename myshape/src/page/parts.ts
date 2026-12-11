@@ -14,7 +14,8 @@ import { h, reuse } from "./dom.js";
 import type { Child } from "./dom.js";
 import { linked } from "./links.js";
 import { cardTools } from "./card-menu.js";
-import { BAD_WRITES, LIGHT_LABEL, QUEUES, WRITE_LABEL, agentName } from "./state.js";
+import { draftInput, topicName, writePill } from "./fields.js";
+import { BAD_WRITES, LIGHT_LABEL, QUEUES, agentName } from "./state.js";
 import type { Actions, Page, View, WriteView } from "./state.js";
 
 const SUMMARY_LABEL: Record<string, string> = {
@@ -66,33 +67,9 @@ export function prLink(url: string | null): Child {
   return url === null ? null : linked(url);
 }
 
-export function topicName(view: View, topic: string | null): string {
-  return topic === null ? "未分類" : (view.topics[topic]?.name ?? topic);
-}
-
 export function topicLink(view: View, topic: string | null, actions: Actions): Child {
   if (topic === null) return h("span", { class: "pill" }, "未分類");
   return h("button", { class: "link", onclick: () => actions.open(topic) }, topicName(view, topic));
-}
-
-/** A text input whose content survives re-renders. */
-export function draftInput(
-  page: Page,
-  actions: Actions,
-  key: string,
-  placeholder: string,
-  onEnter?: () => void,
-): HTMLElement {
-  return h("input", {
-    type: "text",
-    "data-key": key,
-    placeholder,
-    value: page.drafts.get(key) ?? "",
-    oninput: (event) => actions.draft(key, (event.target as HTMLInputElement).value),
-    onkeydown: (event) => {
-      if ((event as KeyboardEvent).key === "Enter" && onEnter !== undefined) onEnter();
-    },
-  });
 }
 
 function writeRow(page: Page, actions: Actions, write: WriteView): Child {
@@ -102,7 +79,7 @@ function writeRow(page: Page, actions: Actions, write: WriteView): Child {
   return h(
     "div",
     { class: bad ? "wr bad" : "wr" },
-    h("span", { class: "pill" }, WRITE_LABEL[write.state] ?? write.state),
+    writePill(write),
     " ",
     write.text,
     write.state === "retrying"

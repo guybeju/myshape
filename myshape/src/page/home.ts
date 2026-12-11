@@ -17,9 +17,9 @@ import {
   questionRow,
   summaryRow,
   topicLink,
-  topicName,
   untaggedQueued,
 } from "./parts.js";
+import { topicName } from "./fields.js";
 import { QUEUES, QUEUE_LABEL } from "./state.js";
 import type { Actions, Page, View } from "./state.js";
 import { TABS, isShown, resolveFilter, shownTopics } from "./filter.js";

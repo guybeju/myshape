@@ -84,7 +84,7 @@ function notes(node: FakeElement): string[] {
 }
 
 /** What the page's view holds that a card's tools read: the topics' names. */
-const VIEW = { topics: {} } as unknown as View;
+const VIEW = { topics: {}, writes: [] } as unknown as View;
 
 /** A hands-on card's tools, closed: ☰ and ✎. */
 const TOOLS = ["  span.card-tools", '    button.tool "☰"', '    button.tool "✎"'];

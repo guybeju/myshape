@@ -1,7 +1,8 @@
 import { h } from "./dom.js";
+import { draftInput } from "./fields.js";
 import { linked } from "./links.js";
 import { mergeConfirm, mergeMenu } from "./home.js";
-import { closedFold, closedTodoEntries, draftInput, holdCard, light, liveTodos, todoCard, queuedRow, questionRow, summaryRow, updateRow, when, writeRows, } from "./parts.js";
+import { closedFold, closedTodoEntries, holdCard, light, liveTodos, todoCard, queuedRow, questionRow, summaryRow, updateRow, when, writeRows, } from "./parts.js";
 import { QUEUE_LABEL, agentName } from "./state.js";
 import { topicTagEditor } from "./tags.js";
 import { topicSchedule } from "./schedule-parts.js";

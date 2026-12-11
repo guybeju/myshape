@@ -2,12 +2,12 @@
 import type { AgentView, SummaryView, UpdateView } from "#board/view.js";
 import { h } from "./dom.js";
 import type { Child } from "./dom.js";
+import { draftInput } from "./fields.js";
 import { linked } from "./links.js";
 import { mergeConfirm, mergeMenu } from "./home.js";
 import {
   closedFold,
   closedTodoEntries,
-  draftInput,
   holdCard,
   light,
   liveTodos,

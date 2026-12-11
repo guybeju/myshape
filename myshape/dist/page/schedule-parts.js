@@ -1,6 +1,7 @@
 import { h } from "./dom.js";
 import { cardTools } from "./card-menu.js";
-import { draftInput, recentCard, settingsTable, topicLink } from "./parts.js";
+import { draftInput } from "./fields.js";
+import { recentCard, settingsTable, topicLink } from "./parts.js";
 import { FORM_DAYS, STATE_LABEL, awaitingEnableCount, enableLabel, flipDay, formBody, formDays, formHints, lastMissed, lockLabel, listedSeries, liveNow, nextLine, outcomeLabel, rtHint, scheduleOn, settingWords, silentReason, } from "./schedules.js";
 import { agentName } from "./state.js";
 function rtPill(rt) {

@@ -27,6 +27,7 @@ const DECISION = {
 } satisfies CardSubject;
 const TOPIC_CARD = { kind: "議題", title: null, topic: "billing", ids: [] } satisfies CardSubject;
 const REF = "決定卡「用哪一版？」（議題「帳務」，id billing，home main，task h1）";
+const NAMED = (): string => REF;
 
 describe("the words that name a card in a note", () => {
   it("say its kind, title, topic and ids", () => {
@@ -100,8 +101,8 @@ describe("the last note a card sent", () => {
   it("is the newest message about the card on its topic", () => {
     const old = write({ id: "old", created_at: 999_000, state: "failed" });
     const fresh = write({ id: "new", created_at: 1_000_500, state: "sending" });
-    expect(latestSent([old, fresh], "billing", REF, now)?.id).toBe("new");
-    expect(latestSent([fresh, old], "billing", REF, now)?.id).toBe("new");
+    expect(latestSent([old, fresh], "billing", NAMED, now)?.write.id).toBe("new");
+    expect(latestSent([fresh, old], "billing", NAMED, now)?.write.id).toBe("new");
   });
 
   it("leaves out other kinds, other topics, other cards and ignored writes", () => {
@@ -111,13 +112,33 @@ describe("the last note a card sent", () => {
       write({ text: askText("info", "別張卡") }),
       write({ state: "ignored" }),
     ];
-    expect(latestSent(others, "billing", REF, now)).toBeNull();
+    expect(latestSent(others, "billing", NAMED, now)).toBeNull();
+  });
+
+  it("says which of the card's requests it was", () => {
+    const note = write({ text: noteText(REF, "好") });
+    expect(latestSent([write({})], "billing", NAMED, now)?.as).toBe("info");
+    expect(latestSent([note], "billing", NAMED, now)?.as).toBe("note");
+  });
+
+  it("asks for the card's name only when a message on its topic is still shown", () => {
+    const named = vi.fn(NAMED);
+    const elsewhere = [
+      write({ topic: "other" }),
+      write({ kind: "direct" }),
+      write({ state: "ignored" }),
+    ];
+    expect(latestSent(elsewhere, "billing", named, now + 1)).toBeNull();
+    expect(latestSent([write({})], "billing", named, now + 1)).toBeNull();
+    expect(named).not.toHaveBeenCalled();
   });
 
   it("drops a delivered one after ten minutes, and keeps one that did not arrive", () => {
-    expect(latestSent([write({})], "billing", REF, now)?.id).toBe("w1");
-    expect(latestSent([write({})], "billing", REF, now + 1)).toBeNull();
-    expect(latestSent([write({ state: "failed" })], "billing", REF, now + 1)?.id).toBe("w1");
+    expect(latestSent([write({})], "billing", NAMED, now)?.write.id).toBe("w1");
+    expect(latestSent([write({})], "billing", NAMED, now + 1)).toBeNull();
+    expect(latestSent([write({ state: "failed" })], "billing", NAMED, now + 1)?.write.id).toBe(
+      "w1",
+    );
   });
 });
 
@@ -190,12 +211,8 @@ function recorder(): { actions: Actions; calls: unknown[][] } {
   return { actions, calls };
 }
 
-function pageWith(open: string[], writes: WriteView[] = [], drafts: [string, string][] = []): Page {
-  return {
-    open: new Set(open),
-    drafts: new Map(drafts),
-    view: { writes },
-  } as unknown as Page;
+function pageWith(open: string[], drafts: [string, string][] = []): Page {
+  return { open: new Set(open), drafts: new Map(drafts) } as unknown as Page;
 }
 
 const VIEW = {
@@ -204,6 +221,10 @@ const VIEW = {
   schedules: { series: [] },
   writes: [],
 } as unknown as View;
+
+function viewWith(writes: WriteView[]): View {
+  return { ...VIEW, writes };
+}
 
 const KEY = "決定:billing:home main/task h1";
 
@@ -382,7 +403,7 @@ describe("a card's tools", () => {
     const { actions, calls } = recorder();
     const draft = `note-text:${KEY}`;
     const tools = cardTools(
-      pageWith([`note:${KEY}`], [], [[draft, "先等"]]),
+      pageWith([`note:${KEY}`], [[draft, "先等"]]),
       VIEW,
       actions,
       DECISION,
@@ -394,9 +415,11 @@ describe("a card's tools", () => {
     expect(box.getAttribute("placeholder")).toBe("給 plain 的話（會附上這張卡）");
     expect((box as unknown as { value: string }).value).toBe("先等");
     box.listeners.get("input")?.({ target: { value: "先等一下" } });
-    keydown(box, "Enter");
-    press(tools.panel, "送出");
     keydown(box, "a");
+    expect(calls).toHaveLength(1);
+    keydown(box, "Enter");
+    expect(calls).toHaveLength(2);
+    press(tools.panel, "送出");
     expect(calls).toEqual([
       ["draft", draft, "先等一下"],
       ["message", "billing", draft, noteText(REF, "寫的話")],
@@ -407,13 +430,13 @@ describe("a card's tools", () => {
   it("show the state of the card's last note, with the board's error when it did not arrive", () => {
     vi.useFakeTimers({ now: 1_000_000 });
     const sent = [write({ state: "failed", error: "連不上", text: noteText(REF, "x") })];
-    const tools = cardTools(pageWith([], sent), VIEW, recorder().actions, DECISION, true);
+    const tools = cardTools(pageWith([]), viewWith(sent), recorder().actions, DECISION, true);
     const line = byClass(tools.panel, "wr")[0] as FakeElement;
     expect(line.className).toBe("wr bad");
     expect(textOf(line)).toBe("失敗 你寫的話連不上");
     const ok = cardTools(
-      pageWith([], [write({ state: "sending" })]),
-      VIEW,
+      pageWith([]),
+      viewWith([write({ state: "sending" })]),
       recorder().actions,
       DECISION,
       true,
@@ -422,8 +445,8 @@ describe("a card's tools", () => {
     expect(okLine.className).toBe("wr");
     expect(textOf(okLine)).toBe("送出中 需要更多資訊");
     const odd = cardTools(
-      pageWith([], [write({ state: "odd", text: askText("relevant", REF) })]),
-      VIEW,
+      pageWith([]),
+      viewWith([write({ state: "odd", text: askText("relevant", REF) })]),
       recorder().actions,
       DECISION,
       true,
