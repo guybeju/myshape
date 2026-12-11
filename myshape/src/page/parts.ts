@@ -38,6 +38,27 @@ export function when(epochSeconds: number): string {
   return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+/** A time the board stored, as the page shows it: a date alone as MM-DD; null when unreadable. */
+function stampWords(stamp: string | null): string | null {
+  if (stamp === null) return null;
+  const date = /^\d{4}-(\d{2})-(\d{2})$/.exec(stamp);
+  if (date !== null) return `${date[1]}-${date[2]}`;
+  const ms = Date.parse(stamp);
+  return Number.isNaN(ms) ? null : when(ms / 1000);
+}
+
+/** A card's 建立 time, then its 最後更新 time only when that shows differently. */
+function cardTimes(created: string | null, updated: string | null): Child {
+  const made = stampWords(created);
+  const changed = stampWords(updated);
+  return [
+    made === null ? null : h("span", { class: "note" }, `建立 ${made}`),
+    changed === null || changed === made
+      ? null
+      : h("span", { class: "note" }, `最後更新 ${changed}`),
+  ];
+}
+
 /** A PR link, only for http(s) URLs: the text comes from a ledger and must not become a script link. */
 export function prLink(url: string | null): Child {
   if (url === null) return null;
@@ -168,7 +189,7 @@ function holdMeta(view: View, actions: Actions, hold: HoldView, showTopic: boole
     { class: "meta" },
     showTopic ? topicLink(view, hold.topic, actions) : null,
     h("span", { class: "pill" }, hold.home),
-    h("span", { class: "note" }, hold.task),
+    cardTimes(hold.hold_set, null),
     hold.live ? null : h("span", { class: "pill warn" }, `暫緩：${hold.deferred_reason ?? ""}`),
     hold.stale ? h("span", { class: "pill warn" }, "可能已過時") : null,
   );
@@ -336,7 +357,7 @@ export function todoCard(
       "div",
       { class: "meta" },
       showTopic ? topicLink(view, todo.topic, actions) : null,
-      h("span", { class: "note" }, todo.task),
+      cardTimes(todo.created_at, todo.updated_at),
     ),
     h("b", {}, todo.title),
     todoNote(todo),
@@ -370,7 +391,7 @@ export function holdCard(
   const askTyped = (): void => ask(page.drafts.get(draftKey) ?? "", "文字作答");
   return h(
     "div",
-    { class: "card" },
+    { class: "card", "data-hold": `${hold.home}/${hold.task}` },
     holdMeta(view, actions, hold, showTopic),
     h("b", {}, hold.title),
     h("pre", { class: "q" }, hold.question),
