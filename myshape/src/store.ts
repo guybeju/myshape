@@ -18,14 +18,17 @@ import type { BoardPaths } from "./layout.js";
 import { OPTIONAL_TEXT_FIELDS, stampRecord } from "./records.js";
 import type { Actor, Draft, Frozen, Records, StoredRecord } from "./records.js";
 import {
+  CADENCE_MAX,
   GOAL_MAX,
   HISTORY_ACTORS,
   HISTORY_KINDS,
   QUEUES,
   QUEUE_LABEL,
+  RUNNER_KINDS,
   TODO_STATES,
   emptyState,
   isQueue,
+  isValidTopicId,
   oneLine,
 } from "./topics.js";
 import type {
@@ -33,6 +36,7 @@ import type {
   ArchivedTopic,
   HistoryEntry,
   Queue,
+  RecurringMark,
   TodoMark,
   Topic,
   TopicState,
@@ -57,6 +61,22 @@ function parseCloseProposal(raw: unknown): Topic["close_proposal"] {
   if (!isRecord(raw) || typeof raw["at"] !== "string" || typeof raw["reason"] !== "string")
     return undefined;
   return { at: raw["at"], reason: raw["reason"] };
+}
+
+const MARK_SETTERS = ["captain", "aggregator"] as const;
+
+/** A topic's recurring mark; undefined when it has none or it cannot be read (contracts 3.1). */
+function parseRecurring(raw: unknown): RecurringMark | undefined {
+  const runBy = isRecord(raw) ? raw["run_by"] : undefined;
+  if (!isRecord(raw) || !isRecord(runBy)) return undefined;
+  const kind = RUNNER_KINDS.find((name) => name === runBy["kind"]);
+  const id = stringField(runBy, "id");
+  const by = MARK_SETTERS.find((name) => name === raw["by"]);
+  const at = stringField(raw, "at");
+  if (kind === undefined || id === null || !isValidTopicId(id) || by === undefined || at === null)
+    return undefined;
+  const cadence = oneLine(stringField(raw, "cadence_text") ?? "", CADENCE_MAX);
+  return { run_by: { kind, id }, ...(cadence === null ? {} : { cadence_text: cadence }), by, at };
 }
 
 /**
@@ -90,6 +110,8 @@ function parseTopic(id: string, raw: unknown): ParsedTopic {
   };
   const close = parseCloseProposal(raw["close_proposal"]);
   if (close !== undefined) topic.close_proposal = close;
+  const recurring = parseRecurring(raw["recurring"]);
+  if (recurring !== undefined) topic.recurring = recurring;
   const suggested = raw["suggested_queue"];
   const proposedFor = status === "confirmed" ? null : isQueue(suggested) ? suggested : "normal";
   return { topic, proposedFor };

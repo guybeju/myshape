@@ -341,6 +341,7 @@ const TOPIC_COMMANDS = {
     goal: { positional: ["id", "value"] },
     archive: { positional: ["id"] },
     reopen: { positional: ["id"], valued: ["queue"] },
+    recurring: { positional: ["id"], valued: ["run-by", "cadence", "queue"], bare: ["clear"] },
     "reset-token": { positional: [] },
     which: { positional: ["task"], valued: ["home"] },
     find: { positional: ["query"], bare: ["all"] },

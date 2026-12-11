@@ -11,6 +11,41 @@ export function scheduledTopics(schedules) {
     return new Set(schedules.series.map((card) => card.topic));
 }
 /**
+ * The topics another recurring job runs (a recurring mark) that have no
+ * schedule of their own, in 暫緩's order: a scheduled one has its schedule's
+ * card instead. Those the filter `shown` hides are left out.
+ */
+export function listedMarked(view, shown) {
+    const scheduled = scheduledTopics(view.schedules);
+    return view.queues.later.filter((id) => view.topics[id]?.recurring != null && !scheduled.has(id) && isShown(shown, id));
+}
+/** The topics in a queue that stay put whatever a drag says: each has a schedule or a recurring mark. */
+export function timedTopics(view) {
+    const timed = scheduledTopics(view.schedules);
+    for (const [id, topic] of Object.entries(view.topics))
+        if (topic.recurring != null)
+            timed.add(id);
+    return timed;
+}
+/**
+ * Who runs a marked topic as the page names it: the topic to link to (null
+ * when there is none), the words, and what is wrong when the runner is
+ * archived or gone (contracts 3.1).
+ */
+export function runnerLine(view, mark) {
+    if (mark.kind === "schedule") {
+        const card = view.schedules.series.find((series) => series.id === mark.id);
+        if (card === undefined)
+            return { topic: null, words: `排程 ${mark.id}`, problem: "排程已不在" };
+        return { topic: card.topic, words: `排程「${card.title}」`, problem: null };
+    }
+    const topic = view.topics[mark.id];
+    if (topic === undefined)
+        return { topic: null, words: `議題 ${mark.id}`, problem: "議題已不在" };
+    const problem = topic.status === "archived" ? "已封存" : null;
+    return { topic: mark.id, words: `議題「${topic.name}」`, problem };
+}
+/**
  * The schedules the 排程 tab lists, in the board's order: those whose topic
  * the filter shows (`shown`, null when nothing is filtered), none of an
  * archived topic.

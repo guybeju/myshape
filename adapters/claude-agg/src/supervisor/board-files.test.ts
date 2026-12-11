@@ -174,6 +174,26 @@ describe("what the intervention reads", () => {
     expect([...board.topics.proposed]).toEqual(["a"]);
   });
 
+  it("names the topics another recurring job runs", () => {
+    const mark = {
+      run_by: { kind: "topic", id: "daily" },
+      by: "aggregator",
+      at: "2026-12-11T00:00:00Z",
+    };
+    const board = readBoard(
+      writeHome({
+        topics: {
+          topics: {
+            a: { name: "A", recurring: mark },
+            b: { name: "B" },
+            c: { name: "C", recurring: "x" },
+          },
+        },
+      }),
+    );
+    expect([...board.topics.marked]).toEqual(["a"]);
+  });
+
   it("reads the hashtag settings, at their defaults when missing or out of range", () => {
     const defaults = readBoard(writeHome({ hashtags: {} })).hashtags.settings;
     expect(defaults).toEqual(HASHTAG_DEFAULTS);

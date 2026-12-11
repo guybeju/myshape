@@ -631,3 +631,183 @@ describe("records of a move, a rename, and a goal change", () => {
     expect(done(topics.move(state, "b", "normal", undefined, NOW)).events).toEqual([]);
   });
 });
+
+describe("the recurring mark", () => {
+  const LATER = "2026-11-17T00:00:00Z";
+  const byDaily = {
+    run_by: { kind: "topic" as const, id: "a" },
+    runner_words: "議題「A」",
+    by: "aggregator" as const,
+  };
+
+  it("marks a topic as run by another job and moves it last into 暫緩", () => {
+    const result = done(
+      topics.setRecurring(fixture(), "b", { ...byDaily, cadence_text: " 每週一 " }, NOW),
+    );
+    expect(result.line).toBe("ok b 已標記：由議題「A」跑（每週一），放進「暫緩」");
+    expect(result.state.doc.topics["b"]?.recurring).toEqual({
+      run_by: { kind: "topic", id: "a" },
+      cadence_text: "每週一",
+      by: "aggregator",
+      at: NOW,
+    });
+    expect(result.state.doc.queues).toEqual({ high: ["a"], normal: ["c"], later: ["d", "b"] });
+    expect(result.events.map((event) => [event.kind, event.text])).toEqual([
+      ["topic.recurring_set", "議題「B」由議題「A」跑（每週一）"],
+      ["topic.moved", "議題「B」移到「暫緩」第 2"],
+    ]);
+    expect(result.state.doc.history.at(-1)).toEqual({
+      at: NOW,
+      kind: "moved",
+      topic: "b",
+      name: "B",
+      queue: "later",
+      position: 2,
+    });
+    expect(result.dispatchable).toEqual([]);
+  });
+
+  it("leaves a topic already in 暫緩 where it is, and changes nothing for the same mark", () => {
+    const first = done(topics.setRecurring(fixture(), "d", byDaily, NOW));
+    expect(first.line).toBe("ok d 已標記：由議題「A」跑");
+    expect(first.events.map((event) => event.kind)).toEqual(["topic.recurring_set"]);
+    expect(first.state.doc.topics["d"]?.recurring).toEqual({
+      run_by: { kind: "topic", id: "a" },
+      by: "aggregator",
+      at: NOW,
+    });
+    const again = done(topics.setRecurring(first.state, "d", byDaily, LATER));
+    expect(again.changed).toBe(false);
+    expect(again.line).toBe("ok d 本來就由議題「A」跑");
+    const cadence = done(
+      topics.setRecurring(first.state, "d", { ...byDaily, cadence_text: "每週" }, LATER),
+    );
+    expect(cadence.changed).toBe(true);
+    expect(cadence.state.doc.topics["d"]?.recurring?.at).toBe(LATER);
+    const other = { ...byDaily, run_by: { kind: "schedule" as const, id: "a" } };
+    expect(done(topics.setRecurring(first.state, "d", other, LATER)).changed).toBe(true);
+    const named = { ...byDaily, run_by: { kind: "topic" as const, id: "c" } };
+    expect(done(topics.setRecurring(first.state, "d", named, LATER)).changed).toBe(true);
+  });
+
+  it("puts a marked topic found outside 暫緩 back there, though the mark is the same", () => {
+    const marked = done(topics.setRecurring(fixture(), "d", byDaily, NOW)).state;
+    const moved = structuredClone(marked);
+    moved.doc.queues = { high: ["a"], normal: ["b", "c", "d"], later: [] };
+    const repaired = done(topics.setRecurring(moved, "d", byDaily, LATER));
+    expect(repaired.changed).toBe(true);
+    expect(repaired.state.doc.queues.later).toEqual(["d"]);
+  });
+
+  it("refuses a cadence that is not one line and a topic that is archived or unknown", () => {
+    for (const cadence of ["", "two\nlines", "x".repeat(topics.CADENCE_MAX + 1)]) {
+      expect(
+        refusal(topics.setRecurring(fixture(), "b", { ...byDaily, cadence_text: cadence }, NOW)),
+      ).toBe(`頻率要是一行、不能是空的、最多 ${topics.CADENCE_MAX} 個字。`);
+    }
+    const longest = "x".repeat(topics.CADENCE_MAX);
+    expect(
+      done(topics.setRecurring(fixture(), "b", { ...byDaily, cadence_text: longest }, NOW)).changed,
+    ).toBe(true);
+    const archived = done(topics.archive(fixture(), "b", NOW)).state;
+    expect(refusal(topics.setRecurring(archived, "b", byDaily, NOW))).toBe(
+      "議題 b 已封存，要先 reopen。",
+    );
+    expect(refusal(topics.setRecurring(fixture(), "nope", byDaily, NOW))).toContain(
+      "沒有 nope 這個議題",
+    );
+    expect(refusal(topics.clearRecurring(archived, "b", "normal", NOW))).toBe(
+      "議題 b 已封存，要先 reopen。",
+    );
+  });
+
+  it("is taken off back into the queue asked for, which can dispatch it", () => {
+    const marked = done(topics.setRecurring(fixture(), "b", byDaily, NOW)).state;
+    const cleared = done(topics.clearRecurring(marked, "b", "normal", LATER));
+    expect(cleared.line).toBe("ok b 已清掉週期標記，放在「一般」");
+    expect(cleared.state.doc.topics["b"]?.recurring).toBeUndefined();
+    expect(cleared.state.doc.queues).toEqual({ high: ["a"], normal: ["c", "b"], later: ["d"] });
+    expect(cleared.events.map((event) => [event.kind, event.text])).toEqual([
+      ["topic.recurring_cleared", "議題「B」不再由別的週期工作跑，放在「一般」"],
+      ["topic.moved", "議題「B」移到「一般」第 2"],
+    ]);
+    expect(cleared.dispatchable).toEqual(["b"]);
+    const high = done(topics.clearRecurring(marked, "b", "high", LATER));
+    expect(high.state.doc.queues.high).toEqual(["a", "b"]);
+  });
+
+  it("is taken off in place when the queue asked for is where the topic is", () => {
+    const marked = done(topics.setRecurring(fixture(), "b", byDaily, NOW)).state;
+    const stays = done(topics.clearRecurring(marked, "b", "later", LATER));
+    expect(stays.state.doc.queues.later).toEqual(["d", "b"]);
+    expect(stays.events.map((event) => event.kind)).toEqual(["topic.recurring_cleared"]);
+    expect(stays.dispatchable).toEqual([]);
+    const plain = done(topics.clearRecurring(fixture(), "b", "normal", LATER));
+    expect(plain.changed).toBe(false);
+    expect(plain.line).toBe("ok b 沒有週期標記");
+  });
+
+  it("stays on an archived topic and comes back with it", () => {
+    const marked = done(topics.setRecurring(fixture(), "b", byDaily, NOW)).state;
+    const archived = done(topics.archive(marked, "b", NOW)).state;
+    expect(archived.archive.topics["b"]?.recurring?.run_by).toEqual({ kind: "topic", id: "a" });
+    const reopened = done(topics.reopen(archived, "b", "later", LATER)).state;
+    expect(reopened.doc.topics["b"]?.recurring?.run_by).toEqual({ kind: "topic", id: "a" });
+  });
+});
+
+describe("a merge and the recurring mark", () => {
+  const byDaily = {
+    run_by: { kind: "topic" as const, id: "a" },
+    runner_words: "議題「A」",
+    by: "aggregator" as const,
+  };
+
+  it("moves the merged topic's mark to the one that stays, which goes last into 暫緩", () => {
+    const marked = done(topics.setRecurring(fixture(), "d", byDaily, NOW)).state;
+    const merged = done(topics.merge(marked, "d", "c", NOW));
+    expect(merged.line).toBe("ok d 已併入 c，週期標記跟著過來，議題放在「暫緩」");
+    expect(merged.state.doc.topics["c"]?.recurring?.run_by).toEqual({ kind: "topic", id: "a" });
+    expect(merged.state.doc.queues).toEqual({ high: ["a"], normal: ["b"], later: ["c"] });
+    expect(merged.events.map((event) => [event.kind, event.text])).toEqual([
+      ["topic.merged", "議題「D」已併入「C」"],
+      ["topic.moved", "議題「C」移到「暫緩」第 1"],
+      ["topic.recurring_merged", "週期標記跟著議題併到「C」，議題放在「暫緩」"],
+    ]);
+  });
+
+  it("does not move a topic that is already in 暫緩", () => {
+    let state = done(topics.setRecurring(fixture(), "b", byDaily, NOW)).state;
+    state = done(
+      topics.create(state, { name: "E", goal: "e", id: "e", queue: "later" }, NOW),
+    ).state;
+    const merged = done(topics.merge(state, "b", "e", NOW));
+    expect(merged.state.doc.queues.later).toEqual(["d", "e"]);
+    expect(merged.events.map((event) => event.kind)).toEqual([
+      "topic.merged",
+      "topic.recurring_merged",
+    ]);
+  });
+
+  it("keeps the staying topic's own mark, and its place, when both have one", () => {
+    let state = done(topics.setRecurring(fixture(), "d", byDaily, NOW)).state;
+    const byC = {
+      ...byDaily,
+      run_by: { kind: "topic" as const, id: "c" },
+      runner_words: "議題「C」",
+    };
+    state = done(topics.setRecurring(state, "b", byC, NOW)).state;
+    const merged = done(topics.merge(state, "d", "b", NOW));
+    expect(merged.line).toBe("ok d 已併入 b，留下「B」自己的週期標記");
+    expect(merged.state.doc.topics["b"]?.recurring?.run_by).toEqual({ kind: "topic", id: "c" });
+    expect(merged.events.map((event) => event.kind)).toEqual(["topic.merged"]);
+  });
+
+  it("keeps the staying topic's mark when the merged one has none", () => {
+    const state = done(topics.setRecurring(fixture(), "d", byDaily, NOW)).state;
+    const merged = done(topics.merge(state, "c", "d", NOW));
+    expect(merged.line).toBe("ok c 已併入 d");
+    expect(merged.state.doc.topics["d"]?.recurring?.run_by).toEqual({ kind: "topic", id: "a" });
+    expect(merged.events.map((event) => event.kind)).toEqual(["topic.merged"]);
+  });
+});

@@ -4,6 +4,8 @@
 // already orders the 現在 strip and gives every local time.
 import type { NowEntry, ScheduleCard, ScheduleView, StripCell } from "#board/schedule-view.js";
 import type { Weekday } from "#board/schedule-time.js";
+import type { Queue } from "#board/topics.js";
+import type { RecurringView, TopicView } from "#board/view.js";
 import { isShown } from "./filter.js";
 
 type Rt = NowEntry["rt"];
@@ -19,6 +21,57 @@ export function liveNow(schedules: Pick<ScheduleView, "now">, nowMs: number): No
 /** The topics that have a schedule, merges followed. */
 export function scheduledTopics(schedules: Pick<ScheduleView, "series">): Set<string> {
   return new Set(schedules.series.map((card) => card.topic));
+}
+
+type Topics = Readonly<Record<string, Pick<TopicView, "recurring">>>;
+
+/**
+ * The topics another recurring job runs (a recurring mark) that have no
+ * schedule of their own, in 暫緩's order: a scheduled one has its schedule's
+ * card instead. Those the filter `shown` hides are left out.
+ */
+export function listedMarked(
+  view: {
+    queues: Record<Queue, string[]>;
+    topics: Topics;
+    schedules: Pick<ScheduleView, "series">;
+  },
+  shown: Map<string, string[]> | null,
+): string[] {
+  const scheduled = scheduledTopics(view.schedules);
+  return view.queues.later.filter(
+    (id) => view.topics[id]?.recurring != null && !scheduled.has(id) && isShown(shown, id),
+  );
+}
+
+/** The topics in a queue that stay put whatever a drag says: each has a schedule or a recurring mark. */
+export function timedTopics(view: { topics: Topics; schedules: Pick<ScheduleView, "series"> }) {
+  const timed = scheduledTopics(view.schedules);
+  for (const [id, topic] of Object.entries(view.topics)) if (topic.recurring != null) timed.add(id);
+  return timed;
+}
+
+/**
+ * Who runs a marked topic as the page names it: the topic to link to (null
+ * when there is none), the words, and what is wrong when the runner is
+ * archived or gone (contracts 3.1).
+ */
+export function runnerLine(
+  view: {
+    topics: Readonly<Record<string, Pick<TopicView, "name" | "status">>>;
+    schedules: Pick<ScheduleView, "series">;
+  },
+  mark: Pick<RecurringView, "kind" | "id">,
+): { topic: string | null; words: string; problem: string | null } {
+  if (mark.kind === "schedule") {
+    const card = view.schedules.series.find((series) => series.id === mark.id);
+    if (card === undefined) return { topic: null, words: `排程 ${mark.id}`, problem: "排程已不在" };
+    return { topic: card.topic, words: `排程「${card.title}」`, problem: null };
+  }
+  const topic = view.topics[mark.id];
+  if (topic === undefined) return { topic: null, words: `議題 ${mark.id}`, problem: "議題已不在" };
+  const problem = topic.status === "archived" ? "已封存" : null;
+  return { topic: mark.id, words: `議題「${topic.name}」`, problem };
 }
 
 /**
