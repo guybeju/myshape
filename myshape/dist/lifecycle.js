@@ -332,7 +332,10 @@ const TOPIC_RULES = [
     ["T8", ({ topic }) => topic === undefined || topic.status === "archived"],
     ["T10", ({ topic }) => topic?.queue === null],
     ["T3", ({ topic }) => topic?.close_reason !== null],
-    ["T7", ({ topic, scheduled }) => topic?.queue === "later" && scheduled],
+    [
+        "T7",
+        ({ topic, scheduled }) => topic?.queue === "later" && (scheduled || topic.recurring !== null),
+    ],
     ["T6", ({ topic }) => topic?.queue === "later"],
     ["T4", ({ kept }) => kept],
     ["T1", ({ busy }) => busy],

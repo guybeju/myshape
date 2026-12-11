@@ -290,6 +290,67 @@ describe("store", () => {
     expect(mode(paths.topics)).toBe(0o644);
   });
 
+  it("round-trips a recurring mark, live and archived, and drops one it cannot read", () => {
+    let state = emptyState();
+    state = done(create(state, { name: "A", goal: "ga", id: "a", queue: "later" }, "T"));
+    state = done(create(state, { name: "B", goal: "gb", id: "b", queue: "later" }, "T"));
+    state.doc.topics["a"]!.recurring = {
+      run_by: { kind: "schedule", id: "daily" },
+      cadence_text: "每週一",
+      by: "aggregator",
+      at: "T2",
+    };
+    state.doc.topics["b"]!.recurring = {
+      run_by: { kind: "topic", id: "a" },
+      by: "captain",
+      at: "T2",
+    };
+    saveTopicState(paths, emptyState(), state);
+    expect(loadTopicState(paths).state).toEqual(state);
+    const archived = done(archive(state, "a", "T3"));
+    saveTopicState(paths, state, archived);
+    expect(loadTopicState(paths).state.archive.topics["a"]?.recurring).toEqual(
+      state.doc.topics["a"]!.recurring,
+    );
+
+    const good = { run_by: { kind: "topic", id: "a" }, by: "aggregator", at: "T" };
+    const marks: [string, unknown][] = [
+      ["none", "weekly"],
+      ["no-runner", { ...good, run_by: "a" }],
+      ["kind", { ...good, run_by: { kind: "agent", id: "a" } }],
+      ["id", { ...good, run_by: { kind: "topic", id: "-bad" } }],
+      ["no-id", { ...good, run_by: { kind: "topic" } }],
+      ["by", { ...good, by: "board" }],
+      ["at", { ...good, at: 5 }],
+      ["cadence", { ...good, cadence_text: "two\nlines" }],
+      ["kept", { ...good, cadence_text: " 每天 " }],
+    ];
+    const doc = {
+      v: 1,
+      topics: Object.fromEntries(
+        marks.map(([id, mark]) => [
+          id,
+          { name: id, goal: "g", status: "confirmed", recurring: mark },
+        ]),
+      ),
+      queues: { high: [], normal: [], later: marks.map(([id]) => id) },
+    };
+    fs.writeFileSync(paths.topics, JSON.stringify(doc));
+    const loaded = loadTopicState(paths).state.doc.topics;
+    const read = Object.fromEntries(marks.map(([id]) => [id, loaded[id]?.recurring]));
+    expect(read).toEqual({
+      none: undefined,
+      "no-runner": undefined,
+      kind: undefined,
+      id: undefined,
+      "no-id": undefined,
+      by: undefined,
+      at: undefined,
+      cadence: good,
+      kept: { ...good, cadence_text: "每天" },
+    });
+  });
+
   it("writes the archive only when it changes, and never todos.json for a topic change", () => {
     const state = done(create(emptyState(), { name: "A", goal: "g", id: "a" }, "T"));
     saveTopicState(paths, emptyState(), state);

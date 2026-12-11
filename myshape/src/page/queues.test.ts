@@ -154,6 +154,21 @@ describe("the 佇列 tab", () => {
     expect(byClass(queuePart(page(), view, actions, null), "sched-note")).toEqual([]);
   });
 
+  it("keeps a topic another recurring job runs off 暫緩's lane and counts it in the note", () => {
+    const view = board();
+    const mark = { kind: "topic", id: "login", cadence_text: null, at: "2026-12-01T00:00:00Z" };
+    (view.topics["parked"] as unknown as Record<string, unknown>)["recurring"] = mark;
+    const lanes = byClass(queuePart(page(), view, actions, null), "lane");
+    expect(byClass(lanes[2], "topic").map((card) => attr(card, "data-topic"))).toEqual([]);
+    expect(byClass(lanes[2], "sched-note").map(textOf)).toEqual([
+      "另有 2 個有排程或由別的週期工作跑的議題，列在「排程」分頁",
+    ]);
+    view.schedules.series = [];
+    expect(byClass(queuePart(page(), view, actions, null), "sched-note").map(textOf)).toEqual([
+      "另有 1 個有排程或由別的週期工作跑的議題，列在「排程」分頁",
+    ]);
+  });
+
   it("offers a segment button per lane for a narrow screen, each with its count", () => {
     const [segs] = byClass(part("priority", "normal"), "segs");
     const buttons = elements(segs).filter((entry) => entry.tagName === "button");

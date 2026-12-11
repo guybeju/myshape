@@ -209,8 +209,13 @@ interface StatusRules {
   topic: (topic: string) => TopicStatus;
 }
 
-/** Whether a topic (merges followed) has a schedule: a recurring topic is never proposed closed. */
-function hasSchedule(board: Board, topic: string): boolean {
+/**
+ * Whether a topic (merges followed) recurs: it has a schedule, or another
+ * recurring job runs it (its recurring mark). A recurring topic is never
+ * proposed closed.
+ */
+function isRecurring(board: Board, topic: string): boolean {
+  if (board.topics.marked.has(topic)) return true;
   return [...board.schedules.series.values()].some(
     (series) => followMerges(board.topics.merged, series.topic) === topic,
   );
@@ -1594,7 +1599,7 @@ export class Supervisor {
       this.log(`cannot read the board's files: ${(error as Error).message}`);
       return;
     }
-    if (hasSchedule(board, topic)) return;
+    if (isRecurring(board, topic)) return;
     const tags = this.store.readTags();
     const tasks = new Map(
       [...this.tasks].filter(

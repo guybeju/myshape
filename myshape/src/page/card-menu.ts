@@ -10,7 +10,7 @@ import type { Queue } from "#board/topics.js";
 import { h } from "./dom.js";
 import type { Child } from "./dom.js";
 import type { Anchor } from "./drop.js";
-import { scheduledTopics } from "./schedules.js";
+import { scheduledTopics, timedTopics } from "./schedules.js";
 import { draftInput, topicName, writePill } from "./fields.js";
 import { BAD_WRITES, QUEUES, QUEUE_LABEL, agentName } from "./state.js";
 import type { Actions, Page, View, WriteView } from "./state.js";
@@ -132,20 +132,26 @@ export interface PriorityMove {
   why: string | null;
 }
 
+/** Why a topic cannot leave 暫緩: its schedule or its recurring mark; null when it can. */
+function staysBecause(view: Pick<View, "schedules" | "topics">, topic: string): string | null {
+  if (scheduledTopics(view.schedules).has(topic)) return "有排程，位置由時間決定";
+  return timedTopics(view).has(topic) ? "由別的週期工作跑，位置由它決定" : null;
+}
+
 /**
  * The moves a topic's card offers: first and last in its queue, then the end
- * of each other queue; none when the topic is in no queue. A scheduled topic
- * stays in 暫緩, its place set by its time.
+ * of each other queue; none when the topic is in no queue. A scheduled topic,
+ * or one another recurring job runs, stays in 暫緩, its place set by its time.
  */
 export function priorityMoves(
-  view: Pick<View, "queues" | "schedules">,
+  view: Pick<View, "queues" | "schedules" | "topics">,
   topic: string,
 ): PriorityMove[] {
   const queue = QUEUES.find((name) => view.queues[name].includes(topic));
   if (queue === undefined) return [];
   const list = view.queues[queue];
   const [first = topic] = list;
-  const stays = scheduledTopics(view.schedules).has(topic) ? "有排程，位置由時間決定" : null;
+  const stays = staysBecause(view, topic);
   return [
     {
       label: "移到最前",

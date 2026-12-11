@@ -14,6 +14,8 @@
 #   myshape.sh goal <topic-id> <one line>
 #   myshape.sh archive <topic-id>
 #   myshape.sh reopen <topic-id> [--queue <queue>]
+#   myshape.sh recurring <topic-id> --run-by <topic-or-schedule-id> [--cadence <one line>]
+#   myshape.sh recurring <topic-id> --clear [--queue <queue>]
 #   myshape.sh summary [--home <secondmate-id>] <task-id> <ready|report|failed|landed> -
 #   myshape.sh retract [--home <secondmate-id>] <task-id> <ready|report|failed|landed> -
 #   myshape.sh which [--home <secondmate-id>] <task-id>
@@ -192,6 +194,19 @@
 # goes to 暫緩. Archiving the topic pauses its schedule. Delete the schedule
 # to make it an ordinary topic again.
 #
+# recurring marks a topic that another recurring job runs, such as a weekly
+# report a daily job does on Mondays, so the board does not take it for a
+# topic with no work. --run-by names the job by id only: a live topic first
+# (merges followed), else a schedule; anything else, an archived topic, or
+# the topic itself is refused. --cadence is an optional line for people to
+# read. A marked topic stays in 暫緩 like a scheduled one (setting the mark
+# moves it there) and is listed on the page's 排程 tab with who runs it;
+# move refuses taking it out, reopen puts it back there, archiving keeps the
+# mark, and a merge keeps the mark of the topic that stays (the other's moves
+# over when it has none). --clear takes the mark off and puts the topic last
+# in --queue (normal by default; 暫緩 while it has its own schedule), where
+# the ordinary queue rules apply again. list --json shows the mark.
+#
 # The aggregator may change only schedules that are not locked (the
 # captain's are locked by default) and delete only those it made; rt has its
 # own lock. It may make at most the captain's limit of active schedules and
@@ -208,9 +223,10 @@
 # <topic-id>, now, the occurrence's state (upcoming, due or taken), its key,
 # and the name, with its rt in brackets. An occurrence past its closes_by has
 # ended, whatever the file still says. list --json keeps one row per topic
-# and adds two fields to each: schedule (null, or its id, rule, tz, state,
-# rt and locked) and occurrence (null, or the open one's key, at, state,
-# closes_by, taken_at and note).
+# and adds three fields to each: schedule (null, or its id, rule, tz, state,
+# rt and locked), occurrence (null, or the open one's key, at, state,
+# closes_by, taken_at and note) and recurring (null, or the mark as
+# topics.json stores it: run_by with its kind and id, cadence_text, by, at).
 #
 # retract takes the task's latest summary of that kind off the board when it
 # turned out to be wrong; stdin is the reason. The line stays in the file.
@@ -346,12 +362,15 @@ $(tb_hashtag_topics_jq)"'
       [ ("high", "normal", "later") as $queue
         | ($doc.queues[$queue] // []) | to_entries[]
         | {id: .value, status: "confirmed", queue: $queue, position: (.key + 1),
-           name: ($doc.topics[.value].name // "")} ] as $queued
+           name: ($doc.topics[.value].name // ""),
+           recurring: ($doc.topics[.value].recurring // null)} ] as $queued
     | [ $queued[].id ] as $placed
     | [ $doc.topics | to_entries[] | .key as $id | select($placed | index([$id]) | not)
-        | {id: .key, status: "confirmed", queue: null, position: null, name: .value.name} ] as $loose
+        | {id: .key, status: "confirmed", queue: null, position: null, name: .value.name,
+           recurring: (.value.recurring // null)} ] as $loose
     | [ ($gone[0].topics // {}) | to_entries[]
-        | {id: .key, status: "archived", queue: null, position: null, name: .value.name} ] as $archived
+        | {id: .key, status: "archived", queue: null, position: null, name: .value.name,
+           recurring: (.value.recurring // null)} ] as $archived
     | [ ($queued + $loose + $archived)[] | scheduled ] as $all
     | (if $filtered then hashtag_topics($tags[0] // {}; $doc; $hashtag) else null end) as $tagged
     | (if $tagged == null then $all else [ $all[] | select(.id as $id | any($tagged[]; . == $id)) ] end) as $rows
@@ -619,7 +638,8 @@ main() {
       return 0
       ;;
     open | list | hashtags | todo | schedule | split | create | merge | close-propose | move | rename | \
-      hashtag | goal | archive | reopen | summary | retract | which | find | status | stop | restart | reset-token) ;;
+      hashtag | goal | archive | reopen | recurring | summary | retract | which | find | status | stop | \
+      restart | reset-token) ;;
     *) usage_error "不認得的子命令：$sub" ;;
   esac
   refuse_old_name FM_HOME "${FM_HOME:-}" "${MYSHAPE_HOME:-}" MYSHAPE_HOME "$BOARD_HOME"

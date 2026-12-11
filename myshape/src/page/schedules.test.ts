@@ -11,16 +11,19 @@ import {
   formHints,
   hiddenAwaitingEnableCount,
   lastMissed,
+  listedMarked,
   lockLabel,
   liveNow,
   listedSeries,
   nextLine,
   outcomeLabel,
   rtHint,
+  runnerLine,
   scheduleOn,
   scheduledTopics,
   settingWords,
   silentReason,
+  timedTopics,
 } from "./schedules.js";
 
 function entry(key: string, closesBy: number, rt: NowEntry["rt"] = "none"): NowEntry {
@@ -315,5 +318,59 @@ describe("the settings panel and the buttons", () => {
   it("says 啟用 enables every waiting schedule when there is more than one", () => {
     expect(enableLabel(1, "plain")).toBe("啟用（並把它標成看過）");
     expect(enableLabel(3, "plain")).toBe("啟用（plain 建的 3 筆新排程會一起啟用，並標成看過）");
+  });
+});
+
+describe("the topics another recurring job runs", () => {
+  const mark = { kind: "topic" as const, id: "daily", cadence_text: null, at: "T" };
+  const topics = {
+    weekly: { name: "週報", status: "confirmed" as const, recurring: mark },
+    both: { name: "兩個都有", status: "confirmed" as const, recurring: mark },
+    plain: { name: "一般", status: "confirmed" as const, recurring: null },
+    daily: { name: "每日整理", status: "confirmed" as const, recurring: null },
+    gone: { name: "封存的", status: "archived" as const, recurring: mark },
+  };
+  const view = {
+    queues: { high: ["daily"], normal: [], later: ["plain", "both", "weekly"] },
+    topics,
+    schedules: { series: [card({ id: "s-both", topic: "both" })] },
+  };
+
+  it("are listed in 暫緩's order, without one that has its own schedule or the filter hides", () => {
+    expect(listedMarked(view, null)).toEqual(["weekly"]);
+    expect(listedMarked(view, new Map([["plain", []]]))).toEqual([]);
+    expect(listedMarked(view, new Map([["weekly", []]]))).toEqual(["weekly"]);
+  });
+
+  it("stay put with the scheduled ones, whether live or archived", () => {
+    expect([...timedTopics(view)].toSorted()).toEqual(["both", "gone", "weekly"]);
+  });
+
+  it("name their runner, linked, and say when it is archived or gone", () => {
+    expect(runnerLine(view, { kind: "topic", id: "daily" })).toEqual({
+      topic: "daily",
+      words: "議題「每日整理」",
+      problem: null,
+    });
+    expect(runnerLine(view, { kind: "topic", id: "gone" })).toEqual({
+      topic: "gone",
+      words: "議題「封存的」",
+      problem: "已封存",
+    });
+    expect(runnerLine(view, { kind: "topic", id: "nope" })).toEqual({
+      topic: null,
+      words: "議題 nope",
+      problem: "議題已不在",
+    });
+    expect(runnerLine(view, { kind: "schedule", id: "s-both" })).toEqual({
+      topic: "both",
+      words: "排程「週會」",
+      problem: null,
+    });
+    expect(runnerLine(view, { kind: "schedule", id: "s-old" })).toEqual({
+      topic: null,
+      words: "排程 s-old",
+      problem: "排程已不在",
+    });
   });
 });

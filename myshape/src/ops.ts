@@ -10,7 +10,7 @@ import type { Actor, Draft, Frozen, Records, StoredRecord } from "./records.js";
 import { commitChange } from "./store.js";
 import type { CommitFile, CommitTarget, SchedulePart, StoredBoard } from "./store.js";
 import * as topics from "./topics.js";
-import type { MovePosition, Queue, TopicResult, TopicState } from "./topics.js";
+import type { MovePosition, Queue, Runner, TopicResult, TopicState } from "./topics.js";
 import * as todos from "./todos.js";
 import type { CloseWords, TodoNotice, TodoResult, TodoStore } from "./todos.js";
 import type { NoticeEvent } from "./writes.js";
@@ -142,6 +142,28 @@ export type Operation =
 /** The schedule on `id`, if any. */
 function scheduled(ctx: OpContext, id: string): boolean {
   return schedules.scheduleOfTopic(ctx.schedules, ctx.topics, id) !== null;
+}
+
+/** Whether `id` (merges followed), live or archived, carries a recurring mark. */
+function marked(ctx: OpContext, id: string): boolean {
+  const resolved = topics.resolveTopicId(ctx.topics.doc, id);
+  const topic = ctx.topics.doc.topics[resolved] ?? ctx.topics.archive.topics[resolved];
+  return topic?.recurring !== undefined;
+}
+
+/** Why a topic stays in 暫緩 whatever its place says: its schedule or its recurring mark. */
+function keptInLater(ctx: OpContext, id: string): "schedule" | "mark" | null {
+  if (scheduled(ctx, id)) return "schedule";
+  return marked(ctx, id) ? "mark" : null;
+}
+
+/** The topic a recurring mark's runner stands for, merges followed; null for a schedule gone. */
+function runnerTopic(ctx: OpContext, runner: Frozen<Runner>): string | null {
+  if (runner.kind === "topic") return topics.resolveTopicId(ctx.topics.doc, runner.id);
+  const series = Object.hasOwn(ctx.schedules.series, runner.id)
+    ? ctx.schedules.series[runner.id]
+    : undefined;
+  return series === undefined ? null : topics.resolveTopicId(ctx.topics.doc, series.topic);
 }
 
 function optionalQueue(args: Record<string, unknown>): Queue | undefined | null {
@@ -286,9 +308,27 @@ function merge(ctx: OpContext, args: Record<string, unknown>): TopicResult | Usa
   const reason = optionalReason(args);
   if (from === null || into === null) return { usage: "merge 需要兩個議題 id。" };
   if (reason === null) return { usage: "--reason 要是一行文字。" };
+  const selfRun = selfRunAfterMerge(ctx, from, into);
+  if (selfRun !== null) return refusedTopic(selfRun);
   return mergeScheduled(ctx, from, into, () =>
     topics.merge(ctx.topics, from, into, ctx.now, reason),
   );
+}
+
+/**
+ * Why a merge would leave the recurring mark it keeps naming the topic that
+ * stays as its own runner; null when it would not (contracts 3.1).
+ */
+function selfRunAfterMerge(ctx: OpContext, rawFrom: string, rawInto: string): string | null {
+  const from = topics.resolveTopicId(ctx.topics.doc, rawFrom);
+  const into = topics.resolveTopicId(ctx.topics.doc, rawInto);
+  const target = ctx.topics.doc.topics[into];
+  if (from === into || target === undefined) return null;
+  const mark = target.recurring ?? ctx.topics.doc.topics[from]?.recurring;
+  if (mark === undefined) return null;
+  const runner = runnerTopic(ctx, mark.run_by);
+  if ((runner === from ? into : runner) !== into) return null;
+  return `合併之後「${target.name}」會由它自己跑；先清掉週期標記（recurring --clear）再合併。`;
 }
 
 /**
@@ -342,11 +382,70 @@ function move(ctx: OpContext, args: Record<string, unknown>): TopicResult | Usag
   if (id === null || queue === null || queue === undefined || position === null) {
     return { usage: "move 需要議題 id 與佇列（high、normal、later）。" };
   }
-  if (queue !== "later" && scheduled(ctx, id))
-    return refusedTopic(
-      `這個議題有排程，位置由時間決定；要移出「${topics.QUEUE_LABEL.later}」，先刪掉排程。`,
-    );
+  const kept = queue === "later" ? null : keptInLater(ctx, id);
+  if (kept !== null) return refusedTopic(MOVE_REFUSALS[kept]);
   return topics.move(ctx.topics, id, queue, position, ctx.now);
+}
+
+const MOVE_REFUSALS: Record<"schedule" | "mark", string> = {
+  schedule: `這個議題有排程，位置由時間決定；要移出「${topics.QUEUE_LABEL.later}」，先刪掉排程。`,
+  mark: `這個議題由別的週期工作跑，位置由它決定；要移出「${topics.QUEUE_LABEL.later}」，先清掉標記。`,
+};
+
+const RECURRING_USAGE =
+  "recurring 的用法：recurring <議題 id> --run-by <議題或排程 id> [--cadence <一行>]，" +
+  "或 recurring <議題 id> --clear [--queue high|normal|later]。";
+
+/**
+ * Who `raw` names as the runner: a live topic (merges followed) first, then
+ * a schedule id; a refusal line when it is neither (contracts 3.1).
+ */
+function runnerOf(ctx: OpContext, raw: string): { run_by: Runner; words: string } | string {
+  const id = topics.resolveTopicId(ctx.topics.doc, raw);
+  const live = ctx.topics.doc.topics[id];
+  if (live !== undefined) return { run_by: { kind: "topic", id }, words: `議題「${live.name}」` };
+  const series = Object.hasOwn(ctx.schedules.series, raw) ? ctx.schedules.series[raw] : undefined;
+  if (series !== undefined)
+    return { run_by: { kind: "schedule", id: raw }, words: `排程「${series.title}」` };
+  if (ctx.topics.archive.topics[id] !== undefined)
+    return `議題 ${id} 已封存；--run-by 要是沒封存的議題或排程的 id。`;
+  return `沒有 ${raw} 這個議題或排程；--run-by 要是議題或排程的 id（myshape.sh list 看有哪些）。`;
+}
+
+/** The aggregator marking a topic as run by another recurring job. */
+function markRecurring(ctx: OpContext, id: string, runBy: string, cadence?: string): TopicResult {
+  const runner = runnerOf(ctx, runBy);
+  if (typeof runner === "string") return refusedTopic(runner);
+  if (runnerTopic(ctx, runner.run_by) === topics.resolveTopicId(ctx.topics.doc, id))
+    return refusedTopic("議題不能由它自己跑：--run-by 要是另一個議題或另一個議題的排程。");
+  const input = {
+    run_by: runner.run_by,
+    runner_words: runner.words,
+    ...(cadence === undefined ? {} : { cadence_text: cadence }),
+    by: ctx.by,
+  };
+  return topics.setRecurring(ctx.topics, id, input, ctx.now);
+}
+
+/**
+ * `recurring <id> --run-by <id> [--cadence <text>]` sets the mark;
+ * `--clear [--queue]` takes it off, the topic going last in the queue (一般
+ * by default; 暫緩 while it has its own schedule).
+ */
+function recurring(ctx: OpContext, args: Record<string, unknown>): TopicResult | Usage {
+  const id = stringField(args, "id");
+  const runBy = args["run-by"];
+  const cadence = args["cadence"];
+  const queue = optionalQueue(args);
+  if (id === null || queue === null) return { usage: RECURRING_USAGE };
+  if (args["clear"] === true) {
+    if (runBy !== undefined || cadence !== undefined) return { usage: RECURRING_USAGE };
+    const target = scheduled(ctx, id) ? "later" : (queue ?? "normal");
+    return topics.clearRecurring(ctx.topics, id, target, ctx.now);
+  }
+  if (typeof runBy !== "string" || queue !== undefined) return { usage: RECURRING_USAGE };
+  if (cadence !== undefined && typeof cadence !== "string") return { usage: RECURRING_USAGE };
+  return markRecurring(ctx, id, runBy, cadence);
 }
 
 function refusedTopic(line: string): TopicResult {
@@ -796,16 +895,15 @@ export const OPERATIONS = {
       const id = stringField(args, "id");
       const queue = optionalQueue(args);
       if (id === null || queue === null) return { usage: "reopen 需要議題 id。" };
-      // A scheduled topic always comes back to 暫緩: its schedule decides when it comes up.
-      if (!scheduled(ctx, id)) return topics.reopen(ctx.topics, id, queue, ctx.now);
+      // A scheduled or marked topic always comes back to 暫緩: its time decides when it comes up.
+      const kept = keptInLater(ctx, id);
+      if (kept === null) return topics.reopen(ctx.topics, id, queue, ctx.now);
       const result = topics.reopen(ctx.topics, id, "later", ctx.now);
       if (!result.ok || !result.changed) return result;
-      return {
-        ...result,
-        line: `${result.line}（有排程，排程議題放在「${topics.QUEUE_LABEL.later}」）`,
-      };
+      return { ...result, line: `${result.line}${REOPEN_NOTES[kept]}` };
     },
   },
+  recurring: { channel: "socket", commitFile: "topics", run: recurring },
   "todo-add": {
     channel: "socket",
     commitFile: "todos",
@@ -866,6 +964,11 @@ export type OperationName = keyof typeof OPERATIONS;
 export function operationOf(name: string): Operation | undefined {
   return Object.hasOwn(OPERATIONS, name) ? OPERATIONS[name as OperationName] : undefined;
 }
+
+const REOPEN_NOTES: Record<"schedule" | "mark", string> = {
+  schedule: `（有排程，排程議題放在「${topics.QUEUE_LABEL.later}」）`,
+  mark: `（由別的週期工作跑，這種議題放在「${topics.QUEUE_LABEL.later}」）`,
+};
 
 /** One notice the page's press should send, before the board says who did it. */
 export interface PageNotice {

@@ -18,6 +18,28 @@ export interface Topic {
   status: "confirmed";
   created_at: string;
   close_proposal?: CloseProposal;
+  recurring?: RecurringMark;
+}
+
+export const RUNNER_KINDS = ["topic", "schedule"] as const;
+export type RunnerKind = (typeof RUNNER_KINDS)[number];
+
+/** The topic or schedule a recurring mark names as running its topic: an id, never free text. */
+export interface Runner {
+  kind: RunnerKind;
+  id: string;
+}
+
+/**
+ * The aggregator's mark on a topic that another recurring job runs: which
+ * topic or schedule runs it, an optional cadence for people to read, who set
+ * it and when. A marked topic stays in 暫緩, timed by its runner (lifecycle T7).
+ */
+export interface RecurringMark {
+  run_by: Runner;
+  cadence_text?: string;
+  by: "captain" | "aggregator";
+  at: string;
 }
 
 export interface ArchivedTopic extends Topic {
@@ -128,6 +150,7 @@ export type TopicResult =
   | { ok: false; code: "refused"; line: string };
 
 export const NAME_MAX = 80;
+export const CADENCE_MAX = 80;
 export const GOAL_MAX = 200;
 const ID_MAX = 64;
 export const QUEUE_LABEL: Record<Queue, string> = { high: "高", normal: "一般", later: "暫緩" };
@@ -355,9 +378,55 @@ export function merge(
     from_name: source.name,
     ...why,
   });
-  return changed(next, `ok ${from} 已併入 ${into}`, [
+  const marks = mergeMarks(next, source, { id: into, topic: target }, now);
+  return changed(next, `ok ${from} 已併入 ${into}${marks.line}`, [
     { kind: "topic.merged", topic: into, text: `議題「${source.name}」已併入「${target.name}」` },
+    ...marks.records,
   ]);
+}
+
+/**
+ * A merge keeps the recurring mark with the topic that stays: the merged
+ * topic's mark moves over when the staying topic has none, and the staying
+ * topic goes last in 暫緩; when both have one, the staying topic's is kept.
+ */
+function mergeMarks(
+  next: TopicState,
+  source: Frozen<Topic>,
+  into: { id: string; topic: Frozen<Topic> },
+  now: string,
+): { line: string; records: TopicRecord[] } {
+  if (source.recurring === undefined) return { line: "", records: [] };
+  if (into.topic.recurring !== undefined)
+    return { line: `，留下「${into.topic.name}」自己的週期標記`, records: [] };
+  (next.doc.topics[into.id] as Topic).recurring = structuredClone(
+    source.recurring,
+  ) as RecurringMark;
+  const name = into.topic.name;
+  const parked = next.doc.queues.later.includes(into.id)
+    ? []
+    : [putLast(next, { id: into.id, name }, "later", now)];
+  const text = `週期標記跟著議題併到「${name}」，議題放在「${QUEUE_LABEL.later}」`;
+  return {
+    line: `，週期標記跟著過來，議題放在「${QUEUE_LABEL.later}」`,
+    records: [...parked, { kind: "topic.recurring_merged", topic: into.id, text }],
+  };
+}
+
+/** Puts a topic last in `queue`, with the history entry and the record a move there writes. */
+function putLast(
+  next: TopicState,
+  topic: { id: string; name: string },
+  queue: Queue,
+  now: string,
+): TopicRecord {
+  const { id, name } = topic;
+  removeFromQueues(next.doc, id);
+  next.doc.queues[queue].push(id);
+  const position = next.doc.queues[queue].length;
+  next.doc.history.push({ at: now, kind: "moved", topic: id, name, queue, position });
+  const text = `議題「${name}」移到「${QUEUE_LABEL[queue]}」第 ${position}`;
+  return { kind: "topic.moved", topic: id, text };
 }
 
 export interface SplitInput {
@@ -642,6 +711,89 @@ export function keepOpen(state: Frozen<TopicState>, rawId: string): TopicResult 
   return changed(next, `ok ${id} 先不關`, [
     { kind: "topic.kept", topic: id, text: `議題「${topic.name}」先不關` },
   ]);
+}
+
+/** What the aggregator asks a recurring mark to say; `run_by` was checked by the caller. */
+export interface RecurringInput {
+  run_by: Runner;
+  /** How the record names the runner, e.g. 議題「每日整理」. */
+  runner_words: string;
+  cadence_text?: string;
+  by: RecurringMark["by"];
+}
+
+function sameMark(mark: Frozen<RecurringMark>, run_by: Runner, cadence: string | undefined) {
+  return (
+    mark.run_by.kind === run_by.kind &&
+    mark.run_by.id === run_by.id &&
+    mark.cadence_text === cadence
+  );
+}
+
+/**
+ * Marks a live topic as run by another recurring job and keeps it in 暫緩:
+ * a topic elsewhere goes last there. The same mark again changes nothing.
+ */
+export function setRecurring(
+  state: Frozen<TopicState>,
+  rawId: string,
+  input: RecurringInput,
+  now: string,
+): TopicResult {
+  const found = liveTopic(state, rawId);
+  if ("ok" in found) return found;
+  const cadence =
+    input.cadence_text === undefined ? undefined : oneLine(input.cadence_text, CADENCE_MAX);
+  if (cadence === null) return refuse(`頻率要是一行、不能是空的、最多 ${CADENCE_MAX} 個字。`);
+  const { id, topic } = found;
+  const parked = state.doc.queues.later.includes(id);
+  const runs = `由${input.runner_words}跑${cadence === undefined ? "" : `（${cadence}）`}`;
+  if (topic.recurring !== undefined && sameMark(topic.recurring, input.run_by, cadence) && parked)
+    return unchanged(state, `ok ${id} 本來就${runs}`);
+  const next = clone(state);
+  (next.doc.topics[id] as Topic).recurring = {
+    run_by: { kind: input.run_by.kind, id: input.run_by.id },
+    ...(cadence === undefined ? {} : { cadence_text: cadence }),
+    by: input.by,
+    at: now,
+  };
+  const set: TopicRecord = {
+    kind: "topic.recurring_set",
+    topic: id,
+    text: `議題「${topic.name}」${runs}`,
+  };
+  if (parked) return changed(next, `ok ${id} 已標記：${runs}`, [set]);
+  const moved = putLast(next, { id, name: topic.name }, "later", now);
+  return changed(next, `ok ${id} 已標記：${runs}，放進「${QUEUE_LABEL.later}」`, [set, moved]);
+}
+
+/**
+ * Takes a topic's recurring mark off: it goes back under the ordinary queue
+ * rules, last in `queue` (staying put when that is where it already is).
+ */
+export function clearRecurring(
+  state: Frozen<TopicState>,
+  rawId: string,
+  queue: Queue,
+  now: string,
+): TopicResult {
+  const found = liveTopic(state, rawId);
+  if ("ok" in found) return found;
+  const { id, topic } = found;
+  if (topic.recurring === undefined) return unchanged(state, `ok ${id} 沒有週期標記`);
+  const next = clone(state);
+  delete (next.doc.topics[id] as Topic).recurring;
+  const line = `ok ${id} 已清掉週期標記，放在「${QUEUE_LABEL[queue]}」`;
+  const cleared: TopicRecord = {
+    kind: "topic.recurring_cleared",
+    topic: id,
+    text: `議題「${topic.name}」不再由別的週期工作跑，放在「${QUEUE_LABEL[queue]}」`,
+  };
+  const from = queueOf(state.doc, id);
+  if (from === queue) return changed(next, line, [cleared]);
+  const moved = putLast(next, { id, name: topic.name }, queue, now);
+  const dispatchable = from === "later" && queue !== "later" ? [id] : [];
+  return changed(next, line, [cleared, moved], dispatchable);
 }
 
 /** A topic change that was made. */
