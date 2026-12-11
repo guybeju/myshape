@@ -1,16 +1,21 @@
 // Small pieces many cards share; they depend on nothing but the DOM helper and the page state.
 import { h } from "./dom.js";
 import { WRITE_LABEL } from "./state.js";
+/** A topic's name; its id when the view does not hold it, 未分類 for no topic. */
 export function topicName(view, topic) {
-    return topic === null ? "未分類" : (view.topics[topic]?.name ?? topic);
+    if (topic === null)
+        return "未分類";
+    const known = view.topics[topic];
+    return known === undefined ? topic : known.name;
 }
 /** A text input whose content survives re-renders. */
 export function draftInput(page, actions, key, placeholder, onEnter) {
+    const typed = page.drafts.get(key);
     return h("input", {
         type: "text",
         "data-key": key,
         placeholder,
-        value: page.drafts.get(key) ?? "",
+        value: typed === undefined ? "" : typed,
         oninput: (event) => actions.draft(key, event.target.value),
         onkeydown: (event) => {
             if (event.key === "Enter" && onEnter !== undefined)
@@ -20,5 +25,6 @@ export function draftInput(page, actions, key, placeholder, onEnter) {
 }
 /** Where a write stands, as a pill; a state the page does not know shows as itself. */
 export function writePill(write) {
-    return h("span", { class: "pill" }, WRITE_LABEL[write.state] ?? write.state);
+    const label = WRITE_LABEL[write.state];
+    return h("span", { class: "pill" }, label === undefined ? write.state : label);
 }
