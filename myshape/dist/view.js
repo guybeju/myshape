@@ -761,6 +761,7 @@ function todoViews(input, view) {
             reason: item.reason,
             ...(item.unknown_state === undefined ? {} : { unknown_state: item.unknown_state }),
             created_at: item.created_at,
+            updated_at: item.at,
         },
     }));
     return entries
