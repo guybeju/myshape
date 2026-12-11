@@ -20,6 +20,27 @@ export function when(epochSeconds) {
     const date = new Date(epochSeconds * 1000);
     return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
+/** A time the board stored, as the page shows it: a date alone as MM-DD; null when unreadable. */
+function stampWords(stamp) {
+    if (stamp === null)
+        return null;
+    const date = /^\d{4}-(\d{2})-(\d{2})$/.exec(stamp);
+    if (date !== null)
+        return `${date[1]}-${date[2]}`;
+    const ms = Date.parse(stamp);
+    return Number.isNaN(ms) ? null : when(ms / 1000);
+}
+/** A card's 建立 time, then its 最後更新 time only when that shows differently. */
+function cardTimes(created, updated) {
+    const made = stampWords(created);
+    const changed = stampWords(updated);
+    return [
+        made === null ? null : h("span", { class: "note" }, `建立 ${made}`),
+        changed === null || changed === made
+            ? null
+            : h("span", { class: "note" }, `最後更新 ${changed}`),
+    ];
+}
 /** A PR link, only for http(s) URLs: the text comes from a ledger and must not become a script link. */
 export function prLink(url) {
     if (url === null)
@@ -89,7 +110,7 @@ function answerConfirm(page, actions, key, hold) {
     return h("div", { class: "confirm" }, h("div", {}, `你的答覆：「${String(pending.body["answer"])}」`), h("div", { class: "note" }, `會記成你的答覆並通知 ${agentName()}。看板自己不會合併或捨棄。${holds}`), h("div", { class: "note outcome" }, answerOutcomeText(hold)), h("div", { class: "btns" }, h("button", { class: "danger", onclick: () => actions.confirm(key) }, "送出"), h("button", { onclick: () => actions.cancel(key) }, "取消")));
 }
 function holdMeta(view, actions, hold, showTopic) {
-    return h("div", { class: "meta" }, showTopic ? topicLink(view, hold.topic, actions) : null, h("span", { class: "pill" }, hold.home), h("span", { class: "note" }, hold.task), hold.live ? null : h("span", { class: "pill warn" }, `暫緩：${hold.deferred_reason ?? ""}`), hold.stale ? h("span", { class: "pill warn" }, "可能已過時") : null);
+    return h("div", { class: "meta" }, showTopic ? topicLink(view, hold.topic, actions) : null, h("span", { class: "pill" }, hold.home), cardTimes(hold.hold_set, null), hold.live ? null : h("span", { class: "pill warn" }, `暫緩：${hold.deferred_reason ?? ""}`), hold.stale ? h("span", { class: "pill warn" }, "可能已過時") : null);
 }
 /** What choosing a topic in each file menu does, as of the render that last placed it. */
 const menuChoices = new WeakMap();
@@ -274,7 +295,7 @@ function todoConfirm(page, actions, key) {
  */
 export function todoCard(page, view, actions, todo, showTopic) {
     const key = `todo:${todo.task}`;
-    return h("div", { class: "card todo", "data-todo": todo.task, "data-key": `card:${key}` }, h("div", { class: "meta" }, showTopic ? topicLink(view, todo.topic, actions) : null, h("span", { class: "note" }, todo.task)), h("b", {}, todo.title), todoNote(todo), h("div", {}, todo.what), todo.guidance === "" ? null : h("div", { class: "guide" }, todo.guidance), todo.commands.map(commandBlock), todo.steps === undefined ? null : h("ol", { class: "steps" }, todo.steps.map(todoStep)), todoButtons(actions, todo, key), todoConfirm(page, actions, key));
+    return h("div", { class: "card todo", "data-todo": todo.task, "data-key": `card:${key}` }, h("div", { class: "meta" }, showTopic ? topicLink(view, todo.topic, actions) : null, cardTimes(todo.created_at, todo.updated_at)), h("b", {}, todo.title), todoNote(todo), h("div", {}, todo.what), todo.guidance === "" ? null : h("div", { class: "guide" }, todo.guidance), todo.commands.map(commandBlock), todo.steps === undefined ? null : h("ol", { class: "steps" }, todo.steps.map(todoStep)), todoButtons(actions, todo, key), todoConfirm(page, actions, key));
 }
 export function holdCard(page, view, actions, hold, showTopic) {
     const key = `answer:${hold.home}/${hold.task}`;
@@ -289,7 +310,7 @@ export function holdCard(page, view, actions, hold, showTopic) {
             });
     };
     const askTyped = () => ask(page.drafts.get(draftKey) ?? "", "文字作答");
-    return h("div", { class: "card", "data-key": `card:${key}` }, holdMeta(view, actions, hold, showTopic), h("b", {}, hold.title), h("pre", { class: "q" }, hold.question), h("div", { class: "btns" }, hold.options.map((option) => h("button", { onclick: () => ask(option, option) }, option))), h("div", { class: "btns" }, draftInput(page, actions, draftKey, "用文字回答", askTyped), h("button", { onclick: askTyped }, "送出")), answerConfirm(page, actions, key, hold), writeRows(page, actions, (write) => write.kind === "answer" && write.home === hold.home && write.task === hold.task));
+    return h("div", { class: "card", "data-key": `card:${key}`, "data-hold": `${hold.home}/${hold.task}` }, holdMeta(view, actions, hold, showTopic), h("b", {}, hold.title), h("pre", { class: "q" }, hold.question), h("div", { class: "btns" }, hold.options.map((option) => h("button", { onclick: () => ask(option, option) }, option))), h("div", { class: "btns" }, draftInput(page, actions, draftKey, "用文字回答", askTyped), h("button", { onclick: askTyped }, "送出")), answerConfirm(page, actions, key, hold), writeRows(page, actions, (write) => write.kind === "answer" && write.home === hold.home && write.task === hold.task));
 }
 export function questionRow(view, actions, question, showTopic) {
     return h("div", { class: "row" }, h("span", { class: "pill" }, `${agentName()} 處理中`), h("span", { class: "grow" }, `${question.home}/${question.task}：${question.summary}`), showTopic ? topicLink(view, question.topic, actions) : null);

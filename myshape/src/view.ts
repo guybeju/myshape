@@ -139,6 +139,8 @@ export interface TodoView {
   unknown_state?: string;
   /** When the item was put on the board (todos.json); the page lists 要你動手 by it. */
   created_at: string;
+  /** When the item last changed: put on, rewritten or a new state (todos.json `at`). */
+  updated_at: string;
 }
 
 export interface HoldView {
@@ -1136,6 +1138,7 @@ function todoViews(input: ViewInput, view: BoardView): TodoView[] {
       reason: item.reason,
       ...(item.unknown_state === undefined ? {} : { unknown_state: item.unknown_state }),
       created_at: item.created_at,
+      updated_at: item.at,
     },
   }));
   return entries

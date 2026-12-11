@@ -1,9 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HoldView, TodoView, UpdateView } from "#board/view.js";
 import { startRender } from "./dom.js";
-import { FakeElement, byClass, outline, stubDocument, textOf } from "./fake-dom.test-helper.js";
-import type { FakeNode } from "./fake-dom.test-helper.js";
-import { fileMenu, holdCard, ledgerLabel, todoCard } from "./parts.js";
+import {
+  FakeElement,
+  byClass,
+  elements,
+  outline,
+  stubDocument,
+  textOf,
+} from "./fake-dom.test-helper.js";
+import { fileMenu, holdCard, ledgerLabel, todoCard, when } from "./parts.js";
 import type { Actions, Page, View } from "./state.js";
 
 function line(event: string, extra: Partial<UpdateView> = {}): UpdateView {
@@ -41,15 +47,40 @@ function hands(extra: Partial<TodoView> = {}): TodoView {
     commands: [],
     state: "open",
     reason: null,
-    created_at: "T",
+    created_at: CREATED,
+    updated_at: CREATED,
     ...extra,
   };
 }
 
-function card(todo: TodoView): string[] {
+describe("a time as the page shows it", () => {
+  it("is the reader's own month, day, hour and minute, each two digits", () => {
+    expect(when(new Date(2026, 11, 3, 17, 5).getTime() / 1000)).toBe("12-03 17:05");
+    expect(when(new Date(2027, 0, 9, 8, 0, 59).getTime() / 1000)).toBe("01-09 08:00");
+  });
+});
+
+const CREATED = "2026-12-01T01:30:00Z";
+const LATER = "2026-12-03T09:05:00Z";
+
+/** A time the way the page shows it in the reader's own zone. */
+function shown(stamp: string): string {
+  return when(Date.parse(stamp) / 1000);
+}
+
+function todoNode(todo: TodoView): FakeElement {
   const page = { pending: new Map() } as unknown as Page;
-  const actions = {} as Actions;
-  return outline(todoCard(page, {} as View, actions, todo, false) as unknown as FakeNode);
+  return todoCard(page, {} as View, {} as Actions, todo, false) as unknown as FakeElement;
+}
+
+function card(todo: TodoView): string[] {
+  return outline(todoNode(todo));
+}
+
+/** The meta line's notes: what the card says about itself above its title. */
+function notes(node: FakeElement): string[] {
+  const meta = node.childNodes[0] as FakeElement;
+  return meta.childNodes.map((child) => textOf(child));
 }
 
 const BUTTONS = ["  div.btns", '    button "做完了"', '    button "不做了"'];
@@ -66,7 +97,7 @@ describe("a hands-on card", () => {
     expect(card(hands({ guidance: "先關 VPN。", commands: ["sudo a", "sudo b\n  --x"] }))).toEqual([
       "div.card todo",
       "  div.meta",
-      '    span.note "router-keys"',
+      `    span.note "建立 ${shown(CREATED)}"`,
       '  b "裝路由器金鑰"',
       '  div "把金鑰寫進路由器"',
       '  div.guide "先關 VPN。"',
@@ -89,7 +120,7 @@ describe("a hands-on card", () => {
     expect(card(hands({ guidance: "在家做。", commands: ["date"], steps }))).toEqual([
       "div.card todo",
       "  div.meta",
-      '    span.note "router-keys"',
+      `    span.note "建立 ${shown(CREATED)}"`,
       '  b "裝路由器金鑰"',
       '  div "把金鑰寫進路由器"',
       '  div.guide "在家做。"',
@@ -177,8 +208,8 @@ describe("the menu that files a task under a topic", () => {
       queues: { high: Object.keys(names), normal: [], later: [] },
     }) as unknown as View;
   const target = { home: "main", task: "t1" };
-  const menu = (shown: View, actions: Actions, task = target): FakeElement =>
-    fileMenu(shown, actions, task, "歸併到…") as unknown as FakeElement;
+  const menu = (board: View, actions: Actions, task = target): FakeElement =>
+    fileMenu(board, actions, task, "歸併到…") as unknown as FakeElement;
   const choose = (element: FakeElement, value: string): void => {
     element.listeners.get("change")?.({ target: { value } });
   };
@@ -190,14 +221,14 @@ describe("the menu that files a task under a topic", () => {
   it("holds only its prompt until it is opened, by pointer, mouse, keyboard or focus, then every topic once", () => {
     for (const how of ["focus", "pointerdown", "mousedown", "keydown"]) {
       startRender();
-      const shown = menu(view({ a: "Alpha", b: "Beta" }), {} as Actions, {
+      const element = menu(view({ a: "Alpha", b: "Beta" }), {} as Actions, {
         home: "main",
         task: how,
       });
-      expect(textOf(shown)).toBe("歸併到…");
-      expect(textOf(open(open(shown, how), "focus"))).toBe("歸併到…AlphaBeta");
+      expect(textOf(element)).toBe("歸併到…");
+      expect(textOf(open(open(element, how), "focus"))).toBe("歸併到…AlphaBeta");
       expect(
-        shown.childNodes.map((option) => (option as unknown as { value: string }).value),
+        element.childNodes.map((option) => (option as unknown as { value: string }).value),
       ).toEqual(["", "a", "b"]);
     }
   });
@@ -260,5 +291,167 @@ describe("the menu that files a task under a topic", () => {
     startRender();
     startRender();
     expect(menu(view({ a: "Alpha" }), actions)).not.toBe(first);
+  });
+});
+
+describe("a hands-on card's meta line", () => {
+  beforeEach(() => {
+    stubDocument();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps the item id in data-todo only, never as text a person reads", () => {
+    const node = todoNode(hands());
+    expect(node.getAttribute("data-todo")).toBe("router-keys");
+    expect(textOf(node)).not.toContain("router-keys");
+  });
+
+  it("shows when the item was put on the board and when it last changed", () => {
+    expect(notes(todoNode(hands({ updated_at: LATER })))).toEqual([
+      `建立 ${shown(CREATED)}`,
+      `最後更新 ${shown(LATER)}`,
+    ]);
+  });
+
+  it("shows one time when the last change falls in the minute it was put on", () => {
+    expect(notes(todoNode(hands({ updated_at: "2026-12-01T01:30:40Z" })))).toEqual([
+      `建立 ${shown(CREATED)}`,
+    ]);
+  });
+
+  it("shows no time it cannot read, and still the one it can", () => {
+    expect(notes(todoNode(hands({ created_at: "T", updated_at: "T" })))).toEqual([]);
+    expect(notes(todoNode(hands({ created_at: "T", updated_at: LATER })))).toEqual([
+      `最後更新 ${shown(LATER)}`,
+    ]);
+  });
+});
+
+function decision(extra: Partial<HoldView> = {}): HoldView {
+  return {
+    home: "main",
+    task: "vuln-mac-batch",
+    title: "Mac：批次更新",
+    question: "現在更新嗎？",
+    options: ["好"],
+    on_answer: "release",
+    on_answer_recorded: true,
+    live: true,
+    deferred_reason: null,
+    hold_until: null,
+    note: null,
+    bucket: "live",
+    blockers: [],
+    topic: "vuln",
+    stale: false,
+    hold_set: CREATED,
+    ...extra,
+  };
+}
+
+function holdNode(hold: HoldView): FakeElement {
+  const page = { pending: new Map(), drafts: new Map(), view: null } as unknown as Page;
+  return holdCard(page, {} as View, {} as Actions, hold, false) as unknown as FakeElement;
+}
+
+describe("a decision card's meta line", () => {
+  beforeEach(() => {
+    stubDocument();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps the home and task in data-hold only, never the task id as text", () => {
+    const node = holdNode(decision());
+    expect(node.getAttribute("data-hold")).toBe("main/vuln-mac-batch");
+    expect(textOf(node)).not.toContain("vuln-mac-batch");
+  });
+
+  it("shows the one time the board has for a decision: when it was set", () => {
+    expect(notes(holdNode(decision()))).toEqual(["main", `建立 ${shown(CREATED)}`]);
+  });
+
+  it("shows a set date with no time as the date alone", () => {
+    expect(notes(holdNode(decision({ hold_set: "2026-11-05" })))).toEqual(["main", "建立 11-05"]);
+  });
+
+  it("shows no time when the home reported none or one the page cannot read", () => {
+    expect(notes(holdNode(decision({ hold_set: null })))).toEqual(["main"]);
+    expect(notes(holdNode(decision({ hold_set: "上週" })))).toEqual(["main"]);
+  });
+});
+
+describe("answering on a decision card", () => {
+  beforeEach(() => {
+    stubDocument();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const KEY = "answer:main/vuln-mac-batch";
+
+  function answered(typed: string | null, writes: unknown[] = []) {
+    const ask = vi.fn();
+    const drafts = new Map(typed === null ? [] : [["answer-text:main/vuln-mac-batch", typed]]);
+    const page = { pending: new Map(), drafts, view: { writes } } as unknown as Page;
+    const actions = { ask } as unknown as Actions;
+    const node = holdCard(page, {} as View, actions, decision(), false) as unknown as FakeElement;
+    const press = (words: string): void =>
+      elements(node)
+        .find((element) => element.tagName === "button" && textOf(element) === words)!
+        .click();
+    return { ask, node, press };
+  }
+
+  it("asks to send the option pressed, as both the answer and its label", () => {
+    const { ask, press } = answered(null);
+    press("好");
+    expect(ask).toHaveBeenCalledWith(KEY, "holds/answer", {
+      home: "main",
+      task: "vuln-mac-batch",
+      answer: "好",
+      label: "好",
+    });
+  });
+
+  it("asks to send typed words trimmed, and sends nothing for blank words", () => {
+    const typed = answered("  下週再說 ");
+    typed.press("送出");
+    expect(typed.ask).toHaveBeenCalledWith(KEY, "holds/answer", {
+      home: "main",
+      task: "vuln-mac-batch",
+      answer: "下週再說",
+      label: "文字作答",
+    });
+    const blank = answered("   ");
+    blank.press("送出");
+    expect(blank.ask).not.toHaveBeenCalled();
+  });
+
+  it("lists only the answers sent for this decision under it", () => {
+    const write = (id: string, task: string, kind = "answer"): unknown => ({
+      id,
+      kind,
+      home: "main",
+      task,
+      state: "delivered",
+      text: `答覆 ${id}`,
+      error: null,
+      attempt: 0,
+      created_at: 1,
+    });
+    const { node } = answered(null, [
+      write("w1", "vuln-mac-batch"),
+      write("w2", "other"),
+      write("w3", "vuln-mac-batch", "direct"),
+    ]);
+    const text = textOf(node);
+    expect(text).toContain("答覆 w1");
+    expect(text).not.toContain("答覆 w2");
+    expect(text).not.toContain("答覆 w3");
   });
 });
