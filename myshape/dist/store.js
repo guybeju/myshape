@@ -8,7 +8,7 @@
 import fs from "node:fs";
 import { isRecord, readJsonFile, stringField, stringRecord, textField, writeFileAtomic, } from "./files.js";
 import { OPTIONAL_TEXT_FIELDS, stampRecord } from "./records.js";
-import { GOAL_MAX, HISTORY_ACTORS, HISTORY_KINDS, QUEUES, QUEUE_LABEL, TODO_STATES, emptyState, isQueue, oneLine, } from "./topics.js";
+import { CADENCE_MAX, GOAL_MAX, HISTORY_ACTORS, HISTORY_KINDS, QUEUES, QUEUE_LABEL, RUNNER_KINDS, TODO_STATES, emptyState, isQueue, isValidTopicId, oneLine, } from "./topics.js";
 import { emptyConfirmations, isProgramPath } from "./confirmations.js";
 import { carryMarks, emptyTodos, isValidItemId, parseSteps, withProjection } from "./todos.js";
 import { emptyHashtags, parseHashtags, reconcile } from "./hashtags.js";
@@ -20,6 +20,37 @@ function parseCloseProposal(raw) {
     if (!isRecord(raw) || typeof raw["at"] !== "string" || typeof raw["reason"] !== "string")
         return undefined;
     return { at: raw["at"], reason: raw["reason"] };
+}
+const MARK_SETTERS = ["captain", "aggregator"];
+/** A topic's recurring mark; undefined when it has none or it cannot be read (contracts 3.1). */
+function parseRunner(raw) {
+    if (!isRecord(raw))
+        return undefined;
+    const kind = RUNNER_KINDS.find((name) => name === raw["kind"]);
+    const id = stringField(raw, "id");
+    if (kind === undefined || id === null || !isValidTopicId(id))
+        return undefined;
+    return { kind, id };
+}
+function parseRecurring(raw) {
+    if (!isRecord(raw))
+        return undefined;
+    const runBy = parseRunner(raw["run_by"]);
+    const by = MARK_SETTERS.find((name) => name === raw["by"]);
+    const at = stringField(raw, "at");
+    if (runBy === undefined || by === undefined || at === null)
+        return undefined;
+    const cadence = oneLine(stringField(raw, "cadence_text") ?? "", CADENCE_MAX);
+    return { run_by: runBy, ...(cadence === null ? {} : { cadence_text: cadence }), by, at };
+}
+/** A topic's optional parts that are kept only when well formed. */
+function optionalParts(raw) {
+    const close = parseCloseProposal(raw["close_proposal"]);
+    const recurring = parseRecurring(raw["recurring"]);
+    return {
+        ...(close === undefined ? {} : { close_proposal: close }),
+        ...(recurring === undefined ? {} : { recurring }),
+    };
 }
 function parseTopic(id, raw) {
     if (!isRecord(raw))
@@ -34,10 +65,8 @@ function parseTopic(id, raw) {
         goal,
         status: "confirmed",
         created_at: textField(raw, "created_at"),
+        ...optionalParts(raw),
     };
-    const close = parseCloseProposal(raw["close_proposal"]);
-    if (close !== undefined)
-        topic.close_proposal = close;
     const suggested = raw["suggested_queue"];
     const proposedFor = status === "confirmed" ? null : isQueue(suggested) ? suggested : "normal";
     return { topic, proposedFor };

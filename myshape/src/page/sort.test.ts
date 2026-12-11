@@ -106,6 +106,7 @@ describe("with a hashtag filter", () => {
       kept_until: null,
       archived_at: null,
       created_at: created,
+      recurring: null,
     };
   }
   const source: FilterSource = {

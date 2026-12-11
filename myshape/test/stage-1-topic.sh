@@ -201,6 +201,7 @@ SH
       goal) case_args='goal billing g' ;;
       archive) case_args='archive billing' ;;
       reopen) case_args='reopen gone' ;;
+      recurring) case_args='recurring parked --run-by billing' ;;
       summary | retract) case_args="$sub task-1 ready -" ;;
       which) case_args='which task-1' ;;
       find) case_args='find billing' ;;

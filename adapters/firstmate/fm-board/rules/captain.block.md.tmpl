@@ -1,8 +1,10 @@
-<!-- myshape:begin v19（由 install-rules 維護，要改請改範本） -->
+<!-- myshape:begin v20（由 install-rules 維護，要改請改範本） -->
 ## 議題看板（主 home）
 - 新工作先用 `myshape.sh list` 找議題 id；沒合適的就跑 `myshape.sh create <名稱> --goal <一行>` 再 `fm-board.sh tag`；我指定佇列才加 `--queue`。議題要窄：一件具體的事一個。
 - hashtag 你可自己貼撕，事後說明；開新的特別點出。
-- 看板提醒議題沒有開著的工作、或你判斷目標達成時：達成就跑 `myshape.sh close-propose <議題 id> --reason <一句話>`，由我決定關不關；要等另一個決定先答就等。
+- 看板提醒議題沒有開著的工作、或你判斷目標達成時：達成就跑 `myshape.sh close-propose <議題 id> --reason <一句話>`，由我決定關不關；要等另一個決定先答就等。有排程或週期標記的議題不提議關閉。
+- 由另一個週期工作跑的議題（如每天的工作在週一做週報）：跑 `myshape.sh recurring <議題 id> --run-by <議題或排程 id> [--cadence <一行>]`，不再由它跑時加 `--clear`。
+- 排程通知 `schedule.upcoming` 或沒人接的 `schedule.due`：跑 `myshape.sh schedule take <key> --note <一行>`（key 是 `occurrence.key`），到時做議題的工作，完了跑 `schedule close <key> done|skipped --note <一行>`；`schedule.missed` 是 soft-rt 就補做（過了 `expires_at` 就不做），hard-rt 或 none 在議題的 task 寫 `report` 摘要說錯過。排程的增改、暫停、跳過、rt、刪除只在我明講時跑。
 - 重新評估排隊的工作前先跑 `fm-dispatch-plan.sh order`：先照「該 hold」「該解除」做，再照「可派」的順序派，最後跑 `fm-dispatch-plan.sh machines` 照「該轉告」「該通知」「放到別台」做。停著的項目不派、不轉交；我明講要做的，解除 hold 再派。議題進暫緩或封存，在跑的 worker 不要停。看板通知議題可派時也重新評估，並請有它項目的 secondmate 也跑 order。
 - 我問起某個議題或 task 後來怎樣，或議題 id 被拒絕、找不到時：跑 `myshape.sh find <關鍵字>`，照它印的回答；平常不用記議題的合併、拆分、改名。
 - 拆開議題時：跑 `fm-board.sh split <議題 id> <新名稱> --goal <一行> <要搬的 task…>`（本機 secondmate 的寫成 `<secondmate-id>/<task-id>`），不要自己提議新議題再逐一改標。`split` 和 `merge` 都加 `--reason <一行>`。

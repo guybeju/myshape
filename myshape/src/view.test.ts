@@ -1355,6 +1355,7 @@ describe("topics", () => {
       kept_until: null,
       archived_at: null,
       created_at: "",
+      recurring: null,
     });
     expect(view.topics["n2"]?.created_at).toBe("2026-06-02T00:00:00Z");
     expect(view.topics["hi"]).toMatchObject({ queue: "high", close_reason: null });
@@ -1369,7 +1370,38 @@ describe("topics", () => {
       kept_until: null,
       archived_at: "2026-06-01T00:00:00Z",
       created_at: "",
+      recurring: null,
     });
+  });
+
+  it("carries a recurring mark with its runner, a topic's merges followed", () => {
+    const state = topics();
+    state.doc.merged = { old: "hi" };
+    state.doc.topics["lt"]!.recurring = {
+      run_by: { kind: "topic", id: "old" },
+      cadence_text: "每週一",
+      by: "aggregator",
+      at: "2026-12-11T00:00:00Z",
+    };
+    state.archive.topics["gone"]!.recurring = {
+      run_by: { kind: "schedule", id: "old" },
+      by: "aggregator",
+      at: "2026-12-10T00:00:00Z",
+    };
+    const view = buildView(input({ topics: state }));
+    expect(view.topics["lt"]?.recurring).toEqual({
+      kind: "topic",
+      id: "hi",
+      cadence_text: "每週一",
+      at: "2026-12-11T00:00:00Z",
+    });
+    expect(view.topics["gone"]?.recurring).toEqual({
+      kind: "schedule",
+      id: "old",
+      cadence_text: null,
+      at: "2026-12-10T00:00:00Z",
+    });
+    expect(view.topics["hi"]?.recurring).toBeNull();
   });
 
   it("does not share its queues with the topic state", () => {

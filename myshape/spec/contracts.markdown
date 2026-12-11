@@ -78,12 +78,18 @@ fork 裡看板新增的檔案、改到上游檔案的三處例外與 fork 的硬
 {
   "v": 1,
   "next_seq": 3,
-  "queues": { "high": ["billing"], "normal": ["t2"], "later": [] },
+  "queues": { "high": ["billing"], "normal": ["t2"], "later": ["weekly-report"] },
   "topics": {
     "billing": {
       "name": "帳務重構", "goal": "把扣款流程搬到新服務",
       "status": "confirmed", "created_at": "2026-11-16T02:00:00Z",
       "close_proposal": { "at": "2026-11-17T01:00:00Z", "reason": "三個 PR 都已合併" }
+    },
+    "weekly-report": {
+      "name": "每週報告", "goal": "每週一整理上週的進度",
+      "status": "confirmed", "created_at": "2026-11-20T02:00:00Z",
+      "recurring": { "run_by": { "kind": "topic", "id": "daily-sweep" }, "cadence_text": "每週一",
+                     "by": "aggregator", "at": "2026-12-11T01:00:00Z" }
     }
   },
   "merged": { "old-id": "billing" },
@@ -109,6 +115,9 @@ fork 裡看板新增的檔案、改到上游檔案的三處例外與 fork 的硬
 - `outbox` 是最後一次經這個檔存的議題改動寫的系統紀錄（第 3.3 節），和改動在同一次改名裡存下；看板每次改動前與每次啟動時，把 `events.jsonl` 還沒有的補寫進去。要你動手的改動只改寫這個檔的 `todos`，`outbox` 照舊留著。沒有這個欄位的舊檔當成空的；舊版程式存檔時會丟掉它，已經寫進 `events.jsonl` 的紀錄不受影響。
 - `close_proposal` 沒有就省略；它只是 aggregator 的提議，看板自己從不寫它。使用者按「先不關」時一定帶選擇：到某天（`lifecycle.json` 的 `kept`，預設 14 天、最多 90 天）或移到暫緩。
 - 有排程的議題（第 3.9 節）一直存在 `later`（暫緩）：`move` 只拒絕把它移出暫緩（「這個議題有排程，位置由時間決定；要移出「暫緩」，先刪掉排程。」），在暫緩裡移動照舊；`reopen` 一律把它放回暫緩，不排「現在可派」；兩個都有排程的議題不能合併（「先刪掉其中一筆排程」），只有一邊有排程時，排程跟著到新的議題，新議題移到暫緩最後，另記一筆 `schedule.merged`；封存它時排程暫停、開著的一場結束，各記一筆。要它變回一般議題，先刪掉排程。
+- `recurring` 沒有就省略：這個議題由另一個週期工作跑（例如每天的整理工作在週一跑每週的報告），由 aggregator 用 `myshape.sh recurring` 設定與清掉，頁面只顯示。`run_by` 是跑它的那一個：`kind` 是 `topic` 或 `schedule`，`id` 是那個議題或排程的 id，不收任何別的文字（不寫 agent 的名字）。設定時看板驗證它：先找沒封存的議題（照 `merged` 走到底，存走到底的 id），沒有再找 `schedules.json` 的 `series`；兩個都沒有、議題已封存、或指到議題自己（排程的議題是它自己也一樣）就拒絕。`cadence_text` 選填，是給人看的頻率，一行、最多 80 字。`by` 是設定的人（`aggregator`），`at` 是設定的時間。
+  讀的時候照 `merged` 走到底；跑它的議題之後封存了、排程刪掉了，標記照舊（照舊是 [lifecycle](lifecycle.markdown) T7），頁面在那一行標出「已封存」或「排程已不在」，由 aggregator 清掉或改設。讀不懂的 `recurring` 略過，當成沒有。
+- 有標記的議題和有排程的一樣一直存在 `later`（暫緩），「暫緩」欄不畫它，列在「排程」分頁：設定標記時不在暫緩的議題移到暫緩最後（另記一筆 `topic.moved`）；`move` 只拒絕把它移出暫緩（「這個議題由別的週期工作跑，位置由它決定；要移出「暫緩」，先清掉標記。」），在暫緩裡移動照舊；`reopen` 一律把它放回暫緩；封存時標記跟著議題留在封存檔，重開時回來。合併時標記留在留下來的議題：只有被併掉的議題有標記時，標記搬到留下來的議題，那個議題移到暫緩最後，另記一筆 `topic.recurring_merged`；兩邊都有時留下來的議題的標記照舊，被併掉的那個的不留；合併之後標記會指到留下來的議題自己時拒絕（「先清掉標記」）。清掉標記（`recurring <議題> --clear`）時議題回到平常的佇列規則：放到 `--queue` 給的佇列最後（預設 `normal`）；它自己有排程時留在暫緩。
 - `next_seq` 是 `t<流水號>` 的下一個號碼，只增不減（採建議 C14）。
 - `data/topics-archive.json`：`{"v":1,"topics":{<id>:{…同上…,"archived_at":…}}}`。
 
@@ -127,7 +136,7 @@ fork 裡看板新增的檔案、改到上游檔案的三處例外與 fork 的硬
   使用者可能要看或撤回的改動另帶 `before` 與 `after`（改之前與之後，第 3.8 節），撤回另一筆的紀錄帶 `ref`（被撤回那一筆的 `rid`）。
   `rid` 是這筆紀錄的 id，補寫時用它去重；`by` 是看板能證明的做的人：`captain` 是頁面上拿著 token 的人做的，`aggregator` 是經 socket 的指令做的，`board` 是看板自己做的：啟動時、讀取時，以及排程的時鐘寫的（開場、到了、照時間結束、錯過，與沒送出就過期的通知）。這兩個欄位之前寫下的紀錄沒有。
   排程的 `kind`，都在排程議題底下（設定與全部暫停沒有議題）：`schedule.created`、`schedule.edited`、`schedule.paused`、`schedule.resumed`、`schedule.skipped`（跳過下一場）、`schedule.rt_changed`、`schedule.deleted`、`schedule.merged`（排程跟著議題合併過去，存在 `topics.json`）、`schedule.locked`（上鎖或解鎖排程或它的 rt）、`schedule.seen`（使用者看過 aggregator 到那時為止的排程改動，沒有議題）、`schedule.reverted`（帶 `ref`：撤回的那一筆的 `rid`）、`schedule.settings_changed`、`schedule.all_paused`；一場的 `occurrence.opened`（時鐘開了這一場）、`occurrence.due`（時鐘：時間到了；排程暫停中時寫明沒有送通知）、`occurrence.taken`（aggregator 接下）、`occurrence.closed`（結束，`outcome` 是 `done` 或 `skipped`；時鐘照時間結束的是 `untaken`（沒有人接）或 `timed_out`（接了沒回報結束，到 `closes_by`），`by` 是 `board`）與 `occurrence.missed`（時鐘：看板沒在跑時整個時段都過去了，`outcome` 是 `missed`）。改排程的紀錄另帶 `before` 與 `after`：改前改後那筆排程的 JSON 字串（`{"id":…,"series":…,"skips":[…]}`，`series` 去掉 `seen` 與 `checked_through`，`skips` 是事先跳過的場次），設定的紀錄是改前改後的設定；頁面的撤回從這兩個欄位做。`by` 照上面的意思：頁面上做的是 `captain`，`myshape.sh schedule` 是 `aggregator`。
-  議題的 `kind`：`topic.created`、`topic.confirmed`、`topic.merged`、`topic.split`、`topic.close_proposed`、`topic.kept`（使用者按了先不關）、`topic.archived`、`topic.reopened`、`topic.moved`、`topic.renamed`、`topic.goal_changed`。頁面上做的 `text` 結尾是「（你在頁面上）」，指令做的是「（<aggregator 的名稱> 用指令）」。
+  議題的 `kind`：`topic.created`、`topic.confirmed`、`topic.merged`、`topic.split`、`topic.close_proposed`、`topic.kept`（使用者按了先不關）、`topic.archived`、`topic.reopened`、`topic.moved`、`topic.renamed`、`topic.goal_changed`、`topic.recurring_set`（設定或改了週期標記）、`topic.recurring_cleared`（清掉）、`topic.recurring_merged`（標記跟著議題合併過去）。頁面上做的 `text` 結尾是「（你在頁面上）」，指令做的是「（<aggregator 的名稱> 用指令）」。
   頁面上的寫入送到之後：`agent.tagged`（歸併）、`hold.answered`（在看板作答，`outcome` 是答案的選項）；作答時那個待決事項已經在別處結束（結果是 `handled_elsewhere`）寫 `hold.closed`，`outcome` 是 `elsewhere`。
 - 要你動手的項目每一步都寫一筆系統紀錄，在項目的議題底下（沒有議題的項目 `topic` 是 `null`），`home` 與 `task` 都是 `null`，標題寫在 `text` 裡。另帶 `item`（項目 id），關掉的另帶 `outcome`（`done`、`dropped`、`taken_down`），帶原因的另帶 `reason`。
   `kind`：`todo.opened`（放上看板）、`todo.rewritten`（內容改寫，回到還沒做）、`todo.claimed`（使用者按了做完了）、`todo.rejected`（驗證沒過）、`todo.obsolete`（不再需要，等使用者撤下）、`todo.done`（做完了，驗證過）、`todo.dropped`（使用者按了不做了）、`todo.taken_down`（撤下：aggregator 撤下不再需要的，或使用者按了好，撤下）。

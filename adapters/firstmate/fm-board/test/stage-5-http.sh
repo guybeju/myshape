@@ -332,9 +332,9 @@ test_every_change_leaves_a_record() {
   local covered_ops covered_routes ops routes id day
   ops=$(node --input-type=module -e "import('$ROOT/myshape/dist/ops.js').then((m) => console.log(Object.entries(m.OPERATIONS).filter(([, op]) => op.channel !== 'page').map(([name]) => name).sort().join(' ')))")
   routes=$(node --input-type=module -e "import('$ROOT/myshape/dist/api.js').then((m) => console.log(Object.keys(m.ROUTES).sort().join('|')))")
-  covered_ops="archive close-propose create goal hashtag-add hashtag-remove merge move rename reopen"
-  covered_ops="$covered_ops schedule-add schedule-close schedule-delete schedule-edit schedule-pause"
-  covered_ops="$covered_ops schedule-resume schedule-rt schedule-skip schedule-take split"
+  covered_ops="archive close-propose create goal hashtag-add hashtag-remove merge move recurring"
+  covered_ops="$covered_ops rename reopen schedule-add schedule-close schedule-delete schedule-edit"
+  covered_ops="$covered_ops schedule-pause schedule-resume schedule-rt schedule-skip schedule-take split"
   covered_ops="$covered_ops todo-add todo-done todo-failed todo-obsolete"
   covered_routes="GET state|POST agents/tag|POST cards/snooze|POST direct|POST hashtags/add|POST hashtags/color|POST hashtags/delete|POST hashtags/lock|POST hashtags/merge|POST hashtags/remove|POST hashtags/rename|POST hashtags/revert|POST hashtags/seen|POST hashtags/settings|POST holds/answer|POST lifecycle/answer|POST lifecycle/settings|POST messages|POST programs/confirm|POST refresh"
   covered_routes="$covered_routes|POST schedules/add|POST schedules/close|POST schedules/delete|POST schedules/edit|POST schedules/lock|POST schedules/pause|POST schedules/pause-all|POST schedules/resume|POST schedules/revert|POST schedules/rt|POST schedules/seen|POST schedules/settings|POST schedules/skip"
@@ -352,6 +352,8 @@ test_every_change_leaves_a_record() {
   records_after topic.goal_changed "goal" t goal recpart "g2"
   records_after topic.archived "archive" t archive recpart
   records_after topic.reopened "reopen" t reopen recpart
+  records_after "topic.recurring_set topic.moved" "recurring" t recurring recpart --run-by rec --cadence "每週一"
+  records_after "topic.recurring_cleared topic.moved" "recurring --clear" t recurring recpart --clear
   records_after todo.opened "todo add" t todo add it1 "買 ASUS 路由器" --topic rec --do "到店家下單 ASUS 路由器"
   records_after todo.claimed "todos/claim" api todos/claim '{"task":"it1"}'
   records_after todo.rejected "todo failed" t todo failed it1 --reason "路由器還沒送到"

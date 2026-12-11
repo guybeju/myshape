@@ -148,12 +148,23 @@ function queues(high: string[], normal: string[], later: string[]): Pick<View, "
   return { queues: { high, normal, later } };
 }
 
-function noSchedules(): Pick<View, "schedules"> {
-  return { schedules: { series: [] } } as unknown as Pick<View, "schedules">;
+function noSchedules(): Pick<View, "schedules" | "topics"> {
+  return { schedules: { series: [] }, topics: {} } as unknown as Pick<View, "schedules" | "topics">;
 }
 
-function scheduled(topic: string): Pick<View, "schedules"> {
-  return { schedules: { series: [{ topic }] } } as unknown as Pick<View, "schedules">;
+function scheduled(topic: string): Pick<View, "schedules" | "topics"> {
+  return { schedules: { series: [{ topic }] }, topics: {} } as unknown as Pick<
+    View,
+    "schedules" | "topics"
+  >;
+}
+
+function marked(topic: string): Pick<View, "schedules" | "topics"> {
+  const mark = { kind: "topic", id: "daily", cadence_text: null, at: "2026-12-11T00:00:00Z" };
+  return { schedules: { series: [] }, topics: { [topic]: { recurring: mark } } } as unknown as Pick<
+    View,
+    "schedules" | "topics"
+  >;
 }
 
 type Move = { label: string; queue: Queue; anchor: Anchor; why: string | null };
@@ -187,6 +198,18 @@ describe("the moves of a topic's priority", () => {
       "有排程，位置由時間決定",
       "有排程，位置由時間決定",
     ]);
+  });
+
+  it("keep a topic another recurring job runs in 暫緩, saying why", () => {
+    const moves = priorityMoves({ ...queues([], [], ["m", "y"]), ...marked("m") }, "m");
+    expect(moves.map((move) => move.why)).toEqual([
+      "已經在最前",
+      null,
+      "由別的週期工作跑，位置由它決定",
+      "由別的週期工作跑，位置由它決定",
+    ]);
+    const other = priorityMoves({ ...queues([], [], ["m", "y"]), ...marked("m") }, "y");
+    expect(other.map((move) => move.why)).toEqual([null, "已經在最後", null, null]);
   });
 
   it("are none for a topic in no queue, such as an archived one", () => {

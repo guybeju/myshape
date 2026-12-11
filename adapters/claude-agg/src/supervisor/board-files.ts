@@ -29,6 +29,8 @@ export interface TopicsFile {
   merged: ReadonlyMap<string, string>;
   /** The topics that carry a close proposal (`close_proposal`) now. */
   proposed: ReadonlySet<string>;
+  /** The topics another recurring job runs: they carry a recurring mark (`recurring`). */
+  marked: ReadonlySet<string>;
 }
 
 /** The captain's hashtag settings (contract section 3.8), each at its default when missing or bad. */
@@ -177,8 +179,18 @@ function parseQueues(doc: Json, path: string): Record<Queue, string[]> {
 /** data/topics.json: the topics not archived, the queues and the merges. */
 export function readTopicsFile(path: string): TopicsFile {
   const doc = readDocument(path) ?? {};
+  const merged = new Map<string, string>();
+  for (const [from, to] of Object.entries(objectField(doc, "merged", path))) {
+    if (typeof to === "string") merged.set(from, to);
+  }
+  return { ...parseTopics(doc, path), queues: parseQueues(doc, path), merged };
+}
+
+/** topics.json's live topics, with the ones that carry a close proposal or a recurring mark. */
+function parseTopics(doc: Json, path: string): Pick<TopicsFile, "topics" | "proposed" | "marked"> {
   const topics = new Map<string, Topic>();
   const proposed = new Set<string>();
+  const marked = new Set<string>();
   for (const [id, raw] of Object.entries(objectField(doc, "topics", path))) {
     if (!isTopicId(id) || !isRecord(raw)) continue;
     topics.set(id, {
@@ -187,12 +199,9 @@ export function readTopicsFile(path: string): TopicsFile {
       created_at: text(raw["created_at"]),
     });
     if (isRecord(raw["close_proposal"])) proposed.add(id);
+    if (isRecord(raw["recurring"])) marked.add(id);
   }
-  const merged = new Map<string, string>();
-  for (const [from, to] of Object.entries(objectField(doc, "merged", path))) {
-    if (typeof to === "string") merged.set(from, to);
-  }
-  return { topics, queues: parseQueues(doc, path), merged, proposed };
+  return { topics, proposed, marked };
 }
 
 /** data/topics-archive.json: the ids of the archived topics. */

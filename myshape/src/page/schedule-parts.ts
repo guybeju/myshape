@@ -23,11 +23,13 @@ import {
   formHints,
   lastMissed,
   lockLabel,
+  listedMarked,
   listedSeries,
   liveNow,
   nextLine,
   outcomeLabel,
   rtHint,
+  runnerLine,
   scheduleOn,
   settingWords,
   silentReason,
@@ -162,6 +164,55 @@ function scheduleCard(page: Page, view: View, actions: Actions, card: ScheduleCa
     card.awaiting_enable ? h("div", { class: "btns" }, enableButton(view, actions, card)) : null,
     tools.panel,
   );
+}
+
+/**
+ * Who runs a marked topic: 由 <the runner, linked> 跑, its cadence, and a
+ * warning when the runner is archived or gone. Nothing for an unmarked topic.
+ */
+function runsLine(view: View, actions: Actions, id: string): Child {
+  const mark = view.topics[id]?.recurring;
+  if (mark == null) return null;
+  const { topic, words, problem } = runnerLine(view, mark);
+  return h(
+    "div",
+    { class: "note", "data-runs": id },
+    "由",
+    topic === null
+      ? words
+      : h("button", { class: "link", onclick: () => actions.open(topic) }, words),
+    "跑",
+    mark.cadence_text === null ? null : `（${mark.cadence_text}）`,
+    problem === null ? null : [" ", h("span", { class: "pill warn" }, problem)],
+  );
+}
+
+/**
+ * 由別的週期工作跑: a card for each topic another recurring job runs (its
+ * recurring mark) that has no schedule of its own. They stay in 暫緩 and are
+ * never dragged; the aggregator sets and clears the mark.
+ */
+function markedColumn(view: View, actions: Actions, ids: string[]): Child {
+  if (ids.length === 0) return null;
+  return h(
+    "div",
+    { class: "schedules", "data-column": "recurring" },
+    h("h3", {}, "由別的週期工作跑"),
+    ids.map((id) =>
+      h(
+        "div",
+        { class: "card", "data-recurring": id },
+        topicLink(view, id, actions),
+        runsLine(view, actions, id),
+      ),
+    ),
+  );
+}
+
+/** A topic page's line on who runs the topic when another recurring job does. */
+export function topicRecurring(view: View, actions: Actions, id: string): Child {
+  const line = runsLine(view, actions, id);
+  return line === null ? null : h("section", { "data-section": "recurring" }, line);
 }
 
 // ---------------------------------------------------------------- the line on the home page
@@ -314,7 +365,8 @@ function scheduleBar(page: Page, view: View, actions: Actions): Child {
 /**
  * 排程, a tab of the home page: the line with the settings, then 現在, then a
  * card for every schedule whose topic the filter shows (`shown`, null when
- * nothing is filtered), none of an archived topic.
+ * nothing is filtered), none of an archived topic, then one for every topic
+ * the filter shows that another recurring job runs.
  */
 export function schedulesPart(
   page: Page,
@@ -326,6 +378,7 @@ export function schedulesPart(
     scheduleBar(page, view, actions),
     nowStrip(page, view, actions),
     scheduleColumn(page, view, actions, listedSeries(view.schedules, view.topics, shown)),
+    markedColumn(view, actions, listedMarked(view, shown)),
   ];
 }
 
