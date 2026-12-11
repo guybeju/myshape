@@ -174,6 +174,22 @@ function look(
   return evaluateBoard(input);
 }
 
+/** The board's look at `nowMs`, from the memory an earlier look saved; that look's memory after it. */
+function lookAt(homes: HomeSnapshot[], store: LifecycleStore, nowMs: number) {
+  const result = evaluateBoard({
+    topics: topics(),
+    todos: emptyTodos(),
+    homes: homes.map((snapshot) => ({ ...snapshot, lastOkAt: nowMs - 1000 })),
+    events: [],
+    summaries: [],
+    nowMs,
+    staleMs: 180_000,
+    label: "plain",
+    lifecycle: context(store, { nowMs, readFrom: new Map([["main", nowMs - 1000]]) }),
+  });
+  return { ...result, store: { ...store, ...result.evaluation.memory } };
+}
+
 const stateOf = (cards: Card[], key: string): CardState | undefined =>
   cards.find((card) => card.key === key)?.state;
 
@@ -777,20 +793,9 @@ describe("an agent read that comes and goes", () => {
     let store = from;
     const nudges: string[] = [];
     reads.forEach((homes, index) => {
-      const nowMs = startMs + index * MINUTE;
-      const { evaluation } = evaluateBoard({
-        topics: topics(),
-        todos: emptyTodos(),
-        homes: homes.map((snapshot) => ({ ...snapshot, lastOkAt: nowMs - 1000 })),
-        events: [],
-        summaries: [],
-        nowMs,
-        staleMs: 180_000,
-        label: "plain",
-        lifecycle: context(store, { nowMs, readFrom: new Map([["main", nowMs - 1000]]) }),
-      });
-      if (evaluation.nudge !== null) nudges.push(evaluation.nudge.text);
-      store = { ...store, ...evaluation.memory };
+      const next = lookAt(homes, store, startMs + index * MINUTE);
+      if (next.evaluation.nudge !== null) nudges.push(next.evaluation.nudge.text);
+      store = next.store;
     });
     return { nudges, store };
   }
@@ -891,22 +896,6 @@ describe("an agent whose task has a decision not live yet", () => {
     }),
   ];
 
-  /** The board's look at `nowMs`, from the memory an earlier look saved; that look's memory after it. */
-  function lookAt(homes: HomeSnapshot[], store: LifecycleStore, nowMs: number) {
-    const result = evaluateBoard({
-      topics: topics(),
-      todos: emptyTodos(),
-      homes: homes.map((snapshot) => ({ ...snapshot, lastOkAt: nowMs - 1000 })),
-      events: [],
-      summaries: [],
-      nowMs,
-      staleMs: 180_000,
-      label: "plain",
-      lifecycle: context(store, { nowMs, readFrom: new Map([["main", nowMs - 1000]]) }),
-    });
-    return { ...result, store: { ...store, ...result.evaluation.memory } };
-  }
-
   it.each(notLive)("waits on it (A10), not done unclaimed (A5), unreminded: %s", (_name, extra) => {
     const homes = done([hold("d", extra)]);
     const first = lookAt(homes, emptyLifecycle(), NOW - DAY);
@@ -933,6 +922,14 @@ describe("an agent whose task has a decision not live yet", () => {
     expect(stateOf(evaluation.cards, "agent\tmain\td")).toBe("A10");
     expect(stateOf(evaluation.cards, "agent\tmain\tu")).toBe("A10");
     expect(evaluation.nudge?.text ?? "").not.toMatch(/停著的 agent|還沒開始的 agent/);
+  });
+
+  it("stays A10 when its decision, waiting on unseen work, goes to the queue overdue (D5)", () => {
+    const homes = done([hold("d", { hold_bucket: "blocked", unresolved_blocker_ids: ["ghost"] })]);
+    const first = lookAt(homes, emptyLifecycle(), NOW - 3 * DAY);
+    const { evaluation, view } = lookAt(homes, first.store, NOW);
+    expect(view.holds.find((entry) => entry.task === "d")?.live).toBe(true);
+    expect(stateOf(evaluation.cards, "agent\tmain\td")).toBe("A10");
   });
 
   it("is still waiting on the captain (A7) when a decision of its task is live", () => {
