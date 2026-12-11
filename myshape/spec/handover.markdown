@@ -183,7 +183,7 @@ C19 在 2026-11-18 改定：作答時送 `done` 還是 `release`，照開 hold �
 
 - 看板給程式的環境只有五個名稱（contracts 第 7 節）；框架的指令改成需要別的環境變數時，測試裡的替身拿不到也看不出來，真的 home 上那個指令才會壞。要加名稱就加在 `myshape/src/commands.ts` 的那張表。
 - `fm-board.sh deliver` 跑的四支框架指令（`fm-inbox.sh`、`fm-send.sh`、`fm-on.sh`、`fm-captain-hold.sh answers`）在測試裡是替身。框架改了它們的輸出或 exit code，測試不會失敗。細節與每一項對應的測試在 [adapter](../../fm-board/spec/adapter.markdown) 第 7 節。
-- 進入點 `board-server.ts`、`board-client.ts` 與頁面的 `src/page/board.ts` 沒有單元測試，由 Bash 與瀏覽器的整合測試覆蓋；CRAP 與 mutation 的關卡管函式庫模組與頁面的 controller（`src/page/controller.ts` 與它接起來的 `polling.ts`、`drawn-changes.ts`、`changes.ts`、`two-step.ts`、`navigation.ts`、`page-controls.ts`），`src/page/` 其他的檔還不在關卡內（C28）。
+- 進入點 `board-server.ts`、`board-client.ts` 與頁面的 `src/page/board.ts` 沒有單元測試，由 Bash 與瀏覽器的整合測試覆蓋；CRAP 與 mutation 的關卡管函式庫模組與頁面的 controller（`src/page/controller.ts` 與它接起來的 `polling.ts`、`drawn-changes.ts`、`changes.ts`、`two-step.ts`、`navigation.ts`、`page-controls.ts`）與卡上的 `links.ts`、`card-menu.ts`（C74），`src/page/` 其他的檔還不在關卡內（C28）。
 - 窄視窗與深色的版面，`stage-7-page.sh` 只量東西有沒有超出 390 px 的視窗、深色的背景是不是深的、有沒有留著白底，看不出好不好看；觸控尺寸（`pointer: coarse`）沒有自動測試。
 - 底部分頁、分段鈕與「更多」只有 `stage-7-page` 在 390 px 下的兩輪（沒有接上、遠端名稱）走過；底部分頁上方的「用量」那一行由 `stage-7-layout.mjs` 在 390 px 量位置與寬度。遠端名稱那一輪經 `test/kit/serve-stand-in.mjs` 這個替身打開頁面，不是真的 `tailscale serve`。
 - 頁面的速度：`src/page/speed.test.ts` 在一個忙的看板那麼大的資料上（7 個 home、119 個排隊項目、94 個議題、2,852 筆更新）量每一個控制項與每一次更新，用的是假的 DOM，主機負載超過 8 時不檢查時間；Chrome 裡的排版與繪製沒有自動測試，只在 guybeju/myshape#77 手動量過。
