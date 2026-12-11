@@ -20,13 +20,15 @@ function currentTopicHash(): string | null {
 
 export class Navigation {
   /** Whether the page has applied a filter yet: the URL's, or the default view once the board names it. */
-  private filterChosen = parseFilterHash(location.hash) !== null;
+  private filterChosen: boolean;
 
   /** `readTopic` asks the board for the open topic's updates. */
   constructor(
     private readonly context: PageContext,
     private readonly readTopic: () => void,
-  ) {}
+  ) {
+    this.filterChosen = parseFilterHash(location.hash) !== null;
+  }
 
   /** The board's default view applies once, when the page opens without a filter of its own. */
   firstView(view: View): void {

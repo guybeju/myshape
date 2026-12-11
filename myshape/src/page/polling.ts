@@ -13,24 +13,28 @@ import type { View } from "./state.js";
 const FAILURES_BEFORE_DOWN = 3;
 
 export class Polls {
-  private failures = 0;
+  private failures: number;
   /** The code the board ran when this page first heard from it. */
   private loadedCommit: string | null = null;
   private readonly drawn = new DrawnChanges();
   /** How many state requests the page has sent: the number of each one orders their replies. */
-  private stateAsks = 0;
+  private stateAsks: number;
   /**
    * The first state request whose reply is newer than the page's view. Two
    * requests can be on their way at once (the 5-second poll and the one
    * hashChanged starts); a reply to an earlier one is older, and leaves the
    * view as it is.
    */
-  private newerFrom = 1;
+  private newerFrom: number;
 
   constructor(
     private readonly context: PageContext,
     private readonly firstView: (view: View) => void,
-  ) {}
+  ) {
+    this.failures = 0;
+    this.stateAsks = 0;
+    this.newerFrom = 1;
+  }
 
   /** Asks the board for what changed; returns whether the page was redrawn. */
   async poll(): Promise<boolean> {

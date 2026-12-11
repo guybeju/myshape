@@ -9,22 +9,25 @@ const FAILURES_BEFORE_DOWN = 3;
 export class Polls {
     context;
     firstView;
-    failures = 0;
+    failures;
     /** The code the board ran when this page first heard from it. */
     loadedCommit = null;
     drawn = new DrawnChanges();
     /** How many state requests the page has sent: the number of each one orders their replies. */
-    stateAsks = 0;
+    stateAsks;
     /**
      * The first state request whose reply is newer than the page's view. Two
      * requests can be on their way at once (the 5-second poll and the one
      * hashChanged starts); a reply to an earlier one is older, and leaves the
      * view as it is.
      */
-    newerFrom = 1;
+    newerFrom;
     constructor(context, firstView) {
         this.context = context;
         this.firstView = firstView;
+        this.failures = 0;
+        this.stateAsks = 0;
+        this.newerFrom = 1;
     }
     /** Asks the board for what changed; returns whether the page was redrawn. */
     async poll() {

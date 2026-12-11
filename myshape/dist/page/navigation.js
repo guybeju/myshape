@@ -16,11 +16,12 @@ export class Navigation {
     context;
     readTopic;
     /** Whether the page has applied a filter yet: the URL's, or the default view once the board names it. */
-    filterChosen = parseFilterHash(location.hash) !== null;
+    filterChosen;
     /** `readTopic` asks the board for the open topic's updates. */
     constructor(context, readTopic) {
         this.context = context;
         this.readTopic = readTopic;
+        this.filterChosen = parseFilterHash(location.hash) !== null;
     }
     /** The board's default view applies once, when the page opens without a filter of its own. */
     firstView(view) {
