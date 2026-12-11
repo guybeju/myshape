@@ -45,7 +45,27 @@ export function createController(token, screen) {
     let failures = 0;
     /** The code the board ran when this page first heard from it. */
     let loadedCommit = null;
-    function accept(view) {
+    /**
+     * The changes sent that the page draws over the board's view (optimistic.ts),
+     * oldest first, each with how many state requests the page had sent when the
+     * board took it (null until then). A reply to a state request sent after that
+     * holds the change and takes its place; an earlier one does not, so the
+     * change stays drawn over it.
+     */
+    const showing = new Map();
+    /** The board's last view, without the changes drawn over it. */
+    let boardView = null;
+    /** How many state requests the page has sent. */
+    let stateAsks = 0;
+    /** `view` with every change in `showing` drawn over it. */
+    function withShowing(view) {
+        let shown = view;
+        for (const shows of showing.keys())
+            shown = shows(shown);
+        return shown;
+    }
+    /** Takes in the board's view, the reply to the `asked`th state request. */
+    function accept(view, asked) {
         loadedCommit ??= view.code_commit;
         // The board now runs other code: this page's scripts may not understand its data.
         if (view.code_commit !== loadedCommit) {
@@ -57,7 +77,11 @@ export function createController(token, screen) {
             page.pending.clear();
             page.notice = "看板服務重啟過，進行到一半的確認已作廢，請重做一次。";
         }
-        page.view = view;
+        for (const [shows, takenAt] of showing)
+            if (takenAt !== null && asked > takenAt)
+                showing.delete(shows);
+        boardView = view;
+        page.view = withShowing(view);
         if (!filterChosen) {
             // The board's default view applies once, when the page opens without a filter of its own.
             filterChosen = true;
@@ -79,15 +103,18 @@ export function createController(token, screen) {
         screen.draw();
         return true;
     }
-    /** Takes in one poll's reply, which holds `topic`'s updates; returns whether it redrew the page. */
-    function pollAnswered(reply, topic) {
+    /**
+     * Takes in the reply to the `asked`th state request, which holds `topic`'s
+     * updates; returns whether it redrew the page.
+     */
+    function pollAnswered(reply, topic, asked) {
         failures = 0;
         const changed = reply.data["changed"] === true;
         const drawn = changed || page.down || reply.status === 401;
         page.down = false;
         page.tokenBad = reply.status === 401;
         if (changed) {
-            accept(reply.data);
+            accept(reply.data, asked);
             page.updatesOf = topic;
         }
         if (drawn)
@@ -104,6 +131,8 @@ export function createController(token, screen) {
             ? ""
             : `${page.view.boot_id}:${page.view.version}`;
         const query = `v=${encodeURIComponent(version)}&topic=${encodeURIComponent(topic)}`;
+        stateAsks += 1;
+        const asked = stateAsks;
         let reply;
         try {
             reply = await getJson(token, `state?${query}`);
@@ -111,7 +140,7 @@ export function createController(token, screen) {
         catch {
             return null;
         }
-        return pollAnswered(reply, topic);
+        return pollAnswered(reply, topic, asked);
     }
     /** Asks the board for what changed; returns whether the page was redrawn. */
     async function poll() {
@@ -222,27 +251,50 @@ export function createController(token, screen) {
             page.sending -= 1;
         }
     }
+    /** Draws the change `shows` over the board's view until the board answers it. */
+    function show(shows) {
+        if (page.view === null)
+            return;
+        if (showing.size === 0)
+            boardView = page.view;
+        showing.set(shows, null);
+        page.view = withShowing(boardView ?? page.view);
+    }
+    /**
+     * The board answered the change `shows`. Taken, it stays drawn until the
+     * reply to a state request sent from now on; not taken, it comes off the page.
+     */
+    function answered(shows, taken) {
+        if (!showing.has(shows))
+            return;
+        if (taken) {
+            showing.set(shows, stateAsks);
+            return;
+        }
+        showing.delete(shows);
+        if (boardView !== null)
+            page.view = withShowing(boardView);
+    }
     /**
      * Sends a change to the board. The page answers the click at once: the
-     * change as `shows` draws it in the view (optimistic.ts) and 送出中… show in
-     * one redraw, and the board's next reply takes their place; a change the
-     * board did not take leaves the view as it was. Returns the reply's data
-     * when the board accepted it.
+     * change as `shows` draws it over the board's view (optimistic.ts) and
+     * 送出中… show in one redraw. A reply the board sent before it took the
+     * change keeps it drawn; the board's view once it took it takes its place;
+     * a change the board did not take comes off the page. Returns the reply's
+     * data when the board accepted it.
      */
     async function post(path, body, shows) {
         if (page.down) {
             screen.toast("看板服務沒有回應，這次沒有送出。");
             return null;
         }
-        const before = page.view;
-        const shown = shows === undefined || before === null ? before : shows(before);
-        page.view = shown;
+        if (shows !== undefined)
+            show(shows);
         const sent = send(path, body);
         screen.draw();
         const reply = await sent;
-        // The board did not take the change: it comes off the page, unless a poll's reply replaced it already.
-        if (reply?.status !== 200 && page.view === shown)
-            page.view = before;
+        if (shows !== undefined)
+            answered(shows, reply?.status === 200);
         if (reply === null) {
             screen.toast("連不上看板服務，這次沒有送出。");
             if (!(await poll()))
@@ -392,7 +444,8 @@ export function createController(token, screen) {
         },
         ignore: (write) => void post("writes/ignore", { write_id: write.id }),
         send: (path, body) => {
-            const shows = (view) => withSnooze(view, body, Date.now());
+            const now = Date.now();
+            const shows = (view) => withSnooze(view, body, now);
             void post(path, body, path === "cards/snooze" ? shows : undefined);
         },
         setFilter,

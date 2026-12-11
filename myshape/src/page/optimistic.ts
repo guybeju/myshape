@@ -1,7 +1,9 @@
 // What a change the page sent will look like once the board has it. The page
-// shows it at once, and the board's next reply takes its place, whatever the
-// board made of the change (controller.ts). Each returns a new view and leaves
-// the one it was given as it was.
+// shows it at once and draws it again over every view the board sends until
+// the board's view after it took the change takes its place, whatever the
+// board made of it (controller.ts); so each gives the same view again for a
+// view that already holds the change. Each returns a new view and leaves the
+// one it was given as it was.
 import type { SnoozeKind } from "#board/snoozes.js";
 import type { Queue } from "#board/topics.js";
 import type { Anchor } from "./drop.js";

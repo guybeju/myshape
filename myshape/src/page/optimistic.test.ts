@@ -61,6 +61,26 @@ describe("what the page shows of a change before the board answers", () => {
     expect(other.snoozes).toEqual(off.snoozes);
   });
 
+  it("gives the same view again for a view that already holds the change", () => {
+    const agent = view.agents.find((entry) => entry.topic === null);
+    const [first] = view.queues.normal;
+    const moved = view.queues.high[0] ?? "";
+    const now = Date.parse("2026-12-10T08:00:00Z");
+    const changes = [
+      (shown: typeof view) =>
+        withAgentTopic(shown, agent?.home ?? "", agent?.task ?? "", "topic-3"),
+      (shown: typeof view) => withMove(shown, moved, "normal", { before: first ?? "" }),
+      (shown: typeof view) => withMove(shown, moved, "normal", { after: first ?? "" }),
+      (shown: typeof view) => withMove(shown, moved, "later", { last: true }),
+      (shown: typeof view) => withSnooze(shown, { kind: "todo", key: "task-a", days: 3 }, now),
+      (shown: typeof view) => withSnooze(shown, { kind: "todo", key: "task-a", days: 0 }, now),
+    ];
+    for (const change of changes) {
+      const once = change(view);
+      expect(change(once)).toEqual(once);
+    }
+  });
+
   it("leaves the view as it is for a body that is not a press of 延後", () => {
     expect(withSnooze(view, { kind: "todo", key: "task-a" }, 0)).toBe(view);
     expect(withSnooze(view, { kind: "todo", days: 1 }, 0)).toBe(view);

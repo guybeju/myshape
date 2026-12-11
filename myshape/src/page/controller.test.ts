@@ -133,6 +133,11 @@ function code(name = "code"): Record<string, unknown> {
   return { ok: true, confirm: name, expires_at: Date.now() + 60_000 };
 }
 
+/** The board after a change of its own: topic a renamed. */
+function renamed(): View {
+  return board({ version: "2", topics: { a: { name: "A2" }, b: { name: "B" } } });
+}
+
 /** The second steps sent with a code. */
 function confirmed(): string[] {
   return sent.filter((line) => line.includes('"confirm"'));
@@ -628,6 +633,84 @@ describe("a change the page shows before the board answers", () => {
     await state(answered);
     expect(control.page.view?.queues).toEqual(answered.queues);
     expect(control.page.sending).toBe(0);
+  });
+
+  it("keeps a second change on the page while the board answers the first", async () => {
+    const control = start();
+    control.actions.move("a", "later", { last: true });
+    control.actions.move("b", "later", { last: true });
+    const both = { high: [], normal: [], later: ["a", "b"] };
+    expect(control.page.view?.queues).toEqual(both);
+    await reply("topics/move", 200, { ok: true });
+    await state(board({ version: "2", queues: { high: [], normal: ["b"], later: ["a"] } }));
+    expect(control.page.view?.queues).toEqual(both);
+    await reply("topics/move", 200, { ok: true });
+    await state(board({ version: "3", queues: both }));
+    expect(control.page.view?.queues).toEqual(both);
+    expect(control.page.sending).toBe(0);
+  });
+
+  it("takes only the refused one of two changes off the page", async () => {
+    const control = start();
+    control.actions.move("a", "later", { last: true });
+    control.actions.move("b", "later", { last: true });
+    await reply("topics/move", 409, { message: "看板拒絕了。" });
+    expect(control.page.view?.queues).toEqual({ high: ["a"], normal: [], later: ["b"] });
+  });
+
+  it.each(SHOWN)(
+    "$name stays on the page over a reply the board sent before it took the change",
+    async (entry) => {
+      const control = start();
+      void control.poll();
+      entry.use(control);
+      const shown = entry.shows(control.page.view as View);
+      await state(renamed());
+      expect(entry.shows(control.page.view as View)).toEqual(shown);
+      expect(control.page.view?.topics["a"]?.name).toBe("A2");
+      await reply(entry.path, 200, { ok: true });
+      await state(null);
+      expect(entry.shows(control.page.view as View)).toEqual(shown);
+    },
+  );
+
+  it("gives a change's place to the board's view only from a request sent after the board took it", async () => {
+    const control = start();
+    void control.poll();
+    control.actions.move("a", "normal", { last: true });
+    await reply("topics/move", 200, { ok: true });
+    await state(renamed());
+    expect(control.page.view?.queues).toEqual({ high: [], normal: ["b", "a"], later: [] });
+    const answered = board({ version: "3", queues: { high: [], normal: ["a", "b"], later: [] } });
+    await state(answered);
+    expect(control.page.view?.queues).toEqual(answered.queues);
+  });
+
+  it("takes a change off the page when the board refuses it after a reply came in between", async () => {
+    const control = start();
+    void control.poll();
+    control.actions.move("a", "later", { last: true });
+    await state(renamed());
+    await reply("topics/move", 409, { message: "看板拒絕了。" });
+    await state(null);
+    expect(control.page.view?.queues).toEqual(board().queues);
+    expect(control.page.view?.topics["a"]?.name).toBe("A2");
+  });
+
+  it("sends no bound step whose item changed while a change is on its way", async () => {
+    const control = start();
+    control.actions.move("a", "later", { last: true });
+    control.actions.ask("answer:main/t1", "holds/answer", {
+      home: "main",
+      task: "t1",
+      answer: "好",
+    });
+    control.actions.confirm("answer:main/t1");
+    await reply("holds/answer", 200, code());
+    await state(board({ version: "2", holds: [{ ...HOLD, question: "要捨棄嗎？" }] }));
+    expect(confirmed()).toEqual([]);
+    expect(control.page.notice).toMatch(/變了/);
+    expect(control.page.view?.queues.later).toEqual(["a"]);
   });
 
   it("empties a sent message's box at once and puts the text back when the board refuses it", async () => {
