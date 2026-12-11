@@ -2,7 +2,7 @@
 // its request does not name it: the board reads these itself when it issues
 // the code (api.ts answer, confirmProgram, scheduleDelete). The page draws the
 // step from the view it holds, which can be older than the code, so it sends
-// the code only while a view read after the code shows the same (controller.ts).
+// the code only while a view read after the code shows the same (two-step.ts).
 import type { Pending, View } from "./state.js";
 
 type BoardRead = (view: View, body: Pending["body"]) => unknown;
