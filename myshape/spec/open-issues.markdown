@@ -695,6 +695,21 @@ C67 把左欄搬進「佇列」分頁時，左欄的東西全部跟著進去：�
 - 已知、在這之前就有的缺口（每個平台都有，guybeju/myshape#75 的第二輪審查提出，不在這一條裡改）：跑著的、驗過的看板和設定不符（例如 `config/myshape-port` 改了）時，client 送 `stop`、最多等約 8 秒，它還在回答或不再回答卻沒結束也照樣啟動新的看板；新的看板綁在新的埠上，和還沒結束的舊看板寫同一份資料，舊看板之後結束時還會刪掉新看板的 `pid` 檔。之後可以改成那時以 69 結束、叫使用者結束那個 node 程序。
 - 已知限制在 [handover](handover.markdown) 第 4 節與 README 的「Running the board on Windows」。
 
+### C76　由別的週期工作跑的議題被當成沒有工作
+
+guybeju/myshape#80（使用者 2026-12-11）：一個議題由另一個週期工作跑（例如每天的工作在週一跑每週的報告），看板把它當成待辦或暫緩。它在「高」或「一般」、沒有工作時是 T2，一小時後提醒 aggregator，之後交給船長成「沒人處理的議題」，aggregator 的規則就提議關閉它或為它派工；放在「暫緩」又看起來像不動它就不會跑。
+
+**做法**（[contracts](contracts.markdown) 第 3.1、3.3 節，[lifecycle](lifecycle.markdown) T7，[stage-5](stage-5-browser.markdown) 的「佇列」「排程」分頁與議題頁，`bin/myshape.sh` 的 `recurring`，[AGGREGATOR](../AGGREGATOR.md) 的 Topics）：
+
+- 議題多一個選填的 `recurring`：`run_by` 是跑它的議題或排程（`kind` 與 `id`），`cadence_text` 是選填的一行頻率，`by`、`at` 是誰、什麼時候設的。`run_by` 只收 id、看板驗證它存在，不收自由文字，所以不會寫成某個 agent 的名字。
+- `myshape.sh recurring <議題> --run-by <id> [--cadence <一行>]` 設定，`--clear [--queue]` 清掉，只有 socket（aggregator）能做，頁面只顯示。每次設定、清掉與合併時搬過去各寫一筆系統紀錄（`topic.recurring_set`、`topic.recurring_cleared`、`topic.recurring_merged`）。
+- 生命週期：T7 的條件從「在暫緩、有排程」改成「在暫緩、有排程或週期標記」，所以有標記的議題不計時、不提醒、不交給船長，有沒有工作都一樣。清掉之後議題放回 `--queue`（預設「一般」），照平常的規則，沒有工作就從那一刻起算 T2。
+- 放的位置照排程的做法（C69）：存在「暫緩」，「暫緩」欄不畫它，列在「排程」分頁的「由別的週期工作跑」與議題頁的一行。`move` 不讓它離開暫緩、`reopen` 放回暫緩、封存時標記留著；合併時標記留在留下來的議題，會變成由自己跑的合併拒絕。
+- 看板不追蹤那個工作有沒有真的跑、也不因為標記送通知（那是 guybeju/myshape#30）。跑它的議題封存了或排程刪掉了，標記照舊，頁面標出來。
+- `list --json` 每一列多 `recurring`；claude-agg 不提議關閉有標記的議題；first mate 的規則範本 v20 寫了接下與結束排程、用 `recurring` 標記、不提議關閉有排程或標記的議題。
+- 不改的：指令表、程式的環境變數、引數的形狀、確認與 SHA-256 的綁定。
+- 防呆：`topics.test.ts`（設定、移進暫緩、同樣的標記不改、頻率的上限、清掉回到佇列與可派、封存與重開、合併的三種情況）、`ops.test.ts`（議題先於排程、照 `merged` 走、不存在、已封存、自己、用法錯誤、頁面不能送、`move` 拒絕、清掉時有排程留在暫緩、重開、合併後由自己跑的拒絕、刪掉的排程）、`storage.test.ts`（存讀、讀不懂的略過）、`view.test.ts`、`lifecycle.test.ts`（有沒有工作都是 T7、不在暫緩時照舊、清掉後 T2 從那一刻起算）、`page/queues.test.ts`、`page/schedules.test.ts`、`page/schedule-parts.test.ts`、`page/card-menu.test.ts`、`myshape/test/stage-2-topics.sh`（指令與 `list --json`）、claude-agg 的 `board-files.test.ts` 與 `intervention.test.ts`。
+
 ### C28　使用者的 ub-mode 與全域規範裡沒有做到的
 
 - 測試不是每一步都先寫：第一段與之後的修正是測試先行；第二段起多半是程式與測試一起寫，再用測試把問題找出來（找到的都記在上面）。單元測試是全部寫完之後才補的。

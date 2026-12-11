@@ -7,7 +7,7 @@ import { elements, stubDocument, textOf } from "./fake-dom.test-helper.js";
 import type { FakeElement } from "./fake-dom.test-helper.js";
 import { NO_FILTER } from "./filter.js";
 import { liveSizeView } from "./live-size.test-helper.js";
-import { topicRecurring, topicSchedule } from "./schedule-parts.js";
+import { schedulesPart, topicRecurring, topicSchedule } from "./schedule-parts.js";
 import type { Actions, Page, View } from "./state.js";
 import type { ScheduleCard } from "#board/schedule-view.js";
 
@@ -162,5 +162,45 @@ describe("a topic page's line on who runs it", () => {
   it("is nothing for a topic no other job runs, or one the board does not have", () => {
     expect(topicRecurring(markedView(null), {} as Actions, "weekly")).toBeNull();
     expect(topicRecurring(markedView(null), {} as Actions, "nope")).toBeNull();
+  });
+});
+
+describe("the 排程 tab's list of topics another recurring job runs", () => {
+  beforeEach(stubDocument);
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  function tab(recurring: unknown, shown: Map<string, string[]> | null = null) {
+    const board = {
+      ...markedView(recurring),
+      queues: { high: ["daily"], normal: [], later: ["weekly"] },
+      schedules: { series: [], now: [], recent: [], settings: { all_paused: false } },
+    } as unknown as View;
+    const page = { schedulePanel: null } as unknown as Page;
+    return elements(schedulesPart(page, board, { open: vi.fn() } as unknown as Actions, shown));
+  }
+
+  it("has a card per marked topic, with its link and who runs it", () => {
+    const mark = { kind: "topic", id: "daily", cadence_text: null, at: "T" };
+    const all = tab(mark);
+    const column = all.find((element) => element.getAttribute("data-column") === "recurring");
+    expect(column).toBeDefined();
+    const cards = elements(column).filter(
+      (element) => element.getAttribute("data-recurring") !== null,
+    );
+    expect(cards.map((card) => card.getAttribute("data-recurring"))).toEqual(["weekly"]);
+    expect(textOf(cards[0]!)).toBe("週報由議題「每日整理」跑");
+  });
+
+  it("is not there when no shown topic carries a mark", () => {
+    const none = tab(null).filter((element) => element.getAttribute("data-column") === "recurring");
+    expect(none).toEqual([]);
+    const mark = { kind: "topic", id: "daily", cadence_text: null, at: "T" };
+    const hidden = tab(mark, new Map([["daily", []]])).filter(
+      (element) => element.getAttribute("data-column") === "recurring",
+    );
+    expect(hidden).toEqual([]);
   });
 });
