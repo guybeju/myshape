@@ -190,5 +190,69 @@
         "resets_at": "2026-11-19T05:00:00Z"
       }
     ]
+  },
+  "machines": {
+    "v": 1,
+    "stale_after_s": 120,
+    "generated_epoch": 1795400600,
+    "machines": [
+      {
+        "id": "MACHINE-A",
+        "label": "本 PC",
+        "state": "ok",
+        "note": "",
+        "measured_epoch": 1795400600,
+        "wsl": true,
+        "homes": [
+          "main",
+          "sm1"
+        ],
+        "resources": {
+          "load1": 3.84,
+          "threads": 8,
+          "fleet_threads": 8,
+          "memory": {
+            "linux": {
+              "avail_gb": 9.55,
+              "total_gb": 13.65
+            }
+          },
+          "disks": [
+            {
+              "label": "home",
+              "free_gb": 863.9,
+              "total_gb": 1006.9
+            }
+          ],
+          "work": {
+            "count": 3,
+            "items": [
+              {
+                "home": "main",
+                "task": "run-a"
+              }
+            ]
+          }
+        },
+        "phones": {
+          "state": "ok",
+          "note": "",
+          "measured_epoch": 1795400590,
+          "devices": [
+            {
+              "serial": "SER-1",
+              "state": "device",
+              "source": "usb",
+              "claimed_by": [
+                {
+                  "home": "main",
+                  "task": "run-a"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
   }
 }

@@ -416,6 +416,41 @@ first mate 這一側怎麼產生這份回報（`fm-topic-board-read.sh` 讀 back
 - 頁面照回報的順序列：每個有區塊的 home（主 home 在前），每個組照 `groups` 的順序、組裡照 `items` 的順序，沒有組的在最後。`severity` 只改那一行的樣式；看板從不因為一個數字派工、hold、改順序、改議題的顏色、放卡到使用者面前或送任何通知，檢視與生命週期的判斷也不讀它們。
 - 看板不存這些數字：它們只跟著每個 home 最近一次的回報。
 
+### 4.2 機器（`machines`）
+
+主 home 的回報可以帶一個選用的 `machines` 區塊：aggregator 讀到的每台機器的資源，看板在「機器」分頁照樣顯示，從不因為它們做任何事（設計與理由在 [machines](machines.markdown)）。`schema` 還是 1；沒有這個欄位（或是 `null`）就是沒有機器資料，分頁上寫一行「aggregator 沒有交機器的資料」。只讀主 home 的；其他 home 帶了也略過。
+
+```json
+"machines": { "v": 1, "stale_after_s": 120, "generated_epoch": 1795400600, "note": "",
+  "machines": [ { "id": "…", "label": "本 PC", "state": "ok", "note": "", "measured_epoch": 1795400600,
+    "wsl": true, "homes": ["main", "…"],
+    "resources": { "load1": 3.84, "threads": 8, "fleet_threads": 8,
+      "memory": { "linux": { "avail_gb": 9.55, "total_gb": 13.65 },
+                  "windows": { "avail_gb": 30.1, "total_gb": 48.9 } },
+      "disks": [ { "label": "home", "free_gb": 863.9, "total_gb": 1006.9 } ],
+      "work": { "count": 3, "items": [ { "home": "main", "task": "…" } ] } },
+    "cpu": { "score": { "single": 0, "multi": 0, "threads": 8, "measured_epoch": 0 } },
+    "phones": { "state": "ok", "note": "", "measured_epoch": 1795400590,
+      "devices": [ { "serial": "…", "state": "device", "source": "usb",
+                     "claimed_by": [ { "home": "main", "task": "…" } ] } ] } } ] }
+```
+
+- 區塊要是物件，`v` 是 1；不是物件或 `v` 不是 1 時整塊不用，分頁上寫一行原因，回報的其他部分照常使用。
+- `stale_after_s`（選用）：一台機器的讀數多舊算問不到，秒；不是數字用 120，超出 30 到 3600 用最接近的邊界。
+- `generated_epoch`（選用）：aggregator 最近一次去讀的時間（epoch 秒）；`note`（選用）：整塊的一行說明，例如還沒讀過時。
+- `machines`（最多 16 台）：照給的順序排卡片，看板不照數字排序；`id` 重複的留第一台。每台：
+  - `id`（必要，`[A-Za-z0-9_][A-Za-z0-9._:-]*`、最長 128）、`label`（必要，1 到 80 碼位的一行字）。
+  - `state`（選用，`ok` 或 `unreachable`，預設 `ok`）、`note`（選用，最多 300 碼位）：`unreachable` 時是白話的原因與要怎麼辦，看板照抄。
+  - `measured_epoch`（選用）：這台的數字是什麼時候讀的，aggregator 那台的時鐘換算成 epoch 秒；沒有時數字一律當成過時。
+  - `wsl`（選用，是非）：`true` 時記憶體一行標「只有 WSL 這一邊」。
+  - `homes`（選用，home id 清單）：看板讀的 home 裡哪些在這台機器上；看板用它把自己讀到的工作放到這張卡。
+  - `resources`（選用）：`load1`、`threads`、`fleet_threads`（數字，可以是 `null`）；`memory.linux`、`memory.windows`（各有 `avail_gb`、`total_gb`）；`disks`（最多 16 個，`label`、`free_gb`、`total_gb`）；`work`（`count` 是這台共幾件，`items` 最多 128 筆 `{home, task}`）。
+  - `cpu.score`（選用）：測速分數，`single`、`multi`、`threads`、`measured_epoch`；只和同一份區塊裡的分數比較。`multi` 沒有、是 `null` 或 0 時算還沒測速，不算不合格。
+  - `phones`（選用）：`state` 是 `ok` 或 `fault`，`note` 一行，`measured_epoch`，`devices` 最多 32 支（`serial`、`state`、`source`、`claimed_by[{home, task}]`）。沒有這個欄位就是那台本來沒有手機清單，那一段不出現。
+- 一台機器只要有一個欄位不合格就整台不用，分頁上寫丟了哪台、為什麼；其他台照常顯示。不認得的欄位略過。
+- 看板照自己的時鐘判斷：`state` 是 `unreachable`，或有頁面時 `measured_epoch` 比看板的時鐘早超過 `stale_after_s`，那台就是問不到；剛打開頁面的 `stale_after_s` 秒內，舊的讀數算「更新中」，不算問不到。測速分數超過 8 天算過時。
+- 看板不存這些數字：它們只跟著主 home 最近一次的回報。
+
 ## 5. 燈號
 
 | 燈號 | 條件 |
@@ -695,7 +730,8 @@ first mate 這一側的 `deliver` 每一種跑哪個指令、怎麼對應結果�
 | `service.log` 輪替 | 啟動時超過 1 MiB 就改名成 `service.log.1`，只留一份 |
 | 一次讀取的輸出 | 最多 4 MiB |
 | 狀態數字（第 4.1 節） | 每個 home 最多 16 個組、64 筆；`stale_after_s` 預設 900 秒，範圍 10 到 86400 秒；量的時間最多可以比看板的時鐘晚 60 秒 |
-| 首頁有狀態數字時重畫 | 每 30 秒，讓「多久以前」與倒數跟著走 |
+| 首頁有狀態數字或機器時重畫 | 每 30 秒，讓「多久以前」、倒數與機器的「問不到」跟著走 |
+| 機器（第 4.2 節） | 最多 16 台；每台最多 16 個磁碟、128 筆工作、32 支手機，每支手機最多 8 件占用；`stale_after_s` 預設 120 秒，範圍 30 到 3600 秒；測速分數超過 8 天算過時 |
 
 ## 11. 看板依賴的框架介面
 
