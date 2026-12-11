@@ -248,7 +248,7 @@ async function cardTools(page) {
     const start = new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: new DataTransfer() });
     card.dispatchEvent(start);
     tool.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
-    return [start.defaultPrevented, document.querySelector(".dragging-now") === null].join(",");
+    return [start.defaultPrevented, document.querySelector(".topic.dragging") === null].join(",");
   })()`);
   if (dragged !== "true,true") throw new Error(`a press on a topic card's ☰ must start no drag: ${dragged}`);
   await showTab(page, "待辦");
