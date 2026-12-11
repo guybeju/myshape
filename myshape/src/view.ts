@@ -352,6 +352,14 @@ function lightFor(state: string): Light {
   }
 }
 
+/** A dated decision's wait as its card says it: until its date, or the date the board could not read. */
+function datedReason(hold: ReportHold): string {
+  // The report reader leaves a dated hold's hold_until null exactly when it could not read it.
+  return hold.hold_until === null
+    ? `讀不懂的日期：${String(hold.unreadable)}`
+    : `延到 ${hold.hold_until}`;
+}
+
 function deferredReason(hold: ReportHold): string | null {
   switch (hold.hold_bucket) {
     case "live":
@@ -359,9 +367,7 @@ function deferredReason(hold: ReportHold): string | null {
     case "aged":
       return "已放超過 14 天";
     case "dated":
-      return hold.unreadable === undefined
-        ? `延到 ${hold.hold_until ?? ""}`
-        : `讀不懂的日期：${hold.unreadable}`;
+      return datedReason(hold);
     case "blocked":
       return `等 ${hold.unresolved_blocker_ids.join("、")} 完成`;
     case "unknown":
