@@ -280,10 +280,10 @@ function notePanel(tools: Tools): Child {
   );
 }
 
-/** Where the card's last note stands, in the words the topic page's lines use. */
-function sentLine(tools: Tools): Child {
-  const { page, subject, ref } = tools;
-  const write = latestSent(page.view?.writes ?? [], subject.topic, ref, Date.now());
+/** Where the card's last note among `writes` stands, in the words the topic page's lines use. */
+function sentLine(tools: Tools, writes: WriteView[]): Child {
+  const { subject, ref } = tools;
+  const write = latestSent(writes, subject.topic, ref, Date.now());
   if (write === null) return null;
   return h(
     "div",
@@ -334,10 +334,16 @@ export function cardTools(
   const { topic } = subject;
   if (topic === null) return { buttons: null, panel: null };
   const key = `${subject.kind}:${topic}:${subject.ids.join("/")}`;
-  const mine = { ...subject, topic };
-  const ref = cardRef(mine, view.topics[topic]?.name ?? topic);
-  const tools: Tools = { page, view, actions, subject: mine, key, ref };
+  const menu = page.open.has(`menu:${key}`);
   const noting = note && page.open.has(`note:${key}`);
+  const writes = (page.view?.writes ?? []).filter(
+    (write) => write.kind === "message" && write.topic === topic,
+  );
+  // Named only when something reads the name: most cards on a big board have no panel and no note.
+  const mine = { ...subject, topic };
+  const named = menu || noting || writes.length > 0;
+  const ref = named ? cardRef(mine, view.topics[topic]?.name ?? topic) : "";
+  const tools: Tools = { page, view, actions, subject: mine, key, ref };
   return {
     buttons: h(
       "span",
@@ -346,9 +352,9 @@ export function cardTools(
       note ? toolButton(tools, "note", "✎", `寫給 ${agentName()}`) : null,
     ),
     panel: [
-      page.open.has(`menu:${key}`) ? menuPanel(tools) : null,
+      menu ? menuPanel(tools) : null,
       noting ? notePanel(tools) : null,
-      sentLine(tools),
+      writes.length > 0 ? sentLine(tools, writes) : null,
     ],
   };
 }

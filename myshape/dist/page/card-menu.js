@@ -175,10 +175,10 @@ function notePanel(tools) {
         },
     }), h("button", { class: "primary", onclick: send }, "送出"));
 }
-/** Where the card's last note stands, in the words the topic page's lines use. */
-function sentLine(tools) {
-    const { page, subject, ref } = tools;
-    const write = latestSent(page.view?.writes ?? [], subject.topic, ref, Date.now());
+/** Where the card's last note among `writes` stands, in the words the topic page's lines use. */
+function sentLine(tools, writes) {
+    const { subject, ref } = tools;
+    const write = latestSent(writes, subject.topic, ref, Date.now());
     if (write === null)
         return null;
     return h("div", { class: BAD_WRITES.includes(write.state) ? "wr bad" : "wr" }, h("span", { class: "pill" }, WRITE_LABEL[write.state] ?? write.state), ` ${SENT_WORDS[sentAs(write.text, ref) ?? "note"]}`, write.error === null ? null : h("span", { class: "note" }, write.error));
@@ -208,16 +208,20 @@ export function cardTools(page, view, actions, subject, note) {
     if (topic === null)
         return { buttons: null, panel: null };
     const key = `${subject.kind}:${topic}:${subject.ids.join("/")}`;
-    const mine = { ...subject, topic };
-    const ref = cardRef(mine, view.topics[topic]?.name ?? topic);
-    const tools = { page, view, actions, subject: mine, key, ref };
+    const menu = page.open.has(`menu:${key}`);
     const noting = note && page.open.has(`note:${key}`);
+    const writes = (page.view?.writes ?? []).filter((write) => write.kind === "message" && write.topic === topic);
+    // Named only when something reads the name: most cards on a big board have no panel and no note.
+    const mine = { ...subject, topic };
+    const named = menu || noting || writes.length > 0;
+    const ref = named ? cardRef(mine, view.topics[topic]?.name ?? topic) : "";
+    const tools = { page, view, actions, subject: mine, key, ref };
     return {
         buttons: h("span", { class: "card-tools" }, toolButton(tools, "menu", "☰", "這張卡的選單"), note ? toolButton(tools, "note", "✎", `寫給 ${agentName()}`) : null),
         panel: [
-            page.open.has(`menu:${key}`) ? menuPanel(tools) : null,
+            menu ? menuPanel(tools) : null,
             noting ? notePanel(tools) : null,
-            sentLine(tools),
+            writes.length > 0 ? sentLine(tools, writes) : null,
         ],
     };
 }
