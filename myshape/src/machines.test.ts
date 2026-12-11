@@ -120,7 +120,7 @@ describe("parseMachines", () => {
     );
     expect(parsed.machines.map((entry) => entry.id)).toEqual(["GOOD"]);
     expect(parsed.dropped).toEqual([
-      { which: "bad id", why: "id 不是合格的 id" },
+      { which: "第 1 台", why: "id 不是合格的 id" },
       { which: "NEG", why: "resources.load1 不是 0 以上的數字" },
       { which: "STATE", why: "state 不是 ok、unreachable 其中之一" },
       { which: "WSL", why: "wsl 不是是非" },
@@ -169,7 +169,7 @@ describe("parseMachines", () => {
     expect(parsed.machines[1]?.disks).toHaveLength(MAX_DISKS);
     expect(parsed.machines[1]?.work).toHaveLength(MAX_WORK_ITEMS);
     expect(parsed.dropped).toEqual([
-      { which: "A".repeat(ID_MAX), why: "id 不是合格的 id" },
+      { which: "第 2 台", why: "id 不是合格的 id" },
       { which: "BIG", why: "resources.load1 不是 0 以上的數字" },
       { which: "DISKS", why: `resources.disks 超過 ${MAX_DISKS} 筆` },
       { which: "WORK", why: `resources.work.items 超過 ${MAX_WORK_ITEMS} 筆` },
@@ -178,6 +178,28 @@ describe("parseMachines", () => {
       { which: "WORD", why: "measured_epoch 不是 epoch 秒" },
       { which: "LABEL", why: "disks[0].label 不是 1 到 80 字的一行字" },
       { which: "第 11 台", why: "id 不是合格的 id" },
+    ]);
+  });
+
+  it("names a dropped machine by its id only when the id is usable, else by its place", () => {
+    const parsed = ok(
+      parseMachines(
+        block([
+          machine({ id: "PC-1\n第二行", label: "" }),
+          machine({ id: "PC-\u202e2", label: "" }),
+          machine({ id: "A".repeat(ID_MAX + 1), label: "" }),
+          machine({ id: "PC-4", label: "" }),
+          machine({ id: 7, label: "" }),
+        ]),
+      ),
+    );
+    expect(parsed.machines).toEqual([]);
+    expect(parsed.dropped.map((drop) => drop.which)).toEqual([
+      "第 1 台",
+      "第 2 台",
+      "第 3 台",
+      "PC-4",
+      "第 5 台",
     ]);
   });
 

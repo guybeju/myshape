@@ -43,8 +43,12 @@ function need(ok, why) {
 function isNumber(value) {
     return Number.isFinite(value);
 }
+/** True for a string in the id grammar of at most ID_MAX characters. */
+function isId(value) {
+    return typeof value === "string" && value.length <= ID_MAX && ID.test(value);
+}
 function idOf(value, name) {
-    need(typeof value === "string" && value.length <= ID_MAX && ID.test(value), `${name} 不是合格的 id`);
+    need(isId(value), `${name} 不是合格的 id`);
     return value;
 }
 function textOf(value, name, max, mayBeEmpty) {
@@ -222,11 +226,10 @@ function blockFields(raw) {
         note: note === null ? "" : note,
     };
 }
-/** How a list entry is named when it is left out: its id, else its place. */
+/** How a list entry is named when it is left out: its id when that is a usable id, else its place. */
 function entryName(entry, index) {
-    return isRecord(entry) && typeof entry["id"] === "string"
-        ? entry["id"].slice(0, ID_MAX)
-        : `第 ${index + 1} 台`;
+    const id = isRecord(entry) ? entry["id"] : undefined;
+    return isId(id) ? id : `第 ${index + 1} 台`;
 }
 /** One list entry: the machine, or why it is left out. */
 function parseEntry(entry, index, kept) {

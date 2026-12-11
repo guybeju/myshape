@@ -132,11 +132,13 @@ function isNumber(value: unknown): value is number {
   return Number.isFinite(value);
 }
 
+/** True for a string in the id grammar of at most ID_MAX characters. */
+function isId(value: unknown): value is string {
+  return typeof value === "string" && value.length <= ID_MAX && ID.test(value);
+}
+
 function idOf(value: unknown, name: string): string {
-  need(
-    typeof value === "string" && value.length <= ID_MAX && ID.test(value),
-    `${name} 不是合格的 id`,
-  );
+  need(isId(value), `${name} 不是合格的 id`);
   return value as string;
 }
 
@@ -332,11 +334,10 @@ function blockFields(raw: Record<string, unknown>): {
   };
 }
 
-/** How a list entry is named when it is left out: its id, else its place. */
+/** How a list entry is named when it is left out: its id when that is a usable id, else its place. */
 function entryName(entry: unknown, index: number): string {
-  return isRecord(entry) && typeof entry["id"] === "string"
-    ? entry["id"].slice(0, ID_MAX)
-    : `第 ${index + 1} 台`;
+  const id = isRecord(entry) ? entry["id"] : undefined;
+  return isId(id) ? id : `第 ${index + 1} 台`;
 }
 
 /** One list entry: the machine, or why it is left out. */
