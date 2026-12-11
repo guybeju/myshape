@@ -32,7 +32,7 @@ import { morph, startRender } from "./dom.js";
 import { FakeElement, FakeNode, stubDocument } from "./fake-dom.test-helper.js";
 import { TABS } from "./filter.js";
 import { frame, homePane } from "./frame.js";
-import { liveSizeView } from "./live-size.test-helper.js";
+import { NOW, liveSizeView } from "./live-size.test-helper.js";
 import type { Page, View } from "./state.js";
 import { median, timesUncounted } from "../speed.test-helper.js";
 
@@ -384,9 +384,12 @@ describe("what a control that changes the board shows before the board answers",
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    vi.useRealTimers();
   });
 
   it("puts a card off on 延後 and brings it back on 取消延後, each in one redraw", () => {
+    // The view's snoozes run a day from NOW; on the real clock they would already be over.
+    vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
     const page = harness(SCREENS[0] as Screen);
     const snoozed = (): number => page.control.page.view?.snoozes.length ?? 0;
     const press = (label: RegExp): void => {
