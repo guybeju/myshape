@@ -26,7 +26,7 @@ import type { Tab } from "./filter.js";
 import { ORDER_LABEL } from "./sort.js";
 import { FILTER_PANEL, filterPanel, hashtagBar, mergeTagNote, owedLine } from "./tags.js";
 import { schedulesPart } from "./schedule-parts.js";
-import { awaitingEnableCount, listedSeries } from "./schedules.js";
+import { enableOwed } from "./schedules.js";
 import {
   lifecycleSettings,
   snoozedCard,
@@ -383,9 +383,12 @@ function waitingPill(view: View): Child {
  * The schedules waiting for the captain's 啟用 that the 排程 tab lists with no
  * filter, red like 待辦's; nothing when none waits. An archived topic's is not
  * listed, so it is not counted: the mark points only at cards that have 啟用.
+ * Like 待辦's, a filter does not change it: the ones the filter hides are
+ * named in 這個篩選之外還有 (tags.ts owedLine), so every one it counts is
+ * either a card on the tab or in that line.
  */
 function enablePill(view: View): Child {
-  const count = awaitingEnableCount({ series: listedSeries(view.schedules, view.topics, null) });
+  const count = enableOwed(view.schedules, view.topics).length;
   return count > 0 ? h("span", { class: "count red", title: "等你按啟用的排程" }, count) : null;
 }
 

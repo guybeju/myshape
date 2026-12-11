@@ -128,6 +128,45 @@ describe("the home page's tabs", () => {
     expect(marks(view("archived"))).toEqual([["wait", "count", "0"]]);
   });
 
+  it("keep 排程's count under a filter, as 待辦's, and name the ones it hides in 這個篩選之外還有", () => {
+    const view = {
+      ...board(),
+      topics: {
+        live: { status: "confirmed", close_reason: null },
+        hidden: { status: "confirmed", close_reason: null },
+        old: { status: "archived", close_reason: null },
+      },
+      schedules: {
+        series: [
+          { topic: "live", awaiting_enable: true },
+          { topic: "hidden", awaiting_enable: true },
+          { topic: "old", awaiting_enable: true },
+        ],
+      },
+    } as unknown as View;
+    expect(marks(view)).toEqual([
+      ["wait", "count", "0"],
+      ["schedules", "count red", "2"],
+    ]);
+    const owed = (shown: Map<string, string[]>): [string, string] => {
+      const line = owedLine(view, {} as Actions, shown) as unknown as FakeElement;
+      return [textOf(line), line.className];
+    };
+    expect(owed(new Map([["live", []]]))).toEqual([
+      "這個篩選之外還有：等你決定 0、等你按啟用 1",
+      "owed red",
+    ]);
+    expect(owed(new Map())).toEqual(["這個篩選之外還有：等你決定 0、等你按啟用 2", "owed red"]);
+    expect(
+      owed(
+        new Map([
+          ["live", []],
+          ["hidden", []],
+        ]),
+      ),
+    ).toEqual(["這個篩選之外還有：等你決定 0", "owed"]);
+  });
+
   it("put no mark on 更多 while a program waits for confirmation: that is below the not-connected note", () => {
     const confirming = { ...board(), aggregator: { confirm: [{}] } } as unknown as View;
     const more = elements(tabBar(page("priority"), confirming, {} as Actions)).find(

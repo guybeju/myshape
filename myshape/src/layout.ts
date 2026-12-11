@@ -6,6 +6,11 @@ import { PIPE_KEY_NAME } from "./pipe.js";
 
 export const DEFAULT_PORT = 47819;
 
+/** Whether `value` is a TCP port number, 1 to 65535. */
+export function isPort(value: number): boolean {
+  return Number.isInteger(value) && value >= 1 && value <= 65535;
+}
+
 export interface BoardConfig {
   /** The main home. */
   home: string;
@@ -154,8 +159,7 @@ export function parseConfigArgs(argv: string[]): { config: BoardConfig; rest: st
     return value;
   };
   const port = Number(need("port"));
-  if (!Number.isInteger(port) || port < 1 || port > 65535)
-    throw new Error("--port is not a port number");
+  if (!isPort(port)) throw new Error("--port is not a port number");
   const binding = need("binding");
   if (!SHA_OR_NONE.test(binding)) throw new Error("--binding is not a SHA-256 or -");
   return {

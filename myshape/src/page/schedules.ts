@@ -39,11 +39,35 @@ export function listedSeries(
 /**
  * How many of `schedules` the aggregator made wait for the captain's 啟用.
  * One press enables every one of them, archived topics' too, so 啟用's words
- * count all the board sends; the 排程 tab counts only those it can list
- * with no filter (home.ts).
+ * count all the board sends; the 排程 tab counts only enableOwed's.
  */
 export function awaitingEnableCount(schedules: Pick<ScheduleView, "series">): number {
   return schedules.series.filter((card) => card.awaiting_enable).length;
+}
+
+/**
+ * The schedules the 排程 tab's count takes (home.ts): those it lists with no
+ * filter that wait for 啟用, so none of an archived topic. Under a filter
+ * each is a card on the tab or counted in 這個篩選之外還有.
+ */
+export function enableOwed(
+  schedules: Pick<ScheduleView, "series">,
+  topics: Readonly<Record<string, { status: string }>>,
+): ScheduleCard[] {
+  return listedSeries(schedules, topics, null).filter((card) => card.awaiting_enable);
+}
+
+/**
+ * How many of enableOwed's the filter `shown` hides: 這個篩選之外還有 names
+ * them, as it does 待辦's (tags.ts). None when nothing is filtered.
+ */
+export function hiddenAwaitingEnableCount(
+  schedules: Pick<ScheduleView, "series">,
+  topics: Readonly<Record<string, { status: string }>>,
+  shown: Map<string, string[]> | null,
+): number {
+  if (shown === null) return 0;
+  return enableOwed(schedules, topics).filter((card) => !isShown(shown, card.topic)).length;
 }
 
 /** The schedule on `topic`, if it has one. */
