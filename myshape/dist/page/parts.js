@@ -104,7 +104,7 @@ function answerConfirm(page, actions, key, hold) {
     const pending = page.pending.get(key);
     if (pending === undefined)
         return null;
-    // The step shows before the board's code comes (controller.ts ask); how long it holds comes with the code.
+    // The step shows before the board's code comes (two-step.ts ask); how long it holds comes with the code.
     const seconds = Math.max(0, Math.round((pending.expiresAt - Date.now()) / 1000));
     const holds = Number.isFinite(pending.expiresAt) ? `這次確認還有 ${seconds} 秒有效。` : "";
     return h("div", { class: "confirm" }, h("div", {}, `你的答覆：「${String(pending.body["answer"])}」`), h("div", { class: "note" }, `會記成你的答覆並通知 ${agentName()}。看板自己不會合併或捨棄。${holds}`), h("div", { class: "note outcome" }, answerOutcomeText(hold)), h("div", { class: "btns" }, h("button", { class: "danger", onclick: () => actions.confirm(key) }, "送出"), h("button", { onclick: () => actions.cancel(key) }, "取消")));
