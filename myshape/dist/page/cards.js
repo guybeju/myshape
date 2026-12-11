@@ -1,4 +1,5 @@
 import { h } from "./dom.js";
+import { linked } from "./links.js";
 import { fileMenu, holdCard, needsCaptain, todoCard, topicLink, when, writeRows } from "./parts.js";
 import { snoozeKey } from "./snooze.js";
 import { BAD_WRITES, agentName } from "./state.js";
@@ -34,7 +35,7 @@ export function closeCard(page, view, actions, id) {
         return null;
     const key = `keep-days:${id}`;
     const days = daysOf(page, key);
-    return h("div", { class: "card", "data-close": id }, h("div", { class: "meta" }, topicLink(view, id, actions), h("span", { class: "pill warn" }, "提議關閉")), h("div", {}, `${agentName()} 認為這個議題可以關了：${topic.close_reason}`), h("div", { class: "btns" }, h("button", { onclick: () => actions.topic("archive", { id }) }, "關閉並封存"), h("button", { onclick: () => actions.topic("keep", { id, days }) }, `先不關，到 ${dayWords(days)}`), daysBox(page, actions, key), h("button", { onclick: () => actions.topic("keep", { id, later: true }) }, "先不關，移到暫緩")));
+    return h("div", { class: "card", "data-close": id }, h("div", { class: "meta" }, topicLink(view, id, actions), h("span", { class: "pill warn" }, "提議關閉")), h("div", {}, linked(`${agentName()} 認為這個議題可以關了：${topic.close_reason}`)), h("div", { class: "btns" }, h("button", { onclick: () => actions.topic("archive", { id }) }, "關閉並封存"), h("button", { onclick: () => actions.topic("keep", { id, days }) }, `先不關，到 ${dayWords(days)}`), daysBox(page, actions, key), h("button", { onclick: () => actions.topic("keep", { id, later: true }) }, "先不關，移到暫緩")));
 }
 /** The board's 沒人處理的議題: a topic with no work that nobody handled. A fact, not a proposal. */
 export function idleCard(page, view, actions, id) {
@@ -43,7 +44,7 @@ export function idleCard(page, view, actions, id) {
         return null;
     const key = `idle-days:${id}`;
     const days = daysOf(page, key);
-    return h("div", { class: "card", "data-idle": id }, h("div", { class: "meta" }, topicLink(view, id, actions), h("span", { class: "pill warn" }, "沒人處理的議題")), h("div", {}, card.text), h("div", { class: "btns" }, h("button", { onclick: () => actions.topic("archive", { id }) }, "關閉並封存"), h("button", { onclick: () => actions.send("lifecycle/answer", { card: "idle", key: id, days }) }, `先不關，到 ${dayWords(days)}`), daysBox(page, actions, key), h("button", { onclick: () => actions.topic("move", { id, queue: "later" }) }, "移到暫緩")));
+    return h("div", { class: "card", "data-idle": id }, h("div", { class: "meta" }, topicLink(view, id, actions), h("span", { class: "pill warn" }, "沒人處理的議題")), h("div", {}, linked(card.text)), h("div", { class: "btns" }, h("button", { onclick: () => actions.topic("archive", { id }) }, "關閉並封存"), h("button", { onclick: () => actions.send("lifecycle/answer", { card: "idle", key: id, days }) }, `先不關，到 ${dayWords(days)}`), daysBox(page, actions, key), h("button", { onclick: () => actions.topic("move", { id, queue: "later" }) }, "移到暫緩")));
 }
 const STATE_WORDS = {
     D8: "答了沒關",

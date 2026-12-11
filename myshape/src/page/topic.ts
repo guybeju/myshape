@@ -2,6 +2,7 @@
 import type { AgentView, SummaryView, UpdateView } from "#board/view.js";
 import { h } from "./dom.js";
 import type { Child } from "./dom.js";
+import { linked } from "./links.js";
 import { mergeConfirm, mergeMenu } from "./home.js";
 import {
   closedFold,
@@ -47,7 +48,7 @@ function editable(
   const shape = EDITABLE[field];
   if (!page.editing.has(key)) {
     return [
-      h(shape.tag, { class: shape.class }, text),
+      h(shape.tag, { class: shape.class }, field === "goal" ? linked(text) : text),
       h(
         "button",
         {
@@ -309,7 +310,7 @@ function agentCard(page: Page, actions: Actions, agent: AgentView): Child {
         : h("span", { class: "note" }, `最後更新 ${when(agent.updated_at)}`),
       agent.stale ? h("span", { class: "pill warn" }, "資料過期") : null,
     ),
-    h("div", { class: "note" }, `${agent.state} ${agent.detail}`),
+    h("div", { class: "note" }, linked(`${agent.state} ${agent.detail}`)),
     h(
       "div",
       { class: "btns" },

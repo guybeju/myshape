@@ -111,6 +111,25 @@ describe("a hands-on card", () => {
     ]);
   });
 
+  it("draws each web address in its title, text, guidance and steps as a link, any other scheme as text", () => {
+    const node = todoNode(
+      hands({
+        title: "看 https://a.example/t",
+        what: "照 http://a.example/w。",
+        guidance: "javascript:alert(1) 不是連結",
+        steps: [{ text: "下載（https://a.example/s）", commands: [] }],
+      }),
+    );
+    const links = elements(node).filter((element) => element.tagName === "a");
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      "https://a.example/t",
+      "http://a.example/w",
+      "https://a.example/s",
+    ]);
+    expect(textOf(byClass(node, "guide")[0] as FakeElement)).toBe("javascript:alert(1) 不是連結");
+    expect(textOf(node)).toContain("照 http://a.example/w。");
+  });
+
   it("with steps follows each instruction with its own commands, in order, after the card's own", () => {
     const steps = [
       { text: "接上 USB。", commands: [] },

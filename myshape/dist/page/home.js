@@ -1,4 +1,5 @@
 import { h, hold as holdChildren } from "./dom.js";
+import { linked } from "./links.js";
 import { agentRow, closedFold, closedTodoEntries, fileMenu, holdCard, queuedRow, questionRow, summaryRow, topicLink, topicName, untaggedQueued, } from "./parts.js";
 import { QUEUES, QUEUE_LABEL } from "./state.js";
 import { TABS, isShown, resolveFilter, shownTopics } from "./filter.js";
@@ -164,7 +165,7 @@ export function activityPart(view, actions, shown) {
 /** The archived topics the filter shows, folded; each can be reopened into 一般. */
 function archivedBox(view, actions, shown) {
     const archived = Object.entries(view.topics).filter(([id, topic]) => topic.status === "archived" && isShown(shown, id));
-    return h("details", { "data-key": "archived" }, h("summary", {}, `已封存 ${archived.length}`), archived.map(([id, topic]) => h("div", { class: "card" }, h("button", { class: "link", onclick: () => actions.open(id) }, topic.name), h("div", { class: "goal" }, topic.goal), h("div", { class: "btns" }, h("button", { onclick: () => actions.topic("reopen", { id }) }, "重開（放「一般」）")))));
+    return h("details", { "data-key": "archived" }, h("summary", {}, `已封存 ${archived.length}`), archived.map(([id, topic]) => h("div", { class: "card" }, h("button", { class: "link", onclick: () => actions.open(id) }, topic.name), h("div", { class: "goal" }, linked(topic.goal)), h("div", { class: "btns" }, h("button", { onclick: () => actions.topic("reopen", { id }) }, "重開（放「一般」）")))));
 }
 /**
  * 更多: the settings and 已封存. The programs waiting for the captain's

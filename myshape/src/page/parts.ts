@@ -12,6 +12,7 @@ import type {
 import type { RecentChange } from "#board/oversight.js";
 import { h, reuse } from "./dom.js";
 import type { Child } from "./dom.js";
+import { linked } from "./links.js";
 import { BAD_WRITES, LIGHT_LABEL, QUEUES, WRITE_LABEL, agentName } from "./state.js";
 import type { Actions, Page, View, WriteView } from "./state.js";
 
@@ -59,11 +60,9 @@ function cardTimes(created: string | null, updated: string | null): Child {
   ];
 }
 
-/** A PR link, only for http(s) URLs: the text comes from a ledger and must not become a script link. */
+/** A PR link, only for http(s) URLs (links.ts): the text comes from a ledger and must not become a script link. */
 export function prLink(url: string | null): Child {
-  if (url === null) return null;
-  if (!/^https?:\/\//.test(url)) return url;
-  return h("a", { href: url, target: "_blank", rel: "noreferrer noopener" }, url);
+  return url === null ? null : linked(url);
 }
 
 export function topicName(view: View, topic: string | null): string {
@@ -192,7 +191,9 @@ function holdMeta(view: View, actions: Actions, hold: HoldView, showTopic: boole
     showTopic ? topicLink(view, hold.topic, actions) : null,
     h("span", { class: "pill" }, hold.home),
     cardTimes(hold.hold_set, null),
-    hold.live ? null : h("span", { class: "pill warn" }, `暫緩：${hold.deferred_reason ?? ""}`),
+    hold.live
+      ? null
+      : h("span", { class: "pill warn" }, linked(`暫緩：${hold.deferred_reason ?? ""}`)),
     hold.stale ? h("span", { class: "pill warn" }, "可能已過時") : null,
   );
 }
@@ -322,7 +323,7 @@ export function queuedRow(item: QueuedView): Child {
     "div",
     { class: "meta" },
     h("b", {}, item.task),
-    h("span", {}, item.title),
+    h("span", {}, linked(item.title)),
     h("span", { class: "pill" }, item.home),
     h("span", { class: "note" }, item.waiting === null ? "可以派" : item.waiting),
   );
@@ -383,14 +384,14 @@ function commandBlock(command: string): Child {
 
 /** One step of a card: its instruction, then the commands to copy for it. */
 function todoStep(step: NonNullable<TodoView["steps"]>[number]): Child {
-  return h("li", {}, h("div", {}, step.text), step.commands.map(commandBlock));
+  return h("li", {}, h("div", {}, linked(step.text)), step.commands.map(commandBlock));
 }
 
 const TODO_NOTE: Record<TodoView["state"], (reason: string) => Child> = {
   open: () => null,
   claimed: () => h("div", { class: "wr" }, `你已按做完了，等 ${agentName()} 驗證`),
-  rejected: (reason) => h("div", { class: "wr bad" }, `${agentName()} 驗證沒過：${reason}`),
-  obsolete: (reason) => h("div", { class: "wr" }, `${agentName()}：不再需要了。${reason}`),
+  rejected: (reason) => h("div", { class: "wr bad" }, linked(`${agentName()} 驗證沒過：${reason}`)),
+  obsolete: (reason) => h("div", { class: "wr" }, linked(`${agentName()}：不再需要了。${reason}`)),
   unknown: (word) => h("div", { class: "wr bad" }, `看板不認得這個項目的狀態：${word}`),
 };
 
@@ -462,10 +463,10 @@ export function todoCard(
       showTopic ? topicLink(view, todo.topic, actions) : null,
       cardTimes(todo.created_at, todo.updated_at),
     ),
-    h("b", {}, todo.title),
+    h("b", {}, linked(todo.title)),
     todoNote(todo),
-    h("div", {}, todo.what),
-    todo.guidance === "" ? null : h("div", { class: "guide" }, todo.guidance),
+    h("div", {}, linked(todo.what)),
+    todo.guidance === "" ? null : h("div", { class: "guide" }, linked(todo.guidance)),
     todo.commands.map(commandBlock),
     todo.steps === undefined ? null : h("ol", { class: "steps" }, todo.steps.map(todoStep)),
     todoButtons(actions, todo, key),
@@ -496,8 +497,8 @@ export function holdCard(
     "div",
     { class: "card", "data-key": `card:${key}`, "data-hold": `${hold.home}/${hold.task}` },
     holdMeta(view, actions, hold, showTopic),
-    h("b", {}, hold.title),
-    h("pre", { class: "q" }, hold.question),
+    h("b", {}, linked(hold.title)),
+    h("pre", { class: "q" }, linked(hold.question)),
     h(
       "div",
       { class: "btns" },
@@ -528,7 +529,7 @@ export function questionRow(
     "div",
     { class: "row" },
     h("span", { class: "pill" }, `${agentName()} 處理中`),
-    h("span", { class: "grow" }, `${question.home}/${question.task}：${question.summary}`),
+    h("span", { class: "grow" }, linked(`${question.home}/${question.task}：${question.summary}`)),
     showTopic ? topicLink(view, question.topic, actions) : null,
   );
 }
@@ -553,7 +554,7 @@ export function agentRow(view: View, actions: Actions, agent: AgentView): Child 
       { class: "grow" },
       h("b", {}, agent.task),
       " ",
-      h("span", { class: "note" }, `${agent.state} ${agent.detail}`),
+      h("span", { class: "note" }, linked(`${agent.state} ${agent.detail}`)),
       agent.unstarted ? [" ", h("span", { class: "pill warn" }, unstartedNote(agent))] : null,
     ),
     h("span", { class: "pill" }, agent.home),
@@ -576,7 +577,7 @@ export function summaryRow(
     " ",
     showTopic ? [topicLink(view, summary.topic, actions), " "] : null,
     h("span", { class: "note" }, `${summary.home}/${summary.task}`),
-    h("div", {}, summary.text),
+    h("div", {}, linked(summary.text)),
     prLink(summary.pr),
   );
 }
@@ -598,7 +599,7 @@ export function updateRow(update: UpdateView): Child {
     update.task === null
       ? null
       : h("span", { class: "note" }, `${update.home ?? ""}/${update.task} `),
-    [label, update.text].filter((part) => part !== "").join(" "),
+    linked([label, update.text].filter((part) => part !== "").join(" ")),
     update.pr === null ? null : [" ", prLink(update.pr)],
   );
 }
@@ -625,7 +626,7 @@ function closedRow(entry: ClosedEntry): Child {
       entry.task === null
         ? null
         : h("span", { class: "note" }, `${entry.home ?? ""}/${entry.task} `),
-      entry.text,
+      linked(entry.text),
     ),
     entry.records.map(updateRow),
   );

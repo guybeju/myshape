@@ -6,6 +6,7 @@ import type { CardOrder } from "#board/hashtags.js";
 import type { AgentView, HoldView, SummaryView } from "#board/view.js";
 import { h, hold as holdChildren } from "./dom.js";
 import type { Child } from "./dom.js";
+import { linked } from "./links.js";
 import {
   agentRow,
   closedFold,
@@ -351,7 +352,7 @@ function archivedBox(view: View, actions: Actions, shown: Shown): Child {
         "div",
         { class: "card" },
         h("button", { class: "link", onclick: () => actions.open(id) }, topic.name),
-        h("div", { class: "goal" }, topic.goal),
+        h("div", { class: "goal" }, linked(topic.goal)),
         h(
           "div",
           { class: "btns" },

@@ -7,6 +7,7 @@ import type { SnoozeKind } from "#board/snoozes.js";
 import type { TodoView, TurnView } from "#board/view.js";
 import { h } from "./dom.js";
 import type { Child } from "./dom.js";
+import { linked } from "./links.js";
 import { fileMenu, holdCard, needsCaptain, todoCard, topicLink, when, writeRows } from "./parts.js";
 import { snoozeKey } from "./snooze.js";
 import type { Snoozed } from "./snooze.js";
@@ -58,7 +59,7 @@ export function closeCard(page: Page, view: View, actions: Actions, id: string):
       topicLink(view, id, actions),
       h("span", { class: "pill warn" }, "提議關閉"),
     ),
-    h("div", {}, `${agentName()} 認為這個議題可以關了：${topic.close_reason}`),
+    h("div", {}, linked(`${agentName()} 認為這個議題可以關了：${topic.close_reason}`)),
     h(
       "div",
       { class: "btns" },
@@ -93,7 +94,7 @@ export function idleCard(page: Page, view: View, actions: Actions, id: string): 
       topicLink(view, id, actions),
       h("span", { class: "pill warn" }, "沒人處理的議題"),
     ),
-    h("div", {}, card.text),
+    h("div", {}, linked(card.text)),
     h(
       "div",
       { class: "btns" },

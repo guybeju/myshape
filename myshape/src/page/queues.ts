@@ -8,6 +8,7 @@ import type { Queue } from "#board/topics.js";
 import type { AgentView } from "#board/view.js";
 import { h } from "./dom.js";
 import type { Child } from "./dom.js";
+import { linked } from "./links.js";
 import { liveTodos, needsCaptain } from "./parts.js";
 import { BAD_WRITES, LIGHT_LABEL, QUEUES, QUEUE_LABEL } from "./state.js";
 import type { Actions, Page, View } from "./state.js";
@@ -39,7 +40,7 @@ function matchedFields(shown: Shown, id: string): Child {
 
 /** The topic's goal under its name, cut to two lines by board.css and whole on hover; none when empty. */
 function subtitle(goal: string): Child {
-  return goal.trim() === "" ? null : h("div", { class: "goal sub", title: goal }, goal);
+  return goal.trim() === "" ? null : h("div", { class: "goal sub", title: goal }, linked(goal));
 }
 
 function topicMeta(view: View, id: string, proposed: boolean): Child {
