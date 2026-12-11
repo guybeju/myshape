@@ -747,6 +747,18 @@ describe("the recurring mark", () => {
     expect(plain.line).toBe("ok b 沒有週期標記");
   });
 
+  it("does not call a topic dispatchable that was already outside 暫緩", () => {
+    const loaded = structuredClone(fixture()) as TopicState;
+    loaded.doc.topics["a"]!.recurring = {
+      run_by: { kind: "topic", id: "c" },
+      by: "aggregator",
+      at: NOW,
+    };
+    const cleared = done(topics.clearRecurring(loaded, "a", "normal", LATER));
+    expect(cleared.state.doc.queues.normal).toEqual(["b", "c", "a"]);
+    expect(cleared.dispatchable).toEqual([]);
+  });
+
   it("stays on an archived topic and comes back with it", () => {
     const marked = done(topics.setRecurring(fixture(), "b", byDaily, NOW)).state;
     const archived = done(topics.archive(marked, "b", NOW)).state;
