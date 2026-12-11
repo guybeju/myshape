@@ -1,8 +1,10 @@
+import { MAIN_HOME } from "./journal.js";
 import { orNull } from "./files.js";
 import { QUEUES, resolveTopicId } from "./topics.js";
 import { itemTopic } from "./todos.js";
 import { emptyLifecycle, evaluate } from "./lifecycle.js";
 import { TURN_ORDER } from "./lifecycle-settings.js";
+import { machinesView, NO_MACHINES } from "./machines.js";
 import { boardMetrics } from "./metrics.js";
 /** How old a home's last good read may be and still count as current. */
 function staleLimit(home, staleMs) {
@@ -563,6 +565,10 @@ function prForSummary(summary, prEvents) {
         ?.findLast((event) => event.ts <= summary.ts);
     return latest === undefined ? null : prOf(latest);
 }
+/** `id` when the view holds that topic, else null. */
+function heldTopic(view, id) {
+    return Object.hasOwn(view.topics, id) ? id : null;
+}
 function topicViews(topics) {
     const views = {};
     for (const [id, topic] of Object.entries(topics.doc.topics)) {
@@ -645,6 +651,7 @@ function baseView(input) {
             id: home.id,
             metrics: home.report === null ? null : home.report.metrics,
         })), input.nowMs),
+        machines: machinesView(NO_MACHINES, () => null),
         summaries: input.summaries
             .map((summary) => ({
             ...summary,
@@ -680,6 +687,7 @@ function baseView(input) {
     });
     view.holds = ranked.toSorted(holdOrder(view)).map((entry) => entry.view);
     view.todos = todoViews(input, view);
+    view.machines = machinesView(input.homes.find((home) => home.id === MAIN_HOME)?.report?.machines ?? NO_MACHINES, (topic) => heldTopic(view, resolveTopicId(input.topics.doc, topic)));
     return view;
 }
 /**

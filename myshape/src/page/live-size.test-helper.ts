@@ -5,6 +5,7 @@
 // decisions, 116 queued items, about 2,850 updates, 94 topics (61 queued).
 import { emptyHashtags, hashtagView } from "#board/hashtags.js";
 import type { JournalEvent, Summary } from "#board/journal.js";
+import { NO_MACHINES } from "#board/machines.js";
 import { NO_METRICS } from "#board/metrics.js";
 import type { HomeReport, ReportHold, ReportQueued, ReportTask } from "#board/report.js";
 import { scheduleView } from "#board/schedule-view.js";
@@ -123,6 +124,7 @@ function report(home: number): HomeReport {
     closed_holds: [],
     closed_cursor: null,
     metrics: NO_METRICS,
+    machines: NO_MACHINES,
   };
 }
 

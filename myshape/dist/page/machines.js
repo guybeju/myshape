@@ -1,0 +1,175 @@
+import { h } from "./dom.js";
+import { topicLink } from "./parts.js";
+/** When this page opened, for 更新中. */
+const OPENED_MS = Date.now();
+const SECOND_MS = 1000;
+const MINUTE_S = 60;
+const HOUR_S = 60 * MINUTE_S;
+const DAY_S = 24 * HOUR_S;
+const PERCENT = 100;
+/** How `machine`'s reading reads at `nowMs` on a page that opened at `openedMs`. */
+export function readingOf(machine, staleAfterS, nowMs, openedMs) {
+    if (machine.state === "unreachable")
+        return "unreachable";
+    if (!isOld(machine.measured_epoch, staleAfterS, nowMs))
+        return "ok";
+    return nowMs - openedMs < staleAfterS * SECOND_MS ? "updating" : "unreachable";
+}
+/** True when a reading taken at `epoch` (null: never) is older than `staleAfterS` at `nowMs`. */
+function isOld(epoch, staleAfterS, nowMs) {
+    if (epoch === null)
+        return true;
+    return nowMs - epoch * SECOND_MS > staleAfterS * SECOND_MS;
+}
+/** True when the tab button carries its dot: some machine is unreachable, 更新中 not counting. */
+export function machinesDot(view, nowMs, openedMs) {
+    return view.machines.some((machine) => readingOf(machine, view.stale_after_s, nowMs, openedMs) === "unreachable");
+}
+/** How long ago, in seconds, minutes, hours or days: "12 秒前", "3 分鐘前". */
+export function agoText(epochSeconds, nowMs) {
+    const seconds = Math.max(0, Math.floor(nowMs / SECOND_MS - epochSeconds));
+    if (seconds < MINUTE_S)
+        return `${seconds} 秒前`;
+    if (seconds < HOUR_S)
+        return `${Math.floor(seconds / MINUTE_S)} 分鐘前`;
+    if (seconds < DAY_S)
+        return `${Math.floor(seconds / HOUR_S)} 小時前`;
+    return `${Math.floor(seconds / DAY_S)} 天前`;
+}
+/** A figure with at most one decimal, or "?" when it is not known. */
+export function figure(value) {
+    if (value === null)
+        return "?";
+    return String(Number(value.toFixed(1)));
+}
+function bar(value) {
+    if (value === null)
+        return null;
+    return h("div", { class: "mbar" }, h("div", { class: "mbar-base", style: `width:${(value.base * PERCENT).toFixed(1)}%` }, h("div", { class: "mbar-used", style: `width:${(value.used * PERCENT).toFixed(1)}%` })));
+}
+function row(label, text, extra = null) {
+    return h("div", { class: "mrow" }, h("span", { class: "mlabel" }, label), h("span", {}, text), extra);
+}
+/**
+ * The power line: 算力 N（最強 = 100）· 單核 S × 可用 T 執行緒 · 空著約 M; none
+ * without a score. A score older than `scoreStaleS` seconds is dimmed and says when it was measured.
+ */
+export function powerLine(machine, scoreStaleS, nowMs) {
+    if (machine.power === null || machine.score === null)
+        return null;
+    const score = machine.score;
+    const stale = score.measured_epoch !== null && nowMs / SECOND_MS - score.measured_epoch > scoreStaleS;
+    const parts = [
+        `算力 ${machine.power}（最強 = 100）`,
+        `單核 ${figure(score.single)} × 可用 ${figure(machine.usable_threads)} 執行緒`,
+        machine.power_free === null ? null : `空著約 ${machine.power_free}`,
+    ].filter((part) => part !== null);
+    return h("div", { class: stale ? "mpower dim" : "mpower" }, parts.join(" · "), stale && score.measured_epoch !== null
+        ? `，測速是 ${agoText(score.measured_epoch, nowMs)}量的`
+        : null);
+}
+/** "，每執行緒 L" when the load and a positive thread count are known; else nothing. */
+function perThread(load1, threads) {
+    if (load1 === null || threads === null || threads <= 0)
+        return "";
+    return `，每執行緒 ${(load1 / threads).toFixed(2)}`;
+}
+function cpuPart(machine) {
+    if (machine.load1 === null && machine.usable_threads === null)
+        return null;
+    const per = perThread(machine.load1, machine.usable_threads);
+    return [
+        row("CPU", `負載 ${figure(machine.load1)} / ${figure(machine.usable_threads)} 執行緒${per}`, machine.cpu_own_scale ? h("span", { class: "note" }, "還沒測速") : null),
+        bar(machine.cpu_bar),
+    ];
+}
+function memoryPart(machine) {
+    const memory = machine.linux;
+    if (memory === null)
+        return null;
+    return [
+        row("記憶體", `可用 ${figure(memory.avail_gb)} / ${figure(memory.total_gb)} GB`, machine.wsl === true ? h("span", { class: "note" }, "只有 WSL 這一邊") : null),
+        bar(machine.memory_bar),
+    ];
+}
+function diskPart(disk) {
+    const total = disk.total_gb === null ? "" : ` / ${figure(disk.total_gb)}`;
+    return [row(`磁碟 ${disk.label}`, `剩 ${figure(disk.free_gb)}${total} GB`), bar(disk.bar)];
+}
+/** One piece of work: its name, and a link to its topic when it has one the board holds. */
+function workLine(item, view, actions) {
+    return h("li", {}, h("span", { class: "mtask" }, item.name), item.topic === null ? null : [" · ", topicLink(view, item.topic, actions)]);
+}
+/**
+ * The total line: 這台共 N 件. When the aggregator counts more than it lists,
+ * the line says both; when it counts fewer or none, the list is the better
+ * count and stands alone.
+ */
+export function workTotal(machine) {
+    const listed = machine.work.length;
+    const count = machine.work_count;
+    if (count === null || count <= listed)
+        return listed === 0 && count === null ? null : `這台共 ${listed} 件`;
+    return `這台共 ${count} 件，aggregator 列出 ${listed} 件`;
+}
+function workPart(machine, view, actions) {
+    const total = workTotal(machine);
+    if (total === null)
+        return null;
+    return h("div", { class: "mwork" }, row("正在跑的工作", total), machine.work.length === 0
+        ? null
+        : h("ul", {}, machine.work.map((item) => workLine(item, view, actions))));
+}
+function phoneLine(phone) {
+    const users = phone.used_by.join("、");
+    return h("li", {}, `${phone.serial} · ${phone.state || "?"} · ${phone.source || "?"}`, users === "" ? null : h("span", { class: "note" }, ` · 被 ${users} 占用`));
+}
+/** The phones row: how many, or the fault in the aggregator's words. */
+function phonesRow(phones) {
+    if (phones.state !== "fault")
+        return row("手機", `${phones.devices.length} 支`);
+    return row("手機", h("span", { class: "mfault" }, phones.note || "手機清單讀不到"));
+}
+/** How old a list that could not be read again is; none for a current list. */
+function phonesAge(phones, nowMs) {
+    if (phones.state !== "fault" || phones.measured_epoch === null)
+        return null;
+    return h("div", { class: "note" }, `清單是 ${agoText(phones.measured_epoch, nowMs)}的`);
+}
+/** The phones part: the row, the list (dimmed when it could not be read again), its age; none without a phone list. */
+function phonesPart(machine, nowMs) {
+    const phones = machine.phones;
+    if (phones === null)
+        return null;
+    return h("div", { class: "mphones" }, phonesRow(phones), phones.devices.length === 0
+        ? null
+        : h("ul", { class: phones.state === "fault" ? "dim" : "" }, phones.devices.map(phoneLine)), phonesAge(phones, nowMs));
+}
+function headLine(machine, reading, nowMs) {
+    const ago = machine.measured_epoch === null ? "還沒讀到" : agoText(machine.measured_epoch, nowMs);
+    return h("div", { class: "mhead" }, h("strong", {}, machine.label), h("span", { class: "note" }, ` ${ago}`), reading === "unreachable" ? h("span", { class: "mstate mfault" }, "問不到") : null, reading === "updating" ? h("span", { class: "mstate" }, "更新中") : null);
+}
+function unreachableNote(machine, staleAfterS) {
+    if (machine.note !== "")
+        return machine.note;
+    return `超過 ${Math.round(staleAfterS / MINUTE_S)} 分鐘沒有新的讀數。通常會自己恢復；一直這樣請告訴 aggregator 檢查這台。`;
+}
+/** One machine's card. */
+export function machineCard(machine, view, actions, nowMs, openedMs) {
+    const limits = view.machines;
+    const reading = readingOf(machine, limits.stale_after_s, nowMs, openedMs);
+    return h("div", { class: "mcard", "data-machine": machine.id, "data-reading": reading }, headLine(machine, reading, nowMs), reading === "unreachable"
+        ? h("div", { class: "mfault" }, unreachableNote(machine, limits.stale_after_s))
+        : null, h("div", { class: reading === "ok" ? "mbody" : "mbody dim" }, powerLine(machine, limits.score_stale_after_s, nowMs), cpuPart(machine), memoryPart(machine), machine.disks.map(diskPart), workPart(machine, view, actions), phonesPart(machine, nowMs)));
+}
+/** The 機器 tab. */
+export function machinesPart(view, actions, nowMs = Date.now(), openedMs = OPENED_MS) {
+    const machines = view.machines;
+    return h("div", { class: "machines" }, machines.problem === null ? null : h("div", { class: "note" }, machines.problem), machines.note === "" ? null : h("div", { class: "note" }, machines.note), machines.dropped.length === 0
+        ? null
+        : h("div", { class: "note" }, `沒有顯示：${machines.dropped.map((drop) => `${drop.which}（${drop.why}）`).join("、")}`), h("div", { class: "mgrid" }, machines.machines.map((machine) => machineCard(machine, view, actions, nowMs, openedMs))));
+}
+/** The dot on the 機器 tab button at `nowMs`. */
+export function machinesTabDot(view, nowMs = Date.now(), openedMs = OPENED_MS) {
+    return machinesDot(view.machines, nowMs, openedMs);
+}

@@ -15,6 +15,8 @@ import {
   placeTask,
 } from "./view.js";
 import type { HomeSnapshot, ViewInput } from "./view.js";
+import { NO_MACHINES, parseMachines } from "./machines.js";
+import type { Machines } from "./machines.js";
 import { NO_METRICS, parseMetrics } from "./metrics.js";
 import type { Metrics } from "./metrics.js";
 
@@ -73,6 +75,7 @@ function report(extra: Partial<HomeReport> = {}): HomeReport {
     closed_holds: [],
     closed_cursor: null,
     metrics: NO_METRICS,
+    machines: NO_MACHINES,
     ...extra,
   };
 }
@@ -1577,6 +1580,50 @@ describe("status metrics", () => {
     const plain = evaluateBoard(input({ homes: homes(NO_METRICS) }));
     const shown = evaluateBoard(input({ homes: homes(alarming) }));
     expect({ ...shown.view, metrics: [] }).toEqual(plain.view);
+    expect(shown.evaluation).toEqual(plain.evaluation);
+  });
+});
+
+describe("machines", () => {
+  const items = [
+    { name: "held", topic: "n2" },
+    { name: "merged", topic: "old" },
+    { name: "unknown", topic: "nowhere" },
+    { name: "plain" },
+  ];
+  const machines = parseMachines({
+    v: 1,
+    machines: [
+      { id: "PC-1", label: "本 PC", resources: { work: { items } } },
+      { id: "PC-2", label: "far", resources: { work: { items: [{ name: "held", topic: "n2" }] } } },
+    ],
+  });
+  const homes = (main: Machines, sm1: Machines): HomeSnapshot[] => [
+    home("main", { report: report({ machines: main }) }),
+    home("sm1", { report: report({ machines: sm1 }) }),
+  ];
+
+  it("come from the main home's report only, each card listing the work the aggregator gives it", () => {
+    const view = buildView(input({ homes: homes(machines, NO_MACHINES) })).machines;
+    expect(view.machines.map((entry) => entry.id)).toEqual(["PC-1", "PC-2"]);
+    expect(view.machines[1]?.work).toEqual([{ name: "held", topic: "n2" }]);
+    expect(buildView(input({ homes: homes(NO_MACHINES, machines) })).machines.machines).toEqual([]);
+  });
+
+  it("link a work item to the topic the board holds now: a merged one to where it went, an unknown one not at all", () => {
+    const view = buildView(input({ homes: homes(machines, NO_MACHINES) })).machines;
+    expect(view.machines[0]?.work).toEqual([
+      { name: "held", topic: "n2" },
+      { name: "merged", topic: "n1" },
+      { name: "unknown", topic: null },
+      { name: "plain", topic: null },
+    ]);
+  });
+
+  it("change nothing else the board shows or decides", () => {
+    const plain = evaluateBoard(input({ homes: homes(NO_MACHINES, NO_MACHINES) }));
+    const shown = evaluateBoard(input({ homes: homes(machines, NO_MACHINES) }));
+    expect({ ...shown.view, machines: plain.view.machines }).toEqual(plain.view);
     expect(shown.evaluation).toEqual(plain.evaluation);
   });
 });

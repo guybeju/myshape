@@ -1,0 +1,60 @@
+{
+  "v": 1,
+  "stale_after_s": 120,
+  "generated_epoch": 1795400600,
+  "machines": [
+    {
+      "id": "MACHINE-A",
+      "label": "本 PC",
+      "state": "ok",
+      "note": "",
+      "measured_epoch": 1795400600,
+      "wsl": true,
+      "resources": {
+        "load1": 3.84,
+        "threads": 8,
+        "usable_threads": 8,
+        "memory": {
+          "linux": {
+            "avail_gb": 9.55,
+            "total_gb": 13.65
+          }
+        },
+        "disks": [
+          {
+            "label": "home",
+            "free_gb": 863.9,
+            "total_gb": 1006.9
+          }
+        ],
+        "work": {
+          "count": 3,
+          "items": [
+            {
+              "name": "run-a",
+              "topic": "build"
+            },
+            {
+              "name": "nightly-check"
+            }
+          ]
+        }
+      },
+      "phones": {
+        "state": "ok",
+        "note": "",
+        "measured_epoch": 1795400590,
+        "devices": [
+          {
+            "serial": "SER-1",
+            "state": "device",
+            "source": "usb",
+            "used_by": [
+              "run-a"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -28,6 +28,7 @@ import {
   parseOutcome,
 } from "./writes.js";
 import type { Action, WriteRecord, WriteTimings } from "./writes.js";
+import { NO_MACHINES } from "./machines.js";
 import { NO_METRICS } from "./metrics.js";
 
 const exit = (code: number | null, stdout = "", stderr = ""): CommandResult => ({
@@ -102,6 +103,7 @@ function report(extra: Partial<HomeReport>): HomeReport {
     closed_holds: [],
     closed_cursor: null,
     metrics: NO_METRICS,
+    machines: NO_MACHINES,
     ...extra,
   };
 }

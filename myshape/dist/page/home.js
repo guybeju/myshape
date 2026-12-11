@@ -9,6 +9,7 @@ import { FILTER_PANEL, filterPanel, hashtagBar, mergeTagNote, owedLine } from ".
 import { schedulesPart } from "./schedule-parts.js";
 import { enableOwed } from "./schedules.js";
 import { lifecycleSettings, snoozedCard, undelivered, waitCards, waitTodo, waitingCount, } from "./cards.js";
+import { machinesPart, machinesTabDot } from "./machines.js";
 import { queuePart, queueTopics } from "./queues.js";
 import { snoozedAt } from "./snooze.js";
 import { laterHolds, waitLists } from "./wait.js";
@@ -200,12 +201,13 @@ const TAB_LABEL = {
     queue: "佇列",
     schedules: "排程",
     activity: "動態",
+    machines: "機器",
     more: "更多",
 };
 /**
  * The tabs: above the page on a wide screen and at the bottom of a narrow one.
  * 待辦 always shows its count; 排程 shows how many schedules wait for 啟用,
- * only while one does.
+ * only while one does; 機器 shows a dot while a machine is unreachable.
  */
 export function tabBar(page, view, actions) {
     const marks = {
@@ -213,6 +215,9 @@ export function tabBar(page, view, actions) {
         queue: null,
         schedules: enablePill(view),
         activity: null,
+        machines: machinesTabDot(view)
+            ? h("span", { class: "dot l-decide", title: "有機器問不到" })
+            : null,
         more: null,
     };
     return h("nav", { class: "tabs" }, TABS.map((tab) => h("button", {
@@ -227,6 +232,7 @@ const PANE_PARTS = {
     queue: queuePart,
     schedules: schedulesPart,
     activity: (page, view, actions, shown) => activityPart(page, view, actions, shown),
+    machines: (_page, view, actions) => machinesPart(view, actions),
     more: morePart,
 };
 /** What a tab's pane holds. */

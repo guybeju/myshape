@@ -2,6 +2,8 @@
 // section 4), parsed and checked once where it enters the service.
 import { isRecord, stringField, stringRecord, textField } from "./files.js";
 import { isValidItemId } from "./todos.js";
+import { parseMachines } from "./machines.js";
+import type { Machines } from "./machines.js";
 import { parseMetrics } from "./metrics.js";
 import type { Metrics } from "./metrics.js";
 
@@ -161,6 +163,8 @@ export interface HomeReport {
   closed_cursor: ClosedCursor | null;
   /** The aggregator's status metrics for the home, shown and never acted on (metrics.ts). */
   metrics: Metrics;
+  /** The machines the aggregator reads, from the root report only, shown and never acted on (machines.ts). */
+  machines: Machines;
 }
 
 export type ParsedReport =
@@ -410,6 +414,7 @@ export function parseReport(stdout: string): ParsedReport {
       closed_holds: records(raw["closed_holds"]).map(parseClosedHold).filter(present),
       closed_cursor: parseClosedCursor(raw["closed_cursor"]),
       metrics: parseMetrics(raw["metrics"]),
+      machines: parseMachines(raw["machines"]),
     },
   };
 }

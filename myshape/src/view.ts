@@ -1,6 +1,7 @@
 // Computes what the board shows from what the service knows. Pure: the same
 // inputs always give the same view.
 import type { Frozen } from "./records.js";
+import { MAIN_HOME } from "./journal.js";
 import type { BoardEvent, JournalEvent, LedgerEvent, Summary } from "./journal.js";
 import type {
   HoldBucket,
@@ -18,6 +19,8 @@ import type { ItemState, TodoStep, TodoStore } from "./todos.js";
 import { emptyLifecycle, evaluate } from "./lifecycle.js";
 import type { Evaluation, IdleView, LifecycleContext, StallView } from "./lifecycle.js";
 import { TURN_ORDER } from "./lifecycle-settings.js";
+import { machinesView, NO_MACHINES } from "./machines.js";
+import type { MachinesView } from "./machines.js";
 import { boardMetrics } from "./metrics.js";
 import type { HomeMetricsView } from "./metrics.js";
 import type { SummaryGap } from "./summary-gaps.js";
@@ -276,6 +279,8 @@ export interface BoardView {
   idle: IdleView[];
   /** Each home's status metrics, shown on the page and read by nothing else in the view. */
   metrics: HomeMetricsView[];
+  /** The machines of the main home's report for the 機器 tab, read by nothing else in the view. */
+  machines: MachinesView;
 }
 
 /**
@@ -910,6 +915,11 @@ function prForSummary(summary: Summary, prEvents: Map<string, LedgerEvent[]>): s
   return latest === undefined ? null : prOf(latest);
 }
 
+/** `id` when the view holds that topic, else null. */
+function heldTopic(view: BoardView, id: string): string | null {
+  return Object.hasOwn(view.topics, id) ? id : null;
+}
+
 function topicViews(topics: Frozen<TopicState>): Record<string, TopicView> {
   const views: Record<string, TopicView> = {};
   for (const [id, topic] of Object.entries(topics.doc.topics)) {
@@ -999,6 +1009,7 @@ function baseView(input: ViewInput): BoardView {
       })),
       input.nowMs,
     ),
+    machines: machinesView(NO_MACHINES, () => null),
     summaries: input.summaries
       .map((summary) => ({
         ...summary,
@@ -1033,6 +1044,10 @@ function baseView(input: ViewInput): BoardView {
   });
   view.holds = ranked.toSorted(holdOrder(view)).map((entry) => entry.view);
   view.todos = todoViews(input, view);
+  view.machines = machinesView(
+    input.homes.find((home) => home.id === MAIN_HOME)?.report?.machines ?? NO_MACHINES,
+    (topic) => heldTopic(view, resolveTopicId(input.topics.doc, topic)),
+  );
   return view;
 }
 
