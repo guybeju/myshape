@@ -6,5 +6,6 @@ bin/fm-dispatch-plan.sh
 bin/fm-topic-board-read.sh
 bin/fm-topic-session-start.sh
 bin/fm-queue-source-lib.sh
+bin/fm-fleet-capacity.sh
 fm-board
 dispatch-plan
