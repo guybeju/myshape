@@ -28,6 +28,7 @@ import {
   parseSettings,
 } from "./lifecycle-settings.js";
 import type { JournalEvent } from "./journal.js";
+import { parseReport } from "./report.js";
 import type { HomeReport, ReportHold, ReportQueued, ReportTask } from "./report.js";
 import { emptySchedules } from "./schedules.js";
 import type { Series } from "./schedules.js";
@@ -881,7 +882,7 @@ describe("an agent whose task has a decision not live yet", () => {
   const topicOf = { d: "hi 2026-01-01T00:00:00Z", other: "hi 2026-01-01T00:00:00Z" };
   const notLive: [string, Partial<ReportHold>][] = [
     ["dated, not due", { hold_bucket: "dated", hold_until: "2026-12-30" }],
-    ["dated, no date", { hold_bucket: "dated" }],
+    ["dated, no date", { hold_bucket: "dated", unreadable: "沒有 hold_until" }],
     ["blocked on visible work", { hold_bucket: "blocked", unresolved_blocker_ids: ["other"] }],
     ["blocked on unseen work", { hold_bucket: "blocked", unresolved_blocker_ids: ["ghost"] }],
     ["unreadable bucket", { hold_bucket: "unknown", unreadable: '"snoozed"' }],
@@ -913,7 +914,10 @@ describe("an agent whose task has a decision not live yet", () => {
         report: report({
           tasks: [task("d", "parked"), task("u", "working", { unstarted: true })],
           topics: { ...topicOf, u: "hi 2026-01-01T00:00:00Z" },
-          holds: [hold("d", { hold_bucket: "dated" }), hold("u", { hold_bucket: "dated" })],
+          holds: [
+            hold("d", { hold_bucket: "dated", hold_until: "2026-12-30" }),
+            hold("u", { hold_bucket: "dated", hold_until: "2026-12-30" }),
+          ],
         }),
       }),
     ];
@@ -930,6 +934,50 @@ describe("an agent whose task has a decision not live yet", () => {
     const { evaluation, view } = lookAt(homes, first.store, NOW);
     expect(view.holds.find((entry) => entry.task === "d")?.live).toBe(true);
     expect(stateOf(evaluation.cards, "agent\tmain\td")).toBe("A10");
+  });
+
+  /** The holds a home's report gives the board after reading them, as `hold_until` was sent. */
+  function readHolds(sent: Record<string, unknown>[]): ReportHold[] {
+    const ledger = {
+      status: "absent",
+      to_offset: 0,
+      to_prefix_sha256: "-",
+      more: false,
+      lines: [],
+    };
+    const parsed = parseReport(JSON.stringify({ schema: 1, ledger, holds: sent }));
+    if (parsed.kind !== "ok") throw new Error(`report not read: ${parsed.kind}`);
+    return parsed.report.holds;
+  }
+
+  it.each([
+    ["missing", {}, "沒有 hold_until"],
+    ["null", { hold_until: null }, "沒有 hold_until"],
+    ["a month that is not one", { hold_until: "2026-13-01" }, 'hold_until: "2026-13-01"'],
+    ["words", { hold_until: "someday" }, 'hold_until: "someday"'],
+  ])(
+    "puts a dated decision whose date it cannot read (%s) in D9, reminded",
+    (_name, until, shown) => {
+      const holds = readHolds([{ id: "d", hold_bucket: "dated", ...until }]);
+      const { evaluation, view } = look(done(holds));
+      expect(stateOf(evaluation.cards, "hold\tmain\td")).toBe("D9");
+      expect(LIFECYCLE.D9).toEqual({ owner: "aggregator", deadline: "D9" });
+      expect(evaluation.memory.clocks["hold\tmain\td"]?.state).toBe("D9");
+      expect(evaluation.nudge?.text).toContain("main/d（讀不懂的待決事項，滿 1 天交給使用者）");
+      expect(view.holds[0]?.deferred_reason).toBe(`讀不懂的日期：${shown}`);
+      expect(stateOf(evaluation.cards, "agent\tmain\td")).toBe("A10");
+    },
+  );
+
+  it("keeps a decision with a real date in D3 until the date, then live, its agent A7", () => {
+    const holds = readHolds([{ id: "d", hold_bucket: "dated", hold_until: "2026-11-28" }]);
+    const before = lookAt(done(holds), emptyLifecycle(), NOW);
+    expect(stateOf(before.evaluation.cards, "hold\tmain\td")).toBe("D3");
+    expect(stateOf(before.evaluation.cards, "agent\tmain\td")).toBe("A10");
+    expect(before.evaluation.nudge).toBeNull();
+    const due = lookAt(done(holds), before.store, Date.parse("2026-11-28T00:00:00Z"));
+    expect(stateOf(due.evaluation.cards, "hold\tmain\td")).toBe("D1");
+    expect(stateOf(due.evaluation.cards, "agent\tmain\td")).toBe("A7");
   });
 
   it("is still waiting on the captain (A7) when a decision of its task is live", () => {

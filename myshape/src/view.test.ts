@@ -690,7 +690,7 @@ describe("holds and questions", () => {
                 hold("high-deferred", { hold_bucket: "dated", hold_until: "2026-12-01" }),
                 hold("aged", { hold_bucket: "aged" }),
                 hold("blocked", { hold_bucket: "blocked", unresolved_blocker_ids: ["x", "y"] }),
-                hold("undated", { hold_bucket: "dated" }),
+                hold("undated", { hold_bucket: "dated", unreadable: "沒有 hold_until" }),
                 hold("archived"),
               ],
               status_decisions: [
@@ -745,6 +745,7 @@ describe("holds and questions", () => {
       hold_until: null,
       note: null,
       bucket: "live",
+      unreadable: null,
       blockers: [],
       topic: "hi",
       stale: false,
@@ -767,7 +768,10 @@ describe("holds and questions", () => {
       note: "已放超過 14 天",
     });
     expect(byTask["blocked"]?.deferred_reason).toBe("等 x、y 完成");
-    expect(byTask["undated"]?.deferred_reason).toBe("延到 之後");
+    expect(byTask["undated"]).toMatchObject({
+      deferred_reason: "讀不懂的日期：沒有 hold_until",
+      unreadable: "沒有 hold_until",
+    });
     expect(view.questions).toEqual([
       { home: "main", task: "worker", key: "k", summary: "which API?", topic: "hi" },
       { home: "main", task: "stranger", key: "", summary: "?", topic: null },

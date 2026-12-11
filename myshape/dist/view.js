@@ -86,7 +86,9 @@ function deferredReason(hold) {
         case "aged":
             return "已放超過 14 天";
         case "dated":
-            return `延到 ${hold.hold_until === null ? "之後" : hold.hold_until}`;
+            return hold.unreadable === undefined
+                ? `延到 ${hold.hold_until ?? ""}`
+                : `讀不懂的日期：${hold.unreadable}`;
         case "blocked":
             return `等 ${hold.unresolved_blocker_ids.join("、")} 完成`;
         case "unknown":
@@ -308,6 +310,7 @@ function holdsOf(home, stale, placer, nowMs) {
                 ...holdTiming(hold, nowMs),
                 hold_until: hold.hold_until,
                 bucket: hold.hold_bucket,
+                unreadable: hold.unreadable ?? null,
                 blockers: [...hold.unresolved_blocker_ids],
                 topic: placement.topic,
                 stale,

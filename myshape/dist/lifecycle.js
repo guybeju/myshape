@@ -178,7 +178,7 @@ const HOLD_RULES = [
     ["D6", answerGoing],
     ["D7", ({ sent }) => sent !== null && ANSWER_FAILED.has(sent)],
     ["D8", ({ sent }) => sent === "delivered"],
-    ["D9", ({ hold }) => hold.bucket === "unknown"],
+    ["D9", ({ hold }) => hold.unreadable !== null],
     ["D4", ({ hold, visible }) => hold.bucket === "blocked" && visible()],
     ["D5", ({ hold }) => hold.bucket === "blocked"],
     ["D3", ({ hold }) => !hold.live],
