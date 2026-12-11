@@ -2,6 +2,7 @@
 // section 4), parsed and checked once where it enters the service.
 import { isRecord, stringField, stringRecord, textField } from "./files.js";
 import { isValidItemId } from "./todos.js";
+import { parseMachines } from "./machines.js";
 import { parseMetrics } from "./metrics.js";
 export const REPORT_SCHEMA = 1;
 const ON_ANSWER = ["close", "release"];
@@ -239,6 +240,7 @@ export function parseReport(stdout) {
             closed_holds: records(raw["closed_holds"]).map(parseClosedHold).filter(present),
             closed_cursor: parseClosedCursor(raw["closed_cursor"]),
             metrics: parseMetrics(raw["metrics"]),
+            machines: parseMachines(raw["machines"]),
         },
     };
 }

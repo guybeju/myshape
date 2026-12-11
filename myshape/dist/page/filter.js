@@ -1,7 +1,7 @@
 import { snoozeKey } from "./snooze.js";
 export const NO_FILTER = { any: [], none: [], untagged: false, text: "", view: null };
 const PREFIX = "#/f/";
-export const TABS = ["wait", "queue", "schedules", "activity", "more"];
+export const TABS = ["wait", "queue", "schedules", "activity", "machines", "more"];
 /** The fragment's keys that belong to the filter; `tab` is the only other one. */
 const FILTER_KEYS = ["any", "none", "untagged", "text", "view"];
 export function isActive(filter) {

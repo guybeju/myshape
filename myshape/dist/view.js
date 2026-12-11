@@ -1,8 +1,10 @@
+import { MAIN_HOME } from "./journal.js";
 import { orNull } from "./files.js";
 import { QUEUES, resolveTopicId } from "./topics.js";
 import { itemTopic } from "./todos.js";
 import { emptyLifecycle, evaluate } from "./lifecycle.js";
 import { TURN_ORDER } from "./lifecycle-settings.js";
+import { machinesView, NO_MACHINES } from "./machines.js";
 import { boardMetrics } from "./metrics.js";
 /** How old a home's last good read may be and still count as current. */
 function staleLimit(home, staleMs) {
@@ -645,6 +647,7 @@ function baseView(input) {
             id: home.id,
             metrics: home.report === null ? null : home.report.metrics,
         })), input.nowMs),
+        machines: machinesView(NO_MACHINES, [], []),
         summaries: input.summaries
             .map((summary) => ({
             ...summary,
@@ -680,6 +683,9 @@ function baseView(input) {
     });
     view.holds = ranked.toSorted(holdOrder(view)).map((entry) => entry.view);
     view.todos = todoViews(input, view);
+    view.machines = machinesView(input.homes.find((home) => home.id === MAIN_HOME)?.report?.machines ?? NO_MACHINES, input.homes.map((home) => home.id), view.agents
+        .filter((agent) => !agent.finished)
+        .map((agent) => ({ home: agent.home, task: agent.task, topic: agent.topic })));
     return view;
 }
 /**

@@ -15,6 +15,8 @@ import {
   placeTask,
 } from "./view.js";
 import type { HomeSnapshot, ViewInput } from "./view.js";
+import { NO_MACHINES, parseMachines } from "./machines.js";
+import type { Machines } from "./machines.js";
 import { NO_METRICS, parseMetrics } from "./metrics.js";
 import type { Metrics } from "./metrics.js";
 
@@ -73,6 +75,7 @@ function report(extra: Partial<HomeReport> = {}): HomeReport {
     closed_holds: [],
     closed_cursor: null,
     metrics: NO_METRICS,
+    machines: NO_MACHINES,
     ...extra,
   };
 }
@@ -1577,6 +1580,54 @@ describe("status metrics", () => {
     const plain = evaluateBoard(input({ homes: homes(NO_METRICS) }));
     const shown = evaluateBoard(input({ homes: homes(alarming) }));
     expect({ ...shown.view, metrics: [] }).toEqual(plain.view);
+    expect(shown.evaluation).toEqual(plain.evaluation);
+  });
+});
+
+describe("machines", () => {
+  const machines = parseMachines({
+    v: 1,
+    machines: [
+      { id: "PC-1", label: "本 PC", homes: ["main", "sm1"] },
+      {
+        id: "PC-2",
+        label: "far",
+        homes: ["far1"],
+        resources: { work: { items: [{ home: "far1", task: "x" }] } },
+      },
+    ],
+  });
+  const working = {
+    id: "w",
+    kind: "ship",
+    state: "working",
+    source: "",
+    detail: "",
+    unstarted: false,
+  };
+  const homes = (main: Machines, sm1: Machines): HomeSnapshot[] => [
+    home("main", {
+      report: report({ tasks: [working], topics: { w: tag("n2") }, machines: main }),
+    }),
+    home("sm1", { report: report({ machines: sm1 }) }),
+  ];
+
+  it("come from the main home's report only, with the board's running work on its machine's card", () => {
+    const view = buildView(input({ homes: homes(machines, NO_MACHINES) })).machines;
+    expect(view.machines.map((entry) => entry.id)).toEqual(["PC-1", "PC-2"]);
+    expect(view.machines[0]?.work_lines).toEqual([
+      { home: "main", task: "w", topic: "n2", read: true },
+    ]);
+    expect(view.machines[1]?.work_lines).toEqual([
+      { home: "far1", task: "x", topic: null, read: false },
+    ]);
+    expect(buildView(input({ homes: homes(NO_MACHINES, machines) })).machines.machines).toEqual([]);
+  });
+
+  it("change nothing else the board shows or decides", () => {
+    const plain = evaluateBoard(input({ homes: homes(NO_MACHINES, NO_MACHINES) }));
+    const shown = evaluateBoard(input({ homes: homes(machines, NO_MACHINES) }));
+    expect({ ...shown.view, machines: plain.view.machines }).toEqual(plain.view);
     expect(shown.evaluation).toEqual(plain.evaluation);
   });
 });

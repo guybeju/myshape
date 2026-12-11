@@ -38,6 +38,7 @@ function board(): View {
     aggregator: { confirm: [] },
     schedules: { series: [] },
     hashtags: { views: [{ id: "w", name: "工作", order: "newest" }], topics: {}, hashtags: [] },
+    machines: { problem: null, note: "", stale_after_s: 120, dropped: [], machines: [] },
   } as unknown as View;
 }
 
@@ -62,7 +63,7 @@ describe("the home page's tabs", () => {
     vi.unstubAllGlobals();
   });
 
-  it("are 待辦, 佇列, 排程, 動態 and 更多, in that order, with 佇列 and 排程 tabs like the others", () => {
+  it("are 待辦, 佇列, 排程, 動態, 機器 and 更多, in that order, with 佇列 and 排程 tabs like the others", () => {
     const buttons = elements(tabBar(page("priority"), board(), {} as Actions)).filter(
       (element) => element.tagName === "button",
     );
@@ -71,9 +72,10 @@ describe("the home page's tabs", () => {
       ["queue", "佇列"],
       ["schedules", "排程"],
       ["activity", "動態"],
+      ["machines", "機器"],
       ["more", "更多"],
     ]);
-    expect(buttons.map((button) => button.className)).toEqual(["", "on", "", "", ""]);
+    expect(buttons.map((button) => button.className)).toEqual(["", "on", "", "", "", ""]);
   });
 
   /** Each tab button's marks: its tab, the mark's class and text. */

@@ -10,7 +10,7 @@ import { currentTopic } from "./state.js";
 import { snoozeEnded } from "./snooze.js";
 import { indexAt, listenForTouchDrag } from "./touch.js";
 const POLL_MS = 5000;
-/** How often 用量 is redrawn so its times stay current. */
+/** How often 用量 and 機器 are redrawn so their times and 問不到 stay current. */
 const USAGE_REDRAW_MS = 30_000;
 const TOAST_MS = 6000;
 const app = document.getElementById("app");
@@ -311,8 +311,12 @@ window.setInterval(() => {
         render();
 }, POLL_MS);
 window.setInterval(() => {
-    // 用量 writes its times relative to now; nothing the board sends changes them.
-    if (document.hidden || currentTopic() !== null || (page.view?.metrics.length ?? 0) === 0)
+    // 用量 and 機器 write their times relative to now, and a machine's reading
+    // turns 問不到 by the page's clock; nothing the board sends changes them.
+    const view = page.view;
+    if (document.hidden || currentTopic() !== null || view === null)
+        return;
+    if (view.metrics.length === 0 && view.machines.machines.length === 0)
         return;
     render();
 }, USAGE_REDRAW_MS);

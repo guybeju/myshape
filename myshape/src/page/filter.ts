@@ -26,9 +26,9 @@ export const NO_FILTER: Filter = { any: [], none: [], untagged: false, text: "",
 const PREFIX = "#/f/";
 
 /** The home page's five parts: 待辦, 佇列, 排程, 動態 and 更多. */
-export type Tab = "wait" | "queue" | "schedules" | "activity" | "more";
+export type Tab = "wait" | "queue" | "schedules" | "activity" | "machines" | "more";
 
-export const TABS: readonly Tab[] = ["wait", "queue", "schedules", "activity", "more"];
+export const TABS: readonly Tab[] = ["wait", "queue", "schedules", "activity", "machines", "more"];
 
 /** The fragment's keys that belong to the filter; `tab` is the only other one. */
 const FILTER_KEYS = ["any", "none", "untagged", "text", "view"];
