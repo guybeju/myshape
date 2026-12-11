@@ -16,6 +16,7 @@
 #   fm-board.sh feed <home> <ledger-offset> <prefix-sha256> [<closed-offset> <closed-sha256>]
 #   fm-board.sh topics <home> <task-id>...
 #   fm-board.sh deliver        (one action record on stdin)
+#   fm-board.sh machines-refresh   (started by a feed of main)
 #
 # The board itself is bin/myshape.sh; this command is what firstmate adds
 # around it. None of these subcommands needs the board service.
@@ -74,7 +75,9 @@
 #
 # feed and deliver are the two programs the board service runs (its feed and
 # action contracts), and topics is the feed's call for some tasks' tags only;
-# bin/fm-board-io-lib.sh holds them and says what each runs. The board sets
+# machines-refresh is the background fleet reading a feed of main starts for
+# the report's machines block; bin/fm-board-io-lib.sh holds them and says what
+# each runs. The board sets
 # MYSHAPE_HOME to its home, which they use as FM_HOME.
 #
 # --in-home runs tag, answers, or setup inside a LOCAL registered secondmate
@@ -92,7 +95,7 @@ SELF="$SCRIPT_DIR/fm-board.sh"
 TOPIC="$SCRIPT_DIR/myshape.sh"
 FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 case "${1:-}" in
-  feed | topics | deliver) FM_HOME=${MYSHAPE_HOME:-${FM_HOME:-}} ;;
+  feed | topics | deliver | machines-refresh) FM_HOME=${MYSHAPE_HOME:-${FM_HOME:-}} ;;
 esac
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 export FM_HOME
@@ -627,6 +630,7 @@ main() {
     feed) cmd_feed "$@" ;;
     topics) cmd_topics "$@" ;;
     deliver) cmd_deliver "$@" ;;
+    machines-refresh) cmd_machines_refresh "$@" ;;
     *) usage_error "不認得的子命令：$sub" ;;
   esac
 }

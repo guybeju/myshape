@@ -58,6 +58,11 @@ SH
 # of a stall.nudge, request id tb-w-n-…) are logged but never take a step meant
 # for the write under test. "Remote" home <id> is the local directory
 # $TB_REMOTES/<id>.
+#
+# bin/fm-fleet-capacity.sh is a stand-in too, so a feed of main never reads a
+# real host: it appends "fleet <argv>" to $TB_FLEET_LOG (when set) and prints
+# the file $TB_FLEET_PLAY names, or a fleet document with no routes. A first
+# line "sleepN" in that file waits N seconds before printing the rest.
 tb_make_fake_root() {
   local fake=$1 name
   fm_git_init_commit "$fake"
@@ -65,6 +70,23 @@ tb_make_fake_root() {
   ln -s "$ROOT"/bin/* "$fake/bin/"
   ln -s "$ROOT/myshape/dist" "$fake/myshape/dist"
   rm "$fake/bin/fm-on.sh" "$fake/bin/fm-inbox.sh" "$fake/bin/fm-send.sh" "$fake/bin/fm-captain-hold.sh"
+  rm "$fake/bin/fm-fleet-capacity.sh"
+  cat > "$fake/bin/fm-fleet-capacity.sh" <<'SH'
+#!/usr/bin/env bash
+set -u
+[ -z "${TB_FLEET_LOG:-}" ] || printf 'fleet %s\n' "$*" >> "$TB_FLEET_LOG"
+play=${TB_FLEET_PLAY:-}
+if [ -z "$play" ] || [ ! -f "$play" ]; then
+  printf '%s\n' '{"schema":"fm-fleet-capacity.v1","generated_epoch":0,"elapsed_s":0,"routes":[]}'
+  exit 0
+fi
+IFS= read -r first < "$play" || first=
+case "$first" in
+  sleep*) sleep "${first#sleep}"; tail -n +2 "$play" ;;
+  *) cat "$play" ;;
+esac
+SH
+  chmod +x "$fake/bin/fm-fleet-capacity.sh"
   cat > "$fake/bin/tb-fake-lib.sh" <<'SH'
 tb_fake() {  # <play key> <stdin> <argv...>
   local key=$1 input=$2 step code out play arg

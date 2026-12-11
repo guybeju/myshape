@@ -108,6 +108,13 @@ fork 補上的方法：把 `carry` 的這個修正移植過去，也就是 `bin/
   quota-axi 的其他輸出（例如 `remedyCommand`，裡面有路徑）不交出去。
   沒有 quota-axi、10 秒內沒回答、exit 不是 0 或 1（1 是每個 provider 都讀不到，報告照印）、輸出讀不懂時，`metrics` 只有一個 `unavailable` 的組 `claude`，說明寫原因；回報的其他部分照樣交出，exit code 不變。
   secondmate 的 home 不帶，也不跑 quota-axi：同機的和主 home 是同一組帳號，遠端的這一版不推。看板只給程式五個環境變數，所以 `QUOTA_AXI_CLAUDE_PROFILES` 到不了 quota-axi，看板上只有這台機器預設的那一個 Claude 帳號（[狀態數字](../../myshape/spec/status-metrics.markdown)「已知的限制」）。
+- 主 home 的回報加 `machines`（[contracts](../../myshape/spec/contracts.markdown) 第 4.2 節）：每台機器的資源，`bin/fm-board-io-lib.sh` 的 `fmb_machines_block`；做法與限制在該檔 `FMB_MACHINES_*` 那一段的註解。
+  來源是存在主 home `state/myshape/machines.json` 的上一次讀數；feed 從不等它。
+  讀數超過 60 秒、又沒有正在跑的一次時，feed 用 `setsid nice -n 19 fm-board.sh machines-refresh` 在背景讀一次 `fm-fleet-capacity.sh --json`（一次只跑一個、最多 90 秒，輸出接 `/dev/null`），所以看板停掉慢的 feed 不會停掉它，也不用等它。沒有 `setsid` 或 `flock` 的機器，feed 自己跑那一次。
+  每台機器一筆，欄位照另一場的機器回報（`fm-host-report.v1`）：這台機器（本機路線）的名稱是「本 PC」，`homes` 是主 home 和同機的 secondmate；其他機器用路線名稱，`homes` 是它的容量文件的 `home`。
+  一條路線讀不到時，那台機器留著上一次的數字，`state` 是 `unreachable`，`note` 寫白話的原因與要怎麼辦；沒有讀數時區塊沒有機器、`note` 說明第一次讀取已經開始。
+  手機：那台沒有手機清單檔就沒有 `phones`；清單過舊或讀不到是 `fault`，留著上一次的清單。
+  另一場的全隊回報（`fm-host-fleet.sh`）做好之後，來源換成它；區塊的形狀不變。
 
 彙整腳本 `fm-topic-board-read.sh` 的輸出（contracts 第 4 節的形狀）：
 
@@ -124,7 +131,7 @@ fork 補上的方法：把 `carry` 的這個修正移植過去，也就是 `bin/
 - `secondmates[]` 只在主 home 的輸出裡有，資料取自上游的 `fm-secondmate-registry-lib.sh` 逐行解析 `data/secondmates.md`。
 - 腳本自己設 `FM_CREW_STATE_NO_FORGE=1`。
 
-測試：`fm-board/test/stage-1-feed.sh`（每個欄位、和 `myshape/test/contract/report-main.json` 一樣的欄位結構、三種 home、exit 4、`test_a_missing_capability_is_exit_4` 的三種 home 缺封存 blocker 修正、`test_closed_decisions` 的游標與封存，`test_the_main_report_carries_this_machines_claude_usage` 等四個測 `metrics`）；彙整腳本的能力檢查不執行 snapshot、不寫 home：`stage-1-read.sh` 的 `test_a_snapshot_without_the_archive_fix_is_exit_4`。
+測試：`fm-board/test/stage-1-feed.sh`（每個欄位、和 `myshape/test/contract/report-main.json` 一樣的欄位結構、三種 home、exit 4、`test_a_missing_capability_is_exit_4` 的三種 home 缺封存 blocker 修正、`test_closed_decisions` 的游標與封存，`test_the_main_report_carries_this_machines_claude_usage` 等四個測 `metrics`，`test_the_main_report_carries_the_saved_machines_reading` 等五個測 `machines`）；彙整腳本的能力檢查不執行 snapshot、不寫 home：`stage-1-read.sh` 的 `test_a_snapshot_without_the_archive_fix_is_exit_4`。
 
 ### 3.2 `deliver`
 
