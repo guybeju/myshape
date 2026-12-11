@@ -993,6 +993,7 @@ describe("hands-on items", () => {
           high: item("hi", {
             state: "rejected",
             reason: "沒起來",
+            at: "2026-07-03T08:30:00Z",
             created_at: "2026-07-02T05:00:00Z",
           }),
           archived: item("gone"),
@@ -1017,6 +1018,7 @@ describe("hands-on items", () => {
       state: "rejected",
       reason: "沒起來",
       created_at: "2026-07-02T05:00:00Z",
+      updated_at: "2026-07-03T08:30:00Z",
     });
   });
 
