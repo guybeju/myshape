@@ -319,6 +319,9 @@ order new work is handed out in (`dispatch-order.ts`), and then:
   - on `schedule.missed`, a `soft-rt` occurrence is made up once (unless the
     notice has expired); a `hard-rt` or `none` one gets a `report` summary
     saying it was missed, filed under the topic;
+  - `schedule.untaken`, `schedule.timed_out` (the board ended an occurrence at
+    its closing time) and `schedule.ended` (a schedule passed its end date)
+    are logged and retired: nothing is made up or started for them;
   - an occurrence's tasks are named after it (`<schedule>-at-<UTC>-<n>`, a
     make-up `<schedule>-at-<UTC>-makeup-<n>`, the missed report's carrier
     `<schedule>-at-<UTC>-missed`, at most 64 characters, with a long schedule
