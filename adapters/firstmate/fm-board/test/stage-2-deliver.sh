@@ -550,6 +550,21 @@ test_unknown_notice_event_is_a_note() {
     "an unknown event that names the aggregator must still be delivered"
   assert_equals "$(line fm-inbox.sh 'note|--request-id|tb-w-s-mail-0600-20261126T2200Z-missed|-|' "$MAIN" "$missed")" \
     "$(cat "$TB_LOG")" "only todo.closed skips the note for the aggregator's own act"
+  # The clock's end notices: an occurrence ended by time, and a schedule past its end date.
+  local untaken='排程「週會」11-30（一）10:00 那一場沒有人接，時間到就結束了（議題 billing，這一場 weekly-sync:20261130T0200Z）（hard-rt）'
+  local ended='排程「週會」到 2026-12-31 為止，已經結束，之後不再響（議題 billing，排程 weekly-sync）'
+  fresh
+  assert_equals "$DELIVERED" \
+    "$(deliver "$(schedule_notice w-s-weekly-sync-20261130T0200Z-end schedule.untaken "$untaken" | jq -c '.occurrence.phase = "end"')")" \
+    "schedule.untaken must be delivered"
+  assert_equals "$(line fm-inbox.sh 'note|--request-id|tb-w-s-weekly-sync-20261130T0200Z-end|-|' "$MAIN" "$untaken")" \
+    "$(cat "$TB_LOG")" "schedule.untaken must be only a note under tb-<id>"
+  fresh
+  assert_equals "$DELIVERED" \
+    "$(deliver "$(schedule_notice w-s-weekly-sync-20261231T1600Z-ended schedule.ended "$ended" | jq -c 'del(.occurrence)')")" \
+    "schedule.ended must be delivered"
+  assert_equals "$(line fm-inbox.sh 'note|--request-id|tb-w-s-weekly-sync-20261231T1600Z-ended|-|' "$MAIN" "$ended")" \
+    "$(cat "$TB_LOG")" "schedule.ended must be only a note under tb-<id>"
   pass "a notice with an event this side does not know is its text as a note, under tb-<id>"
 }
 
