@@ -8,7 +8,7 @@ import { currentTopic, setAgentLabel } from "./state.js";
 const FAILURES_BEFORE_DOWN = 3;
 export class Polls {
     context;
-    navigation;
+    firstView;
     failures = 0;
     /** The code the board ran when this page first heard from it. */
     loadedCommit = null;
@@ -22,9 +22,9 @@ export class Polls {
      * view as it is.
      */
     newerFrom = 1;
-    constructor(context, navigation) {
+    constructor(context, firstView) {
         this.context = context;
-        this.navigation = navigation;
+        this.firstView = firstView;
     }
     /** Asks the board for what changed; returns whether the page was redrawn. */
     async poll() {
@@ -38,7 +38,8 @@ export class Polls {
      */
     async readState() {
         const { page, token } = this.context;
-        const topic = currentTopic() ?? "";
+        const open = currentTopic();
+        const topic = open === null ? "" : open;
         const version = page.view === null || page.updatesOf !== topic
             ? ""
             : `${page.view.boot_id}:${page.view.version}`;
@@ -118,6 +119,6 @@ export class Polls {
         }
         this.newerFrom = asked + 1;
         page.view = this.drawn.over(view, asked);
-        this.navigation.firstView(view);
+        this.firstView(view);
     }
 }

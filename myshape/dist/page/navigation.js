@@ -4,6 +4,11 @@
 import { tokenInHash } from "./api.js";
 import { NO_FILTER, filterHash, parseFilterHash, parseTab, viewFilter } from "./filter.js";
 import { currentTopic } from "./state.js";
+/** The filter the URL fragment names, or none. */
+export function urlFilter() {
+    const named = parseFilterHash(location.hash);
+    return named === null ? NO_FILTER : named;
+}
 function currentTopicHash() {
     return location.hash.startsWith("#/topic/") ? location.hash : null;
 }
@@ -54,7 +59,7 @@ export class Navigation {
         }
         page.panel = null;
         if (currentTopicHash() === null) {
-            page.filter = parseFilterHash(location.hash) ?? NO_FILTER;
+            page.filter = urlFilter();
             page.tab = parseTab(location.hash);
         }
         // The page opens at once; a topic page whose updates are not here yet

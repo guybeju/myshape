@@ -1106,6 +1106,31 @@ describe("what a change says and sends", () => {
   });
 });
 
+describe("a page that has not heard from the board yet", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("sends a move without drawing it, and takes the board's view once it comes", async () => {
+    const control = start(null);
+    control.actions.move("a", "later", { last: true });
+    expect(control.page.view).toBeNull();
+    await reply("topics/move", 200, { ok: true });
+    await state(board({ version: "2", queues: { high: [], normal: ["b"], later: ["a"] } }));
+    expect(control.page.view?.queues.later).toEqual(["a"]);
+    expect(toasts).toHaveLength(1);
+  });
+
+  it("keeps the page's own order and edits with no text", () => {
+    const control = start(null);
+    control.actions.setOrder("oldest");
+    control.actions.edit("name:a", true);
+    expect(control.page.order).toBe("oldest");
+    expect(control.page.drafts.get("name:a")).toBe("");
+    expect(sent).toEqual([]);
+  });
+});
+
 describe("the controls that change only the page", () => {
   afterEach(() => {
     vi.unstubAllGlobals();

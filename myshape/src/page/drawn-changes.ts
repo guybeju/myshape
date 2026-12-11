@@ -34,10 +34,9 @@ export class DrawnChanges {
 
   /** Draws `shows` over `view`, the page's view, until the board answers it. */
   show(view: View, shows: Shows): View {
-    const drawn = this.drawn ?? { board: view, changes: new Map() };
-    drawn.changes.set(shows, null);
-    this.drawn = drawn;
-    return this.shown(drawn);
+    if (this.drawn === null) this.drawn = { board: view, changes: new Map() };
+    this.drawn.changes.set(shows, null);
+    return this.shown(this.drawn);
   }
 
   /**

@@ -7,7 +7,6 @@ import type { Reply } from "./api.js";
 import type { PageContext } from "./context.js";
 import { DrawnChanges } from "./drawn-changes.js";
 import type { Shows } from "./drawn-changes.js";
-import type { Navigation } from "./navigation.js";
 import { currentTopic, setAgentLabel } from "./state.js";
 import type { View } from "./state.js";
 
@@ -30,7 +29,7 @@ export class Polls {
 
   constructor(
     private readonly context: PageContext,
-    private readonly navigation: Navigation,
+    private readonly firstView: (view: View) => void,
   ) {}
 
   /** Asks the board for what changed; returns whether the page was redrawn. */
@@ -45,7 +44,8 @@ export class Polls {
    */
   async readState(): Promise<boolean | null> {
     const { page, token } = this.context;
-    const topic = currentTopic() ?? "";
+    const open = currentTopic();
+    const topic = open === null ? "" : open;
     const version =
       page.view === null || page.updatesOf !== topic
         ? ""
@@ -126,6 +126,6 @@ export class Polls {
     }
     this.newerFrom = asked + 1;
     page.view = this.drawn.over(view, asked);
-    this.navigation.firstView(view);
+    this.firstView(view);
   }
 }

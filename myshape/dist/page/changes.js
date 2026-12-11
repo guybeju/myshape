@@ -122,8 +122,8 @@ export class Changes {
     /** Sends the draft at `key`; its box empties at once, and gets the text back if the board refuses it. */
     async sendDraft(path, body, key) {
         const { page, screen } = this.context;
-        const text = page.drafts.get(key) ?? "";
-        if (text.trim() === "")
+        const text = page.drafts.get(key);
+        if (text === undefined || text.trim() === "")
             return;
         page.drafts.delete(key);
         if ((await this.post(path, { ...body, text })) === null && !page.drafts.has(key)) {
@@ -133,7 +133,7 @@ export class Changes {
     }
     queueOf(topic) {
         const { page } = this.context;
-        return QUEUES.find((queue) => page.view?.queues[queue].includes(topic)) ?? null;
+        return QUEUES.find((queue) => page.view?.queues[queue].includes(topic));
     }
     /** Says what a move will and will not do, so nobody expects work to start or stop at once. */
     moveFeedback(from, to) {

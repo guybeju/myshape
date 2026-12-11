@@ -14,10 +14,10 @@ export class DrawnChanges {
     }
     /** Draws `shows` over `view`, the page's view, until the board answers it. */
     show(view, shows) {
-        const drawn = this.drawn ?? { board: view, changes: new Map() };
-        drawn.changes.set(shows, null);
-        this.drawn = drawn;
-        return this.shown(drawn);
+        if (this.drawn === null)
+            this.drawn = { board: view, changes: new Map() };
+        this.drawn.changes.set(shows, null);
+        return this.shown(this.drawn);
     }
     /**
      * The board answered the change `shows`, after the page sent `asks` state

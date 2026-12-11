@@ -143,8 +143,8 @@ export class Changes {
   /** Sends the draft at `key`; its box empties at once, and gets the text back if the board refuses it. */
   private async sendDraft(path: string, body: Record<string, unknown>, key: string): Promise<void> {
     const { page, screen } = this.context;
-    const text = page.drafts.get(key) ?? "";
-    if (text.trim() === "") return;
+    const text = page.drafts.get(key);
+    if (text === undefined || text.trim() === "") return;
     page.drafts.delete(key);
     if ((await this.post(path, { ...body, text })) === null && !page.drafts.has(key)) {
       page.drafts.set(key, text);
@@ -152,13 +152,13 @@ export class Changes {
     }
   }
 
-  private queueOf(topic: string): Queue | null {
+  private queueOf(topic: string): Queue | undefined {
     const { page } = this.context;
-    return QUEUES.find((queue) => page.view?.queues[queue].includes(topic)) ?? null;
+    return QUEUES.find((queue) => page.view?.queues[queue].includes(topic));
   }
 
   /** Says what a move will and will not do, so nobody expects work to start or stop at once. */
-  private moveFeedback(from: Queue | null, to: Queue): void {
+  private moveFeedback(from: Queue | undefined, to: Queue): void {
     const { screen } = this.context;
     if (from === "later" && to !== "later") {
       screen.toast(

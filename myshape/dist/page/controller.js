@@ -1,6 +1,6 @@
 import { Changes } from "./changes.js";
-import { NO_FILTER, parseFilterHash, parseTab } from "./filter.js";
-import { Navigation } from "./navigation.js";
+import { parseTab } from "./filter.js";
+import { Navigation, urlFilter } from "./navigation.js";
 import { PageControls } from "./page-controls.js";
 import { Polls } from "./polling.js";
 import { ORDER_KEY, parseOrder } from "./sort.js";
@@ -26,7 +26,7 @@ function newPage(token) {
         editing: new Set(),
         panel: null,
         notice: null,
-        filter: parseFilterHash(location.hash) ?? NO_FILTER,
+        filter: urlFilter(),
         tab: parseTab(location.hash),
         segment: "high",
         order: storedOrder(),
@@ -70,7 +70,7 @@ function pageActions({ navigation, controls, changes, steps }) {
 export function createController(token, screen) {
     const context = { page: newPage(token), screen, token };
     const navigation = new Navigation(context, () => void polls.poll());
-    const polls = new Polls(context, navigation);
+    const polls = new Polls(context, (view) => navigation.firstView(view));
     const changes = new Changes(context, polls);
     const steps = new TwoSteps(context, polls, changes);
     const controls = new PageControls(context);
