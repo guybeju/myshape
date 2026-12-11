@@ -266,7 +266,7 @@ function holdsByTask(holds) {
 function agentCards(view) {
     const holds = holdsByTask(view.holds);
     return view.agents.flatMap((agent) => {
-        const state = agentState(agent, holds.get(`${agent.home}\t${agent.task}`) ?? "none");
+        const state = agentState(agent, holds.get(`${agent.home}\t${agent.task}`));
         const sig = JSON.stringify([agent.state, agent.detail, agent.updated_at]);
         const parts = {
             home: agent.home,

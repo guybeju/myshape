@@ -445,11 +445,11 @@ const AGENT_STATES = new Map<string, CardState>([
   ["done", "A5"],
 ]);
 
-/** The open decisions of an agent's task: none, only ones not live yet, or a live one. */
-type AgentHolds = "none" | "waiting" | "live";
+/** The open decisions of an agent's task: only ones not live yet, or a live one. */
+type AgentHolds = "waiting" | "live";
 
 /** An agent's state, first match wins (spec/lifecycle.markdown, agent). */
-function agentState(agent: AgentView, holds: AgentHolds): CardState {
+function agentState(agent: AgentView, holds: AgentHolds | undefined): CardState {
   if (agent.finished) return "A9";
   if (agent.stale) return "A8";
   if (holds === "live") return "A7";
@@ -471,7 +471,7 @@ function holdsByTask(holds: HoldView[]): Map<string, AgentHolds> {
 function agentCards(view: BoardView): Card[] {
   const holds = holdsByTask(view.holds);
   return view.agents.flatMap((agent) => {
-    const state = agentState(agent, holds.get(`${agent.home}\t${agent.task}`) ?? "none");
+    const state = agentState(agent, holds.get(`${agent.home}\t${agent.task}`));
     const sig = JSON.stringify([agent.state, agent.detail, agent.updated_at]);
     const parts = {
       home: agent.home,
