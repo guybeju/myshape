@@ -97,4 +97,24 @@ describe("a topic page's schedule", () => {
     expect(textOf(shown)).not.toContain("為止");
     expect(buttons(shown)).not.toContain("清除結束日期");
   });
+
+  it("offers a schedule only to a topic in 暫緩 that has none", () => {
+    const without = (topic: { queue?: string; status?: string }, open: string[] = []) => {
+      const view: View = structuredClone(base);
+      view.schedules.series = [];
+      Object.assign(view.topics[id] ?? {}, topic);
+      const page = { view, drafts: new Map(), open: new Set(open), filter: NO_FILTER };
+      const actions = { send: vi.fn(), draft: vi.fn(), toggle: vi.fn() } as unknown as Actions;
+      return topicSchedule(page as unknown as Page, view, actions, id) as unknown as FakeElement;
+    };
+    expect(textOf(without({ queue: "normal", status: "active" }))).toContain(
+      "要加排程，先把議題移到「暫緩」",
+    );
+    expect(without({ queue: "later", status: "archived" })).toBeNull();
+    expect(buttons(without({ queue: "later", status: "active" }))).toEqual(["加排程…"]);
+    const form = without({ queue: "later", status: "active" }, [`schedule-form:${id}`]);
+    expect(buttons(form)).toContain("建立排程");
+    const view: View = structuredClone(base);
+    expect(topicSchedule({} as Page, view, {} as Actions, "no-such-topic")).toBeNull();
+  });
 });

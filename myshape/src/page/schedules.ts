@@ -224,15 +224,21 @@ interface FormHints {
 
 /** The form's placeholders: what each field is now, or what a new schedule would take. */
 export function formHints(card: ScheduleCard | undefined, settings: Settings): FormHints {
-  const tz = card?.tz ?? settings.default_tz ?? "這台機器的時區";
+  const fields = card ?? newFields(settings);
   return {
     at: card === undefined ? "時間 HH:MM，例如 10:00" : `時間（現在 ${card.at}）`,
-    tz: `時區（${tz}）`,
-    lead: `提前幾分鐘（${card?.lead ?? settings.lead_min}）`,
-    duration: `時段長度（${card?.duration ?? settings.duration_min} 分）`,
-    until: `最後一天 YYYY-MM-DD（${card?.until ?? "沒有"}）`,
+    tz: `時區（${fields.tz}）`,
+    lead: `提前幾分鐘（${fields.lead}）`,
+    duration: `時段長度（${fields.duration} 分）`,
+    until: `最後一天 YYYY-MM-DD（${fields.until ?? "沒有"}）`,
     save: card === undefined ? "建立排程" : "儲存",
   };
+}
+
+/** What a new schedule's fields take when left empty. */
+function newFields(settings: Settings): Pick<ScheduleCard, "tz" | "lead" | "duration" | "until"> {
+  const tz = settings.default_tz ?? "這台機器的時區";
+  return { tz, lead: settings.lead_min, duration: settings.duration_min, until: null };
 }
 
 // ---------------------------------------------------------------- the settings panel and buttons
@@ -241,22 +247,18 @@ const BOOLEAN_WORDS: Partial<Record<keyof Settings, readonly [string, string]>> 
   aggregator_needs_enable: ["要", "不用"],
   captain_locks_by_default: ["上鎖", "不鎖"],
 };
-const MISSED_WORDS: Record<string, string> = {
-  notice: "送一則「錯過」",
-  due: "補送晚了的「到了」",
-  record: "只記錄",
+const CHOICE_WORDS: Partial<Record<keyof Settings, Record<string, string>>> = {
+  missed: { notice: "送一則「錯過」", due: "補送晚了的「到了」", record: "只記錄" },
+  end_notice: { notice: "送一則通知", record: "只記錄" },
 };
-const END_NOTICE_WORDS: Record<string, string> = {
-  notice: "送一則通知",
-  record: "只記錄",
+const UNITS: Partial<Record<keyof Settings, string>> = {
+  lead_min: "分",
+  duration_min: "分",
+  max_open_min: "分",
+  late_after_min: "分",
+  first_bell_min_ahead: "分",
+  keep_runs: "場",
 };
-const MINUTE_SETTINGS: ReadonlySet<keyof Settings> = new Set<keyof Settings>([
-  "lead_min",
-  "duration_min",
-  "max_open_min",
-  "late_after_min",
-  "first_bell_min_ahead",
-]);
 
 /** A setting's value in the panel's words. */
 export function settingWords<K extends keyof Settings>(name: K, value: Settings[K]): string {
@@ -265,10 +267,10 @@ export function settingWords<K extends keyof Settings>(name: K, value: Settings[
     return value ? yes : no;
   }
   if (value === null) return "這台機器的時區";
-  if (name === "missed") return MISSED_WORDS[String(value)] ?? String(value);
-  if (name === "end_notice") return END_NOTICE_WORDS[String(value)] ?? String(value);
-  if (name === "keep_runs") return `${value} 場`;
-  return MINUTE_SETTINGS.has(name) ? `${value} 分` : String(value);
+  const choices = CHOICE_WORDS[name];
+  if (choices !== undefined) return choices[String(value)] ?? String(value);
+  const unit = UNITS[name];
+  return unit === undefined ? String(value) : `${value} ${unit}`;
 }
 
 /** The lock button's words: what pressing it does, and what holds now. */

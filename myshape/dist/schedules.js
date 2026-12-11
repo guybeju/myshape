@@ -632,11 +632,15 @@ function createProblem(store, env, input) {
 /** Whether `input` asks for what `series` already is. */
 function sameSchedule(series, rule, input) {
     return (series.rule === formatRule(rule) &&
-        series.tz === (input.tz ?? series.tz) &&
-        (input.duration === undefined || series.duration_min === input.duration) &&
-        (input.lead === undefined || series.lead_min === input.lead) &&
-        (input.rt === undefined || series.rt === input.rt) &&
-        (input.until === undefined || (series.until ?? null) === input.until));
+        unchangedBy(input.tz, series.tz) &&
+        unchangedBy(input.duration, series.duration_min) &&
+        unchangedBy(input.lead, series.lead_min) &&
+        unchangedBy(input.rt, series.rt) &&
+        unchangedBy(input.until, series.until ?? null));
+}
+/** Whether a part the input may leave out stays as it is: not given, or given the same. */
+function unchangedBy(given, current) {
+    return given === undefined || given === current;
 }
 /**
  * Puts a schedule on a topic in 暫緩. A topic has at most one schedule; the
@@ -735,25 +739,38 @@ export function editSchedule(store, env, input) {
     const rule = ruleFrom(input, ruleOf(series));
     if (sameSchedule(series, rule, input))
         return unchanged(store, `ok ${topicOf(env, series)} 排程沒有變`);
-    const gate = gateProblem(store, env, series, {});
+    const change = { id, series, updated: edited(series, rule, input), rule, input };
+    return editRefusal(store, env, change) ?? commitEdit(store, env, change);
+}
+/** Whether an edit switches an ended schedule on again: its end date no longer passed. */
+function reopens(change, nowMs) {
+    return change.series.state === "ended" && !isPastEnd(change.updated, nowMs);
+}
+/** Why an edit is refused, as the reply, or null when it may go ahead. */
+function editRefusal(store, env, change) {
+    const gate = gateProblem(store, env, change.series, {});
     if (gate !== null)
         return refused(gate);
-    const updated = edited(series, rule, input);
-    const late = untilProblem(input, updated, env.nowMs);
+    const late = untilProblem(change.input, change.updated, env.nowMs);
     if (late !== null)
         return usage(late);
-    const overlap = overlapProblem(rule, effective(updated, store.settings));
+    const overlap = overlapProblem(change.rule, effective(change.updated, store.settings));
     if (overlap !== null)
         return refused(overlap);
-    const reopens = series.state === "ended" && !isPastEnd(updated, env.nowMs);
-    const blocked = reopens ? resumeProblem(store, env, series) : null;
-    if (blocked !== null)
-        return refused(blocked);
+    if (!reopens(change, env.nowMs))
+        return null;
+    const blocked = resumeProblem(store, env, change.series);
+    return blocked === null ? null : refused(blocked);
+}
+function commitEdit(store, env, change) {
+    const { id, series, updated, rule } = change;
+    const again = reopens(change, env.nowMs);
     const next = clone(store);
-    next.series[id] = reopens ? reopened(updated, env.nowMs) : updated;
+    next.series[id] = again ? reopened(updated, env.nowMs) : updated;
     dropStaleSkips(next, id);
     const held = isRetime(series, updated) ? retimed(next, id, env) : 0;
-    const what = `${describeRule(rule)}（${updated.tz}）${untilWords(updated)}${reopens ? "，排程重新開始" : ""}`;
+    const what = `${describeRule(rule)}（${updated.tz}）${untilWords(updated)}` +
+        (again ? "，排程重新開始" : "");
     const tail = earliestLine(next, id, env, held);
     const topic = topicOf(env, series);
     return capped(store, env, changed(next, `ok ${topic} 排程已改：${what}，${tail}`, [
@@ -797,6 +814,10 @@ function retimed(next, id, env) {
 function isRetime(before, after) {
     return before.rule !== after.rule || before.tz !== after.tz || before.lead_min !== after.lead_min;
 }
+const PAUSE_WORDS = {
+    pause: { state: "paused", word: "暫停", already: "暫停了", kind: "schedule.paused" },
+    resume: { state: "on", word: "恢復", already: "開著", kind: "schedule.resumed" },
+};
 /** Pauses or resumes one schedule. An open occurrence stays open: it ends at its closes_by. */
 export function setPaused(store, env, raw, paused) {
     const schedule = scheduleOn(store, env, raw);
@@ -804,12 +825,11 @@ export function setPaused(store, env, raw, paused) {
         return schedule;
     const { id, series } = schedule;
     const topic = topicOf(env, series);
-    const state = paused ? "paused" : "on";
-    const word = paused ? "暫停" : "恢復";
+    const { state, word, already, kind } = paused ? PAUSE_WORDS.pause : PAUSE_WORDS.resume;
     if (series.state === "ended")
         return endedReply(store, series, topic, paused);
     if (series.state === state)
-        return unchanged(store, `ok ${topic} 排程本來就${paused ? "暫停了" : "開著"}`);
+        return unchanged(store, `ok ${topic} 排程本來就${already}`);
     const blocked = pauseProblem(store, env, series, paused);
     if (blocked !== null)
         return refused(blocked);
@@ -818,7 +838,7 @@ export function setPaused(store, env, raw, paused) {
     if (!paused)
         restartCount(next.series[id], env.nowMs);
     return capped(store, env, changed(next, `ok ${topic} 排程已${word}`, [
-        record(paused ? "schedule.paused" : "schedule.resumed", store, next, id, `排程「${series.title}」已${word}${suffix(env)}`, topic),
+        record(kind, store, next, id, `排程「${series.title}」已${word}${suffix(env)}`, topic),
     ]));
 }
 /**
@@ -1132,6 +1152,29 @@ function nextSettings(current, changes) {
     }
     return settings;
 }
+/** The first schedule the settings would let have two occurrences open at once, said, or null. */
+function settingsOverlap(store, settings) {
+    for (const series of Object.values(store.series)) {
+        const overlap = overlapProblem(ruleOf(series), effective(series, settings));
+        if (overlap !== null)
+            return `排程「${series.title}」${overlap}`;
+    }
+    return null;
+}
+/**
+ * Puts new settings into `next`: each schedule keeps only its last
+ * keep_runs, and turning off the enable step starts the waiting ones now.
+ */
+function applySettings(next, settings, nowMs) {
+    const before = next.settings;
+    next.settings = settings;
+    for (const [id, entries] of Object.entries(next.recent))
+        next.recent[id] = entries.slice(-settings.keep_runs);
+    if (before.aggregator_needs_enable && !settings.aggregator_needs_enable)
+        for (const series of Object.values(next.series))
+            if (isNew(series))
+                restartCount(series, nowMs);
+}
 /** Changes the captain's settings. Every schedule must still never have two occurrences open at once. */
 export function updateSettings(store, env, changes) {
     const settings = nextSettings(store.settings, changes);
@@ -1140,19 +1183,11 @@ export function updateSettings(store, env, changes) {
     const changedNames = Object.keys(SETTING_LABEL).filter((name) => settings[name] !== store.settings[name]);
     if (changedNames.length === 0)
         return unchanged(store, "ok 排程設定沒有變");
-    for (const series of Object.values(store.series)) {
-        const overlap = overlapProblem(ruleOf(series), effective(series, settings));
-        if (overlap !== null)
-            return refused(`排程「${series.title}」${overlap}`);
-    }
+    const overlap = settingsOverlap(store, settings);
+    if (overlap !== null)
+        return refused(overlap);
     const next = clone(store);
-    next.settings = settings;
-    for (const [id, entries] of Object.entries(next.recent))
-        next.recent[id] = entries.slice(-settings.keep_runs);
-    if (store.settings.aggregator_needs_enable && !settings.aggregator_needs_enable)
-        for (const series of Object.values(next.series))
-            if (isNew(series))
-                restartCount(series, env.nowMs);
+    applySettings(next, settings, env.nowMs);
     const said = changedNames
         .map((name) => `${SETTING_LABEL[name]} ${String(store.settings[name])} → ${String(settings[name])}`)
         .join("；");
