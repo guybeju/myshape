@@ -872,6 +872,121 @@ describe("an agent read that comes and goes", () => {
   });
 });
 
+describe("an agent whose task has a decision not live yet", () => {
+  const topicOf = { d: "hi 2026-01-01T00:00:00Z", other: "hi 2026-01-01T00:00:00Z" };
+  const notLive: [string, Partial<ReportHold>][] = [
+    ["dated, not due", { hold_bucket: "dated", hold_until: "2026-12-30" }],
+    ["dated, no date", { hold_bucket: "dated" }],
+    ["blocked on visible work", { hold_bucket: "blocked", unresolved_blocker_ids: ["other"] }],
+    ["blocked on unseen work", { hold_bucket: "blocked", unresolved_blocker_ids: ["ghost"] }],
+    ["unreadable bucket", { hold_bucket: "unknown", unreadable: '"snoozed"' }],
+  ];
+  const done = (holds: ReportHold[]): HomeSnapshot[] => [
+    home("main", {
+      report: report({
+        tasks: [task("d", "done"), task("other", "working")],
+        topics: topicOf,
+        holds,
+      }),
+    }),
+  ];
+
+  /** The board's look at `nowMs`, from the memory an earlier look saved; that look's memory after it. */
+  function lookAt(homes: HomeSnapshot[], store: LifecycleStore, nowMs: number) {
+    const result = evaluateBoard({
+      topics: topics(),
+      todos: emptyTodos(),
+      homes: homes.map((snapshot) => ({ ...snapshot, lastOkAt: nowMs - 1000 })),
+      events: [],
+      summaries: [],
+      nowMs,
+      staleMs: 180_000,
+      label: "plain",
+      lifecycle: context(store, { nowMs, readFrom: new Map([["main", nowMs - 1000]]) }),
+    });
+    return { ...result, store: { ...store, ...result.evaluation.memory } };
+  }
+
+  it.each(notLive)("waits on it (A10), not done unclaimed (A5), unreminded: %s", (_name, extra) => {
+    const homes = done([hold("d", extra)]);
+    const first = lookAt(homes, emptyLifecycle(), NOW - DAY);
+    const { evaluation } = lookAt(homes, first.store, NOW);
+    expect(stateOf(evaluation.cards, "agent\tmain\td")).toBe("A10");
+    expect(evaluation.nudge?.text ?? "").not.toContain("做完還沒收的 agent");
+    expect(evaluation.memory.clocks["agent\tmain\td"]).toBeUndefined();
+    expect(isTimed("A10")).toBe(false);
+    expect(LIFECYCLE.A10.owner).toBe("time");
+  });
+
+  it("waits on it whatever the agent reports, so a parked one is not reminded either", () => {
+    const homes = [
+      home("main", {
+        report: report({
+          tasks: [task("d", "parked"), task("u", "working", { unstarted: true })],
+          topics: { ...topicOf, u: "hi 2026-01-01T00:00:00Z" },
+          holds: [hold("d", { hold_bucket: "dated" }), hold("u", { hold_bucket: "dated" })],
+        }),
+      }),
+    ];
+    const first = lookAt(homes, emptyLifecycle(), NOW - DAY);
+    const { evaluation } = lookAt(homes, first.store, NOW);
+    expect(stateOf(evaluation.cards, "agent\tmain\td")).toBe("A10");
+    expect(stateOf(evaluation.cards, "agent\tmain\tu")).toBe("A10");
+    expect(evaluation.nudge?.text ?? "").not.toMatch(/停著的 agent|還沒開始的 agent/);
+  });
+
+  it("is still waiting on the captain (A7) when a decision of its task is live", () => {
+    const cases: Partial<ReportHold>[] = [
+      { hold_bucket: "live" },
+      { hold_bucket: "aged" },
+      { hold_bucket: "dated", hold_until: "2026-11-01" },
+    ];
+    for (const extra of cases) {
+      const { evaluation } = look(done([hold("d", extra)]));
+      expect(stateOf(evaluation.cards, "agent\tmain\td"), JSON.stringify(extra)).toBe("A7");
+    }
+  });
+
+  it("takes the live decision over one not live yet, in either order", () => {
+    const live = hold("d");
+    const later = hold("d", { hold_bucket: "dated", hold_until: "2026-12-30" });
+    for (const holds of [
+      [live, later],
+      [later, live],
+    ]) {
+      const { evaluation } = look(done(holds));
+      expect(stateOf(evaluation.cards, "agent\tmain\td")).toBe("A7");
+    }
+  });
+
+  it("is done unclaimed (A5) when the decision is another task's or another home's", () => {
+    const later = { hold_bucket: "dated" as const, hold_until: "2026-12-30" };
+    const { evaluation } = look(
+      [
+        ...done([hold("other", later)]),
+        home("sm1", { report: report({ holds: [hold("d", later)], topics: topicOf }) }),
+      ],
+      emptyLifecycle(),
+      { context: { fresh: new Set(["main", "sm1"]), present: new Set(["main", "sm1"]) } },
+    );
+    expect(stateOf(evaluation.cards, "agent\tmain\td")).toBe("A5");
+    expect(stateOf(evaluation.cards, "agent\tmain\tother")).toBe("A10");
+  });
+
+  it("becomes done unclaimed (A5) once the decision closes, timed from then", () => {
+    const waiting = done([hold("d", { hold_bucket: "dated", hold_until: "2026-12-30" })]);
+    const first = lookAt(waiting, emptyLifecycle(), NOW - 2 * DAY);
+    const closed = lookAt(done([]), first.store, NOW);
+    expect(stateOf(closed.evaluation.cards, "agent\tmain\td")).toBe("A5");
+    expect(closed.evaluation.memory.clocks["agent\tmain\td"]?.since).toBe(ago(0));
+    expect(closed.evaluation.nudge?.text ?? "").not.toContain("做完還沒收的 agent");
+    const almost = lookAt(done([]), closed.store, NOW + DAY - 1);
+    expect(almost.evaluation.nudge?.text ?? "").not.toContain("做完還沒收的 agent");
+    const due = lookAt(done([]), closed.store, NOW + DAY);
+    expect(due.evaluation.nudge?.text).toContain("main/d（做完還沒收的 agent");
+  });
+});
+
 describe("the one queue", () => {
   const store = (): LifecycleStore => {
     const base = seen([

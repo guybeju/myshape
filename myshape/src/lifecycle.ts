@@ -88,6 +88,7 @@ export const LIFECYCLE = {
   A5: timed("A5"),
   A6: timed("A6"),
   A7: captain,
+  A10: time,
   A8: board,
   A9: end,
   // worker questions (read)
@@ -444,21 +445,33 @@ const AGENT_STATES = new Map<string, CardState>([
   ["done", "A5"],
 ]);
 
+/** The open decisions of an agent's task: none, only ones not live yet, or a live one. */
+type AgentHolds = "none" | "waiting" | "live";
+
 /** An agent's state, first match wins (spec/lifecycle.markdown, agent). */
-function agentState(agent: AgentView, deciding: boolean): CardState {
+function agentState(agent: AgentView, holds: AgentHolds): CardState {
   if (agent.finished) return "A9";
   if (agent.stale) return "A8";
-  if (deciding) return "A7";
+  if (holds === "live") return "A7";
+  if (holds === "waiting") return "A10";
   if (agent.unstarted) return "A3";
   return stateFor(AGENT_STATES, agent.state, "A6");
 }
 
+/** Each task's open decisions, by home and task: "live" once any of them is. */
+function holdsByTask(holds: HoldView[]): Map<string, AgentHolds> {
+  const byTask = new Map<string, AgentHolds>();
+  for (const hold of holds) {
+    const key = `${hold.home}\t${hold.task}`;
+    if (byTask.get(key) !== "live") byTask.set(key, hold.live ? "live" : "waiting");
+  }
+  return byTask;
+}
+
 function agentCards(view: BoardView): Card[] {
-  const deciding = new Set(
-    view.holds.filter((hold) => hold.live).map((hold) => `${hold.home}\t${hold.task}`),
-  );
+  const holds = holdsByTask(view.holds);
   return view.agents.flatMap((agent) => {
-    const state = agentState(agent, deciding.has(`${agent.home}\t${agent.task}`));
+    const state = agentState(agent, holds.get(`${agent.home}\t${agent.task}`) ?? "none");
     const sig = JSON.stringify([agent.state, agent.detail, agent.updated_at]);
     const parts = {
       home: agent.home,
