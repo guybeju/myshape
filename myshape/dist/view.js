@@ -570,7 +570,7 @@ function recurringView(topics, mark) {
     return {
         kind,
         id: kind === "topic" ? resolveTopicId(topics.doc, id) : id,
-        cadence_text: mark.cadence_text ?? null,
+        cadence_text: mark.cadence_text === undefined ? null : mark.cadence_text,
         at: mark.at,
     };
 }
