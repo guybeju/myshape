@@ -30,6 +30,7 @@ done
 git -C "$ROOT" cat-file -e "$OLD_BASE^{commit}" 2>/dev/null || { echo "not ok - base $OLD_BASE is not in this checkout" >&2; exit 1; }
 TMP_ROOT=$(fm_test_tmproot fm-board-s3h)
 case "$TMP_ROOT" in /?*) ;; *) echo "not ok - no scratch root" >&2; exit 1 ;; esac
+tb_contain_fleet_reads "$TMP_ROOT/fleet-reads"
 trap 'tb_stop_boards; sig_leftovers; fm_test_cleanup' EXIT
 sig_init
 

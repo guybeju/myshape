@@ -12,6 +12,9 @@ for tool in jq node firefox; do
   command -v "$tool" >/dev/null 2>&1 || { echo "skip: $tool not found"; exit 0; }
 done
 TMP_ROOT=$(fm_test_tmproot tb-s5p)
+# No tb_contain_fleet_reads here: Firefox (a snap on some machines) keeps its
+# throwaway profiles in the real $HOME, and this suite's code root comes from
+# tb_make_fake_root, whose fm-fleet-capacity.sh already runs against fakes only.
 trap 'tb_stop_boards; fm_test_cleanup' EXIT
 
 export MYSHAPE_TEST=1 MYSHAPE_READ_MS=2000

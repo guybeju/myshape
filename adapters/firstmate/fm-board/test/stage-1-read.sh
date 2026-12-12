@@ -9,6 +9,7 @@ set -u
 
 command -v jq >/dev/null 2>&1 || { echo "skip: jq not found"; exit 0; }
 TMP_ROOT=$(fm_test_tmproot myshape-stage-1-read)
+tb_contain_fleet_reads "$TMP_ROOT/fleet-reads"
 
 sha_of() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi

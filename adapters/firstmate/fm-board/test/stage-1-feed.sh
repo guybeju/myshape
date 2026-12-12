@@ -5,7 +5,9 @@
 # remote checkout that has no reader, and a Firstmate that lacks a capability
 # the report needs, into exit 4 with one line. fm-board.sh topics prints some
 # tasks' tags of the main home or a local secondmate, and the reader asks the
-# snapshot for --board-input when it offers it.
+# snapshot for --board-input when it offers it. The main report carries the
+# machines block from a background refresh that runs the real
+# fm-fleet-capacity.sh against fakes only.
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -15,6 +17,7 @@ set -u
 
 command -v jq >/dev/null 2>&1 || { echo "skip: jq not found"; exit 0; }
 TMP_ROOT=$(fm_test_tmproot fm-board-stage-1-feed)
+tb_contain_fleet_reads "$TMP_ROOT/fleet-reads"
 CONTRACT="$ROOT/myshape/test/contract"
 
 # Only scratch homes are read: drop anything that points a run at another home.
@@ -25,6 +28,9 @@ export FEED_ON_LOG="$TMP_ROOT/fm-on.log" FEED_ON_FAIL="$TMP_ROOT/fm-on-fail"
 # The stand-in quota-axi (helpers.sh) logs every call here.
 export TB_QUOTA_LOG="$TMP_ROOT/quota.log"
 QUOTA="$ROOT/fm-board/test/quota-axi"
+# The fleet-capacity wrapper (helpers.sh) logs every call here; its fake ssh
+# answers the hosts under $TB_SSH_HOSTS and logs every call to $TB_SSH_LOG.
+export TB_FLEET_LOG="$TMP_ROOT/fleet.log" TB_SSH_HOSTS="$TMP_ROOT/hosts" TB_SSH_LOG="$TMP_ROOT/ssh.log"
 mkdir -p "$TB_PLAY" "$TB_REMOTES" "$FEED_ON_FAIL"
 : > "$TB_LOG"
 
@@ -40,12 +46,17 @@ tb_write_registry "$MAIN" "$SM"
 # fm-on.sh logs its argv and, when $FEED_ON_FAIL/<id> exists, fails with that
 # file's first line as exit code and the rest as stderr; otherwise it hands over
 # to the helpers' stand-in, which reads $TB_REMOTES/<id> and reaches no host.
+# A fleet read (the machines block's background refresh) goes straight to the
+# stand-in, so it neither shows in that log nor takes a failure meant for a feed.
 FAKE="$TMP_ROOT/root"
 tb_make_fake_root "$FAKE"
 mv "$FAKE/bin/fm-on.sh" "$FAKE/bin/tb-fm-on.sh"
 cat > "$FAKE/bin/fm-on.sh" <<'SH'
 #!/usr/bin/env bash
 set -u
+case "$2" in
+  fm-fleet-capacity.sh | fm-capacity.sh) exec "$(dirname "$0")/tb-fm-on.sh" "$@" ;;
+esac
 { printf 'fm-on.sh'; printf ' %s' "$@"; printf '\n'; } >> "$FEED_ON_LOG"
 id=$1
 [ "$id" != --stdin ] || id=$2
@@ -199,6 +210,8 @@ test_main_report_carries_the_backlog() {
 test_main_report_has_the_contract_keys() {
   local out expected actual
   with_ledger_on "$MAIN"
+  the_usual_fleet
+  refresh_machines
   out=$(feed "$FAKE" main 0 -) || fail "feed main failed"
   expected=$(key_paths < "$CONTRACT/report-main.json")
   actual=$(key_paths <<< "$out")
@@ -621,6 +634,486 @@ test_the_reader_asks_for_board_input_when_the_snapshot_offers_it() {
   pass "the reader asks the snapshot for --board-input when its parser offers it, else --json"
 }
 
+# --- the machines block -------------------------------------------------------
+# Every refresh runs the real bin/fm-fleet-capacity.sh: this machine's route
+# reads the scratch homes with the real fm-capacity.sh, a board-only route
+# (config/fleet-capacity-routes) reaches a host of the fake ssh, and far1 is
+# answered by the fake fm-on.sh (helpers.sh says how each answers).
+
+MACHINES_DIR="$MAIN/state/fm-board"
+HOST_HOME="$FAKE/tb-host-home"
+HOME_IDS='["main", "sm1", "far1"]'
+
+# wait_for_refresh [<home>]: block until no refresh of <home> (main) holds its lock.
+wait_for_refresh() {
+  local lock="${1:-$MAIN}/state/fm-board/machines.lock" i=0
+  while [ -d "$lock" ] && [ "$i" -lt 400 ]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  [ ! -d "$lock" ] || fail "a machines refresh still holds $lock after 40 s"
+}
+
+# wait_for_reading [<home>]: block until <home> (main) has a saved reading and no refresh runs.
+wait_for_reading() {
+  local file="${1:-$MAIN}/state/fm-board/machines.json" i=0
+  while [ ! -f "$file" ] && [ "$i" -lt 400 ]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  [ -f "$file" ] || fail "no machines reading appeared at $file within 40 s"
+  wait_for_refresh "${1:-$MAIN}"
+}
+
+# wait_for_valid_reading: block until main's saved reading is a reading again and no refresh runs.
+wait_for_valid_reading() {
+  local i=0
+  while ! jq -e '.attempt_epoch' "$MACHINES_DIR/machines.json" > /dev/null 2>&1 && [ "$i" -lt 400 ]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  jq -e '.attempt_epoch' "$MACHINES_DIR/machines.json" > /dev/null 2>&1 ||
+    fail "no refresh replaced the corrupt reading within 40 s"
+  wait_for_refresh
+}
+
+# refresh_machines [<root> [<home>]]: one refresh of <home> (main) from <root>
+# (the fake root), run here after any running one ends.
+refresh_machines() {
+  local root=${1:-$FAKE} home=${2:-$MAIN}
+  wait_for_refresh "$home"
+  MYSHAPE_HOME="$home" FM_ROOT_OVERRIDE="$root" "$root/bin/fm-board.sh" machines-refresh ||
+    fail "machines-refresh failed"
+}
+
+# machines_of: the machines block of feed main.
+machines_of() {
+  local out
+  out=$(feed "$FAKE" main 0 -) || fail "feed main failed"
+  jq -c '.machines' <<< "$out"
+}
+
+# set_routes <line>...: main's config/fleet-capacity-routes, one board-only route a line.
+set_routes() {
+  printf '%s\n' "$@" > "$MAIN/config/fleet-capacity-routes"
+}
+
+no_routes() {
+  rm -f "$MAIN/config/fleet-capacity-routes"
+}
+
+# route_line <name> [<host>]: a board-only route line for a host of the fake ssh.
+route_line() {
+  printf '%s host=%s home=/srv/fm-home root=/srv/fm\n' "$1" "${2:-$1}"
+}
+
+# capacity <machine> [<jq filter>]: an fm-lane-capacity.v1 document read now,
+# with every field the block takes, changed by <filter>.
+capacity() {
+  jq -cn --arg m "$1" --argjson now "$(date +%s)" '{schema: "fm-lane-capacity.v1",
+    generated_epoch: $now, home: "main", machine: $m, threads: 16,
+    lanes: {count: 2, pr_ready: 0, ids: ["far-run", "far-check"]},
+    pressure: {level: "ok", load1: 2.5, avail_gb: 20.5, total_gb: 31.9,
+      disks: [{label: "data", free_gb: 100.5, total_gb: 500}]},
+    vitals: {wsl: true, host: {avail_gb: 30.1, total_gb: 48.9}}}' | jq -c "${2:-.}"
+}
+
+# fake_host <host> <capacity-json>: a host the fake ssh answers with that capacity document.
+fake_host() {
+  mkdir -p "$TB_SSH_HOSTS/$1/home"
+  rm -f "$TB_SSH_HOSTS/$1/sleep"
+  printf '%s\n' "$2" > "$TB_SSH_HOSTS/$1/capacity.json"
+}
+
+# facts <host-home> <age-s> <devices-json>: that host's phone list, written <age-s> ago.
+facts() {
+  mkdir -p "$1/.local/state/fm-host-facts"
+  jq -n --argjson at "$(($(date +%s) - $2))" --argjson devices "$3" \
+    '{schema: "fm-host-facts.v1", generated_epoch: $at, machine: "x", devices: $devices}' \
+    > "$1/.local/state/fm-host-facts/host-facts.json"
+}
+
+no_facts() {
+  rm -f "$1/.local/state/fm-host-facts/host-facts.json"
+}
+
+# far_board [<jq filter>]: what far1's fm-fleet-capacity.sh prints through
+# fm-on.sh: its own machine FARBOX-M running far-only, which claims SER-S.
+far_board() {
+  mkdir -p "$FAR/tb-on"
+  rm -f "$FAR/tb-on/"*
+  jq -cn --argjson cap "$(capacity FARBOX-M '.home = "far1" | .lanes.ids = ["far-only"] | del(.vitals)')" \
+    '{schema: "fm-fleet-capacity.v1", generated_epoch: 0, elapsed_s: 1, routes: [
+      {route: "far1", via: null, source: "local", status: "ok", reason: null, capacity: $cap,
+       nested: {status: "none", reason: null}, phones: {status: "absent", devices: []},
+       claims: {status: "ok", reason: null, items: [{home: "far1", task: "far-only", device: "SER-S"}]}}]}' |
+    jq -c "${1:-.}" > "$FAR/tb-on/fm-fleet-capacity.sh"
+}
+
+no_far_board() {
+  rm -f "$FAR/tb-on/"*
+}
+
+# the_usual_fleet: this machine with one phone, the board-only route studio
+# (machine STUDIO-M, on WSL, with a phone that far1's work claims) and far1.
+the_usual_fleet() {
+  set_routes "$(route_line studio)"
+  fake_host studio "$(capacity STUDIO-M)"
+  facts "$TB_SSH_HOSTS/studio/home" 10 '[{"serial": "SER-S", "state": "device", "source": "usb"}]'
+  facts "$HOST_HOME" 10 '[{"serial": "SER-1", "state": "device", "source": "usb"}]'
+  far_board
+}
+
+# card <block> <id>: the machine card with that id.
+card() {
+  jq -c --arg id "$2" '.machines[] | select(.id == $id)' <<< "$1"
+}
+
+# local_card <block>: the card of this machine.
+local_card() {
+  jq -c '.machines[] | select(.label == "本 PC")' <<< "$1"
+}
+
+# board_view <block>: what the board's own parser (myshape/dist/machines.js)
+# keeps of the block: "ok <machines kept> <dropped>", or the kind it reads.
+board_view() {
+  if ! command -v node > /dev/null 2>&1; then
+    echo "ok - skip: node not found, the block was not read by the board's parser"
+    printf 'ok %s []\n' "$(jq '.machines | length' <<< "$1")"
+    return
+  fi
+  # shellcheck disable=SC2016 # a JavaScript template literal, not a shell expansion.
+  node --input-type=module -e '
+    const { parseMachines } = await import(process.argv[1]);
+    const parsed = parseMachines(JSON.parse(process.argv[2]));
+    console.log(parsed.kind === "ok"
+      ? `ok ${parsed.machines.length} ${JSON.stringify(parsed.dropped)}` : parsed.kind);
+  ' "$ROOT/myshape/dist/machines.js" "$1"
+}
+
+# names_no_home <block>: true when nothing in the block names a home: no key
+# home or homes, no string that is a home id, and no home's path.
+names_no_home() {
+  jq -e --argjson ids "$HOME_IDS" --arg main "$MAIN" --arg sm "$SM" --arg far "$FAR" '
+    ([.. | objects | keys[]] | any(. == "home" or . == "homes") | not)
+    and ([.. | strings] | all(. as $s | ($ids | index([$s]) | not)
+      and ($s | contains("sm1") or contains("far1") | not)
+      and ($s | contains($main) or contains($sm) or contains($far) | not)))' <<< "$1" > /dev/null
+}
+
+test_the_main_report_carries_the_saved_machines_reading() {
+  local block here studio far now
+  the_usual_fleet
+  now=$(date +%s)
+  refresh_machines
+  block=$(machines_of)
+  assert_equals 'ok 3 []' "$(board_view "$block")" "the board's parser must keep all three machines"
+  assert_equals '1|240|本 PC|studio|FARBOX-M' \
+    "$(jq -r '"\(.v)|\(.stale_after_s)|" + ([.machines[].label] | join("|"))' <<< "$block")" \
+    "the block must carry version 1, the 240 s staleness, and this machine, the board-only route, then far1 in that order"
+  here=$(local_card "$block")
+  assert_equals 'ok|run-a:t2,sm-only:|SER-1 usb ' \
+    "$(jq -r '[.state, ([.resources.work.items[] | "\(.name):\(.topic // "")"] | join(",")),
+        (.phones.devices[0] | "\(.serial) \(.source) " + (.used_by | join(",")))] | join("|")' <<< "$here")" \
+    "this machine's card must list every local home's lane with its topic, and its phone"
+  [ "$(jq -r '.measured_epoch' <<< "$here")" -ge "$now" ] ||
+    fail "the reading must be timed by this machine's clock when it was taken"
+  studio=$(card "$block" STUDIO-M)
+  assert_equals 'studio|true|2.5/16/16|20.5/31.9|30.1/48.9|data 100.5/500|2:far-run,far-check|SER-S far-only' \
+    "$(jq -r '[.label, (.wsl | tostring),
+        "\(.resources.load1)/\(.resources.threads)/\(.resources.usable_threads)",
+        "\(.resources.memory.linux.avail_gb)/\(.resources.memory.linux.total_gb)",
+        "\(.resources.memory.windows.avail_gb)/\(.resources.memory.windows.total_gb)",
+        (.resources.disks[0] | "\(.label) \(.free_gb)/\(.total_gb)"),
+        (.resources.work | "\(.count):" + ([.items[].name] | join(","))),
+        (.phones.devices[0] | "\(.serial) " + (.used_by | join(",")))] | join("|")' <<< "$studio")" \
+    "a board-only route's card carries its name, resources, lanes and the work that claims its phone"
+  far=$(card "$block" FARBOX-M)
+  assert_equals 'FARBOX-M|far-only|null' \
+    "$(jq -r '[.label, ([.resources.work.items[].name] | join(",")), (.phones | tostring)] | join("|")' <<< "$far")" \
+    "a registered remote's card is named by its machine and carries that home's lanes"
+  names_no_home "$block" || fail "the block must name no home: $block"
+  assert_equals 'null' "$(feed "$FAKE" sm1 0 - | jq -c '.machines')" "only the main report carries the machines block"
+  pass "the main report carries the saved machines reading, each card with the work placed on it and no home named"
+}
+
+test_a_failing_route_names_no_home() {
+  local block
+  no_routes
+  no_facts "$HOST_HOME"
+  far_board
+  printf 'exit\n' > "$FAR/tb-on/fm-capacity.sh"
+  printf '2\n' > "$FAR/tb-on/fm-capacity.sh.exit"
+  printf 'far1: home %s is broken\n' "$FAR" > "$FAR/tb-on/fm-capacity.sh.err"
+  printf '1\n' > "$FAR/tb-on/fm-fleet-capacity.sh.exit"
+  printf 'far1 cannot read its routes\n' > "$FAR/tb-on/fm-fleet-capacity.sh.err"
+  printf 'not a document\n' > "$FAR/tb-on/fm-fleet-capacity.sh"
+  wait_for_refresh
+  rm -f "$MACHINES_DIR/machines.json"
+  refresh_machines
+  block=$(machines_of)
+  assert_equals 'farbox|unreachable|farbox 的容量程式出錯（exit 2）。請告訴 firstmate 檢查 farbox。' \
+    "$(card "$block" farbox | jq -r '[.label, .state, .note] | join("|")')" \
+    "a registered route never read is named by its ssh host and says only its exit code"
+  names_no_home "$block" || fail "a failing route's block must name no home: $block"
+  no_far_board
+  refresh_machines
+  assert_equals 'farbox|unreachable|連不上 farbox（ssh 連線失敗）。請看 farbox 有沒有開機、網路通不通；恢復後這裡會自己更新。' \
+    "$(card "$(machines_of)" farbox | jq -r '[.label, .state, .note] | join("|")')" \
+    "an unreachable registered route says so plainly"
+  pass "a registered route that fails is a card named by its ssh host, and its error text stays off the page"
+}
+
+test_a_fresh_reading_starts_no_refresh() {
+  no_routes
+  refresh_machines
+  : > "$TB_FLEET_LOG"
+  machines_of > /dev/null
+  sleep 1
+  wait_for_refresh
+  assert_equals '' "$(cat "$TB_FLEET_LOG")" "a reading younger than 60 s must start no refresh"
+  pass "a reading younger than 60 s starts no refresh"
+}
+
+test_feed_starts_one_background_refresh_and_does_not_wait() {
+  local block
+  the_usual_fleet
+  printf '8\n' > "$TB_SSH_HOSTS/studio/sleep"
+  wait_for_refresh
+  rm -f "$MACHINES_DIR/machines.json"
+  : > "$TB_FLEET_LOG"
+  block=$(machines_of)
+  machines_of > /dev/null
+  [ ! -f "$MACHINES_DIR/machines.json" ] || fail "feed main waited for the refresh, whose route takes 8 s"
+  assert_equals '0|null' "$(jq -r '"\(.machines | length)|\(.generated_epoch)"' <<< "$block")" \
+    "without a saved reading the block must have no machines"
+  assert_contains "$(jq -r '.note' <<< "$block")" "第一次讀取已經開始" "the block must say why it has no machines"
+  wait_for_reading
+  assert_equals 'STUDIO-M' "$(jq -r '.machines[1].id' "$MACHINES_DIR/machines.json")" \
+    "the background refresh must finish after feed returned and save its reading"
+  assert_equals "fleet --json --timeout 20" "$(cat "$TB_FLEET_LOG")" \
+    "two feeds during one refresh must run the fleet reading once, with a 20 s bound for each call"
+  rm -f "$TB_SSH_HOSTS/studio/sleep"
+  pass "feed main starts one background refresh and hands over the board without waiting for it"
+}
+
+test_a_failed_route_keeps_the_last_reading() {
+  local block
+  the_usual_fleet
+  refresh_machines
+  rm -rf "${TB_SSH_HOSTS:?}/studio"
+  no_far_board
+  refresh_machines
+  block=$(machines_of)
+  assert_equals 'STUDIO-M|unreachable|2.5|SER-S' \
+    "$(card "$block" STUDIO-M | jq -r '[.id, .state, .resources.load1, .phones.devices[0].serial] | map(tostring) | join("|")')" \
+    "a machine whose route fails keeps its last numbers and phones"
+  assert_equals '連不上 studio（ssh 連線失敗）。請看 studio 有沒有開機、網路通不通；恢復後這裡會自己更新。' \
+    "$(card "$block" STUDIO-M | jq -r '.note')" "an ssh failure must say so plainly, by the card's label"
+  assert_equals 'FARBOX-M|unreachable' "$(card "$block" FARBOX-M | jq -r '"\(.id)|\(.state)"')" \
+    "a registered route that fails keeps the machine it was read on"
+  assert_equals 'ok' "$(local_card "$block" | jq -r '.state')" "the routes that read stay ok"
+  pass "a route that fails keeps its machine's last reading, marked unreachable with a plain reason"
+}
+
+test_phones_absent_or_stale() {
+  no_routes
+  no_far_board
+  no_facts "$HOST_HOME"
+  refresh_machines
+  assert_equals 'null' "$(local_card "$(machines_of)" | jq -c '.phones')" \
+    "a machine with no phone list must have no phones section"
+  facts "$HOST_HOME" 10 '[{"serial": "SER-1", "state": "device", "source": "usb"}]'
+  refresh_machines
+  facts "$HOST_HOME" 420 '[]'
+  refresh_machines
+  assert_equals 'fault|手機清單 7 分鐘沒更新|SER-1' \
+    "$(local_card "$(machines_of)" | jq -r '.phones | "\(.state)|\(.note)|\([.devices[].serial] | join(","))"')" \
+    "a stale phone list is a fault line that keeps the last list"
+  pass "a machine without a phone list shows none; a stale list is a fault that keeps the last one"
+}
+
+test_without_the_fleet_script_the_tab_says_why() {
+  local home root block
+  home=$(tb_make_home nofleet)
+  write_one_task "$home" nofleet-only
+  root="$TMP_ROOT/root-nofleet"
+  tb_make_fake_root "$root"
+  rm "$root/bin/fm-fleet-capacity.sh"
+  block=$(MYSHAPE_HOME="$home" FM_ROOT_OVERRIDE="$root" "$root/bin/fm-board.sh" feed main 0 - | jq -c '.machines') ||
+    fail "feed main failed without the fleet script"
+  wait_for_reading "$home"
+  block=$(MYSHAPE_HOME="$home" FM_ROOT_OVERRIDE="$root" "$root/bin/fm-board.sh" feed main 0 - | jq -c '.machines')
+  assert_equals '0|這次沒有讀完各機器（這台的 Firstmate 沒有 bin/fm-fleet-capacity.sh）。請把這台的 Firstmate 更新到帶著看板的版本，看板同步會帶來這支程式。' \
+    "$(jq -r '"\(.machines | length)|\(.note)"' <<< "$block")" \
+    "without the fleet script the block must say why it has no machines"
+  refresh_machines "$FAKE" "$home"
+  refresh_machines "$root" "$home"
+  block=$(MYSHAPE_HOME="$home" FM_ROOT_OVERRIDE="$root" "$root/bin/fm-board.sh" feed main 0 - | jq -c '.machines')
+  assert_equals 'unreachable|這次沒有讀完各機器（這台的 Firstmate 沒有 bin/fm-fleet-capacity.sh）' \
+    "$(jq -r '.machines[0] | "\(.state)|\(.note)"' <<< "$block" | sed 's/。.*//')" \
+    "a machine read before keeps its card, unreachable, with the reason"
+  pass "without bin/fm-fleet-capacity.sh the machines tab says why, and keeps what it read before"
+}
+
+# path_without <name>...: a PATH with every program of this one except <name>s.
+path_without() {
+  local farm="$TMP_ROOT/path-without" dir file name skip
+  rm -rf "$farm"
+  mkdir -p "$farm"
+  local IFS=:
+  for dir in $PATH; do
+    for file in "$dir"/*; do
+      [ -x "$file" ] && [ -f "$file" ] || continue
+      name=${file##*/}
+      skip=0
+      for wanted in "$@"; do [ "$name" != "$wanted" ] || skip=1; done
+      [ "$skip" = 1 ] || [ -e "$farm/$name" ] || ln -s "$file" "$farm/$name"
+    done
+  done
+  printf '%s\n' "$farm"
+}
+
+test_without_flock_or_setsid_the_refresh_still_runs_once() {
+  local path block
+  path=$(path_without flock setsid)
+  env PATH="$path" bash -c 'command -v flock || command -v setsid' > /dev/null &&
+    fail "the test PATH must have neither flock nor setsid"
+  the_usual_fleet
+  printf '8\n' > "$TB_SSH_HOSTS/studio/sleep"
+  wait_for_refresh
+  rm -f "$MACHINES_DIR/machines.json"
+  : > "$TB_FLEET_LOG"
+  PATH="$path" feed "$FAKE" main 0 - > /dev/null || fail "feed main failed without flock and setsid"
+  PATH="$path" feed "$FAKE" main 0 - > /dev/null || fail "feed main failed without flock and setsid"
+  [ ! -f "$MACHINES_DIR/machines.json" ] || fail "feed main waited for the refresh without flock and setsid"
+  wait_for_reading
+  block=$(PATH="$path" machines_of)
+  assert_equals 'ok 3 []' "$(board_view "$block")" "the refresh must read every machine without flock and setsid"
+  assert_equals 'fleet --json --timeout 20' "$(cat "$TB_FLEET_LOG")" \
+    "two feeds during one refresh must run the fleet reading once without flock"
+  rm -f "$TB_SSH_HOSTS/studio/sleep"
+  pass "without flock and setsid a feed still starts one bounded background refresh"
+}
+
+test_an_unmergeable_document_still_saves_a_reading() {
+  local block before
+  set_routes "$(route_line oddbox)"
+  fake_host oddbox "$(capacity ODD-M '.pressure = "high" | .lanes = 3 | .threads = "many" | .vitals = [] | .budget = 7')"
+  no_far_board
+  refresh_machines
+  block=$(machines_of)
+  assert_equals 'ok 3 []' "$(board_view "$block")" "a capacity document of the wrong shape must still give a card"
+  assert_equals 'ok|null|0' "$(card "$block" ODD-M | jq -r '[.state, .resources.threads, (.resources.work.items | length)] | map(tostring) | join("|")')" \
+    "the fields that cannot be read are empty"
+  printf 'not json\n' > "$MACHINES_DIR/machines.json"
+  touch -d '2 minutes ago' "$MACHINES_DIR/machines.json"
+  : > "$TB_FLEET_LOG"
+  machines_of > /dev/null
+  wait_for_valid_reading
+  before=$(jq -r '.attempt_epoch' "$MACHINES_DIR/machines.json")
+  assert_equals 'ODD-M' "$(jq -r '.machines[1].id' "$MACHINES_DIR/machines.json")" "the new reading must carry the machines"
+  machines_of > /dev/null
+  machines_of > /dev/null
+  sleep 1
+  wait_for_refresh
+  assert_equals 'fleet --json --timeout 20' "$(cat "$TB_FLEET_LOG")" \
+    "feeds after a saved reading must start no further refresh"
+  assert_equals "$before" "$(jq -r '.attempt_epoch' "$MACHINES_DIR/machines.json")" "the saved reading must stand"
+  pass "a capacity document of the wrong shape, or a corrupt saved reading, still saves a reading, so no feed starts another"
+}
+
+test_a_capacity_document_without_home_keeps_its_machine() {
+  local block
+  set_routes "$(route_line nohome)"
+  fake_host nohome "$(capacity NOHOME-M 'del(.home)')"
+  no_far_board
+  refresh_machines
+  block=$(machines_of)
+  assert_equals 'ok 3 []' "$(board_view "$block")" "a capacity document without home must not drop its machine"
+  assert_equals 'ok|far-run,far-check' "$(card "$block" NOHOME-M | jq -r '"\(.state)|\([.resources.work.items[].name] | join(","))"')" \
+    "the machine must carry its work"
+  pass "a capacity document without home keeps its machine and its work"
+}
+
+test_every_field_is_cut_to_the_boards_limits() {
+  local block wide i lines=() disks ids phones claims long
+  long=$(printf 'x%.0s' $(seq 1 150))
+  wide="r$(printf 'w%.0s' $(seq 1 99))"
+  disks=$(jq -cn '[range(20) | {label: ("disk\u0007\u202e " + ("d" * 100)), free_gb: 1, total_gb: 2}]')
+  ids=$(jq -cn --arg long "$long" '[range(140) | "t\(.)-" + $long]')
+  fake_host "$wide" "$(capacity WIDE-M ".machine = \"-wide machine/$long\" | .pressure.disks = $disks | .lanes.ids = $ids | .pressure.load1 = 5e9")"
+  phones=$(jq -cn '[range(40) | {serial: "P\(.)", state: ("s" * 100), source: "usb"}] + [{serial: "-bad", state: "device", source: "usb"}]')
+  facts "$TB_SSH_HOSTS/$wide/home" 10 "$phones"
+  lines=("$(route_line "$wide")")
+  for i in $(seq -w 2 17); do
+    fake_host "h$i" "$(capacity "M$i")"
+    lines+=("$(route_line "r$i" "h$i")")
+  done
+  set_routes "${lines[@]}"
+  claims=$(jq -cn '[range(10) | {home: "far1", task: "claim-\(.)", device: "P0"}]')
+  far_board ".routes[0].claims.items = $claims"
+  refresh_machines
+  block=$(machines_of)
+  assert_equals 'ok 16 []' "$(board_view "$block")" "the board's parser must keep 16 machines and drop none"
+  assert_contains "$(jq -r '.note' <<< "$block")" "還有 3 台沒列出" "the block must say how many machines it left out"
+  assert_equals "80|${wide:0:80}|16|80|140|128|128|32|80|8|null" \
+    "$(card "$block" "m-wide-machine-${long:0:113}" | jq -r '[(.label | length), .label, (.resources.disks | length),
+        (.resources.disks[0].label | length), .resources.work.count, (.resources.work.items | length),
+        (.resources.work.items[0].name | length), (.phones.devices | length), (.phones.devices[0].state | length),
+        (.phones.devices[] | select(.serial == "P0") | .used_by | length), .resources.load1] | map(tostring) | join("|")')" \
+    "every list and field must be cut to the board's limits"
+  assert_equals '' "$(jq -r '.. | strings | select(test("[\\p{Cc}\u202a-\u202e\u2066-\u2069]"))' <<< "$block")" \
+    "no field may carry a control or direction character"
+  assert_equals '' "$(jq -r '.machines[].phones.devices[]? | select(.serial == "-bad") | .serial' <<< "$block")" \
+    "a serial outside the board's id grammar must be left out"
+  pass "every field is cut to the board's limits, so the board drops no machine"
+}
+
+test_a_slow_route_times_out_alone() {
+  local block started took stale
+  the_usual_fleet
+  set_routes "$(route_line studio)" "$(route_line slowbox)"
+  fake_host slowbox "$(capacity SLOW-M)"
+  printf '30\n' > "$TB_SSH_HOSTS/slowbox/sleep"
+  started=$(date +%s)
+  refresh_machines
+  took=$(($(date +%s) - started))
+  [ "$took" -lt 60 ] || fail "one slow route must cost its own 20 s bound, not the whole reading (${took} s)"
+  block=$(machines_of)
+  assert_equals 'slowbox|unreachable|連不上 slowbox（逾時）' \
+    "$(card "$block" slowbox | jq -r '[.label, .state, .note] | join("|")' | sed 's/。.*//')" \
+    "the slow route must be unreachable for its timeout"
+  assert_equals 'ok|ok' "$(jq -r '[(.machines[] | select(.label == "本 PC" or .id == "STUDIO-M") | .state)] | join("|")' <<< "$block")" \
+    "the other routes must still be read"
+  stale=$(jq -r '.stale_after_s' <<< "$block")
+  [ "$stale" -gt $((60 + 10 + 120 + 10 + 5)) ] ||
+    fail "stale_after_s ($stale) must outlast the refresh age, a feed interval, the bound, a feed interval and a page poll"
+  rm -f "$TB_SSH_HOSTS/slowbox/sleep"
+  pass "a slow route times out alone, and the staleness outlasts the slowest refresh"
+}
+
+test_the_reading_is_the_adapters_own_and_private() {
+  local before after mode left entry
+  mkdir -p "$MAIN/state/myshape"
+  printf 'old board file\n' > "$MAIN/state/myshape/machines.json"
+  before=$(ls -la --time-style=+%s "$MAIN/state/myshape")
+  no_routes
+  no_far_board
+  refresh_machines
+  after=$(ls -la --time-style=+%s "$MAIN/state/myshape")
+  assert_equals "$before" "$after" "the refresh must leave the board's state/myshape/ untouched"
+  mode=$(stat -c '%a' "$MACHINES_DIR" "$MACHINES_DIR/machines.json" | tr '\n' ' ')
+  assert_equals '700 600 ' "$mode" "the reading must be 0600 in a 0700 directory"
+  left=""
+  for entry in "$MACHINES_DIR"/*; do
+    case "${entry##*/}" in rules*) ;; *) left="$left ${entry##*/}" ;; esac
+  done
+  assert_equals ' machines.json' "$left" "no lock, fleet output or temporary file may stay behind"
+  rm -f "$MAIN/state/myshape/machines.json"
+  pass "the reading lives in state/fm-board/, private, and state/myshape/ is untouched"
+}
+
 fm_test_run test_main_report_carries_the_backlog test_main_report_has_the_contract_keys \
   test_aggregator_block_and_read_hints test_the_main_report_carries_this_machines_claude_usage \
   test_usage_of_several_accounts test_usage_that_cannot_be_read_shows_as_such test_only_the_main_report_carries_usage \
@@ -628,4 +1121,11 @@ fm_test_run test_main_report_carries_the_backlog test_main_report_has_the_contra
   test_secondmates_are_read_in_their_own_homes test_remote_failures test_a_missing_capability_is_exit_4 \
   test_closed_decisions test_usage_errors test_topics_reads_the_tag_files_of_the_home \
   test_topics_leaves_a_remote_home_and_bad_arguments_to_the_full_read \
-  test_the_reader_asks_for_board_input_when_the_snapshot_offers_it
+  test_the_reader_asks_for_board_input_when_the_snapshot_offers_it \
+  test_the_main_report_carries_the_saved_machines_reading test_a_failing_route_names_no_home \
+  test_a_fresh_reading_starts_no_refresh test_feed_starts_one_background_refresh_and_does_not_wait \
+  test_a_failed_route_keeps_the_last_reading test_phones_absent_or_stale \
+  test_without_the_fleet_script_the_tab_says_why test_without_flock_or_setsid_the_refresh_still_runs_once \
+  test_an_unmergeable_document_still_saves_a_reading test_a_capacity_document_without_home_keeps_its_machine \
+  test_every_field_is_cut_to_the_boards_limits test_a_slow_route_times_out_alone \
+  test_the_reading_is_the_adapters_own_and_private

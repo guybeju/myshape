@@ -26,6 +26,7 @@ for tool in jq node curl git tar; do
 done
 TMP_ROOT=$(fm_test_tmproot fm-board-s4b)
 case "$TMP_ROOT" in /?*) ;; *) echo "not ok - no scratch root" >&2; exit 1 ;; esac
+tb_contain_fleet_reads "$TMP_ROOT/fleet-reads"
 trap 'tb_stop_boards; sig_leftovers; fm_test_cleanup' EXIT
 sig_init
 

@@ -12,6 +12,7 @@ command -v jq >/dev/null 2>&1 || { echo "skip: jq not found"; exit 0; }
 command -v node >/dev/null 2>&1 || { echo "skip: node not found"; exit 0; }
 TMP_ROOT=$(fm_test_tmproot fm-board-s3)
 [ -n "$TMP_ROOT" ] || { echo "not ok - no scratch root" >&2; exit 1; }
+tb_contain_fleet_reads "$TMP_ROOT/fleet-reads"
 trap 'tb_stop_boards; fm_test_cleanup' EXIT
 
 MAIN=$(tb_make_service_home main)

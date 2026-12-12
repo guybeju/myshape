@@ -46,6 +46,51 @@ SH
   chmod +x "$1/bin/fm-fleet-snapshot.sh"
 }
 
+# tb_fake_ssh <path>: write a fake ssh at <path> for the fleet reads. It
+# appends "ssh <argv>" to $TB_SSH_LOG (when set) and answers host <h> from the
+# directory $TB_SSH_HOSTS/<h>; with no such directory it exits 255, as an
+# unreachable host does. In that directory, an optional file sleep holds the
+# seconds to wait first; a capacity read (a command that runs fm-capacity.sh)
+# prints the file capacity.json, and any other command runs with HOME at
+# <h>/home, so the real phone-list read finds <h>/home/.local/state/...
+tb_fake_ssh() {
+  cat > "$1" <<'SH'
+#!/usr/bin/env bash
+set -u
+[ -z "${TB_SSH_LOG:-}" ] || { printf 'ssh'; printf ' %s' "$@"; printf '\n'; } >> "$TB_SSH_LOG"
+while [ "$#" -gt 0 ] && [ "$1" != -- ]; do shift; done
+[ "$#" -ge 3 ] || { echo "tb-ssh: expected -- <host> <command>" >&2; exit 255; }
+host=$2
+command=$3
+dir="${TB_SSH_HOSTS:-/nonexistent}/$host"
+[ -d "$dir" ] || { echo "ssh: Could not resolve hostname $host" >&2; exit 255; }
+[ ! -f "$dir/sleep" ] || sleep "$(cat "$dir/sleep")"
+case "$command" in
+  *fm-capacity.sh*)
+    [ -f "$dir/capacity.json" ] || { echo "bash: fm-capacity.sh: not found" >&2; exit 127; }
+    cat "$dir/capacity.json"
+    ;;
+  *) mkdir -p "$dir/home" && HOME="$dir/home" exec bash -c "$command" ;;
+esac
+SH
+  chmod +x "$1"
+}
+
+# tb_contain_fleet_reads <dir>: keep the suite's machine reads on this
+# machine's scratch. A board that reads its main home starts the real
+# bin/fm-fleet-capacity.sh in the background, which reads
+# $HOME/.local/state/fm-host-facts/ and reaches every remote secondmate the
+# home registers over ssh (through fm-on.sh). The board passes PATH and HOME on
+# to its feed, so this exports HOME as <dir>/home and puts a fake ssh first on
+# PATH (tb_fake_ssh, answering only hosts under $TB_SSH_HOSTS): a read that
+# would leave the machine fails as an unreachable host does. Run it right
+# after the suite makes its scratch root, before any board starts.
+tb_contain_fleet_reads() {
+  mkdir -p "$1/home" "$1/ssh-path"
+  tb_fake_ssh "$1/ssh-path/ssh"
+  export HOME="$1/home" PATH="$1/ssh-path:$PATH"
+}
+
 # tb_make_fake_root <dir>: a private code root with this checkout's scripts and
 # build, its own git history, stand-ins for the four scripts the board writes
 # through (fm-inbox.sh, fm-send.sh, fm-captain-hold.sh, fm-on.sh), and the
@@ -58,6 +103,18 @@ SH
 # of a stall.nudge, request id tb-w-n-…) are logged but never take a step meant
 # for the write under test. "Remote" home <id> is the local directory
 # $TB_REMOTES/<id>.
+#
+# A feed of main starts the real bin/fm-fleet-capacity.sh in the background, so
+# the root keeps it and points it at fakes only: bin/fm-fleet-capacity.sh is a
+# wrapper that appends "fleet <argv>" to $TB_FLEET_LOG (when set) and runs the
+# real script with HOME at <root>/tb-host-home (where this machine's phone list
+# would be) and the fake ssh tb_fake_ssh writes, as FM_SSH_BIN and as the first
+# ssh on PATH. The fake fm-on.sh answers a fleet read of a remote home <id>
+# (fm-fleet-capacity.sh or fm-capacity.sh) from $TB_REMOTES/<id>/tb-on/<script>
+# before it logs anything: that file is what the remote prints, with the
+# optional <script>.exit (exit code), <script>.err (stderr) and <script>.sleep
+# (seconds to wait first); without it the read exits 255, as an unreachable
+# host does.
 tb_make_fake_root() {
   local fake=$1 name
   fm_git_init_commit "$fake"
@@ -65,6 +122,19 @@ tb_make_fake_root() {
   ln -s "$ROOT"/bin/* "$fake/bin/"
   ln -s "$ROOT/myshape/dist" "$fake/myshape/dist"
   rm "$fake/bin/fm-on.sh" "$fake/bin/fm-inbox.sh" "$fake/bin/fm-send.sh" "$fake/bin/fm-captain-hold.sh"
+  mv "$fake/bin/fm-fleet-capacity.sh" "$fake/bin/tb-fleet-capacity-real.sh"
+  mkdir -p "$fake/tb-host-home" "$fake/tb-ssh-path"
+  tb_fake_ssh "$fake/bin/tb-ssh"
+  ln -s ../bin/tb-ssh "$fake/tb-ssh-path/ssh"
+  cat > "$fake/bin/fm-fleet-capacity.sh" <<'SH'
+#!/usr/bin/env bash
+set -u
+dir=$(cd "$(dirname "$0")" && pwd)
+[ -z "${TB_FLEET_LOG:-}" ] || printf 'fleet %s\n' "$*" >> "$TB_FLEET_LOG"
+HOME="$dir/../tb-host-home" FM_SSH_BIN="$dir/tb-ssh" PATH="$dir/../tb-ssh-path:$PATH" \
+  exec "$dir/tb-fleet-capacity-real.sh" "$@"
+SH
+  chmod +x "$fake/bin/fm-fleet-capacity.sh"
   cat > "$fake/bin/tb-fake-lib.sh" <<'SH'
 tb_fake() {  # <play key> <stdin> <argv...>
   local key=$1 input=$2 step code out play arg
@@ -124,6 +194,15 @@ shift 2
 case "$script" in
   fm-remote-file.sh) exit 1 ;;
   fm-topic-board-read.sh) FM_HOME="$TB_REMOTES/$id" exec "$(dirname "$0")/$script" "$@" ;;
+  fm-fleet-capacity.sh | fm-capacity.sh)
+    play="${TB_REMOTES:-/nonexistent}/$id/tb-on/$script"
+    [ -f "$play" ] || { echo "ssh: connect to host $id: No route to host" >&2; exit 255; }
+    [ ! -f "$play.sleep" ] || sleep "$(cat "$play.sleep")"
+    [ ! -f "$play.err" ] || cat "$play.err" >&2
+    cat "$play"
+    if [ -f "$play.exit" ]; then exit "$(cat "$play.exit")"; fi
+    exit 0
+    ;;
 esac
 input=$(cat)
 tb_fake "fm-on.sh.$script" "$input" "$id" "$@"

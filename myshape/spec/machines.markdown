@@ -3,7 +3,7 @@
 aggregator 可以在主 home 的回報裡帶它讀到的每台機器的資源，看板在首頁的「機器」分頁每台一張卡照樣顯示。
 看板只定格式與送來的路徑，不解讀內容：讀哪些機器、怎麼排、什麼算問不到的原因，都是 aggregator 的事。
 格式的規範在 [contracts](contracts.markdown) 第 4.2 節，上限在第 10 節，例子在 `myshape/test/contract/machines.json`；程式在 `myshape/src/machines.ts`（解析、全部機器同一把尺、工作的議題連結）與 `myshape/src/page/machines.ts`（分頁、問不到與更新中）。
-first mate 這一側還沒有產生這個區塊；它的 adapter 另外一個 PR 補上，在那之前 first mate 的看板上這個分頁寫「aggregator 沒有交機器的資料」。
+first mate 這一側的 adapter 在背景讀每台機器、自己把工作放到機器上，再把這個區塊放進主 home 的回報（[adapter](../../fm-board/spec/adapter.markdown) 第 3.1 節）。
 
 ## 決定
 
