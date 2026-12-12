@@ -41,20 +41,48 @@ function taskIdOf(raw) {
     const id = stringField(raw, "id");
     return id !== null && isValidItemId(id) ? id : null;
 }
+/** A date (YYYY-MM-DD) or a time in ISO 8601 with its zone. */
+const UNTIL = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2}))?$/;
+/** A `hold_until`: absent or null is none; anything but a real date or time is unreadable. */
+function untilOf(value) {
+    if (value === undefined || value === null)
+        return { value: null };
+    if (typeof value === "string" && UNTIL.test(value) && !Number.isNaN(Date.parse(value)))
+        return { value };
+    return { unreadable: `hold_until: ${shownValue(value)}` };
+}
+/**
+ * The `hold_until` a hold carries, and what the board could not read: an
+ * unknown bucket word, or a dated hold's `hold_until` that is missing or not
+ * a real date or time (both D9).
+ */
+function holdTimeOf(raw, bucket) {
+    if (bucket === "unknown")
+        return {
+            hold_until: stringField(raw, "hold_until"),
+            unreadable: shownValue(raw["hold_bucket"]),
+        };
+    if (bucket !== "dated")
+        return { hold_until: stringField(raw, "hold_until") };
+    const until = untilOf(raw["hold_until"]);
+    if ("unreadable" in until)
+        return { hold_until: null, unreadable: until.unreadable };
+    if (until.value === null)
+        return { hold_until: null, unreadable: "沒有 hold_until" };
+    return { hold_until: until.value };
+}
 function parseHold(raw) {
     const id = taskIdOf(raw);
     if (id === null)
         return null;
-    const word = raw["hold_bucket"];
-    const bucket = bucketOf(word);
+    const bucket = bucketOf(raw["hold_bucket"]);
     const age = raw["hold_age_days"];
     return {
-        ...(bucket === "unknown" ? { unreadable: shownValue(word) } : {}),
+        ...holdTimeOf(raw, bucket),
         id,
         title: textField(raw, "title"),
         question: textField(raw, "question"),
         hold_bucket: bucket,
-        hold_until: stringField(raw, "hold_until"),
         unresolved_blocker_ids: strings(raw["unresolved_blocker_ids"]),
         hold_age_days: typeof age === "number" ? age : null,
         origin: textField(raw, "origin"),
@@ -134,16 +162,6 @@ function parseTask(raw) {
         unstarted: raw["unstarted"] === true,
     }));
 }
-/** A date (YYYY-MM-DD) or a time in ISO 8601 with its zone. */
-const UNTIL = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2}))?$/;
-/** A queued item's `hold_until`: absent or null is none; anything but a real date or time is unreadable. */
-function queuedUntil(value) {
-    if (value === undefined || value === null)
-        return { value: null };
-    if (typeof value === "string" && UNTIL.test(value) && !Number.isNaN(Date.parse(value)))
-        return { value };
-    return { unreadable: `hold_until: ${shownValue(value)}` };
-}
 /** A queued item's `turn`: absent or null is false; anything but a boolean is unreadable. */
 function queuedTurn(value) {
     if (value === undefined || value === null)
@@ -154,7 +172,7 @@ function queuedTurn(value) {
 }
 function parseQueued(raw) {
     return withId(raw, (id) => {
-        const until = queuedUntil(raw["hold_until"]);
+        const until = untilOf(raw["hold_until"]);
         const turn = queuedTurn(raw["turn"]);
         const unreadable = [until, turn].flatMap((field) => "unreadable" in field ? [field.unreadable] : []);
         return {

@@ -371,6 +371,7 @@ function decision(extra: Partial<HoldView> = {}): HoldView {
     hold_until: null,
     note: null,
     bucket: "live",
+    unreadable: null,
     blockers: [],
     topic: "vuln",
     stale: false,

@@ -54,6 +54,7 @@ export const LIFECYCLE = {
     A5: timed("A5"),
     A6: timed("A6"),
     A7: captain,
+    A10: time,
     A8: board,
     A9: end,
     // worker questions (read)
@@ -177,7 +178,7 @@ const HOLD_RULES = [
     ["D6", answerGoing],
     ["D7", ({ sent }) => sent !== null && ANSWER_FAILED.has(sent)],
     ["D8", ({ sent }) => sent === "delivered"],
-    ["D9", ({ hold }) => hold.bucket === "unknown"],
+    ["D9", ({ hold }) => hold.unreadable !== null],
     ["D4", ({ hold, visible }) => hold.bucket === "blocked" && visible()],
     ["D5", ({ hold }) => hold.bucket === "blocked"],
     ["D3", ({ hold }) => !hold.live],
@@ -239,21 +240,33 @@ const AGENT_STATES = new Map([
     ["done", "A5"],
 ]);
 /** An agent's state, first match wins (spec/lifecycle.markdown, agent). */
-function agentState(agent, deciding) {
+function agentState(agent, holds) {
     if (agent.finished)
         return "A9";
     if (agent.stale)
         return "A8";
-    if (deciding)
+    if (holds === "live")
         return "A7";
+    if (holds === "waiting")
+        return "A10";
     if (agent.unstarted)
         return "A3";
     return stateFor(AGENT_STATES, agent.state, "A6");
 }
+/** Each task's open decisions, by home and task: "live" once any of them is. */
+function holdsByTask(holds) {
+    const byTask = new Map();
+    for (const hold of holds) {
+        const key = `${hold.home}\t${hold.task}`;
+        if (byTask.get(key) !== "live")
+            byTask.set(key, hold.live ? "live" : "waiting");
+    }
+    return byTask;
+}
 function agentCards(view) {
-    const deciding = new Set(view.holds.filter((hold) => hold.live).map((hold) => `${hold.home}\t${hold.task}`));
+    const holds = holdsByTask(view.holds);
     return view.agents.flatMap((agent) => {
-        const state = agentState(agent, deciding.has(`${agent.home}\t${agent.task}`));
+        const state = agentState(agent, holds.get(`${agent.home}\t${agent.task}`));
         const sig = JSON.stringify([agent.state, agent.detail, agent.updated_at]);
         const parts = {
             home: agent.home,

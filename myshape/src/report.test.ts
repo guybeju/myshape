@@ -164,6 +164,41 @@ describe("parseReport", () => {
     ]);
   });
 
+  it("keeps a dated decision with no readable date as unreadable, with what it read", () => {
+    const holds = ok({
+      ...FULL,
+      holds: [
+        { id: "day", hold_bucket: "dated", hold_until: "2026-12-05" },
+        { id: "time", hold_bucket: "dated", hold_until: "2026-12-05T08:30:00+08:00" },
+        { id: "missing", hold_bucket: "dated" },
+        { id: "null", hold_bucket: "dated", hold_until: null },
+        { id: "bad-month", hold_bucket: "dated", hold_until: "2026-13-01" },
+        { id: "words", hold_bucket: "dated", hold_until: "someday" },
+        { id: "no-zone", hold_bucket: "dated", hold_until: "2026-12-05T08:30" },
+        { id: "number", hold_bucket: "dated", hold_until: 20261205 },
+        { id: "not-dated", hold_bucket: "blocked", hold_until: "someday" },
+        { id: "unknown", hold_bucket: "later", hold_until: "2026-12-05" },
+      ],
+    }).holds;
+    expect(holds.map(({ id, hold_until, unreadable }) => ({ id, hold_until, unreadable }))).toEqual(
+      [
+        { id: "day", hold_until: "2026-12-05", unreadable: undefined },
+        { id: "time", hold_until: "2026-12-05T08:30:00+08:00", unreadable: undefined },
+        { id: "missing", hold_until: null, unreadable: "沒有 hold_until" },
+        { id: "null", hold_until: null, unreadable: "沒有 hold_until" },
+        { id: "bad-month", hold_until: null, unreadable: 'hold_until: "2026-13-01"' },
+        { id: "words", hold_until: null, unreadable: 'hold_until: "someday"' },
+        { id: "no-zone", hold_until: null, unreadable: 'hold_until: "2026-12-05T08:30"' },
+        { id: "number", hold_until: null, unreadable: "hold_until: 20261205" },
+        { id: "not-dated", hold_until: "someday", unreadable: undefined },
+        { id: "unknown", hold_until: "2026-12-05", unreadable: '"later"' },
+      ],
+    );
+    expect(holds.every((hold) => hold.hold_bucket !== "unknown" || hold.id === "unknown")).toBe(
+      true,
+    );
+  });
+
   it("takes a task as unstarted only when the report says so", () => {
     const tasks = ok({
       ...FULL,

@@ -790,6 +790,7 @@ function hold(
     hold_until,
     note: null,
     bucket: live ? "live" : "dated",
+    unreadable: null,
     blockers: [],
     topic,
     stale: false,
