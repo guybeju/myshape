@@ -76,6 +76,21 @@ SH
   chmod +x "$1"
 }
 
+# tb_contain_fleet_reads <dir>: keep the suite's machine reads on this
+# machine's scratch. A board that reads its main home starts the real
+# bin/fm-fleet-capacity.sh in the background, which reads
+# $HOME/.local/state/fm-host-facts/ and reaches every remote secondmate the
+# home registers over ssh (through fm-on.sh). The board passes PATH and HOME on
+# to its feed, so this exports HOME as <dir>/home and puts a fake ssh first on
+# PATH (tb_fake_ssh, answering only hosts under $TB_SSH_HOSTS): a read that
+# would leave the machine fails as an unreachable host does. Run it right
+# after the suite makes its scratch root, before any board starts.
+tb_contain_fleet_reads() {
+  mkdir -p "$1/home" "$1/ssh-path"
+  tb_fake_ssh "$1/ssh-path/ssh"
+  export HOME="$1/home" PATH="$1/ssh-path:$PATH"
+}
+
 # tb_make_fake_root <dir>: a private code root with this checkout's scripts and
 # build, its own git history, stand-ins for the four scripts the board writes
 # through (fm-inbox.sh, fm-send.sh, fm-captain-hold.sh, fm-on.sh), and the

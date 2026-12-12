@@ -116,6 +116,7 @@ for rev in "$BASE" "$BASE_B2" "$BASE_B3" "$BASE_RECORDS" "$BASE_DECISIONS" "$BAS
 done
 TMP_ROOT=$(fm_test_tmproot tb-s7u)
 case "$TMP_ROOT" in /*) ;; *) echo "not ok - no scratch root" >&2; exit 1 ;; esac
+tb_contain_fleet_reads "$TMP_ROOT/fleet-reads"
 trap 'tb_stop_boards; sig_leftovers; fm_test_cleanup' EXIT
 sig_init
 

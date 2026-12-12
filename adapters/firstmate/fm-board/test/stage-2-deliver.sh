@@ -14,6 +14,7 @@ set -u
 
 command -v jq >/dev/null 2>&1 || { echo "skip: jq not found"; exit 0; }
 TMP_ROOT=$(fm_test_tmproot fm-board-stage-2-deliver)
+tb_contain_fleet_reads "$TMP_ROOT/fleet-reads"
 CONTRACT="$ROOT/myshape/test/contract"
 
 # Only scratch homes are written: drop anything that points a run at another home.

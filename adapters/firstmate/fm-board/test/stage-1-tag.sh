@@ -9,6 +9,7 @@ set -u
 
 command -v jq >/dev/null 2>&1 || { echo "skip: jq not found"; exit 0; }
 TMP_ROOT=$(fm_test_tmproot fm-board-stage-1-tag)
+tb_contain_fleet_reads "$TMP_ROOT/fleet-reads"
 # shellcheck source=dispatch-plan/test/helpers.sh
 . "$ROOT/dispatch-plan/test/helpers.sh"
 

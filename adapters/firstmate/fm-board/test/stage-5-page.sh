@@ -12,6 +12,7 @@ for tool in jq node firefox; do
   command -v "$tool" >/dev/null 2>&1 || { echo "skip: $tool not found"; exit 0; }
 done
 TMP_ROOT=$(fm_test_tmproot tb-s5p)
+tb_contain_fleet_reads "$TMP_ROOT/fleet-reads"
 trap 'tb_stop_boards; fm_test_cleanup' EXIT
 
 export MYSHAPE_TEST=1 MYSHAPE_READ_MS=2000

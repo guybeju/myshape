@@ -13,6 +13,7 @@ set -u
 command -v jq >/dev/null 2>&1 || { echo "skip: jq not found"; exit 0; }
 command -v node >/dev/null 2>&1 || { echo "skip: node not found"; exit 0; }
 TMP_ROOT=$(fm_test_tmproot tb-s3)
+tb_contain_fleet_reads "$TMP_ROOT/fleet-reads"
 trap 'tb_stop_boards; fm_test_cleanup' EXIT
 
 export MYSHAPE_TEST=1 MYSHAPE_READ_MS=300
@@ -300,10 +301,13 @@ test_polling_follows_viewers() {
   sleep 5
   assert_equals "$before" "$(wc -l < "$calls")" "polling must stop once nobody has viewed for the idle limit"
   assert_contains "$(t status)" "輪詢：沒在跑" "status must report that polling stopped"
-  # Upstream's snapshot fetches a remote home summary on its own; everything
-  # else that reached the remote must be the board's one read command, with
-  # the closed decisions' cursor once the home has reported one.
+  # Upstream's snapshot fetches a remote home summary on its own, and the
+  # adapter's machines refresh reads the remote's capacity (fm-fleet-capacity.sh,
+  # or fm-capacity.sh where that is missing); everything else that reached the
+  # remote must be the board's one read command, with the closed decisions'
+  # cursor once the home has reported one.
   grep -v '^fm-remote-file.sh get state/home-summary.json ' "$calls" |
+    grep -vE '^(fm-fleet-capacity.sh --json --timeout [0-9]+|fm-capacity.sh --json)$' |
     grep -vEq '^fm-topic-board-read.sh (--closed-since [0-9]+ [0-9a-f-]+ )?[0-9]+ [0-9a-f-]+$' &&
     fail "the board ran something other than the read command remotely"
   grep -qE '^fm-topic-board-read.sh --closed-since [0-9]+ [0-9a-f-]+ ' "$calls" ||
