@@ -315,7 +315,7 @@ function holdsOf(home, stale, placer, nowMs) {
                 ...holdTiming(hold, nowMs),
                 hold_until: hold.hold_until,
                 bucket: hold.hold_bucket,
-                unreadable: hold.unreadable ?? null,
+                unreadable: hold.unreadable === undefined ? null : hold.unreadable,
                 blockers: [...hold.unresolved_blocker_ids],
                 topic: placement.topic,
                 stale,
