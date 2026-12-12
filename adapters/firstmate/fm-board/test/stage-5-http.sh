@@ -13,6 +13,7 @@ for tool in jq node curl; do
   command -v "$tool" >/dev/null 2>&1 || { echo "skip: $tool not found"; exit 0; }
 done
 TMP_ROOT=$(fm_test_tmproot tb-s5)
+tb_contain_fleet_reads "$TMP_ROOT/fleet-reads"
 trap 'tb_stop_boards; fm_test_cleanup' EXIT
 
 export MYSHAPE_TEST=1 MYSHAPE_READ_MS=60000
@@ -267,6 +268,10 @@ test_messages_and_writes() {
 test_quiet_polling_is_not_a_change() {
   local version
   t stop >/dev/null
+  # A read of main starts a machines refresh once its reading is a minute old,
+  # and the refresh changes the report when it lands. Take one now, so none
+  # runs or lands inside the windows this test times.
+  MYSHAPE_HOME="$MAIN" "$CODE_ROOT/bin/fm-board.sh" machines-refresh || fail "the machines refresh failed"
   MYSHAPE_READ_MS=300 MYSHAPE_STALE_MS=4000 MYSHAPE_IDLE_MS=2000 t open >/dev/null
   AUTH="Authorization: Bearer $(cat "$MAIN/state/myshape/token")"
   curl -s -H "$AUTH" "$BASE/api/state" >/dev/null
@@ -280,13 +285,62 @@ test_quiet_polling_is_not_a_change() {
   assert_equals true "$(curl -s -H "$AUTH" "$BASE/api/state?v=$version" | jq -r '.changed')" \
     "a poll that finds something new must reach the page"
   version=$(state '"\(.boot_id):\(.version)"')
-  # Nobody asks for long enough that polling stops and the home goes stale.
-  sleep 6.5
+  # Nobody asks for long enough that polling stops and the home goes stale:
+  # polling stops 2 s after the last request, the read then in flight ends one
+  # feed later (about half a second, more on a busy machine), and the home goes
+  # stale 4 s after that read ended. 7.5 s leaves a second for that feed.
+  sleep 7.5
   assert_equals "true|true" "$(curl -s -H "$AUTH" "$BASE/api/state?v=$version" | jq -r '"\(.changed)|\(.homes[0].stale)"')" \
     "a home going stale must reach the page even though no read reported it"
   t stop >/dev/null
   t open >/dev/null
   pass "the page is told about changes, including staleness, and nothing else"
+}
+
+# board_files: every file the board keeps for the main home (records, notices,
+# clocks, writes) and every program the stand-ins saw run, as one checksum list.
+board_files() {
+  (cd "$MAIN/data" && find . -type f -print0 | sort -z | xargs -0 sha256sum)
+  sha256sum < "$TB_LOG"
+}
+
+# The adapter writes a new machines reading about once a minute while the board
+# reads main (adapter section 3.1). A reading that changed only the machines
+# must reach the page as a change and nothing else: no record, notice, write,
+# program run or clock.
+test_a_machines_reading_only_redraws() {
+  local version files view waited machines="$MAIN/state/fm-board/machines.json"
+  local rest='del(.version, .machines) | walk(if type == "object" then del(.age_s, .last_ok_seconds_ago) else . end)'
+  t stop >/dev/null
+  MYSHAPE_READ_MS=300 MYSHAPE_IDLE_MS=60000 t open >/dev/null
+  MYSHAPE_HOME="$MAIN" "$CODE_ROOT/bin/fm-board.sh" machines-refresh || fail "the machines refresh failed"
+  # Earlier tests leave notices the board holds for 30 s before sending them;
+  # wait them out, so the only change from here on is the machines reading.
+  waited=0
+  while [ -s "$MAIN/data/myshape/notify-pending.json" ] &&
+    [ "$(jq '.pending | length' "$MAIN/data/myshape/notify-pending.json")" != 0 ]; do
+    [ "$waited" -lt 40 ] || fail "the board still holds notices after 40 s"
+    sleep 1
+    waited=$((waited + 1))
+  done
+  curl -s -H "$AUTH" "$BASE/api/state" >/dev/null
+  sleep 2
+  version=$(state '"\(.boot_id):\(.version)"')
+  files=$(board_files)
+  view=$(state "$rest")
+  assert_equals "" "$(state '.machines.machines[0].note')" "the first reading has no note on this machine"
+  jq '.machines[0].note = "一則新的說明"' "$machines" > "$machines.new" || fail "the reading could not be edited"
+  cat "$machines.new" > "$machines"
+  rm -f "$machines.new"
+  sleep 1.5
+  assert_equals true "$(curl -s -H "$AUTH" "$BASE/api/state?v=$version" | jq -r '.changed')" \
+    "a new machines reading must reach the page"
+  assert_equals "一則新的說明" "$(state '.machines.machines[0].note')" "the page must get the new reading"
+  assert_equals "$view" "$(state "$rest")" "nothing outside the machines may change (ages aside)"
+  assert_equals "$files" "$(board_files)" "a machines reading must save, send and time nothing"
+  t stop >/dev/null
+  t open >/dev/null
+  pass "a machines-only reading redraws the page and records, sends and times nothing"
 }
 
 # board_lines: how many system records the board has saved.
@@ -622,6 +676,7 @@ test_reset_token() {
 
 fm_test_run test_request_checks test_response_headers_and_exposure test_topic_routes test_merge_takes_two_steps \
   test_answer_takes_two_steps test_messages_and_writes test_quiet_polling_is_not_a_change \
+  test_a_machines_reading_only_redraws \
   test_every_change_leaves_a_record test_decisions_open_and_close_once test_a_second_decision_shows_too \
   test_remote_name test_reset_token
 t stop >/dev/null
