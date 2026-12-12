@@ -342,6 +342,11 @@ describe("the topics another recurring job runs", () => {
     expect(listedMarked(view, new Map([["weekly", []]]))).toEqual(["weekly"]);
   });
 
+  it("skip an id in 暫緩 that the page has no topic for", () => {
+    const later = { ...view, queues: { ...view.queues, later: ["ghost", "weekly"] } };
+    expect(listedMarked(later, null)).toEqual(["weekly"]);
+  });
+
   it("stay put with the scheduled ones, whether live or archived", () => {
     expect([...timedTopics(view)].toSorted()).toEqual(["both", "gone", "weekly"]);
   });
