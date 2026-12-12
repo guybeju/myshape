@@ -107,14 +107,18 @@ function scanBase(store, seriesId, series) {
         marks.push(instantOf(entry.key));
     return Math.max(...marks.filter(Number.isFinite));
 }
+/** Whether occurrence `at` comes before a schedule's end, `endMs`, or the schedule has none. */
+function beforeEnd(endMs, at) {
+    return endMs === null || at < endMs;
+}
 function findDue(store, seriesId, nowMs) {
     const series = store.series[seriesId];
     const rule = ruleOf(series);
     const { lead, duration } = effective(series, store.settings);
     const handled = new Set((store.recent[seriesId] ?? []).map((entry) => entry.key));
-    const endMs = endOf(series) ?? Number.POSITIVE_INFINITY;
+    const endMs = endOf(series);
     const found = { inWindow: null, missed: [] };
-    for (let at = occurrenceAfter(rule, series.tz, scanBase(store, seriesId, series)); at - lead * MINUTE_MS <= nowMs && at < endMs; at = occurrenceAfter(rule, series.tz, at)) {
+    for (let at = occurrenceAfter(rule, series.tz, scanBase(store, seriesId, series)); at - lead * MINUTE_MS <= nowMs && beforeEnd(endMs, at); at = occurrenceAfter(rule, series.tz, at)) {
         if (handled.has(occurrenceKey(seriesId, at)))
             continue;
         if (nowMs < at + duration * MINUTE_MS)

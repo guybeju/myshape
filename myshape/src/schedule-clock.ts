@@ -188,16 +188,21 @@ interface Found {
   missed: number[];
 }
 
+/** Whether occurrence `at` comes before a schedule's end, `endMs`, or the schedule has none. */
+function beforeEnd(endMs: number | null, at: number): boolean {
+  return endMs === null || at < endMs;
+}
+
 function findDue(store: Frozen<ScheduleStore>, seriesId: string, nowMs: number): Found {
   const series = store.series[seriesId] as Frozen<Series>;
   const rule = ruleOf(series);
   const { lead, duration } = effective(series, store.settings);
   const handled = new Set((store.recent[seriesId] ?? []).map((entry) => entry.key));
-  const endMs = endOf(series) ?? Number.POSITIVE_INFINITY;
+  const endMs = endOf(series);
   const found: Found = { inWindow: null, missed: [] };
   for (
     let at = occurrenceAfter(rule, series.tz, scanBase(store, seriesId, series));
-    at - lead * MINUTE_MS <= nowMs && at < endMs;
+    at - lead * MINUTE_MS <= nowMs && beforeEnd(endMs, at);
     at = occurrenceAfter(rule, series.tz, at)
   ) {
     if (handled.has(occurrenceKey(seriesId, at))) continue;

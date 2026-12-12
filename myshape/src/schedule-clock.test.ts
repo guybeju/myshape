@@ -311,6 +311,31 @@ describe("the end notice", () => {
     expect(at(T + 61 * MINUTE, quiet).notices).toEqual([]);
   });
 
+  it("hands a stored end notice and a stored missed one over again as what they were", () => {
+    const next = after(ended(opened()));
+    const missed = "w-s-sync-20261123T0200Z-missed";
+    next.recent["sync"]?.unshift({
+      key: "sync:20261123T0200Z",
+      outcome: "missed",
+      by: "board",
+      notice: missed,
+    });
+    const again = at(T + 61 * MINUTE, next).notices;
+    expect(again.map((notice) => [notice.fixed?.id, notice.action.event])).toEqual([
+      [missed, "schedule.missed"],
+      [END, "schedule.untaken"],
+    ]);
+  });
+
+  it("hands a stored end notice over again for an ended schedule, not for a paused one", () => {
+    const next = after(ended(opened()));
+    (next.series["sync"] as Series).state = "paused";
+    expect(at(T + 61 * MINUTE, next).notices).toEqual([]);
+    (next.series["sync"] as Series).state = "ended";
+    const again = at(T + 61 * MINUTE, next).notices;
+    expect(again.map((notice) => notice.fixed?.id)).toEqual([END]);
+  });
+
   it("sends one end notice per occurrence over a week of ticks", () => {
     let current = store({ rule: "daily 10:00" });
     const sent = new Set<string>();
@@ -360,6 +385,18 @@ describe("an end date", () => {
       },
     });
     expect(rings(next, next.series["sync"] as Series)).toBe(false);
+  });
+
+  it("does not open an occurrence that falls on the very moment it ends", () => {
+    const daily = store({
+      rule: "daily 00:00",
+      until: "2026-11-30",
+      checked_through: "2026-11-30T15:00:00Z",
+    });
+    const before = at(MIDNIGHT - 10 * MINUTE, daily);
+    expect(before.change).toBeNull();
+    expect(before.notices).toEqual([]);
+    expect(after(at(MIDNIGHT, daily)).series["sync"]?.state).toBe("ended");
   });
 
   it("opens nothing after it, and hands the ended notice over again after a stop", () => {
