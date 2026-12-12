@@ -190,5 +190,103 @@
         "resets_at": "2026-11-19T05:00:00Z"
       }
     ]
+  },
+  "machines": {
+    "v": 1,
+    "stale_after_s": 240,
+    "generated_epoch": 1795400600,
+    "note": "",
+    "machines": [
+      {
+        "id": "MACHINE-A",
+        "label": "本 PC",
+        "state": "ok",
+        "note": "",
+        "measured_epoch": 1795400600,
+        "resources": {
+          "load1": 3.84,
+          "threads": 8,
+          "usable_threads": 8,
+          "memory": {
+            "linux": {
+              "avail_gb": 9.55,
+              "total_gb": 13.65
+            }
+          },
+          "disks": [
+            {
+              "label": "home",
+              "free_gb": 863.9,
+              "total_gb": null
+            }
+          ],
+          "work": {
+            "count": 1,
+            "items": [
+              {
+                "name": "run-a",
+                "topic": "billing"
+              }
+            ]
+          }
+        },
+        "phones": {
+          "state": "ok",
+          "note": "",
+          "measured_epoch": 1795400590,
+          "devices": [
+            {
+              "serial": "SER-1",
+              "state": "device",
+              "source": "usb",
+              "used_by": [
+                "run-a"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "STUDIO-M",
+        "label": "studio",
+        "state": "unreachable",
+        "note": "連不上 studio（ssh 連線失敗）。請看 studio 有沒有開機、網路通不通；恢復後這裡會自己更新。",
+        "measured_epoch": 1795400000,
+        "wsl": true,
+        "resources": {
+          "load1": 2.5,
+          "threads": 16,
+          "usable_threads": 16,
+          "memory": {
+            "linux": {
+              "avail_gb": 20.5,
+              "total_gb": 31.9
+            },
+            "windows": {
+              "avail_gb": 30.1,
+              "total_gb": 48.9
+            }
+          },
+          "disks": [
+            {
+              "label": "data",
+              "free_gb": 100.5,
+              "total_gb": 500
+            }
+          ],
+          "work": {
+            "count": 2,
+            "items": [
+              {
+                "name": "far-run"
+              },
+              {
+                "name": "far-check"
+              }
+            ]
+          }
+        }
+      }
+    ]
   }
 }
