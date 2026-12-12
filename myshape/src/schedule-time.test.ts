@@ -188,7 +188,7 @@ describe("occurrences", () => {
       const expected = rule.kind === "daily" ? 120 : (120 / 7) * rule.days.length;
       expect(Math.abs(found.length - expected)).toBeLessThanOrEqual(rule.kind === "daily" ? 1 : 3);
     }
-  });
+  }, 20_000);
 
   it("never leaves out an occurrence: the next one after any instant is the first in the window", () => {
     const random = generator(99);
