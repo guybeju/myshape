@@ -640,6 +640,18 @@ describe("the recurring mark", () => {
       id: "f",
     });
   });
+
+  it("refuses an id no topic has in move, reopen and merge, looking for no mark on it", () => {
+    const board = readBoard(paths).board;
+    const NO_TOPIC = {
+      ok: false,
+      code: "refused",
+      line: "沒有 nosuch 這個議題。用 list --all 看有哪些。",
+    };
+    expect(apply(board, "move", { id: "nosuch", queue: "high" }).response).toEqual(NO_TOPIC);
+    expect(apply(board, "reopen", { id: "nosuch" }).response).toEqual(NO_TOPIC);
+    expect(apply(board, "merge", { from: "nosuch", into: "b" }).response).toEqual(NO_TOPIC);
+  });
 });
 
 describe("the queue rules of scheduled topics", () => {
