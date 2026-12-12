@@ -25,7 +25,7 @@ export type PreToolUseOutput = SyncHookJSONOutput;
 
 /**
  * The first message of a session: its permission mode, where its credential
- * came from, and the plugins and skills it loaded.
+ * came from, the plugins and skills it loaded, and the tools it has.
  */
 export interface InitMessage {
   type: "system";
@@ -44,6 +44,11 @@ export interface InitMessage {
   skills: string[];
   /** The SDK's `plugin_errors`: a plugin that did not load, or loaded without a part. */
   pluginErrors: { plugin: string; type: string; path?: string }[];
+  /**
+   * The SDK's `tools`: every tool the session has, built-in and MCP; absent
+   * when the start message has no such list.
+   */
+  tools?: string[];
 }
 
 /** The result fields the supervisor reads, as the SDK's `SDKResultMessage` names them. */
