@@ -188,6 +188,7 @@ describe("the words", () => {
     expect(settingWords("end_notice", "notice")).toBe("送一則通知");
     expect(settingWords("end_notice", "record")).toBe("只記錄");
     expect(settingWords("keep_runs", 30)).toBe("30 場");
+    expect(settingWords("missed", "later" as never)).toBe("later");
   });
 
   it("names the next occurrence, and the last one when it was missed", () => {

@@ -80,7 +80,7 @@ export function silentReason(card, allPaused) {
     if (card.rings)
         return null;
     if (card.state === "ended")
-        return `已結束（到 ${card.until ?? ""} 為止）`;
+        return `已結束（${untilLine(card)}）`;
     if (card.state === "paused")
         return "暫停中";
     if (allPaused)
@@ -163,13 +163,13 @@ export function formBody(drafts, id, card) {
 }
 /** The form's placeholders: what each field is now, or what a new schedule would take. */
 export function formHints(card, settings) {
-    const fields = card ?? newFields(settings);
+    const fields = card === undefined ? newFields(settings) : card;
     return {
         at: card === undefined ? "時間 HH:MM，例如 10:00" : `時間（現在 ${card.at}）`,
         tz: `時區（${fields.tz}）`,
         lead: `提前幾分鐘（${fields.lead}）`,
         duration: `時段長度（${fields.duration} 分）`,
-        until: `最後一天 YYYY-MM-DD（${fields.until ?? "沒有"}）`,
+        until: `最後一天 YYYY-MM-DD（${fields.until === null ? "沒有" : fields.until}）`,
         save: card === undefined ? "建立排程" : "儲存",
     };
 }
@@ -195,6 +195,11 @@ const UNITS = {
     first_bell_min_ahead: "分",
     keep_runs: "場",
 };
+/** A choice's words; a value the page does not know shows as it is. */
+function choiceWord(choices, value) {
+    const word = choices[value];
+    return word === undefined ? value : word;
+}
 /** A setting's value in the panel's words. */
 export function settingWords(name, value) {
     if (typeof value === "boolean") {
@@ -205,7 +210,7 @@ export function settingWords(name, value) {
         return "這台機器的時區";
     const choices = CHOICE_WORDS[name];
     if (choices !== undefined)
-        return choices[String(value)] ?? String(value);
+        return choiceWord(choices, String(value));
     const unit = UNITS[name];
     return unit === undefined ? String(value) : `${value} ${unit}`;
 }
