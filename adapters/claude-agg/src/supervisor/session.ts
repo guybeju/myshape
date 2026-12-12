@@ -153,7 +153,9 @@ export function refuseStart(init: InitMessage, expect: Omit<Expectation, "onStar
     const source = init.apiKeySource || "（沒寫）";
     return `session 的認證來源是 ${source}，不是設定的 ${expect.apiKeySource}，已停下。`;
   }
-  return refusePlugin(init, expect.plugin) ?? refuseTools(init, expect.tools);
+  const plugin = refusePlugin(init, expect.plugin);
+  if (plugin !== undefined) return plugin;
+  return refuseTools(init, expect.tools);
 }
 
 /** Why a worker's start is refused for its plugin or skills, or undefined. */
