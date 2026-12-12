@@ -336,13 +336,20 @@ test_schedules() {
   expect_code 2 "$(code schedule add mailcheck --weekly funday --at 06:00)" "an unknown weekday"
   expect_code 2 "$(code schedule add mailcheck --daily --at 06:00 --tz Mars/Base)" "an unknown zone"
   expect_code 2 "$(code schedule add mailcheck --daily --at 06:00 --lead 500)" "a lead out of range"
+  expect_code 2 "$(code schedule add mailcheck --daily --at 06:00 --until 2020-01-01)" "an end date already past"
+  expect_code 2 "$(code schedule add mailcheck --daily --at 06:00 --until soon)" "an end date that is not one"
   expect_code 2 "$(code schedule settings)" "a page-only schedule press from the command line"
 
   expect_code 1 "$(code move wsync high)" "moving a scheduled topic out of 暫緩"
   assert_contains "$(t move wsync high 2>&1)" "這個議題有排程，位置由時間決定" "move must say why"
   expect_code 0 "$(code move wsync later --first)" "a move within 暫緩"
 
-  assert_contains "$(t schedule edit wsync --at 11:00)" "ok wsync 排程已改：每週一 11:00" "schedule edit must retime"
+  out=$(t schedule edit wsync --at 11:00 --until 2099-12-31)
+  assert_contains "$out" "ok wsync 排程已改：每週一 11:00" "schedule edit must retime"
+  assert_contains "$out" "到 2099-12-31 為止" "schedule edit must set an end date"
+  assert_equals "2099-12-31" "$(t list --json | jq -r '.[] | select(.id == "wsync") | .schedule.until')" \
+    "list --json must carry the end date"
+  expect_code 2 "$(code schedule edit wsync --until 2020-01-01)" "editing to an end date already past"
   assert_contains "$(t schedule rt wsync hard-rt)" "ok wsync rt 改為 hard-rt" "schedule rt must set rt"
   expect_code 2 "$(code schedule rt wsync loud)" "an unknown rt"
   assert_contains "$(t schedule pause wsync)" "ok wsync 排程已暫停" "schedule pause must pause"
@@ -413,12 +420,15 @@ audit_ids() {
 # in about twelve minutes, so with its 15-minute lead its occurrence opens with
 # a coming-up notice, a few minutes late, not late enough to say so;
 # cmissed's window passed while the board was down, so it gets one missed
-# notice; ccold's open occurrence is past its closes_by, so the board ends it.
+# notice; ccold's open occurrence is past its closes_by, so the board ends it
+# and tells the aggregator nobody took it; cend's end date was yesterday, so
+# the board ends the schedule with one schedule.ended notice.
 # Every notice has its fixed id, and ticking again hands nothing over twice.
 test_schedule_tick() {
   local times soon_hm soon gone_hm gone cold_hm cold an_hour_ago four_hours_ago two_hours_ago file
-  local pre missed key out
+  local pre missed key out yesterday ended_moment end ended
   t create "Clock soon" --goal "g" --id csoon --queue later >/dev/null
+  t create "Clock end" --goal "g" --id cend --queue later >/dev/null
   t create "Clock missed" --goal "g" --id cmissed --queue later >/dev/null
   t create "Clock cold" --goal "g" --id ccold --queue later >/dev/null
   t stop >/dev/null
@@ -428,20 +438,24 @@ test_schedule_tick() {
     const hm = (t) => iso(t).slice(11, 16);
     const compact = (t) => iso(t).replace(/[-:]/g, "").slice(0, 13) + "Z";
     const soon = now + 12 * m, gone = now - 180 * m, cold = now - 120 * m;
+    const midnight = Math.floor(now / (1440 * m)) * 1440 * m;
     console.log([hm(soon), compact(soon), hm(gone), compact(gone), hm(cold), compact(cold),
-      iso(now - 60 * m), iso(now - 240 * m), iso(cold)].join(" "));') || fail "node could not compute the times"
-  read -r soon_hm soon gone_hm gone cold_hm cold an_hour_ago four_hours_ago two_hours_ago <<< "$times"
+      iso(now - 60 * m), iso(now - 240 * m), iso(cold), iso(midnight - 1).slice(0, 10),
+      compact(midnight)].join(" "));') || fail "node could not compute the times"
+  read -r soon_hm soon gone_hm gone cold_hm cold an_hour_ago four_hours_ago two_hours_ago \
+    yesterday ended_moment <<< "$times"
   file="$HOME_DIR/data/myshape/schedules.json"
   [ -f "$file" ] || printf '{"v":1}\n' > "$file"
   jq --arg soon "daily $soon_hm" --arg gone "daily $gone_hm" --arg cold "daily $cold_hm" \
     --arg hour "$an_hour_ago" --arg four "$four_hours_ago" --arg two "$two_hours_ago" \
-    --arg ckey "ccold:$cold" '
+    --arg ckey "ccold:$cold" --arg yesterday "$yesterday" '
     def daily($topic; $rule; $made): {topic: $topic, title: "old title", rule: $rule, tz: "UTC",
       duration_min: 30, lead_min: 15, rt: "hard-rt", rt_locked: false, state: "on", locked: true,
       by: "captain", created_at: $made};
     .series.csoon = daily("csoon"; $soon; $hour)
     | .series.cmissed = (daily("cmissed"; $gone; $four) + {checked_through: $four, rt: "none"})
     | .series.ccold = daily("ccold"; $cold; $four)
+    | .series.cend = (daily("cend"; $soon; $four) + {checked_through: $four, until: $yesterday})
     | .occurrences[$ckey] = {series: "ccold", at: $two, state: "due", opened_at: $two,
         closes_by: $hour}' "$file" > "$TMP_ROOT/schedules.json" || fail "could not write the schedules"
   cp "$TMP_ROOT/schedules.json" "$file"
@@ -469,12 +483,28 @@ test_schedule_tick() {
     "an occurrence past its closes_by must be ended by the board"
   assert_equals "null" "$(jq -r --arg k "ccold:$cold" '.occurrences[$k]' "$file")" \
     "an ended occurrence must leave the open ones"
+  end="w-s-ccold-$cold-end"
+  assert_equals "untaken|$end" "$(jq -r '.recent.ccold[-1] | "\(.outcome)|\(.notice)"' "$file")" \
+    "an occurrence ended by time must keep its end notice's id"
+  assert_equals "schedule.untaken|1" \
+    "$(jq -r --arg id "$end" 'select(.write_id == $id and .sending != null) | .sending.action.event' \
+      "$HOME_DIR/state/myshape/audit.jsonl")|$(audit_ids "$end")" \
+    "the end notice must be handed over once, as schedule.untaken"
+  ended="w-s-cend-$ended_moment-ended"
+  assert_equals "ended|$ended" "$(jq -r '.series.cend | "\(.state)|\(.ended_notice)"' "$file")" \
+    "a schedule past its end date must be ended with its notice's id"
+  assert_equals "schedule.ended|1" \
+    "$(jq -r --arg id "$ended" 'select(.write_id == $id and .sending != null) | .sending.action.event' \
+      "$HOME_DIR/state/myshape/audit.jsonl")|$(audit_ids "$ended")" \
+    "the ended notice must be handed over once"
+  assert_equals 0 "$(jq -r '[.occurrences[] | select(.series == "cend")] | length' "$file")" \
+    "an ended schedule must open nothing"
   assert_equals "board" "$(jq -r 'select(.kind == "occurrence.opened" and .topic == "csoon") | .by' \
     "$HOME_DIR/data/myshape/events.jsonl" | sort -u | tr -d '\n')" "the clock's records must be by the board"
 
   out=$(t schedule tick) || fail "a second schedule tick failed: $out"
   out=$(t schedule tick) || fail "a third schedule tick failed: $out"
-  assert_equals "1|1" "$(audit_ids "$pre")|$(audit_ids "$missed")" \
+  assert_equals "1|1|1|1" "$(audit_ids "$pre")|$(audit_ids "$missed")|$(audit_ids "$end")|$(audit_ids "$ended")" \
     "ticking again must hand no notice over twice"
   assert_equals 1 "$(jq -r 'select(.kind == "occurrence.opened" and .topic == "csoon") | .rid' \
     "$HOME_DIR/data/myshape/events.jsonl" | wc -l | tr -d ' ')" "ticking again must open nothing twice"

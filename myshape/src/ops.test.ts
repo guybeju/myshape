@@ -727,6 +727,7 @@ describe("each operation's arguments", () => {
     usage("schedule-add", { ...later, daily: true, at: "06:00", lead: "-1" });
     usage("schedule-add", { ...later, daily: true, at: "06:00", tz: 8 });
     usage("schedule-add", { ...later, daily: true, at: "06:00", rt: "urgent" });
+    usage("schedule-add", { ...later, daily: true, at: "06:00", until: 20991231 });
     usage("schedule-edit", { at: "06:00" });
     usage("schedule-rt", { topic: "d", rt: "urgent" });
     usage("schedule-pause", {});
@@ -745,6 +746,7 @@ describe("each operation's arguments", () => {
       lead: 0,
       tz: "Europe/London",
       rt: "soft-rt",
+      until: "2099-12-31",
     });
     expect(added.board.schedules.series["e"]).toMatchObject({
       rule: "weekly mon,thu 09:30",
@@ -753,7 +755,17 @@ describe("each operation's arguments", () => {
       tz: "Europe/London",
       rt: "soft-rt",
       by: "aggregator",
+      until: "2099-12-31",
     });
+    for (const cleared of ["none", null]) {
+      const edited = applyOperation(
+        target,
+        added.board,
+        { op: "schedule-edit", args: { topic: "e", until: cleared }, fromPage: false },
+        WHO,
+      );
+      expect(edited.board.schedules.series["e"]).not.toHaveProperty("until");
+    }
     const rt = reply("schedule-rt", { topic: "d", rt: "none" });
     expect(rt.response).toEqual({ ok: true, line: "ok d rt 本來就是 none" });
   });

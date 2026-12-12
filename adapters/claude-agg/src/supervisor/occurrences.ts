@@ -187,7 +187,13 @@ function lostItsOccurrence(id: string, view: WorkView): boolean {
 
 /** A schedule notice as `deliver` landed it: the occurrence it is about. */
 export interface ScheduleNotice {
-  event: "schedule.upcoming" | "schedule.due" | "schedule.missed" | "schedule.closed";
+  event:
+    | "schedule.upcoming"
+    | "schedule.due"
+    | "schedule.missed"
+    | "schedule.closed"
+    | "schedule.untaken"
+    | "schedule.timed_out";
   key: string;
   /** The notice's topic id, as the board named it when it sent the notice. */
   topic: string;

@@ -1,5 +1,5 @@
 import { compactUtc, isoSeconds, localIso, localLabel, occurrenceAfter } from "./schedule-time.js";
-import { effective, ruleOf } from "./schedules.js";
+import { effective, endOf, ruleOf } from "./schedules.js";
 import { resolveTopicId } from "./topics.js";
 const MINUTE_MS = 60_000;
 const RT_WORD = {
@@ -7,7 +7,7 @@ const RT_WORD = {
     "soft-rt": "（soft-rt）",
     "hard-rt": "（hard-rt）",
 };
-/** The fixed write id of one notice: w-s-<schedule id>-<UTC>-<pre|start|missed>. */
+/** The fixed write id of one notice: w-s-<schedule id>-<UTC>-<phase>. */
 export function noticeId(series, atMs, phase) {
     return `w-s-${series}-${compactUtc(atMs)}-${phase}`;
 }
@@ -128,5 +128,44 @@ export function closedNotice(store, topics, occurrence) {
     return {
         topic: about.topicId,
         action: notice(about, "schedule.closed", text, ref(about, "closed")),
+    };
+}
+const END_WORDS = {
+    untaken: "沒有人接，時間到就結束了",
+    timed_out: "接了之後沒有回報結束，逾時結束了",
+};
+/**
+ * The notice of an occurrence the clock ended at its closes_by. It is worth
+ * sending until the next occurrence's coming-up notice, as a missed one is.
+ */
+export function endNotice(store, topics, occurrence) {
+    const about = subject(store, topics, occurrence.series, occurrence.key, occurrence.atMs);
+    const when = localLabel(about.series.tz, about.atMs);
+    const text = `排程「${about.name}」${when} 那一場${END_WORDS[occurrence.outcome]}` +
+        `${tail(about)}${RT_WORD[about.series.rt]}`;
+    const expires = missedExpiry(store, occurrence.series, occurrence.atMs);
+    return {
+        topic: about.topicId,
+        action: notice(about, `schedule.${occurrence.outcome}`, text, {
+            ...ref(about, "end"),
+            expires_at: isoSeconds(expires),
+        }),
+        fixed: { id: noticeId(occurrence.series, occurrence.atMs, "end") },
+    };
+}
+/** The notice that a schedule passed its end date and rings no more; its id names that moment. */
+export function endedNotice(store, topics, seriesId) {
+    const series = seriesOf(store, seriesId);
+    const endMs = endOf(series);
+    if (endMs === null)
+        throw new Error(`排程 ${seriesId} 沒有結束日期`);
+    const topicId = resolveTopicId(topics.doc, series.topic);
+    const name = nameOf(topics, topicId);
+    const text = `排程「${name}」到 ${series.until} 為止，已經結束，之後不再響` +
+        `（議題 ${topicId}，排程 ${seriesId}）`;
+    return {
+        topic: topicId,
+        action: { kind: "notice", event: "schedule.ended", text, topic: { id: topicId, name } },
+        fixed: { id: noticeId(seriesId, endMs, "ended") },
     };
 }

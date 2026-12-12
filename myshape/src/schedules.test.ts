@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { changesInLastHour } from "#board/oversight.js";
-import { localLabel, occurrenceAfter, occurrenceKey, parseRule } from "#board/schedule-time.js";
+import { changesInLastHour } from "./oversight.js";
+import { localLabel, occurrenceAfter, occurrenceKey, parseRule } from "./schedule-time.js";
 import {
   WATCHED,
   addSchedule,
@@ -25,7 +25,7 @@ import {
   skipNext,
   takeOccurrence,
   updateSettings,
-} from "#board/schedules.js";
+} from "./schedules.js";
 import type {
   ScheduleEnv,
   ScheduleRecord,
@@ -33,10 +33,10 @@ import type {
   ScheduleResult,
   ScheduleStore,
   Series,
-} from "#board/schedules.js";
-import { emptyState } from "#board/topics.js";
-import { generator } from "#board/seeded-random.test-helper.js";
-import type { TopicState } from "#board/topics.js";
+} from "./schedules.js";
+import { emptyState } from "./topics.js";
+import { generator } from "./seeded-random.test-helper.js";
+import type { TopicState } from "./topics.js";
 
 const MINUTE = 60_000;
 // Thursday 2026-11-26 14:00 in Taipei.
