@@ -23,6 +23,7 @@ import { removeHomes, writeHome } from "./fixtures.test-helper.js";
 import { checkGitIdentity } from "./git-identity.js";
 import { PLUGIN_DIR, PLUGIN_NAME, STATUS_SKILL, WORKER_SKILL } from "./plugin.js";
 import type { QueryFn, QueryOptions, UserMessage } from "./sdk.js";
+import { WORKER_TOOLS } from "./session-options.js";
 import { PLANNER_DIR } from "./supervisor.js";
 
 export const CANARY = "sk-ant-oat01-CANARY-not-a-real-token";
@@ -45,7 +46,10 @@ export const ENV: PlainEnv = {
 /** The plugin as a session that loaded it lists it: this checkout's plugin, links resolved. */
 export const LOADED_PLUGIN = { name: PLUGIN_NAME, path: realpathSync(PLUGIN_DIR) };
 
-/** A start message; it lists the supervisor's plugin and its two skills as loaded. */
+/**
+ * A start message; it lists the supervisor's plugin and its two skills as
+ * loaded, and a worker's built-in tools.
+ */
 export function init(
   session: string,
   mode = "default",
@@ -61,6 +65,7 @@ export function init(
     model,
     plugins: [LOADED_PLUGIN],
     skills: ["update-config", WORKER_SKILL, STATUS_SKILL],
+    tools: [...WORKER_TOOLS],
   };
 }
 

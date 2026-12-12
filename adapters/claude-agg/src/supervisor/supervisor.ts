@@ -92,9 +92,11 @@ import { checkPlugin, checkPluginPlace } from "./plugin.js";
 import type { QueryFn } from "./sdk.js";
 import { followSession, PromptStream, type SessionReport } from "./session.js";
 import {
+  FORGE_TOOLS,
   plannerOptions,
   projectSandboxProblem,
   SESSION_MODE,
+  WORKER_TOOLS,
   workerOptions,
   type SessionContext,
 } from "./session-options.js";
@@ -1481,6 +1483,7 @@ export class Supervisor {
       mode: SESSION_MODE,
       apiKeySource: this.apiKeySource(),
       plugin: this.plugin,
+      tools: forge === null ? WORKER_TOOLS : [...WORKER_TOOLS, ...FORGE_TOOLS],
       onStart: (init) => {
         task.session_id = init.session_id;
         if (init.model !== undefined) task.model = init.model;

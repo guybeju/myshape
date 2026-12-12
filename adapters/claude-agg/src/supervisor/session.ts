@@ -1,6 +1,6 @@
 // Following one `query()` session to its end: the streaming prompt, the
 // start-message checks (permission mode, credential source, a worker's
-// plugin and skills), the quota and rate-limit signals, and what the
+// plugin, skills and tools), the quota and rate-limit signals, and what the
 // session's result means.
 
 import { missingFromInit } from "./plugin.js";
@@ -90,6 +90,12 @@ export interface Expectation {
    * the planner, which loads none.
    */
   plugin?: string;
+  /**
+   * The tools a worker may have, as its session options give them, which its
+   * start message's `tools` must stay within; undefined for the planner,
+   * whose tools are not checked.
+   */
+  tools?: readonly string[];
   /** Called once with the start message, after it passed the checks. */
   onStart: (init: InitMessage) => void;
 }
@@ -104,6 +110,11 @@ function text(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
+/** The string entries of a list field. */
+function strings(value: unknown[]): string[] {
+  return value.filter((entry) => typeof entry === "string");
+}
+
 /** The records of a list field, each with the named fields as strings ("" when not one). */
 function rows<Key extends string>(value: unknown, keys: readonly Key[]): Record<Key, string>[] {
   if (!Array.isArray(value)) return [];
@@ -116,7 +127,7 @@ function rows<Key extends string>(value: unknown, keys: readonly Key[]): Record<
 
 function parseInit(message: Json): InitMessage | undefined {
   if (message["type"] !== "system" || message["subtype"] !== "init") return undefined;
-  const { session_id: id, permissionMode, apiKeySource, model, skills } = message;
+  const { session_id: id, permissionMode, apiKeySource, model, skills, tools } = message;
   if (typeof id !== "string" || typeof permissionMode !== "string") return undefined;
   const init: InitMessage = {
     type: "system",
@@ -125,10 +136,11 @@ function parseInit(message: Json): InitMessage | undefined {
     permissionMode: permissionMode as InitMessage["permissionMode"],
     apiKeySource: text(apiKeySource),
     plugins: rows(message["plugins"], ["name", "path"]),
-    skills: Array.isArray(skills) ? skills.filter((skill) => typeof skill === "string") : [],
+    skills: Array.isArray(skills) ? strings(skills) : [],
     pluginErrors: rows(message["plugin_errors"], ["plugin", "type", "path"]),
   };
   if (typeof model === "string") init.model = model;
+  if (Array.isArray(tools)) init.tools = strings(tools);
   return init;
 }
 
@@ -141,9 +153,23 @@ export function refuseStart(init: InitMessage, expect: Omit<Expectation, "onStar
     const source = init.apiKeySource || "（沒寫）";
     return `session 的認證來源是 ${source}，不是設定的 ${expect.apiKeySource}，已停下。`;
   }
-  if (expect.plugin === undefined) return undefined;
-  const missing = missingFromInit(init, expect.plugin);
+  return refusePlugin(init, expect.plugin) ?? refuseTools(init, expect.tools);
+}
+
+/** Why a worker's start is refused for its plugin or skills, or undefined. */
+function refusePlugin(init: InitMessage, plugin: string | undefined): string | undefined {
+  if (plugin === undefined) return undefined;
+  const missing = missingFromInit(init, plugin);
   if (missing.length > 0) return `session 開始時沒有載入 ${missing.join("、")}，已停下。`;
+  return undefined;
+}
+
+/** Why a worker's start is refused for a tool outside `allowed`, or undefined. */
+function refuseTools(init: InitMessage, allowed: readonly string[] | undefined) {
+  if (allowed === undefined) return undefined;
+  if (init.tools === undefined) return "session 開始時沒有列出它的工具，無法檢查，已停下。";
+  const extra = init.tools.filter((tool) => !allowed.includes(tool));
+  if (extra.length > 0) return `session 開始時有清單以外的工具 ${extra.join("、")}，已停下。`;
   return undefined;
 }
 

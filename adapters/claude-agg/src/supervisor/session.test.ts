@@ -13,6 +13,7 @@ import {
 } from "./harness.test-helper.js";
 import { STATUS_SKILL, WORKER_SKILL } from "./plugin.js";
 import type { InitMessage, QueryRun } from "./sdk.js";
+import { FORGE_TOOLS, WORKER_TOOLS } from "./session-options.js";
 import { endOf, followSession, PromptStream, quotaSignal, refuseStart } from "./session.js";
 
 async function* messages(list: object[], error?: Error): QueryRun {
@@ -278,6 +279,106 @@ describe("a worker's start message and its plugin", () => {
     const { plugins: _plugins, skills: _skills, ...bare } = init("p");
     const { report } = await follow([bare, result({ ok: 1 })]);
     expect(report.end).toEqual({ kind: "output", output: { ok: 1 } });
+  });
+});
+
+describe("a worker's start message and its tools", () => {
+  const SHIP = [...WORKER_TOOLS, ...FORGE_TOOLS];
+
+  async function start(message: object, tools: readonly string[] = WORKER_TOOLS) {
+    const abort = new AbortController();
+    const starts: InitMessage[] = [];
+    const report = await followSession(
+      messages([message, result({ ok: 1 })]),
+      new PromptStream("go"),
+      abort,
+      {
+        mode: "default",
+        apiKeySource: "none",
+        plugin: LOADED_PLUGIN.path,
+        tools,
+        onStart: (each) => starts.push(each),
+      },
+    );
+    return { report, aborted: abort.signal.aborted, starts };
+  }
+  const goesOn = { kind: "output", output: { ok: 1 } };
+  const extra = (names: string) => ({
+    kind: "refused",
+    reason: `session 開始時有清單以外的工具 ${names}，已停下。`,
+  });
+
+  it("goes on when the start lists exactly the worker's tools, and passes them on", async () => {
+    const { report, starts, aborted } = await start(init("w"));
+    expect(report.end).toEqual(goesOn);
+    expect(starts[0]?.tools).toEqual([...WORKER_TOOLS]);
+    expect(aborted).toBe(false);
+  });
+
+  it("goes on when the start lists fewer tools, or none", async () => {
+    expect((await start({ ...init("w"), tools: ["Read", "Bash"] })).report.end).toEqual(goesOn);
+    expect((await start({ ...init("w"), tools: [] })).report.end).toEqual(goesOn);
+  });
+
+  it("stops and aborts a start with a built-in tool outside the list, naming it", async () => {
+    const message = { ...init("w"), tools: [...WORKER_TOOLS, "WebFetch"] };
+    const { report, starts, aborted } = await start(message);
+    expect(report.end).toEqual(extra("WebFetch"));
+    expect(starts).toEqual([]);
+    expect(aborted).toBe(true);
+  });
+
+  it("names every tool outside the list, in the start's order", async () => {
+    const message = { ...init("w"), tools: ["Agent", ...WORKER_TOOLS, "WebSearch"] };
+    expect((await start(message)).report.end).toEqual(extra("Agent、WebSearch"));
+  });
+
+  it("goes on for a ship whose start lists the forge tools", async () => {
+    expect((await start({ ...init("w"), tools: SHIP }, SHIP)).report.end).toEqual(goesOn);
+  });
+
+  it("stops a scout whose start lists a forge tool", async () => {
+    const message = { ...init("w"), tools: [...WORKER_TOOLS, FORGE_TOOLS[0]] };
+    expect((await start(message)).report.end).toEqual(extra(FORGE_TOOLS[0]));
+  });
+
+  it("stops a ship whose start lists another MCP tool", async () => {
+    const message = { ...init("w"), tools: [...SHIP, "mcp__other__fetch"] };
+    expect((await start(message, SHIP)).report.end).toEqual(extra("mcp__other__fetch"));
+  });
+
+  it("stops a start with no tools list, since nothing can be checked", async () => {
+    const missing = {
+      kind: "refused",
+      reason: "session 開始時沒有列出它的工具，無法檢查，已停下。",
+    };
+    const { tools: _tools, ...bare } = init("w");
+    const { report, starts, aborted } = await start(bare);
+    expect(report.end).toEqual(missing);
+    expect(starts).toEqual([]);
+    expect(aborted).toBe(true);
+    expect((await start({ ...init("w"), tools: "Bash" })).report.end).toEqual(missing);
+  });
+
+  it("reads the start's tools as outside data, keeping only the names", async () => {
+    const odd = { ...init("w"), tools: [7, null, ...WORKER_TOOLS, { name: "WebFetch" }] };
+    expect((await start(odd)).report.end).toEqual(goesOn);
+  });
+
+  it("checks the plugin before the tools", async () => {
+    const { plugins: _plugins, ...noPlugin } = init("w");
+    const message = { ...noPlugin, tools: [...WORKER_TOOLS, "WebFetch"] };
+    expect((await start(message)).report.end).toEqual({
+      kind: "refused",
+      reason: `session 開始時沒有載入 plugin claude-agg（${LOADED_PLUGIN.path}），已停下。`,
+    });
+  });
+
+  it("asks nothing of a planner's tools", async () => {
+    const { tools: _tools, ...bare } = init("p");
+    expect((await follow([bare, result({ ok: 1 })])).report.end.kind).toBe("output");
+    const wide = { ...init("p"), tools: [...WORKER_TOOLS, "WebFetch"] };
+    expect((await follow([wide, result({ ok: 1 })])).report.end.kind).toBe("output");
   });
 });
 
