@@ -9,11 +9,11 @@ import {
   missedExpiry,
   missedNotice,
   noticeId,
-} from "#board/schedule-notices.js";
-import { emptySchedules } from "#board/schedules.js";
-import type { ScheduleStore, Series } from "#board/schedules.js";
-import { emptyState } from "#board/topics.js";
-import type { TopicState } from "#board/topics.js";
+} from "./schedule-notices.js";
+import { emptySchedules } from "./schedules.js";
+import type { ScheduleStore, Series } from "./schedules.js";
+import { emptyState } from "./topics.js";
+import type { TopicState } from "./topics.js";
 
 const MINUTE = 60_000;
 // Monday 2026-11-30 10:00 in Taipei.

@@ -14,7 +14,7 @@ import {
   setPaused,
   skipNext,
   updateSettings,
-} from "#board/schedules.js";
+} from "./schedules.js";
 import type {
   RecentEntry,
   ScheduleEnv,
@@ -23,9 +23,9 @@ import type {
   ScheduleResult,
   ScheduleStore,
   Series,
-} from "#board/schedules.js";
-import { emptyState } from "#board/topics.js";
-import type { TopicState } from "#board/topics.js";
+} from "./schedules.js";
+import { emptyState } from "./topics.js";
+import type { TopicState } from "./topics.js";
 
 // Thursday 2026-11-26 14:00 in Taipei.
 const NOW = Date.UTC(2026, 10, 26, 6, 0);

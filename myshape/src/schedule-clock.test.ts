@@ -4,14 +4,14 @@
 // schedule, a clock that goes back, and checked_through saved only when
 // something happens.
 import { describe, expect, it } from "vitest";
-import { endedNotices, rings, tick } from "#board/schedule-clock.js";
-import type { TickResult } from "#board/schedule-clock.js";
-import { isOccurrence, parseOccurrenceKey, parseRule } from "#board/schedule-time.js";
-import { emptySchedules, takeOccurrence } from "#board/schedules.js";
-import type { ScheduleStore, Series } from "#board/schedules.js";
-import { generator } from "#board/seeded-random.test-helper.js";
-import { emptyState } from "#board/topics.js";
-import type { TopicState } from "#board/topics.js";
+import { endedNotices, rings, tick } from "./schedule-clock.js";
+import type { TickResult } from "./schedule-clock.js";
+import { isOccurrence, parseOccurrenceKey, parseRule } from "./schedule-time.js";
+import { emptySchedules, takeOccurrence } from "./schedules.js";
+import type { ScheduleStore, Series } from "./schedules.js";
+import { generator } from "./seeded-random.test-helper.js";
+import { emptyState } from "./topics.js";
+import type { TopicState } from "./topics.js";
 
 const MINUTE = 60_000;
 // Monday 2026-11-30 10:00 in Taipei.

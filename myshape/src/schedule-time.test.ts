@@ -14,9 +14,9 @@ import {
   parseRule,
   wallClock,
   zonedInstant,
-} from "#board/schedule-time.js";
-import type { Rule, Weekday } from "#board/schedule-time.js";
-import { generator } from "#board/seeded-random.test-helper.js";
+} from "./schedule-time.js";
+import type { Rule, Weekday } from "./schedule-time.js";
+import { generator } from "./seeded-random.test-helper.js";
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;

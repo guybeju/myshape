@@ -2,11 +2,11 @@
 // order and its closes_by cut, each schedule's card, and the aggregator's
 // recent changes.
 import { describe, expect, it } from "vitest";
-import { nowOrder, openKeys, scheduleView } from "#board/schedule-view.js";
-import { emptySchedules } from "#board/schedules.js";
-import type { Occurrence, ScheduleRecord, ScheduleStore, Series } from "#board/schedules.js";
-import { emptyState } from "#board/topics.js";
-import type { TopicState } from "#board/topics.js";
+import { nowOrder, openKeys, scheduleView } from "./schedule-view.js";
+import { emptySchedules } from "./schedules.js";
+import type { Occurrence, ScheduleRecord, ScheduleStore, Series } from "./schedules.js";
+import { emptyState } from "./topics.js";
+import type { TopicState } from "./topics.js";
 
 const MINUTE = 60_000;
 // Monday 2026-11-30 10:00 in Taipei.
