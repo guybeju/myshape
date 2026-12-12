@@ -81,7 +81,8 @@ function parseRecurring(raw: unknown): RecurringMark | undefined {
   const by = MARK_SETTERS.find((name) => name === raw["by"]);
   const at = stringField(raw, "at");
   if (runBy === undefined || by === undefined || at === null) return undefined;
-  const cadence = oneLine(stringField(raw, "cadence_text") ?? "", CADENCE_MAX);
+  const text = stringField(raw, "cadence_text");
+  const cadence = text === null ? null : oneLine(text, CADENCE_MAX);
   return { run_by: runBy, ...(cadence === null ? {} : { cadence_text: cadence }), by, at };
 }
 
