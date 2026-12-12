@@ -298,9 +298,11 @@ test_quiet_polling_is_not_a_change() {
 }
 
 # board_files: every file the board keeps for the main home (records, notices,
-# clocks, writes) and every program the stand-ins saw run, as one checksum list.
+# clocks), its write history (audit.jsonl) and every program the stand-ins saw
+# run, as one checksum list.
 board_files() {
   (cd "$MAIN/data" && find . -type f -print0 | sort -z | xargs -0 sha256sum)
+  sha256sum < "$MAIN/state/myshape/audit.jsonl"
   sha256sum < "$TB_LOG"
 }
 
@@ -313,7 +315,6 @@ test_a_machines_reading_only_redraws() {
   local rest='del(.version, .machines) | walk(if type == "object" then del(.age_s, .last_ok_seconds_ago) else . end)'
   t stop >/dev/null
   MYSHAPE_READ_MS=300 MYSHAPE_IDLE_MS=60000 t open >/dev/null
-  MYSHAPE_HOME="$MAIN" "$CODE_ROOT/bin/fm-board.sh" machines-refresh || fail "the machines refresh failed"
   # Earlier tests leave notices the board holds for 30 s before sending them;
   # wait them out, so the only change from here on is the machines reading.
   waited=0
@@ -323,6 +324,8 @@ test_a_machines_reading_only_redraws() {
     sleep 1
     waited=$((waited + 1))
   done
+  # A fresh reading, so no background refresh replaces the edited one below.
+  MYSHAPE_HOME="$MAIN" "$CODE_ROOT/bin/fm-board.sh" machines-refresh || fail "the machines refresh failed"
   curl -s -H "$AUTH" "$BASE/api/state" >/dev/null
   sleep 2
   version=$(state '"\(.boot_id):\(.version)"')
