@@ -16,7 +16,7 @@
 | `bin/fm-board-vendor.sh` | 把看板與這一側從 guybeju/myshape 的一個 commit 複製進 fork（`vendor <commit>`），或檢查 fork 裡的副本與 `myshape.lock` 記的 commit 相同（`--check`）；不 source 任何檔，用法寫在檔頭 |
 | `bin/fm-queue-source-lib.sh` | second mate 的 home 去哪裡讀主 home 的議題清單、副本能不能用；`fm-dispatch-plan.sh` 與 `fm-board.sh tag`（只在 subshell 裡）source 它 |
 | `bin/fm-dispatch-plan.sh` | `order`：照看板的佇列排出該派、該 hold、該解除的 backlog 項目，其餘的列在「先不派」並附原因，在每個 home；`order --hashtag <名稱>` 只列議題貼著那個 hashtag 的行，只在主 home；`queues-in`、`queues-push`：把佇列副本送到遠端的 second mate（[dispatch-plan](../../dispatch-plan/spec/dispatch-plan.markdown)） |
-| `bin/fm-fleet-capacity.sh` | 這個 home 與每台機器的容量讀數（`--json` 是 `fm-fleet-capacity.v1`）；`fm-board.sh machines-refresh` 讀它，做主 home 回報裡的 `machines` 區塊（第 3.1 節）。它讀的 `fm-capacity.sh`、`fm-on.sh`、`fm-tasks-axi.sh`、`fm-timeout-lib.sh`、`fm-secondmate-registry-lib.sh` 是 fork 自己的檔，vendor 不會帶來 |
+| `bin/fm-fleet-capacity.sh` | 這個 home 與每台機器的容量讀數（`--json` 是 `fm-fleet-capacity.v1`）；`fm-board.sh machines-refresh` 用 `--json --timeout 20` 讀它，做主 home 回報裡的 `machines` 區塊（第 3.1 節）。它經 `fm-on.sh` 讀遠端的 secondmate，經 `ssh -o BatchMode=yes` 讀選用、不進 git 的 `config/fleet-capacity-routes` 列的機器，並讀每台自己的 `~/.local/state/fm-host-facts/host-facts.json`（手機清單）；只寫自己的暫存目錄。它讀的 `fm-capacity.sh`、`fm-on.sh`、`fm-tasks-axi.sh`、`fm-timeout-lib.sh`、`fm-secondmate-registry-lib.sh` 是 fork 自己的檔，vendor 不會帶來 |
 | `bin/fm-backlog-archive-lib.sh` | tasks-axi 的 Done 保留把完成的項目搬去的封存檔在哪裡、裡面有哪些完成的 id；上游的 `fm-fleet-snapshot.sh` source 它（見下面）。它是 fork 自己的檔，不在這個 repo、不在 `fm-board/vendor-files`，vendor 不會帶來 |
 | `fm-board/rules/` | 三個規則範本，副檔名 `.md.tmpl`（fork 不能新增追蹤的 `.md`） |
 | `fm-board/vendor-files` | fork 要 vendor 的這一側的檔，一行一個 fork 裡的路徑，來源是 myshape 的 `adapters/firstmate/<那一行>`；看板的檔列在 `myshape/vendor-files` |
@@ -109,11 +109,14 @@ fork 補上的方法：把 `carry` 的這個修正移植過去，也就是 `bin/
   quota-axi 的其他輸出（例如 `remedyCommand`，裡面有路徑）不交出去。
   沒有 quota-axi、10 秒內沒回答、exit 不是 0 或 1（1 是每個 provider 都讀不到，報告照印）、輸出讀不懂時，`metrics` 只有一個 `unavailable` 的組 `claude`，說明寫原因；回報的其他部分照樣交出，exit code 不變。
   secondmate 的 home 不帶，也不跑 quota-axi：同機的和主 home 是同一組帳號，遠端的這一版不推。看板只給程式五個環境變數，所以 `QUOTA_AXI_CLAUDE_PROFILES` 到不了 quota-axi，看板上只有這台機器預設的那一個 Claude 帳號（[狀態數字](../../myshape/spec/status-metrics.markdown)「已知的限制」）。
-- 主 home 的回報加 `machines`（[contracts](../../myshape/spec/contracts.markdown) 第 4.2 節）：每台機器的資源，`bin/fm-board-io-lib.sh` 的 `fmb_machines_block`；做法與限制在該檔 `FMB_MACHINES_*` 那一段的註解。
-  來源是存在主 home `state/myshape/machines.json` 的上一次讀數；feed 從不等它。
-  讀數超過 60 秒、又沒有正在跑的一次時，feed 用 `setsid nice -n 19 fm-board.sh machines-refresh` 在背景讀一次 `fm-fleet-capacity.sh --json`（一次只跑一個、最多 90 秒，輸出接 `/dev/null`），所以看板停掉慢的 feed 不會停掉它，也不用等它。沒有 `setsid` 或 `flock` 的機器，feed 自己跑那一次。
-  每台機器一筆，欄位照另一場的機器回報（`fm-host-report.v1`）：這台機器（本機路線）的名稱是「本 PC」，`homes` 是主 home 和同機的 secondmate；其他機器用路線名稱，`homes` 是它的容量文件的 `home`。
-  一條路線讀不到時，那台機器留著上一次的數字，`state` 是 `unreachable`，`note` 寫白話的原因與要怎麼辦；沒有讀數時區塊沒有機器、`note` 說明第一次讀取已經開始。
+- 主 home 的回報加 `machines`（[contracts](../../myshape/spec/contracts.markdown) 第 4.2 節）：每台機器的資源與這一側放在那台上的工作，`bin/fm-board-io-lib.sh` 的 `fmb_machines_block`；做法、時間與限制在該檔 `FMB_MACHINES_*` 那一段的註解。
+  來源是存在主 home `state/fm-board/machines.json`（這一側自己的目錄，`0700`；檔案 `0600`）的上一次讀數；feed 從不等它，看板自己的 `state/myshape/` 不碰。
+  讀數超過 60 秒、又沒有正在跑的一次時，feed 用 `nice -n 19 fm-board.sh machines-refresh` 在背景讀一次 `fm-fleet-capacity.sh --json --timeout 20`（輸出接 `/dev/null`，整次最多 120 秒）。一次只跑一個：鎖是用 `mkdir` 建的目錄 `state/fm-board/machines.lock`，所以不需要 `setsid` 或 `flock`；超過 150 秒的鎖是死掉的那一次留下的，下一次接手。每一次都寫一份讀數，讀取或合併失敗也寫，所以失敗不會讓每次 feed 都再起一個。`stale_after_s` 是 240：讀數最舊是 60 + 10 + 120 秒時下一份存好，頁面再晚 10 + 5 秒看到，205 秒還不到 240。
+  每台機器一筆，不帶 home：`id` 是容量文件的 `machine`（換成 id 的字元、最長 128），名稱是「本 PC」（本機路線）、`config/fleet-capacity-routes` 的路線名稱，或 `machine`。
+  卡上的工作（`work.items`）是 task id：這台機器上每個本機 home（主 home 與每個同機的 secondmate，照 `fm-capacity.sh` 的算法數 `state/*.meta`）的 lane，帶它的議題標記最後一行的議題 id；其他機器是那條路線的容量文件的 `lanes.ids`，沒有議題。`work.count` 是列的件數，容量文件有 `lanes.machine`（或 auto 模式的 `budget.machine_lanes`）而且比較大時用它。手機的 `used_by` 是 In flight 備註寫著那支手機的 task id。
+  `wsl` 取容量文件的 `wsl`，沒有時取 auto 模式的 `vitals.wsl`；`memory.windows` 取 auto 模式的 `vitals.host`；`threads` 與 `usable_threads` 都是容量文件的 `threads`。容量文件沒有的欄位是 `null` 或不帶。
+  一條路線讀不到時，那台機器留著上一次的數字，`state` 是 `unreachable`，`note` 寫白話的原因與要怎麼辦（逾時、ssh 連線失敗，或只寫 exit code；路線自己的錯誤文字不交出去）；從沒讀到的遠端 secondmate 用登記檔的 ssh host 當名稱。整次失敗（沒有 `fm-fleet-capacity.sh`、120 秒內沒讀完、exit 大於 1、讀不懂）時每台都是 `unreachable`，區塊的 `note` 寫原因；沒有讀數時區塊沒有機器、`note` 說明第一次讀取已經開始。
+  每個欄位照第 10 節的上限截斷（16 台、16 個磁碟、128 筆工作、32 支手機、每支 8 件占用、名稱 80 或 128 碼位、說明 300 碼位），字串去掉控制字元與改變方向的字元，數字超出 0 到 10<sup>9</sup> 的不帶，所以看板不會因為一個欄位丟掉整台。
   手機：那台沒有手機清單檔就沒有 `phones`；清單過舊或讀不到是 `fault`，留著上一次的清單。
   另一場的全隊回報（`fm-host-fleet.sh`）做好之後，來源換成它；區塊的形狀不變。
 
@@ -132,7 +135,7 @@ fork 補上的方法：把 `carry` 的這個修正移植過去，也就是 `bin/
 - `secondmates[]` 只在主 home 的輸出裡有，資料取自上游的 `fm-secondmate-registry-lib.sh` 逐行解析 `data/secondmates.md`。
 - 腳本自己設 `FM_CREW_STATE_NO_FORGE=1`。
 
-測試：`fm-board/test/stage-1-feed.sh`（每個欄位、和 `myshape/test/contract/report-main.json` 一樣的欄位結構、三種 home、exit 4、`test_a_missing_capability_is_exit_4` 的三種 home 缺封存 blocker 修正、`test_closed_decisions` 的游標與封存，`test_the_main_report_carries_this_machines_claude_usage` 等四個測 `metrics`，`test_the_main_report_carries_the_saved_machines_reading` 等五個測 `machines`）；彙整腳本的能力檢查不執行 snapshot、不寫 home：`stage-1-read.sh` 的 `test_a_snapshot_without_the_archive_fix_is_exit_4`。
+測試：`fm-board/test/stage-1-feed.sh`（每個欄位、和 `myshape/test/contract/report-main.json` 一樣的欄位結構、三種 home、exit 4、`test_a_missing_capability_is_exit_4` 的三種 home 缺封存 blocker 修正、`test_closed_decisions` 的游標與封存，`test_the_main_report_carries_this_machines_claude_usage` 等四個測 `metrics`，`test_the_main_report_carries_the_saved_machines_reading` 等十三個測 `machines`：它們跑真的 `fm-fleet-capacity.sh`，遠端經假的 `ssh` 與假的 `fm-on.sh`）；彙整腳本的能力檢查不執行 snapshot、不寫 home：`stage-1-read.sh` 的 `test_a_snapshot_without_the_archive_fix_is_exit_4`。
 
 ### 3.2 `deliver`
 
