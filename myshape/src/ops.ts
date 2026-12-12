@@ -147,7 +147,8 @@ function scheduled(ctx: OpContext, id: string): boolean {
 /** Whether `id` (merges followed), live or archived, carries a recurring mark. */
 function marked(ctx: OpContext, id: string): boolean {
   const resolved = topics.resolveTopicId(ctx.topics.doc, id);
-  const topic = ctx.topics.doc.topics[resolved] ?? ctx.topics.archive.topics[resolved];
+  const live = ctx.topics.doc.topics[resolved];
+  const topic = live === undefined ? ctx.topics.archive.topics[resolved] : live;
   return topic?.recurring !== undefined;
 }
 
@@ -324,7 +325,8 @@ function selfRunAfterMerge(ctx: OpContext, rawFrom: string, rawInto: string): st
   const into = topics.resolveTopicId(ctx.topics.doc, rawInto);
   const target = ctx.topics.doc.topics[into];
   if (from === into || target === undefined) return null;
-  const mark = target.recurring ?? ctx.topics.doc.topics[from]?.recurring;
+  const mark =
+    target.recurring === undefined ? ctx.topics.doc.topics[from]?.recurring : target.recurring;
   if (mark === undefined) return null;
   const runner = runnerTopic(ctx, mark.run_by);
   if ((runner === from ? into : runner) !== into) return null;
@@ -450,8 +452,8 @@ function clearMark(
 ): TopicResult | Usage {
   if (args["run-by"] !== undefined || args["cadence"] !== undefined)
     return { usage: RECURRING_USAGE };
-  const target = scheduled(ctx, id) ? "later" : (queue ?? "normal");
-  return topics.clearRecurring(ctx.topics, id, target, ctx.now);
+  if (scheduled(ctx, id)) return topics.clearRecurring(ctx.topics, id, "later", ctx.now);
+  return topics.clearRecurring(ctx.topics, id, queue === undefined ? "normal" : queue, ctx.now);
 }
 
 /** `--run-by <id> [--cadence <text>]`, which takes no `--queue`: a marked topic is in 暫緩. */
