@@ -1208,6 +1208,21 @@ describe("scheduleLines", () => {
     expect(stateOf(evaluation.cards, "schedule\ta")).toBe("S3");
     expect(stateOf(evaluation.cards, "schedule\tb")).toBe("S6");
   });
+
+  it("puts an ended schedule in S7, before all paused and a run nobody took, and its topic with the captain", () => {
+    const store = emptySchedules();
+    store.settings.all_paused = true;
+    store.series = { lt: series("lt", { state: "ended", until: "2026-11-30" }) };
+    const end = { key: "k", outcome: "untaken", by: "board" };
+    store.recent = { lt: [end, end, end, end, end] };
+    const lines = scheduleLines(store, (id) => id, []);
+    expect(lines[0]).toMatchObject({ state: "ended", unanswered: 5 });
+    const { evaluation } = look([home("main")], emptyLifecycle(), {
+      context: { schedules: lines, allPaused: true },
+    });
+    expect(stateOf(evaluation.cards, "schedule\tlt")).toBe("S7");
+    expect(stateOf(evaluation.cards, "topic\tlt")).toBe("T6");
+  });
 });
 
 describe("invariant I, over random reads and time", () => {

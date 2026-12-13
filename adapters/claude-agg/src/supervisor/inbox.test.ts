@@ -346,4 +346,32 @@ describe("schedule notices", () => {
       ["bad", INBOX_LOG.noOccurrence("schedule.due")],
     ]);
   });
+
+  it("knows an occurrence the board ended by time and a schedule past its end date, and acts on neither", () => {
+    const end = { ...occurrence, phase: "end" };
+    const parsed = (file: string, text: string) => {
+      const found = parseInboxFile(file, text);
+      if (found === undefined) throw new Error(file);
+      return found;
+    };
+    const untaken = parsed("untaken", notice("schedule.untaken", { occurrence: end }));
+    expect(untaken).toMatchObject({
+      schedule: { event: "schedule.untaken", key: "s:20261207T0200Z" },
+    });
+    const sorted = sortInbox(
+      [
+        untaken,
+        parsed("timed", notice("schedule.timed_out", { occurrence: end })),
+        parsed("ended", notice("schedule.ended", { occurrence: undefined })),
+      ],
+      view(),
+    );
+    expect(sorted.schedule).toEqual([]);
+    const retired = sorted.retire.map((entry) => [entry.item.file, entry.log]);
+    expect(retired.toSorted()).toEqual([
+      ["ended", "a schedule passed its end date and rings no more"],
+      ["timed", "the board ended occurrence s:20261207T0200Z timed out; it is not made up"],
+      ["untaken", "the board ended occurrence s:20261207T0200Z untaken; it is not made up"],
+    ]);
+  });
 });

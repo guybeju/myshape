@@ -1,0 +1,120 @@
+// A topic page's schedule section (schedule-parts.ts topicSchedule): the end
+// date in its lines, the buttons an ended schedule has and has not, clearing
+// the end date, and the record strip's heading that follows keep_runs.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { elements, stubDocument, textOf } from "./fake-dom.test-helper.js";
+import type { FakeElement } from "./fake-dom.test-helper.js";
+import { NO_FILTER } from "./filter.js";
+import { liveSizeView } from "./live-size.test-helper.js";
+import { topicSchedule } from "./schedule-parts.js";
+import type { Actions, Page, View } from "./state.js";
+import type { ScheduleCard } from "#board/schedule-view.js";
+
+describe("a topic page's schedule", () => {
+  beforeEach(() => {
+    stubDocument();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const base = liveSizeView();
+  const id = base.updates.find((update) => update.topic !== null)?.topic ?? "";
+
+  function card(extra: Partial<ScheduleCard>): ScheduleCard {
+    return {
+      id,
+      topic: id,
+      title: "週會",
+      rule_text: "每週一 10:00",
+      days: ["mon"],
+      at: "10:00",
+      tz: "Asia/Taipei",
+      lead_min: null,
+      duration_min: null,
+      lead: 15,
+      duration: 60,
+      rt: "none",
+      rt_locked: false,
+      locked: true,
+      state: "on",
+      until: null,
+      by: "captain",
+      new: false,
+      awaiting_enable: false,
+      rings: true,
+      next: [{ at: 1, local: "11-30（一）10:00" }],
+      open: null,
+      strip: [],
+      ...extra,
+    };
+  }
+
+  function section(extra: Partial<ScheduleCard>, send = vi.fn(), keep = 10): FakeElement {
+    const view: View = structuredClone(base);
+    view.schedules.series = [card(extra)];
+    view.schedules.settings.keep_runs = keep;
+    const page = {
+      view,
+      drafts: new Map(),
+      pending: new Map(),
+      open: new Set([`schedule-form:${id}`]),
+      filter: NO_FILTER,
+    } as unknown as Page;
+    const actions = { send, draft: vi.fn(), toggle: vi.fn() } as unknown as Actions;
+    return topicSchedule(page, view, actions, id) as unknown as FakeElement;
+  }
+
+  const buttons = (root: FakeElement): string[] =>
+    elements(root)
+      .filter((element) => element.tagName === "button")
+      .map((element) => textOf(element));
+
+  it("shows its end date with the coming occurrences, and a way to clear it", () => {
+    const send = vi.fn();
+    const shown = section({ until: "2026-12-31" }, send, 25);
+    expect(textOf(shown)).toContain("接下來：11-30（一）10:00（到 2026-12-31 為止）");
+    expect(textOf(shown)).toContain("最近 25 場");
+    expect(buttons(shown)).toEqual(expect.arrayContaining(["暫停", "跳過下一場", "清除結束日期"]));
+    elements(shown)
+      .find((element) => element.tagName === "button" && textOf(element) === "清除結束日期")
+      ?.click();
+    expect(send).toHaveBeenCalledWith("schedules/edit", { topic: id, until: null });
+  });
+
+  it("says an ended one rings no more, without pause, resume or skip", () => {
+    const shown = section({ state: "ended", until: "2026-11-29", next: [], rings: false });
+    expect(textOf(shown)).toContain("已結束（到 2026-11-29 為止）");
+    expect(textOf(shown)).toContain("接下來：沒有了（到 2026-11-29 為止）");
+    const pressed = buttons(shown);
+    for (const gone of ["暫停", "恢復", "跳過下一場"]) expect(pressed).not.toContain(gone);
+    expect(pressed).toContain("改時間或結束日期…");
+  });
+
+  it("has no clear button without an end date", () => {
+    const shown = section({});
+    expect(textOf(shown)).toContain("接下來：11-30（一）10:00");
+    expect(textOf(shown)).not.toContain("為止");
+    expect(buttons(shown)).not.toContain("清除結束日期");
+  });
+
+  it("offers a schedule only to a topic in 暫緩 that has none", () => {
+    const without = (topic: { queue?: string; status?: string }, open: string[] = []) => {
+      const view: View = structuredClone(base);
+      view.schedules.series = [];
+      Object.assign(view.topics[id] ?? {}, topic);
+      const page = { view, drafts: new Map(), open: new Set(open), filter: NO_FILTER };
+      const actions = { send: vi.fn(), draft: vi.fn(), toggle: vi.fn() } as unknown as Actions;
+      return topicSchedule(page as unknown as Page, view, actions, id) as unknown as FakeElement;
+    };
+    expect(textOf(without({ queue: "normal", status: "active" }))).toContain(
+      "要加排程，先把議題移到「暫緩」",
+    );
+    expect(without({ queue: "later", status: "archived" })).toBeNull();
+    expect(buttons(without({ queue: "later", status: "active" }))).toEqual(["加排程…"]);
+    const form = without({ queue: "later", status: "active" }, [`schedule-form:${id}`]);
+    expect(buttons(form)).toContain("建立排程");
+    const view: View = structuredClone(base);
+    expect(topicSchedule({} as Page, view, {} as Actions, "no-such-topic")).toBeNull();
+  });
+});

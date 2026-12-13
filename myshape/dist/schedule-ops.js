@@ -52,22 +52,34 @@ function minutes(raw, flag) {
         ? value
         : { problem: `${flag} 要是整數（分鐘）` };
 }
+/**
+ * The end date a request names: a date (schedules.ts checks it), none or
+ * null to clear it, undefined when it names none.
+ */
+function untilOf(raw) {
+    if (raw === undefined)
+        return undefined;
+    if (raw === null || raw === "none")
+        return null;
+    return typeof raw === "string" ? raw : { problem: "--until 要是 YYYY-MM-DD，或 none 清除" };
+}
 /** The parts of `schedule add` and `schedule edit` that may be left out, or why one is malformed. */
 function options(args) {
     const days = daysOf(args);
     const at = clockOf(args);
     const duration = minutes(args["duration"], "--duration");
     const lead = minutes(args["lead"], "--lead");
+    const until = untilOf(args["until"]);
     const zone = args["tz"];
     const rt = args["rt"];
-    for (const part of [days, at, duration, lead])
+    for (const part of [days, at, duration, lead, until])
         if (isProblem(part))
             return part;
     if (zone !== undefined && typeof zone !== "string")
         return { problem: "--tz 要是時區名稱" };
     if (rt !== undefined && !isRt(rt))
         return { problem: "--rt 只能是 soft-rt、hard-rt、none" };
-    const given = { days, at, duration, lead, tz: zone, rt };
+    const given = { days, at, duration, lead, tz: zone, rt, until };
     return Object.fromEntries(Object.entries(given).filter(([, value]) => value !== undefined));
 }
 /** What `schedule add` or `schedule edit` asks for, or why it is malformed. */

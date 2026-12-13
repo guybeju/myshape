@@ -2,7 +2,7 @@ import { h } from "./dom.js";
 import { cardTools } from "./card-menu.js";
 import { draftInput } from "./fields.js";
 import { recentCard, settingsTable, topicLink } from "./parts.js";
-import { FORM_DAYS, STATE_LABEL, awaitingEnableCount, enableLabel, flipDay, formBody, formDays, formHints, lastMissed, lockLabel, listedSeries, liveNow, nextLine, outcomeLabel, rtHint, scheduleOn, settingWords, silentReason, } from "./schedules.js";
+import { FORM_DAYS, STATE_LABEL, awaitingEnableCount, enableLabel, flipDay, formBody, formDays, formHints, lastMissed, lockLabel, listedSeries, liveNow, nextLine, untilLine, outcomeLabel, rtHint, scheduleOn, settingWords, silentReason, } from "./schedules.js";
 import { agentName } from "./state.js";
 function rtPill(rt) {
     return rt === "none" ? null : h("span", { class: `pill rt ${rt}` }, rt);
@@ -78,6 +78,8 @@ const SETTING_LABEL = {
     duration_min: () => "時段長度：沒人接的在 T 加這麼久結束",
     max_open_min: () => `${agentName()} 接了之後最長開多久`,
     missed: () => "看板沒在跑而錯過的場次",
+    end_notice: () => `沒人接或接了沒結束、時間到結束的場次（每一場告訴 ${agentName()}；連續幾場的仍照期限設定交給你）`,
+    keep_runs: () => "每筆排程留幾場紀錄（「沒有人接」的期限最多算到 10 場）",
     late_after_min: () => "晚多久才標「晚了」",
     aggregator_may_create: () => `${agentName()} 可以建立排程`,
     aggregator_needs_enable: () => `${agentName()} 建的排程要你先按啟用`,
@@ -89,10 +91,16 @@ const SETTING_LABEL = {
     default_rt: () => "新排程的 rt",
     default_tz: () => "新排程的時區",
 };
+/** The choices a setting offers, with their words. */
+function choicesOf(view, name) {
+    if (name === "missed")
+        return view.schedules.missed_modes.map((mode) => [mode, settingWords(name, mode)]);
+    if (name === "end_notice")
+        return view.schedules.end_notice_modes.map((mode) => [mode, settingWords(name, mode)]);
+    return view.schedules.rt_values.map((rt) => [rt, rt]);
+}
 function choiceControl(view, name, apply) {
-    const choices = name === "missed"
-        ? view.schedules.missed_modes.map((mode) => [mode, settingWords("missed", mode)])
-        : view.schedules.rt_values.map((rt) => [rt, rt]);
+    const choices = choicesOf(view, name);
     const current = view.schedules.settings[name];
     return h("select", { class: "auto", onchange: (event) => apply(event.target.value) }, choices.map(([value, words]) => h("option", { value, ...(value === current ? { selected: true } : {}) }, words)));
 }
@@ -112,7 +120,7 @@ function settingControl(page, view, actions, name) {
     const apply = (value) => actions.send("schedules/settings", { [name]: value });
     if (typeof current === "boolean")
         return h("button", { onclick: () => apply(!current) }, `改成${settingWords(name, !current)}`);
-    if (name === "missed" || name === "default_rt")
+    if (name === "missed" || name === "end_notice" || name === "default_rt")
         return choiceControl(view, name, apply);
     if (name === "default_tz")
         return [
@@ -187,7 +195,7 @@ function dayBoxes(page, actions, id, card) {
     }), word)));
 }
 function clearForm(page, actions, id) {
-    for (const field of ["days", "at", "tz", "lead", "duration", "rt"])
+    for (const field of ["days", "at", "tz", "lead", "duration", "until", "rt"])
         page.drafts.delete(`schedule-${field}:${id}`);
     actions.toggle(`schedule-form:${id}`);
 }
@@ -206,7 +214,14 @@ function scheduleForm(page, view, actions, id) {
         actions.send(`schedules/${card === undefined ? "add" : "edit"}`, formBody(page.drafts, id, card));
         clearForm(page, actions, id);
     };
-    return h("div", { class: "card" }, h("div", { class: "btns" }, dayBoxes(page, actions, id, card)), h("div", { class: "btns" }, input("at"), input("tz")), h("div", { class: "btns" }, input("lead"), input("duration"), card === undefined ? newRt(view, actions, id) : null), h("div", { class: "btns" }, h("button", { class: "primary", onclick: save }, hints.save), h("button", { onclick: () => clearForm(page, actions, id) }, "取消")));
+    return h("div", { class: "card" }, h("div", { class: "btns" }, dayBoxes(page, actions, id, card)), h("div", { class: "btns" }, input("at"), input("tz")), h("div", { class: "btns" }, input("lead"), input("duration"), card === undefined ? newRt(view, actions, id) : null), h("div", { class: "btns" }, input("until"), clearUntil(actions, card)), h("div", { class: "btns" }, h("button", { class: "primary", onclick: save }, hints.save), h("button", { onclick: () => clearForm(page, actions, id) }, "取消")));
+}
+/** Clears the end date of a schedule that has one: it rings for ever again, on again when it ended. */
+function clearUntil(actions, card) {
+    if (card?.until === undefined || card.until === null)
+        return null;
+    const clear = () => actions.send("schedules/edit", { topic: card.topic, until: null });
+    return h("button", { onclick: clear }, "清除結束日期");
 }
 function lockButton(actions, card, lock) {
     const locked = lock === "schedule" ? card.locked : card.rt_locked;
@@ -228,10 +243,28 @@ function deleteControl(page, actions, card) {
         }, "刪掉排程…");
     return h("div", { class: "confirm" }, "刪掉之後，你在頁面上不能撤回；開著的那一場會結束。議題變回一般的議題，留在「暫緩」，之後可以照常移動。", h("div", { class: "btns" }, h("button", { class: "danger", onclick: () => actions.confirm(key) }, "刪掉"), h("button", { onclick: () => actions.cancel(key) }, "取消")));
 }
-function controls(page, view, actions, card) {
+/** Pause or resume, and skip the next one; an ended schedule has neither, its end date is what changes. */
+function ringingControls(actions, card) {
+    if (card.state === "ended")
+        return null;
     const topic = card.topic;
     const paused = card.state === "paused";
-    return h("div", { class: "btns" }, enableButton(view, actions, card), h("button", { onclick: () => actions.send(paused ? "schedules/resume" : "schedules/pause", { topic }) }, paused ? "恢復" : "暫停"), h("button", { onclick: () => actions.send("schedules/skip", { topic }) }, "跳過下一場"), rtChoice(view.schedules.rt_values, card.rt, (rt) => actions.send("schedules/rt", { topic, rt }), null), lockButton(actions, card, "schedule"), lockButton(actions, card, "rt"), h("button", { onclick: () => actions.toggle(`schedule-form:${topic}`) }, "改時間…"), deleteControl(page, actions, card));
+    return [
+        h("button", { onclick: () => actions.send(paused ? "schedules/resume" : "schedules/pause", { topic }) }, paused ? "恢復" : "暫停"),
+        h("button", { onclick: () => actions.send("schedules/skip", { topic }) }, "跳過下一場"),
+    ];
+}
+function controls(page, view, actions, card) {
+    const topic = card.topic;
+    return h("div", { class: "btns" }, enableButton(view, actions, card), ringingControls(actions, card), rtChoice(view.schedules.rt_values, card.rt, (rt) => actions.send("schedules/rt", { topic, rt }), null), lockButton(actions, card, "schedule"), lockButton(actions, card, "rt"), h("button", { onclick: () => actions.toggle(`schedule-form:${topic}`) }, "改時間或結束日期…"), deleteControl(page, actions, card));
+}
+/** The coming occurrences, and the end date that stops them. */
+function upcomingLine(card) {
+    const coming = card.next.map((entry) => entry.local).join("、");
+    const until = untilLine(card);
+    if (coming === "")
+        return `接下來：沒有了（${until}）`;
+    return until === "" ? `接下來：${coming}` : `接下來：${coming}（${until}）`;
 }
 function whose(value) {
     return value === null ? "（用設定的值）" : "（這筆自己的）";
@@ -250,14 +283,14 @@ function scheduleDetails(page, view, actions, card) {
     return [
         h("div", { class: "meta" }, h("b", {}, card.rule_text), h("span", {}, card.tz), marks(view, card), card.by === "aggregator" ? h("span", { class: "note" }, `${agentName()} 建的`) : null),
         rtNote(card.rt),
-        h("div", { class: "note" }, `接下來：${card.next.map((entry) => entry.local).join("、")}`),
+        h("div", { class: "note" }, upcomingLine(card)),
         h("div", { class: "note" }, minutesLine(card)),
         open === undefined ? null : nowCard(page, view, actions, open),
         controls(page, view, actions, card),
         page.open.has(`schedule-form:${card.topic}`)
             ? scheduleForm(page, view, actions, card.topic)
             : null,
-        h("h3", {}, "最近十場"),
+        h("h3", {}, `最近 ${view.schedules.settings.keep_runs} 場`),
         recordStrip(card),
     ];
 }

@@ -22,8 +22,8 @@
 #   myshape.sh todo done <task-id>
 #   myshape.sh todo failed <task-id> --reason <one line>
 #   myshape.sh todo obsolete <task-id> --reason <one line>
-#   myshape.sh schedule add <topic-id> --daily|--weekly <days> --at HH:MM [--tz <zone>] [--duration <min>] [--lead <min>] [--rt soft-rt|hard-rt|none]
-#   myshape.sh schedule edit <topic-id> [--daily|--weekly <days>] [--at HH:MM] [--tz <zone>] [--duration <min>] [--lead <min>]
+#   myshape.sh schedule add <topic-id> --daily|--weekly <days> --at HH:MM [--tz <zone>] [--duration <min>] [--lead <min>] [--rt soft-rt|hard-rt|none] [--until YYYY-MM-DD]
+#   myshape.sh schedule edit <topic-id> [--daily|--weekly <days>] [--at HH:MM] [--tz <zone>] [--duration <min>] [--lead <min>] [--until YYYY-MM-DD|none]
 #   myshape.sh schedule pause <topic-id>
 #   myshape.sh schedule resume <topic-id>
 #   myshape.sh schedule skip <topic-id>
@@ -169,7 +169,8 @@
 # and --duration how long an occurrence nobody takes stays open; left out,
 # the captain's settings decide. --rt soft-rt|hard-rt orders the topics that
 # are up at the same time and appears in their notices; it never changes
-# when anything is sent.
+# when anything is sent. --until is the last local date the schedule rings
+# on, in its time zone: today or later, and edit --until none clears it.
 #
 # The board's clock checks every 30 seconds while the service runs; tick runs
 # that same check once, now. An occurrence opens at its time less the lead,
@@ -177,6 +178,11 @@
 # due notice (schedule.due); one the aggregator took before its time gets no
 # due notice. Nobody taking it ends it at its time plus the duration; a taken
 # one ends when the aggregator closes it, at the latest at its closes_by.
+# One that ends by time gets a notice, schedule.untaken or
+# schedule.timed_out, unless the captain set it to be only recorded. Once
+# the day of --until has passed and nothing of it is open, the schedule is
+# ended (state ended) with one schedule.ended notice; pause, resume and skip
+# refuse it, and edit --until to a later date or none switches it on again.
 # After the board was not running, an occurrence still inside its window
 # opens as usual and its notice says how late it is; for each schedule whose
 # window passed entirely, the latest missed occurrence gets one missed notice
@@ -209,8 +215,8 @@
 # and the name, with its rt in brackets. An occurrence past its closes_by has
 # ended, whatever the file still says. list --json keeps one row per topic
 # and adds two fields to each: schedule (null, or its id, rule, tz, state,
-# rt and locked) and occurrence (null, or the open one's key, at, state,
-# closes_by, taken_at and note).
+# rt, locked and until) and occurrence (null, or the open one's key, at,
+# state, closes_by, taken_at and note).
 #
 # retract takes the task's latest summary of that kind off the board when it
 # turned out to be wrong; stdin is the reason. The line stays in the file.
@@ -331,7 +337,8 @@ $(tb_hashtag_topics_jq)"'
     | ($kept[0] // {}) as $store
     | [ ($store.series // {}) | to_entries[]
         | {id: .key, topic: (.value.topic | follow($doc.merged // {}; 0)), rule: .value.rule,
-           tz: .value.tz, state: .value.state, rt: .value.rt, locked: .value.locked} ] as $series
+           tz: .value.tz, state: .value.state, rt: .value.rt, locked: .value.locked,
+           until: (.value.until // null)} ] as $series
     | [ ($store.occurrences // {}) | to_entries[] | select(.value | ended(now) | not)
         | {key: .key, series: .value.series, at: .value.at, state: .value.state,
            closes_by: .value.closes_by, taken_at: (.value.taken_at // null),

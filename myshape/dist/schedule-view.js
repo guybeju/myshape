@@ -1,13 +1,13 @@
 // What the page shows of the schedules (schedules.json): the 現在 strip of
 // open occurrences in the order the board publishes them, one card per
-// schedule with its next occurrences and its last ten, the settings with
+// schedule with its next occurrences and its last `keep_runs`, the settings with
 // their defaults and ranges, and the aggregator's recent schedule changes.
 // Local times are worked out here, since page scripts cannot load the time
 // maths. Pure: the service passes the store, the topics, the records and now.
 import * as oversight from "./oversight.js";
 import { rings } from "./schedule-clock.js";
 import { describeRule, localLabel, occurrenceAfter } from "./schedule-time.js";
-import { DEFAULT_SETTINGS, MISSED_MODES, RANGES, RT_VALUES, WATCHED, activeCount, effective, hasEnded, instantOf, isNew, nextOccurrence, ruleOf, } from "./schedules.js";
+import { DEFAULT_SETTINGS, END_NOTICE_MODES, MISSED_MODES, RANGES, RT_VALUES, WATCHED, activeCount, effective, hasEnded, instantOf, isNew, isPastEnd, nextOccurrence, ruleOf, } from "./schedules.js";
 import { resolveTopicId } from "./topics.js";
 /** How many coming occurrences a schedule's card lists. */
 export const NEXT_SHOWN = 3;
@@ -75,13 +75,15 @@ function stripCell(series, entry) {
         count: entry.count ?? null,
     };
 }
-/** The next `NEXT_SHOWN` occurrences the schedule would open, in its zone. */
+/** The next `NEXT_SHOWN` occurrences the schedule would open, in its zone; none after its end date. */
 function nextOf(store, id, nowMs) {
     const series = store.series[id];
     const rule = ruleOf(series);
     const next = [];
+    if (series.state === "ended")
+        return next;
     let at = nextOccurrence(store, id, nowMs);
-    while (next.length < NEXT_SHOWN) {
+    while (next.length < NEXT_SHOWN && !isPastEnd(series, at)) {
         next.push({ at, local: localLabel(series.tz, at) });
         at = occurrenceAfter(rule, series.tz, at);
     }
@@ -111,6 +113,7 @@ function card(store, topics, id, nowMs) {
         rt_locked: series.rt_locked,
         locked: series.locked,
         state: series.state,
+        until: series.until ?? null,
         by: series.by,
         new: fresh,
         awaiting_enable: store.settings.aggregator_needs_enable && fresh,
@@ -128,6 +131,7 @@ export function scheduleView(store, topics, records, nowMs) {
         defaults: { ...DEFAULT_SETTINGS },
         ranges: RANGES,
         missed_modes: MISSED_MODES,
+        end_notice_modes: END_NOTICE_MODES,
         rt_values: RT_VALUES,
         active: activeCount(store),
         series: ids.map((id) => card(store, topics, id, nowMs)),

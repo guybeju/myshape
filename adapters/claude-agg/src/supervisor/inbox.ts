@@ -7,7 +7,9 @@
 //     worker's session with the answer;
 //   - `notice` about a task's 要你動手 item: kept for that task's resume;
 //   - `notice` about a schedule's occurrence (coming up, due, missed): kept
-//     for the supervisor's schedule step; one the captain closed: handled;
+//     for the supervisor's schedule step; one the captain closed, or one the
+//     board ended by time (untaken, timed out): handled, with a log line;
+//     a schedule past its end date (schedule.ended): handled, with a log line;
 //   - `stall.nudge`: the cards it names (nudge.ts), kept until each is settled;
 //   - `summary.missing`: the gap it names, for the supervisor to fill;
 //   - anything else: handled (the board files say what changed).
@@ -84,6 +86,8 @@ const SCHEDULE_EVENTS = [
   "schedule.due",
   "schedule.missed",
   "schedule.closed",
+  "schedule.untaken",
+  "schedule.timed_out",
 ] as const;
 
 type OccurrencePart = Omit<ScheduleNotice, "event" | "topic">;
@@ -213,6 +217,9 @@ export const INBOX_LOG = {
   notHandled: (event: string) => `notice ${event} is not handled in this version`,
   noOccurrence: (event: string) => `notice ${event} names no occurrence it can use; not acted on`,
   closed: (key: string) => `the user ended occurrence ${key} on the page`,
+  endedByTime: (key: string, how: string) =>
+    `the board ended occurrence ${key} ${how}; it is not made up`,
+  scheduleEnded: "a schedule passed its end date and rings no more",
   noCard: "notice stall.nudge names no card it can use; not acted on",
   noGap: "notice summary.missing names no task of home main it can use; not acted on",
 } as const;
@@ -235,6 +242,10 @@ function sortScheduleNotice(item: InboxItem & { kind: "notice" }, sorted: Sorted
   if (schedule === null) sorted.retire.push({ item, log: INBOX_LOG.noOccurrence(item.event) });
   else if (schedule.event === "schedule.closed")
     sorted.retire.push({ item, log: INBOX_LOG.closed(schedule.key) });
+  else if (schedule.event === "schedule.untaken")
+    sorted.retire.push({ item, log: INBOX_LOG.endedByTime(schedule.key, "untaken") });
+  else if (schedule.event === "schedule.timed_out")
+    sorted.retire.push({ item, log: INBOX_LOG.endedByTime(schedule.key, "timed out") });
   else sorted.schedule.push({ ...item, schedule });
 }
 
@@ -298,7 +309,8 @@ function sortGap(item: InboxItem & { kind: "notice" }, sorted: Sorted): void {
 
 /** Sorts a notice by its event: a schedule's, a nudge, a missing summary, or another. */
 function sortAnyNotice(item: InboxItem & { kind: "notice" }, view: InboxView, sorted: Sorted) {
-  if (item.event.startsWith("schedule.")) sortScheduleNotice(item, sorted);
+  if (item.event === "schedule.ended") sorted.retire.push({ item, log: INBOX_LOG.scheduleEnded });
+  else if (item.event.startsWith("schedule.")) sortScheduleNotice(item, sorted);
   else if (item.event === "stall.nudge") sortNudge(item, sorted);
   else if (item.event === "summary.missing") sortGap(item, sorted);
   else sortNotice(item, view, sorted);

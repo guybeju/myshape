@@ -318,7 +318,7 @@ function withFlags(base, parsed) {
 /** schedule add and edit: the topic, then the rule's parts, each optional for edit. */
 const SCHEDULE_SHAPE = {
     positional: ["topic"],
-    valued: ["weekly", "at", "tz", "duration", "lead", "rt"],
+    valued: ["weekly", "at", "tz", "duration", "lead", "rt", "until"],
     bare: ["daily"],
 };
 const TOPIC_COMMANDS = {

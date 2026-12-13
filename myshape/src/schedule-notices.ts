@@ -1,12 +1,14 @@
 // The notices of schedules (design section 5, option 3): coming up
-// (schedule.upcoming), due (schedule.due), missed (schedule.missed) and
-// closed on the page (schedule.closed). Each `text` is a fixed sentence
+// (schedule.upcoming), due (schedule.due), missed (schedule.missed), closed
+// on the page (schedule.closed), ended by time (schedule.untaken,
+// schedule.timed_out), and a schedule past its end date (schedule.ended).
+// Each `text` is a fixed sentence
 // filled with the topic's name and id, the time, the occurrence key and the
 // fixed rt word, because Firstmate's side forwards only `text`; the
 // schedule's own title is never in it. The structured `occurrence` goes along.
 import type { Frozen } from "./records.js";
 import { compactUtc, isoSeconds, localIso, localLabel, occurrenceAfter } from "./schedule-time.js";
-import { effective, ruleOf } from "./schedules.js";
+import { effective, endOf, ruleOf } from "./schedules.js";
 import type { Rt, ScheduleStore, Series } from "./schedules.js";
 import { resolveTopicId } from "./topics.js";
 import type { TopicState } from "./topics.js";
@@ -15,7 +17,7 @@ import type { Action, FixedId, OccurrenceRef } from "./writes.js";
 export type NoticeAction = Extract<Action, { kind: "notice" }>;
 
 /** The phases the clock sends, by their fixed-id suffix. */
-export type ClockPhase = "pre" | "start" | "missed";
+export type ClockPhase = "pre" | "start" | "missed" | "end" | "ended";
 
 /** A notice for the write engine: the topic it is about, and the fixed id when the clock sends it. */
 export interface ScheduleNotice {
@@ -32,7 +34,7 @@ const RT_WORD: Record<Rt, string> = {
   "hard-rt": "（hard-rt）",
 };
 
-/** The fixed write id of one notice: w-s-<schedule id>-<UTC>-<pre|start|missed>. */
+/** The fixed write id of one notice: w-s-<schedule id>-<UTC>-<phase>. */
 export function noticeId(series: string, atMs: number, phase: ClockPhase): string {
   return `w-s-${series}-${compactUtc(atMs)}-${phase}`;
 }
@@ -206,5 +208,59 @@ export function closedNotice(
   return {
     topic: about.topicId,
     action: notice(about, "schedule.closed", text, ref(about, "closed")),
+  };
+}
+
+/** How an occurrence the clock ended by time ended: nobody took it, or the taker never closed it. */
+export type EndOutcome = "untaken" | "timed_out";
+
+const END_WORDS: Record<EndOutcome, string> = {
+  untaken: "沒有人接，時間到就結束了",
+  timed_out: "接了之後沒有回報結束，逾時結束了",
+};
+
+/**
+ * The notice of an occurrence the clock ended at its closes_by. It is worth
+ * sending until the next occurrence's coming-up notice, as a missed one is.
+ */
+export function endNotice(
+  store: Frozen<ScheduleStore>,
+  topics: Frozen<TopicState>,
+  occurrence: { series: string; key: string; atMs: number; outcome: EndOutcome },
+): ScheduleNotice {
+  const about = subject(store, topics, occurrence.series, occurrence.key, occurrence.atMs);
+  const when = localLabel(about.series.tz, about.atMs);
+  const text =
+    `排程「${about.name}」${when} 那一場${END_WORDS[occurrence.outcome]}` +
+    `${tail(about)}${RT_WORD[about.series.rt]}`;
+  const expires = missedExpiry(store, occurrence.series, occurrence.atMs);
+  return {
+    topic: about.topicId,
+    action: notice(about, `schedule.${occurrence.outcome}`, text, {
+      ...ref(about, "end"),
+      expires_at: isoSeconds(expires),
+    }),
+    fixed: { id: noticeId(occurrence.series, occurrence.atMs, "end") },
+  };
+}
+
+/** The notice that a schedule passed its end date and rings no more; its id names that moment. */
+export function endedNotice(
+  store: Frozen<ScheduleStore>,
+  topics: Frozen<TopicState>,
+  seriesId: string,
+): ScheduleNotice & { fixed: FixedId } {
+  const series = seriesOf(store, seriesId);
+  const endMs = endOf(series);
+  if (endMs === null) throw new Error(`排程 ${seriesId} 沒有結束日期`);
+  const topicId = resolveTopicId(topics.doc, series.topic);
+  const name = nameOf(topics, topicId);
+  const text =
+    `排程「${name}」到 ${series.until} 為止，已經結束，之後不再響` +
+    `（議題 ${topicId}，排程 ${seriesId}）`;
+  return {
+    topic: topicId,
+    action: { kind: "notice", event: "schedule.ended", text, topic: { id: topicId, name } },
+    fixed: { id: noticeId(seriesId, endMs, "ended") },
   };
 }

@@ -1,6 +1,6 @@
 // What the page shows of the schedules (schedules.json): the 現在 strip of
 // open occurrences in the order the board publishes them, one card per
-// schedule with its next occurrences and its last ten, the settings with
+// schedule with its next occurrences and its last `keep_runs`, the settings with
 // their defaults and ranges, and the aggregator's recent schedule changes.
 // Local times are worked out here, since page scripts cannot load the time
 // maths. Pure: the service passes the store, the topics, the records and now.
@@ -12,6 +12,7 @@ import { describeRule, localLabel, occurrenceAfter } from "./schedule-time.js";
 import type { Weekday } from "./schedule-time.js";
 import {
   DEFAULT_SETTINGS,
+  END_NOTICE_MODES,
   MISSED_MODES,
   RANGES,
   RT_VALUES,
@@ -21,10 +22,12 @@ import {
   hasEnded,
   instantOf,
   isNew,
+  isPastEnd,
   nextOccurrence,
   ruleOf,
 } from "./schedules.js";
 import type {
+  EndNoticeMode,
   MissedMode,
   OccurrenceState,
   RecentEntry,
@@ -57,7 +60,7 @@ export interface NowEntry {
   closes_local: string;
 }
 
-/** One of a schedule's last ten occurrences, as a cell of its record strip. */
+/** One of a schedule's last `keep_runs` occurrences, as a cell of its record strip. */
 export interface StripCell {
   key: string;
   local: string;
@@ -91,6 +94,8 @@ export interface ScheduleCard {
   rt_locked: boolean;
   locked: boolean;
   state: Series["state"];
+  /** The last local date it rings on, or null for none. */
+  until: string | null;
   by: Series["by"];
   /** Made by the aggregator and not yet seen by the captain. */
   new: boolean;
@@ -110,6 +115,7 @@ export interface ScheduleView {
   defaults: Settings;
   ranges: typeof RANGES;
   missed_modes: readonly MissedMode[];
+  end_notice_modes: readonly EndNoticeMode[];
   rt_values: readonly Rt[];
   /** How many schedules are switched on. */
   active: number;
@@ -193,13 +199,14 @@ function stripCell(series: Frozen<Series>, entry: Frozen<RecentEntry>): StripCel
   };
 }
 
-/** The next `NEXT_SHOWN` occurrences the schedule would open, in its zone. */
+/** The next `NEXT_SHOWN` occurrences the schedule would open, in its zone; none after its end date. */
 function nextOf(store: Frozen<ScheduleStore>, id: string, nowMs: number): ScheduleCard["next"] {
   const series = store.series[id] as Frozen<Series>;
   const rule = ruleOf(series);
   const next: ScheduleCard["next"] = [];
+  if (series.state === "ended") return next;
   let at = nextOccurrence(store, id, nowMs);
-  while (next.length < NEXT_SHOWN) {
+  while (next.length < NEXT_SHOWN && !isPastEnd(series, at)) {
     next.push({ at, local: localLabel(series.tz, at) });
     at = occurrenceAfter(rule, series.tz, at);
   }
@@ -236,6 +243,7 @@ function card(
     rt_locked: series.rt_locked,
     locked: series.locked,
     state: series.state,
+    until: series.until ?? null,
     by: series.by,
     new: fresh,
     awaiting_enable: store.settings.aggregator_needs_enable && fresh,
@@ -259,6 +267,7 @@ export function scheduleView(
     defaults: { ...DEFAULT_SETTINGS },
     ranges: RANGES,
     missed_modes: MISSED_MODES,
+    end_notice_modes: END_NOTICE_MODES,
     rt_values: RT_VALUES,
     active: activeCount(store),
     series: ids.map((id) => card(store, topics, id, nowMs)),

@@ -106,6 +106,7 @@ export const LIFECYCLE = {
   S4: captain,
   S5: captain,
   S6: timed("S6"),
+  S7: end,
   // 沒人接 cards (stored)
   N1: { owner: "aggregator", deadline: "members" },
   N2: captain,
@@ -208,7 +209,7 @@ export interface ScheduleLine {
   id: string;
   topic: string;
   title: string;
-  state: "on" | "paused";
+  state: "on" | "paused" | "ended";
   /** Whether its last pause, by its records, was the aggregator's. */
   pausedByAggregator: boolean;
   waitsEnable: boolean;
@@ -528,6 +529,7 @@ function todoCards(view: BoardView): Card[] {
 
 /** A schedule's state, first match wins (spec/lifecycle.markdown, 排程). */
 function scheduleState(context: LifecycleContext, line: ScheduleLine): CardState {
+  if (line.state === "ended") return "S7";
   if (context.allPaused) return "S5";
   if (line.waitsEnable) return "S4";
   if (line.state === "paused") return line.pausedByAggregator ? "S3" : "S2";
@@ -595,7 +597,7 @@ function topicState(
 ): CardState {
   const facts: TopicFacts = {
     topic: view.topics[id],
-    scheduled: context.schedules.some((line) => line.topic === id),
+    scheduled: context.schedules.some((line) => line.topic === id && line.state !== "ended"),
     kept:
       Object.hasOwn(context.store.kept, id) &&
       Date.parse(context.store.kept[id] as string) > context.nowMs,

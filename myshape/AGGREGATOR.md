@@ -103,6 +103,13 @@ claude-agg.
   `soft-rt`, do the topic's work once now, unless its `occurrence.expires_at`
   has passed (then do nothing); when it is `hard-rt` or `none`, write a
   `report` summary, on a task tagged to the topic, that says it was missed.
+- On `schedule.untaken` or `schedule.timed_out` (the board ended an
+  occurrence at its closing time: nobody took it, or it was taken and never
+  closed), the occurrence is over; there is nothing to take or close. Note why,
+  if you know, and do not make it up unless the user asks. After several in a
+  row the board puts the schedule in front of the user itself.
+- On `schedule.ended` (the schedule passed its end date and rings no more),
+  do nothing; the user ends or extends it.
 - Run `schedule take` and `schedule close` yourself; add, edit, pause, resume,
   skip, change the rt of or delete a schedule only when the user asks.
 
