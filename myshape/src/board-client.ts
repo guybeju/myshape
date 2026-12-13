@@ -425,7 +425,7 @@ const TOPIC_COMMANDS: Record<string, CommandShape> = {
   "schedule-rt": { positional: ["topic", "rt"] },
   "schedule-delete": { positional: ["topic"] },
   "schedule-take": { positional: ["key"], valued: ["note"] },
-  "schedule-close": { positional: ["key", "outcome"], valued: ["note"] },
+  "schedule-close": { positional: ["key", "outcome"], valued: ["note", "link", "parts"] },
   "schedule-tick": { positional: [] },
 };
 

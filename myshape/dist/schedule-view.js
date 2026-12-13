@@ -61,7 +61,16 @@ function nowEntries(store, topics, nowMs) {
     }
     return entries.toSorted(nowOrder);
 }
-function stripCell(series, entry) {
+function stripPart(topics, part) {
+    return {
+        name: part.name,
+        outcome: part.outcome,
+        note: part.note ?? null,
+        link: part.link ?? null,
+        topic: part.topic === undefined ? null : resolveTopicId(topics.doc, part.topic),
+    };
+}
+function stripCell(topics, series, entry) {
     const at = instantOf(entry.key);
     const closedAt = msOrNull(entry.closed_at);
     return {
@@ -73,6 +82,9 @@ function stripCell(series, entry) {
         note: entry.note ?? null,
         closed_at: closedAt,
         count: entry.count ?? null,
+        link: entry.link ?? null,
+        duration_s: entry.duration_s ?? null,
+        parts: (entry.parts ?? []).map((part) => stripPart(topics, part)),
     };
 }
 /** The next `NEXT_SHOWN` occurrences the schedule would open, in its zone; none after its end date. */
@@ -120,12 +132,39 @@ function card(store, topics, id, nowMs) {
         rings: rings(store, series),
         next: nextOf(store, id, nowMs),
         open: openOf(store, id, nowMs),
-        strip: (store.recent[id] ?? []).map((entry) => stripCell(series, entry)).toReversed(),
+        strip: (store.recent[id] ?? []).map((entry) => stripCell(topics, series, entry)).toReversed(),
     };
+}
+/** The parts a schedule's strip reports on topics other than its own, with when each happened. */
+function reportedElsewhere(owner) {
+    const { id: series, title, topic } = owner;
+    return owner.strip.flatMap((cell) => cell.parts
+        .filter((part) => part.topic !== null && part.topic !== topic)
+        .map((part) => ({
+        at: instantOf(cell.key),
+        entry: {
+            series,
+            title,
+            topic,
+            key: cell.key,
+            local: cell.local,
+            outcome: cell.outcome,
+            part,
+        },
+    })));
+}
+/** The parts each card's strip reports on another topic, by that topic, newest first. */
+function partsByTopic(cards) {
+    const found = cards.flatMap(reportedElsewhere).toSorted((a, b) => b.at - a.at);
+    const byTopic = {};
+    for (const { entry } of found)
+        (byTopic[entry.part.topic] ??= []).push(entry);
+    return byTopic;
 }
 /** What the page shows of the schedules. `records` are the board's saved records, oldest first. */
 export function scheduleView(store, topics, records, nowMs) {
     const ids = Object.keys(store.series).toSorted();
+    const series = ids.map((id) => card(store, topics, id, nowMs));
     return {
         settings: { ...store.settings },
         defaults: { ...DEFAULT_SETTINGS },
@@ -134,8 +173,9 @@ export function scheduleView(store, topics, records, nowMs) {
         end_notice_modes: END_NOTICE_MODES,
         rt_values: RT_VALUES,
         active: activeCount(store),
-        series: ids.map((id) => card(store, topics, id, nowMs)),
+        series,
         now: nowEntries(store, topics, nowMs),
         recent: oversight.recentChanges(records, WATCHED),
+        parts_by_topic: partsByTopic(series),
     };
 }

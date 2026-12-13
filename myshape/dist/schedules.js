@@ -10,6 +10,7 @@
 import * as oversight from "./oversight.js";
 import { isRecord, stringField } from "./files.js";
 import { dayAfterStart, describeRule, formatRule, isLocalDate, isOccurrence, isTimeZone, isoSeconds, localLabel, minGapMinutes, occurrenceAfter, occurrenceKey, parseOccurrenceKey, parseRule, } from "./schedule-time.js";
+import { storedLink, storedParts } from "./schedule-result.js";
 import { GOAL_MAX, QUEUE_LABEL, isValidTopicId, oneLine, resolveTopicId } from "./topics.js";
 export const RT_VALUES = ["none", "soft-rt", "hard-rt"];
 export const SERIES_STATES = ["on", "paused", "ended"];
@@ -223,12 +224,19 @@ function parseRecent(raw) {
     if (text === null)
         return null;
     const count = raw["count"];
+    const duration = raw["duration_s"];
     return {
         ...text,
         ...present(raw, ["note", "closed_at", "notice", "from", "to"]),
+        ...(isWholeCount(duration) ? { duration_s: duration } : {}),
+        ...storedLink(raw["link"]),
+        ...storedParts(raw["parts"]),
         ...noticesOf(raw),
         ...(typeof count === "number" && Number.isInteger(count) ? { count } : {}),
     };
+}
+function isWholeCount(raw) {
+    return typeof raw === "number" && Number.isInteger(raw) && raw >= 0;
 }
 function parseEntries(raw, parse, validId) {
     const entries = {};
@@ -1000,8 +1008,18 @@ function endedAs(store, key) {
         .find((recent) => recent.key === key);
     return entry?.outcome ?? null;
 }
+/**
+ * Whole seconds an occurrence ending at `endMs` was open: from its take, or
+ * its opening when never taken, to its end, no later than its closes_by and
+ * never below zero.
+ */
+export function durationOf(occurrence, endMs) {
+    const start = Date.parse(occurrence.taken_at ?? occurrence.opened_at);
+    const end = Math.min(endMs, Date.parse(occurrence.closes_by));
+    return Math.max(0, Math.floor((end - start) / 1000));
+}
 /** The entry an occurrence leaves in the last ten when it ends; its notices go with it. */
-function endedEntry(key, occurrence, outcome, note, env) {
+function endedEntry(key, occurrence, outcome, note, env, result = {}) {
     const savedNote = note ?? occurrence.note;
     return {
         key,
@@ -1009,6 +1027,8 @@ function endedEntry(key, occurrence, outcome, note, env) {
         by: env.actor.by,
         ...(savedNote === undefined ? {} : { note: savedNote }),
         closed_at: isoSeconds(env.nowMs),
+        duration_s: durationOf(occurrence, env.nowMs),
+        ...structuredClone(result),
         ...(occurrence.notices === undefined ? {} : { notices: { ...occurrence.notices } }),
     };
 }
@@ -1070,8 +1090,12 @@ function takenOccurrence(occurrence, minutes, note, nowMs) {
         closes_by: isoSeconds(at + Math.max(minutes.duration, minutes.maxOpen) * MINUTE_MS),
     };
 }
-/** Ends an open occurrence as done or skipped; the aggregator's report, or the captain's press. */
-export function closeOccurrence(store, env, key, outcome, rawNote) {
+/**
+ * Ends an open occurrence as done or skipped; the aggregator's report, or the
+ * captain's press. `result` is the link and parts already checked where the
+ * request came in (schedule-result.ts); closing an ended one again changes nothing.
+ */
+export function closeOccurrence(store, env, key, outcome, rawNote, result = {}) {
     const note = noteOf(rawNote);
     if (note === null)
         return usage(`--note 要是一行，最多 ${NOTE_MAX} 個字`);
@@ -1083,7 +1107,7 @@ export function closeOccurrence(store, env, key, outcome, rawNote) {
     const { occurrence, series } = open;
     const next = clone(store);
     delete next.occurrences[key];
-    pushRecent(next, occurrence.series, endedEntry(key, occurrence, outcome, note, env));
+    pushRecent(next, occurrence.series, endedEntry(key, occurrence, outcome, note, env, result));
     const words = outcome === "done" ? "結束" : "跳過";
     const said = note === undefined ? "" : `：${note}`;
     const text = `排程「${series.title}」${when(series, Date.parse(occurrence.at))} 那一場${words}${said}`;

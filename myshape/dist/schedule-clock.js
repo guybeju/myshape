@@ -1,6 +1,6 @@
 import { isoSeconds, localLabel, occurrenceAfter, occurrenceKey } from "./schedule-time.js";
 import { clockNotice, endNotice, endedNotice, missedNotice, noticeId } from "./schedule-notices.js";
-import { effective, endOf, hasEnded, instantOf, isNew, pushRecent, restartCount, ruleOf, } from "./schedules.js";
+import { durationOf, effective, endOf, hasEnded, instantOf, isNew, pushRecent, restartCount, ruleOf, } from "./schedules.js";
 import { resolveTopicId } from "./topics.js";
 /** How often the service runs the clock. */
 export const TICK_MS = 30_000;
@@ -48,6 +48,7 @@ function endByTime(work, key, occurrence) {
         by: "board",
         note: taken && occurrence.note !== undefined ? occurrence.note : words,
         closed_at: isoSeconds(work.env.nowMs),
+        duration_s: durationOf(occurrence, work.env.nowMs),
         ...(aloud ? { notice: noticeId(occurrence.series, atMs, "end") } : {}),
         ...(occurrence.notices === undefined ? {} : { notices: { ...occurrence.notices } }),
     };

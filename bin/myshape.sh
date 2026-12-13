@@ -32,7 +32,7 @@
 #   myshape.sh schedule rt <topic-id> soft-rt|hard-rt|none
 #   myshape.sh schedule delete <topic-id>
 #   myshape.sh schedule take <key> [--note <one line>]
-#   myshape.sh schedule close <key> done|skipped [--note <one line>]
+#   myshape.sh schedule close <key> done|skipped [--note <one line>] [--link <url or path>] [--parts <json>]
 #   myshape.sh schedule tick
 #   myshape.sh open | status | stop | restart | reset-token
 #
@@ -219,8 +219,16 @@
 # of changes an hour, and the occurrences of a schedule it makes or retimes
 # do not ring within the captain's first-ring minutes (60 by default): the
 # reply names the earliest one. take reports that the aggregator took an
-# open occurrence; close reports that it ended, done or skipped. Both are
-# allowed on a locked schedule. The settings, the locks, pausing everything,
+# open occurrence; close reports that it ended, done or skipped. close may
+# also carry the result: --link, one line, a URL or a path (at most 500
+# characters), and --parts, a JSON list of 1 to 20 sub-items (at most 8192
+# bytes), each {"name", "outcome": done|skipped|failed, "note"?, "link"?,
+# "topic"?}, where topic names a live topic the sub-item reports on and the
+# page shows it under that topic too. A malformed one, or an unknown or
+# archived topic, refuses the whole close. The board adds how long the
+# occurrence was open, from its take (or its opening) to its end. Closing an
+# ended occurrence again changes nothing, result included. take and close
+# are allowed on a locked schedule. The settings, the locks, pausing everything,
 # undoing a change and marking a schedule seen are only on the page. These
 # are guard rails against a careless or misled aggregator, not a boundary:
 # the socket does not check who is calling.

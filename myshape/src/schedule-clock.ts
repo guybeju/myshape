@@ -15,6 +15,7 @@ import { isoSeconds, localLabel, occurrenceAfter, occurrenceKey } from "./schedu
 import { clockNotice, endNotice, endedNotice, missedNotice, noticeId } from "./schedule-notices.js";
 import type { ScheduleNotice } from "./schedule-notices.js";
 import {
+  durationOf,
   effective,
   endOf,
   hasEnded,
@@ -108,6 +109,7 @@ function endByTime(work: Work, key: string, occurrence: Occurrence): void {
     by: "board",
     note: taken && occurrence.note !== undefined ? occurrence.note : words,
     closed_at: isoSeconds(work.env.nowMs),
+    duration_s: durationOf(occurrence, work.env.nowMs),
     ...(aloud ? { notice: noticeId(occurrence.series, atMs, "end") } : {}),
     ...(occurrence.notices === undefined ? {} : { notices: { ...occurrence.notices } }),
   };

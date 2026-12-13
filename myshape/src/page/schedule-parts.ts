@@ -4,7 +4,7 @@
 // its record strip.
 // The board orders the strip and gives every local time (schedule-view.ts).
 // None of these cards is a .topic in a .queue, so none can be dragged.
-import type { NowEntry, ScheduleCard } from "#board/schedule-view.js";
+import type { NowEntry, ScheduleCard, StripCell } from "#board/schedule-view.js";
 import type { Weekday } from "#board/schedule-time.js";
 import { h } from "./dom.js";
 import type { Child } from "./dom.js";
@@ -35,6 +35,7 @@ import {
   settingWords,
   silentReason,
 } from "./schedules.js";
+import { hasResult, resultLines, standsOut } from "./schedule-results.js";
 import { agentName } from "./state.js";
 import type { Actions, Page, View } from "./state.js";
 
@@ -581,21 +582,27 @@ function minutesLine(card: ScheduleCard): string {
   return `提前 ${card.lead} 分送「快到了」${whose(card.lead_min)}，時段 ${card.duration} 分${whose(card.duration_min)}`;
 }
 
-/** The last ten, one cell each: when, how it ended, and the line the aggregator wrote. */
-function recordStrip(card: ScheduleCard): Child {
+/** One ended occurrence: when, how it ended (marked when it ended by time), its note and result. */
+function stripCell(view: View, actions: Actions, cell: StripCell): Child {
+  const flag = standsOut(cell);
+  const classes = ["cell", cell.outcome, flag ? "alert" : "", hasResult(cell) ? "has-result" : ""];
+  return h(
+    "div",
+    { class: classes.filter((name) => name !== "").join(" "), title: cell.key },
+    h("div", { class: "t" }, cell.local),
+    h("div", {}, `${flag ? "⚠ " : ""}${outcomeLabel(cell)}`),
+    cell.note === null ? null : h("div", { class: "note" }, cell.note),
+    resultLines(view, actions, cell),
+  );
+}
+
+/** The last `keep_runs`, one cell each, newest first. */
+function recordStrip(view: View, actions: Actions, card: ScheduleCard): Child {
   if (card.strip.length === 0) return h("p", { class: "note" }, "還沒有結束過的場次。");
   return h(
     "div",
     { class: "strip" },
-    card.strip.map((cell) =>
-      h(
-        "div",
-        { class: `cell ${cell.outcome}`, title: cell.key },
-        h("div", { class: "t" }, cell.local),
-        h("div", {}, outcomeLabel(cell)),
-        cell.note === null ? null : h("div", { class: "note" }, cell.note),
-      ),
-    ),
+    card.strip.map((cell) => stripCell(view, actions, cell)),
   );
 }
 
@@ -619,7 +626,7 @@ function scheduleDetails(page: Page, view: View, actions: Actions, card: Schedul
       ? scheduleForm(page, view, actions, card.topic)
       : null,
     h("h3", {}, `最近 ${view.schedules.settings.keep_runs} 場`),
-    recordStrip(card),
+    recordStrip(view, actions, card),
   ];
 }
 

@@ -27,6 +27,8 @@ import {
   parseRule,
 } from "./schedule-time.js";
 import type { Rule, Weekday } from "./schedule-time.js";
+import { storedLink, storedParts } from "./schedule-result.js";
+import type { CloseResult, RecentPart } from "./schedule-result.js";
 import { GOAL_MAX, QUEUE_LABEL, isValidTopicId, oneLine, resolveTopicId } from "./topics.js";
 import type { TopicState } from "./topics.js";
 
@@ -111,6 +113,12 @@ export interface RecentEntry {
   by: string;
   note?: string;
   closed_at?: string;
+  /** Whole seconds it was open for, from its take (or, never taken, its opening) to its end. */
+  duration_s?: number;
+  /** The result's URL or path, as the closer gave it. */
+  link?: string;
+  /** The sub-items done in it, as the closer gave them. */
+  parts?: RecentPart[];
   notice?: string;
   notices?: Record<string, string>;
   count?: number;
@@ -392,12 +400,20 @@ function parseRecent(raw: unknown): RecentEntry | null {
   const text = required(raw, ["key", "outcome", "by"]);
   if (text === null) return null;
   const count = raw["count"];
+  const duration = raw["duration_s"];
   return {
     ...text,
     ...present(raw, ["note", "closed_at", "notice", "from", "to"]),
+    ...(isWholeCount(duration) ? { duration_s: duration } : {}),
+    ...storedLink(raw["link"]),
+    ...storedParts(raw["parts"]),
     ...noticesOf(raw),
     ...(typeof count === "number" && Number.isInteger(count) ? { count } : {}),
   };
+}
+
+function isWholeCount(raw: unknown): raw is number {
+  return typeof raw === "number" && Number.isInteger(raw) && raw >= 0;
 }
 
 function parseEntries<T>(
@@ -1388,6 +1404,17 @@ function endedAs(store: Frozen<ScheduleStore>, key: string): string | null {
   return entry?.outcome ?? null;
 }
 
+/**
+ * Whole seconds an occurrence ending at `endMs` was open: from its take, or
+ * its opening when never taken, to its end, no later than its closes_by and
+ * never below zero.
+ */
+export function durationOf(occurrence: Frozen<Occurrence>, endMs: number): number {
+  const start = Date.parse(occurrence.taken_at ?? occurrence.opened_at);
+  const end = Math.min(endMs, Date.parse(occurrence.closes_by));
+  return Math.max(0, Math.floor((end - start) / 1000));
+}
+
 /** The entry an occurrence leaves in the last ten when it ends; its notices go with it. */
 function endedEntry(
   key: string,
@@ -1395,6 +1422,7 @@ function endedEntry(
   outcome: string,
   note: string | undefined,
   env: ScheduleEnv,
+  result: CloseResult = {},
 ): RecentEntry {
   const savedNote = note ?? occurrence.note;
   return {
@@ -1403,6 +1431,8 @@ function endedEntry(
     by: env.actor.by,
     ...(savedNote === undefined ? {} : { note: savedNote }),
     closed_at: isoSeconds(env.nowMs),
+    duration_s: durationOf(occurrence, env.nowMs),
+    ...structuredClone(result),
     ...(occurrence.notices === undefined ? {} : { notices: { ...occurrence.notices } }),
   };
 }
@@ -1478,13 +1508,18 @@ function takenOccurrence(
   };
 }
 
-/** Ends an open occurrence as done or skipped; the aggregator's report, or the captain's press. */
+/**
+ * Ends an open occurrence as done or skipped; the aggregator's report, or the
+ * captain's press. `result` is the link and parts already checked where the
+ * request came in (schedule-result.ts); closing an ended one again changes nothing.
+ */
 export function closeOccurrence(
   store: Frozen<ScheduleStore>,
   env: ScheduleEnv,
   key: string,
   outcome: CloseOutcome,
   rawNote?: string,
+  result: CloseResult = {},
 ): ScheduleResult {
   const note = noteOf(rawNote);
   if (note === null) return usage(`--note 要是一行，最多 ${NOTE_MAX} 個字`);
@@ -1495,7 +1530,7 @@ export function closeOccurrence(
   const { occurrence, series } = open;
   const next = clone(store);
   delete next.occurrences[key];
-  pushRecent(next, occurrence.series, endedEntry(key, occurrence, outcome, note, env));
+  pushRecent(next, occurrence.series, endedEntry(key, occurrence, outcome, note, env, result));
   const words = outcome === "done" ? "結束" : "跳過";
   const said = note === undefined ? "" : `：${note}`;
   const text = `排程「${series.title}」${when(series, Date.parse(occurrence.at))} 那一場${words}${said}`;

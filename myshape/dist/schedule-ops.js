@@ -3,6 +3,7 @@
 // pausing everything, undoing a change and marking the aggregator's changes
 // seen are the captain's own presses and run only from the page.
 import { stringField } from "./files.js";
+import { closeResultOf } from "./schedule-result.js";
 import { parseClock, parseDays } from "./schedule-time.js";
 import * as schedules from "./schedules.js";
 /** What a schedule operation knows besides the store. */
@@ -176,7 +177,10 @@ export const scheduleOperations = {
             const outcome = args["outcome"];
             if (!isOutcome(outcome))
                 return usage("結束要寫 done 或 skipped。");
-            return onOccurrence((inner, env, key, note) => schedules.closeOccurrence(inner.schedules, env, key, outcome, note))(ctx, args);
+            const result = closeResultOf(args, ctx.topics);
+            if ("problem" in result)
+                return { ok: false, code: result.code, line: result.problem };
+            return onOccurrence((inner, env, key, note) => schedules.closeOccurrence(inner.schedules, env, key, outcome, note, result))(ctx, args);
         },
     },
     "schedule-settings": {
