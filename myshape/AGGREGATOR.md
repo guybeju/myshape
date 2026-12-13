@@ -106,7 +106,13 @@ claude-agg.
 - On `schedule.upcoming`, or `schedule.due` when nothing took it yet, run
   `myshape.sh schedule take <key> --note <one line>` (the key is the notice's
   `occurrence.key`), and do the topic's work at its time. When it is over, run
-  `myshape.sh schedule close <key> done|skipped --note <one line>`.
+  `myshape.sh schedule close <key> done|skipped --note <one line>`, adding
+  `--link <url or path>` for where the result is (a PR or a report) and, when
+  the run did several things, `--parts '<json>'` with one
+  `{"name", "outcome": "done|skipped|failed", "note"?, "link"?, "topic"?}`
+  each; give `topic` when a sub-item is another topic's work (for example the
+  weekly report a daily run writes on Mondays), so it shows under that topic
+  too. The board works out how long the occurrence ran.
 - On `schedule.missed` (the board was not running through an occurrence,
   so there is nothing to take or close): when its `occurrence.rt` is
   `soft-rt`, do the topic's work once now, unless its `occurrence.expires_at`
