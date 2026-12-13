@@ -394,6 +394,7 @@ fork 裡看板新增的檔案、改到上游檔案的三處例外與 fork 的硬
   `closed_cursor` 是下一次要原樣交回的游標：`start` 是沒給游標時從現在開始、不報封存裡的；`delta` 是游標之後的；`continuity-broken` 是對不上，從現在重新開始；`absent` 是沒有封存可讀。`more` 是 `true` 時還有沒讀完的，看板立刻再讀一次。
   兩個欄位都沒有，就是這個 home 不報已關的待決事項：看板不記它們的關閉，也不給它游標。只有其中一個讀不懂時那一個當成沒有。
 - **C14** `queued[].hold_until` 與 `queued[].turn` 都選用，`schema` 還是 1。`hold_until` 是有日期的等待在哪一天（`YYYY-MM-DD`）或哪一刻（ISO 8601 帶時區）結束；`turn` 是 `true` 時，aggregator 說輪到它或有空位時它自己會開工。沒有這兩個欄位（或是 `null`）時看板照今天的欄位推導，當成沒有日期、`turn` 是 `false`。值不合法（`hold_until` 不是日期或時間、`turn` 不是是非）的項目是「讀不懂」：照樣顯示，卡上寫出讀到的值，aggregator 負責、有期限（[lifecycle](lifecycle.markdown) Q9）。看板照日期把項目當成「延到某天」（Q6）到那一天再過一天；`turn` 是 `true` 的是「排到就做」（Q1）。看板不讀 `hold` 的文字，也不認任何 hold kind 的字。
+- **C76** `topic_asks{}` 選用，`schema` 還是 1：task 到它的議題提問，每行 `<ISO 時間> <提議的議題名稱>`，最後一行有名稱的有效。意思是 aggregator 刻意先不給這件工作議題，問船長要不要開成議題（通常是一張待決事項）；船長答了、aggregator 建了議題並標記之後，標記（C7）為準，提問就不再用。沒有標記又有提問的待決事項、排隊項目與 agent 不掛「沒有議題」（[lifecycle](lifecycle.markdown) NT），頁面在議題的位置寫「問你要不要開議題：<提議的議題名稱>」。沒有這個欄位就是沒有提問。
 - `secondmates[]` 的 `read_every_s` 是多久讀一次，`read_timeout_s` 是一次讀取最多等多久，單位是秒，都可以省略（第 10 節的預設值），範圍是 1 到 3600，超出就用最接近的邊界，不是數字就用預設。
 
 欄位的穩定：`schema` 是 1 的期間，上面列的欄位意思不變；讀的一方略過不認得的欄位；改了意思或拿掉欄位就升成 2。

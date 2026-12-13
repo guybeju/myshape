@@ -29,6 +29,7 @@
     }
   ],
   "status_decisions": [],
+  "topic_asks": {},
   "topics": {},
   "ledger": {
     "status": "absent",

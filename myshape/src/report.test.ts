@@ -28,6 +28,7 @@ const FULL = {
   ],
   status_decisions: [{ id: "t1", key: "default", summary: "which?" }, { key: "no id" }],
   topics: { t1: "billing 2026-07-01T00:00:00Z", bad: 3 },
+  topic_asks: { t2: "2026-07-01T00:00:00Z Payroll", bad: 3 },
   ledger: {
     status: "delta",
     to_offset: 10,
@@ -257,6 +258,7 @@ describe("parseReport", () => {
       ],
       status_decisions: [{ id: "t1", key: "default", summary: "which?" }],
       topics: { t1: "billing 2026-07-01T00:00:00Z" },
+      topic_asks: { t2: "2026-07-01T00:00:00Z Payroll" },
       ledger: {
         status: "delta",
         to_offset: 10,
@@ -390,6 +392,7 @@ describe("parseReport", () => {
       ],
       status_decisions: [{ id: "q", key: "", summary: "" }],
       topics: {},
+      topic_asks: {},
       ledger: { status: "absent", to_offset: 0, to_prefix_sha256: "-", more: false, lines: [] },
       ledger_hint: null,
       aggregator: null,

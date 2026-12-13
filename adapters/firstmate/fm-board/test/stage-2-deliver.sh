@@ -470,6 +470,9 @@ test_answer_with_the_real_hold_tool() {
   ln -s "$ROOT/bin/fm-captain-hold.sh" "$root/bin/fm-captain-hold.sh"
   home=$MAIN
   printf '## In flight\n\n## Queued\n\n## Done\n' > "$home/data/backlog.md"
+  # Tagged first, as first mate does: a fork may refuse to hold a card with no topic.
+  mkdir -p "$home/data/call-1"
+  printf 'billing 2026-07-01T00:00:00Z\n' > "$home/data/call-1/topic"
   FM_HOME="$home" FM_ROOT_OVERRIDE="$root" "$root/bin/fm-captain-hold.sh" hold call-1 --title "Merge it?" \
     --reason "要合併嗎？" --on-answer close >/dev/null || fail "the real hold tool refused to hold call-1"
   assert_equals 'call-1|close' \

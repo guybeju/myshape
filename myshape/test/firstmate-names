@@ -222,7 +222,9 @@ fm-timeout-lib.sh
 fm-timing-lib.sh
 fm-tmux-lib.sh
 fm-tool-update-check.sh
+fm-topic-ask.sh
 fm-topic-board-read.sh
+fm-topic-gate-lib.sh
 fm-topic-session-start.sh
 fm-topic.sh
 fm-trace-context-lib.sh

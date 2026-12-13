@@ -565,15 +565,16 @@ test_decisions_open_and_close_once() {
     return
   fi
   api refresh '{}' >/dev/null
+  # Tagged first, as first mate does: a fork may refuse to hold a card with no topic.
+  mkdir -p "$MAIN/data/dec-page" "$MAIN/data/dec-chat" "$MAIN/data/dec-hand"
+  printf 'billing %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" |
+    tee "$MAIN/data/dec-page/topic" "$MAIN/data/dec-hand/topic" > "$MAIN/data/dec-chat/topic"
   captain_hold hold dec-page --title "NAS 兩步驗證" --reason "NAS 要不要開兩步驗證？ 選項：要 | 不要" --on-answer close \
     >/dev/null || fail "holding dec-page failed"
   captain_hold hold dec-chat --title "備份加密" --reason "備份要不要加密？ 選項：要 | 不要" --on-answer close \
     >/dev/null || fail "holding dec-chat failed"
   captain_hold hold dec-hand --title "換路由器" --reason "要換路由器嗎？ 選項：好 | 不要" --on-answer close \
     >/dev/null || fail "holding dec-hand failed"
-  mkdir -p "$MAIN/data/dec-page" "$MAIN/data/dec-chat" "$MAIN/data/dec-hand"
-  printf 'billing %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" |
-    tee "$MAIN/data/dec-page/topic" "$MAIN/data/dec-hand/topic" > "$MAIN/data/dec-chat/topic"
   records_after "hold.opened hold.opened hold.opened" "three decisions opened outside the page" api refresh '{}'
   records_after - "a read that finds them again" api refresh '{}'
   records_after hold.answered "the page's answer" two_step holds/answer \

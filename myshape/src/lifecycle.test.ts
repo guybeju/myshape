@@ -308,6 +308,33 @@ describe("the state of every card", () => {
     expect(stateOf(unread.evaluation.cards, "hold\tmain\tc")).toBe("D6");
   });
 
+  it("flags a decision with no topic (NT), but not one that asks whether to open a topic", () => {
+    const asked = "2026-11-26T00:00:00Z Payroll questions";
+    const { evaluation } = look([
+      home("main", {
+        report: report({
+          holds: [hold("bare"), hold("asked"), hold("filed")],
+          queued: [queued("asked-q", { topic_hint: null })],
+          tasks: [task("asked-a", "working")],
+          topics: { filed: "hi 2026-11-26T00:00:00Z" },
+          topic_asks: { asked, "asked-q": asked, "asked-a": asked },
+        }),
+      }),
+    ]);
+    expect(stateOf(evaluation.cards, "hold\tmain\tbare\tNT")).toBe("NT");
+    expect(stateOf(evaluation.cards, "hold\tmain\tasked\tNT")).toBeUndefined();
+    expect(stateOf(evaluation.cards, "hold\tmain\tfiled\tNT")).toBeUndefined();
+    expect(stateOf(evaluation.cards, "queued\tmain\tasked-q\tNT")).toBeUndefined();
+    expect(stateOf(evaluation.cards, "agent\tmain\tasked-a\tNT")).toBeUndefined();
+  });
+
+  it("does not flag a decision of a home read too long ago", () => {
+    const { evaluation } = look([
+      home("main", { lastOkAt: NOW - DAY, report: report({ holds: [hold("bare")] }) }),
+    ]);
+    expect(stateOf(evaluation.cards, "hold\tmain\tbare\tNT")).toBeUndefined();
+  });
+
   it("classifies queued items, and flags one with no topic", () => {
     const { evaluation } = look([
       home("main", {

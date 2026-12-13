@@ -167,7 +167,6 @@ function harness(screen: Screen): Harness {
   result.control = createController("token", {
     draw: () => {
       result.draws += 1;
-      startRender();
       morph(root as unknown as Element, frame(result.control.page, result.control.actions));
     },
     toast: vi.fn(),

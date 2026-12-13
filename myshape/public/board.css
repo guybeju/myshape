@@ -38,6 +38,7 @@ section{margin-bottom:20px}
 .pill{border-radius:10px;padding:0 7px;font-size:12px;border:1px solid var(--line);white-space:nowrap}
 .pill.red{background:var(--red);color:var(--on-color);border-color:var(--red)}
 .pill.warn{background:var(--warn);border-color:var(--warn-line)}
+.pill.ask{border-style:dashed;border-color:var(--warn-line)}
 .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:3px;vertical-align:middle}
 .l-decide{background:var(--red)}.l-stuck{background:var(--amber)}.l-working{background:var(--blue)}
 .l-done{background:var(--green)}.l-unknown{background:var(--grey)}

@@ -154,6 +154,12 @@ export interface HomeReport {
   status_decisions: ReportQuestion[];
   /** Task id to the raw text of its tag file. */
   topics: Record<string, string>;
+  /**
+   * Task id to the raw text of its topic question: the aggregator asks the
+   * captain whether the work should become a topic, so the item has none yet
+   * on purpose (C76). Absent in a report that has none.
+   */
+  topic_asks?: Record<string, string>;
   ledger: ReportLedger;
   /** Why the ledger is off and what to do, from the aggregator; null when it gave none. */
   ledger_hint: string | null;
@@ -430,6 +436,7 @@ export function parseReport(stdout: string): ParsedReport {
       holds: records(raw["holds"]).map(parseHold).filter(present),
       status_decisions: records(raw["status_decisions"]).map(parseQuestion).filter(present),
       topics: stringRecord(raw["topics"]),
+      topic_asks: stringRecord(raw["topic_asks"]),
       ledger,
       ledger_hint: stringField(raw, "ledger_hint"),
       aggregator: parseAggregator(raw["aggregator"]),

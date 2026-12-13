@@ -42,6 +42,9 @@ EOF
     "project=sample" "harness=claude" "kind=ship" "mode=ship" "yolo=off"
   printf 'needs-decision: choose an API shape\n' > "$home/state/run-a.status"
   printf 'billing 2026-07-01T00:00:00Z\nt2 2026-07-02T00:00:00Z\n' > "$home/data/run-a/topic"
+  # A topic question (contracts C76): the item asks whether to open a topic.
+  mkdir -p "$home/data/live-hold"
+  printf '2026-07-03T00:00:00Z Route choices\n' > "$home/data/live-hold/topic-ask"
 }
 
 read_board() {  # <home> <args...>
@@ -85,6 +88,8 @@ test_first_read_reports_the_whole_home() {
     "a worker needs-decision must be listed"
   assert_equals "$(cat "$home/data/run-a/topic")" "$(printf '%s' "$out" | jq -r '.topics["run-a"]')" \
     "topics must carry each tag file verbatim"
+  assert_equals '{"live-hold":"2026-07-03T00:00:00Z Route choices"}' "$(printf '%s' "$out" | jq -c '.topic_asks')" \
+    "topic_asks must carry each topic question verbatim, and only those"
   assert_equals '[]' "$(printf '%s' "$out" | jq -c '.secondmates')" "a main home with no registry has no secondmates"
   pass "the first read reports tasks, captain holds, worker questions, tags, and versions"
 }

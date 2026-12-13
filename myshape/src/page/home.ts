@@ -3,7 +3,7 @@
 // and board.css shows the one the tab calls for. 用量 is in the header, which
 // every tab shows (frame.ts).
 import type { CardOrder } from "#board/hashtags.js";
-import type { AgentView, HoldView, SummaryView } from "#board/view.js";
+import type { AgentView, HoldView, QueuedView, SummaryView } from "#board/view.js";
 import { h, hold as holdChildren } from "./dom.js";
 import type { Child } from "./dom.js";
 import { linked } from "./links.js";
@@ -12,6 +12,7 @@ import {
   closedFold,
   closedTodoEntries,
   fileMenu,
+  noTopicPill,
   holdCard,
   queuedRow,
   questionRow,
@@ -110,10 +111,23 @@ function unsortedRow(view: View, actions: Actions, agent: AgentView): Child {
       { class: "grow" },
       h("b", {}, agent.task),
       " ",
-      h("span", { class: "note" }, UNSORTED_REASON[agent.unsorted_reason ?? ""] ?? ""),
+      agent.topic_ask === undefined
+        ? h("span", { class: "note" }, UNSORTED_REASON[agent.unsorted_reason ?? ""] ?? "")
+        : noTopicPill(agent.topic_ask),
     ),
     h("span", { class: "pill" }, agent.home),
     fileMenu(view, actions, agent, "歸併到…"),
+  );
+}
+
+/** A queued item with no topic: the item, its topic question if it asks one, and the menu that files it. */
+function untaggedQueuedRow(view: View, actions: Actions, item: QueuedView): Child {
+  return h(
+    "div",
+    { class: "row", "data-key": `queued:${item.home}/${item.task}` },
+    h("span", { class: "grow" }, queuedRow(item)),
+    item.topic_ask === undefined ? null : noTopicPill(item.topic_ask),
+    fileMenu(view, actions, item, "歸到…"),
   );
 }
 
@@ -148,7 +162,7 @@ function unsorted(page: Page, view: View, actions: Actions): Child {
     view.questions
       .filter((question) => question.topic === null)
       .map((question) => questionRow(view, actions, question, false)),
-    untaggedList(view),
+    untaggedList(view, actions),
     finishedList(page, view, actions, finished),
   );
 }
@@ -166,14 +180,14 @@ function finishedList(page: Page, view: View, actions: Actions, agents: AgentVie
 }
 
 /** Queued work nobody gave a topic, folded: it is there to be noticed, not to crowd the page. */
-function untaggedList(view: View): Child {
+function untaggedList(view: View, actions: Actions): Child {
   const items = untaggedQueued(view);
   if (items.length === 0) return null;
   return h(
     "details",
     { "data-key": "queued:untagged" },
     h("summary", {}, `沒標議題的排隊項目 ${items.length}`),
-    items.map(queuedRow),
+    items.map((item) => untaggedQueuedRow(view, actions, item)),
   );
 }
 

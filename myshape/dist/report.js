@@ -251,6 +251,7 @@ export function parseReport(stdout) {
             holds: records(raw["holds"]).map(parseHold).filter(present),
             status_decisions: records(raw["status_decisions"]).map(parseQuestion).filter(present),
             topics: stringRecord(raw["topics"]),
+            topic_asks: stringRecord(raw["topic_asks"]),
             ledger,
             ledger_hint: stringField(raw, "ledger_hint"),
             aggregator: parseAggregator(raw["aggregator"]),

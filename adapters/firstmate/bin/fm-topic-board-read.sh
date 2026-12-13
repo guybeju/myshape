@@ -8,7 +8,8 @@
 # Prints one JSON object describing this home: its tasks and their current
 # state, its queued backlog items, its captain holds, worker needs-decision
 # questions, every topic tag
-# file, and the fleet-ledger lines written since <ledger-offset>. The first call
+# file, every topic question (data/<task-id>/topic-ask, as topic_asks), and
+# the fleet-ledger lines written since <ledger-offset>. The first call
 # passes "0 -"; each later call passes the previous output's ledger.to_offset
 # and ledger.to_prefix_sha256. The main home's output also lists the registered
 # secondmates. --in-home reads a LOCAL registered secondmate home instead.
@@ -159,6 +160,13 @@ ledger_section() {
 # Write {"<task-id>": "<tag file content>"} for every tagged task to <out-file>.
 topics_section() {
   tb_tag_files_json "$DATA"/*/topic > "$1"
+}
+
+# Write {"<task-id>": "<topic question content>"} for every task whose
+# data/<task-id>/topic-ask asks the captain whether to open a topic to
+# <out-file> (the board's topic_asks{}, contracts C76).
+topic_asks_section() {
+  tb_tag_files_json "$DATA"/*/topic-ask > "$1"
 }
 
 # Write the registered secondmates as a JSON array to <out-file>.
@@ -394,6 +402,7 @@ main() {
 
   ledger_section "$offset" "$prefix" "$WORK/ledger"
   topics_section "$WORK/topics"
+  topic_asks_section "$WORK/topic-asks"
   if fm_root_is_secondmate_home "$FM_HOME"; then
     is_secondmate=true
     printf '[]\n' > "$WORK/secondmates"
@@ -411,7 +420,7 @@ main() {
     --argjson ledger_enabled "$ledger_enabled" --argjson is_secondmate "$is_secondmate" \
     --slurpfile snapshot "$WORK/snapshot" --slurpfile ledger "$WORK/ledger" \
     --slurpfile topics "$WORK/topics" --slurpfile secondmates "$WORK/secondmates" \
-    --slurpfile closed "$WORK/closed" '
+    --slurpfile closed "$WORK/closed" --slurpfile topic_asks "$WORK/topic-asks" '
     $snapshot[0] as $snap
     | {
         schema: $schema,
@@ -448,6 +457,7 @@ main() {
                             | select(.verb == "needs-decision")
                             | {id: $id, key, summary} ],
         topics: $topics[0],
+        topic_asks: $topic_asks[0],
         ledger: $ledger[0]
       } + ($closed[0] // {})
     | if $is_secondmate then . else . + {secondmates: $secondmates[0]} end
