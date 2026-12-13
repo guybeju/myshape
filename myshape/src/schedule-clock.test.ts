@@ -278,6 +278,10 @@ describe("the end notice", () => {
     );
     expect(notice?.fixed).toEqual({ id: END });
     expect(after(result).recent["sync"]?.[0]?.notice).toBe(END);
+    const again = at(T + 181 * MINUTE, after(result)).notices;
+    expect(again.map((entry) => [entry.fixed?.id, entry.action.event])).toEqual([
+      [END, "schedule.timed_out"],
+    ]);
   });
 
   it("only records the ending when the setting says record", () => {
