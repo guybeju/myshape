@@ -381,11 +381,11 @@ test_schedules() {
   expect_code 1 "$(code schedule take wsync:20991207T0300Z)" "taking an occurrence that is not open"
   expect_code 2 "$(code schedule close "$key" finished)" "closing with an unknown outcome"
   before=$(cat "$HOME_DIR/data/myshape/schedules.json")
-  expect_code 2 "$(code schedule close "$key" done --parts '[{"name":"a"')" "closing with malformed --parts"
-  assert_contains "$(t schedule close "$key" done --parts '[{"name":"a","outcome":"ok"}]' 2>&1)" \
+  expect_code 2 "$(code schedule close "$key" "done" --parts '[{"name":"a"')" "closing with malformed --parts"
+  assert_contains "$(t schedule close "$key" "done" --parts '[{"name":"a","outcome":"ok"}]' 2>&1)" \
     "第 1 項的 outcome 要是 done、skipped 或 failed" "the refusal must name the part and its field"
-  expect_code 2 "$(code schedule close "$key" done --link "")" "closing with an empty --link"
-  expect_code 1 "$(code schedule close "$key" done --parts '[{"name":"a","outcome":"done","topic":"nope"}]')" \
+  expect_code 2 "$(code schedule close "$key" "done" --link "")" "closing with an empty --link"
+  expect_code 1 "$(code schedule close "$key" "done" --parts '[{"name":"a","outcome":"done","topic":"nope"}]')" \
     "closing with a part on an unknown topic"
   assert_equals "$before" "$(cat "$HOME_DIR/data/myshape/schedules.json")" "a refused close must write nothing"
   parts='[{"name":"週報","outcome":"failed","note":"沒資料","topic":"loose"},{"name":"整理","outcome":"done"}]'
