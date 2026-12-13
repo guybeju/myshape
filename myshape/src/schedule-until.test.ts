@@ -7,6 +7,7 @@ import {
   addSchedule,
   editSchedule,
   emptySchedules,
+  isPastEnd,
   parseSchedules,
   pauseForArchive,
   pushRecent,
@@ -132,6 +133,37 @@ describe("setting an end date", () => {
     expect(editSchedule(cleared, env(), { topic: "sync", until: null })).toMatchObject({
       changed: false,
     });
+  });
+
+  it("ends at the start of the day after it, in the schedule's zone", () => {
+    const series = { until: "2026-11-30", tz: "Asia/Taipei" };
+    const nextMidnight = Date.UTC(2026, 10, 30, 16, 0);
+    expect(isPastEnd(series, nextMidnight)).toBe(true);
+    expect(isPastEnd(series, nextMidnight - 60_000)).toBe(false);
+    expect(isPastEnd({ tz: "Asia/Taipei" }, nextMidnight)).toBe(false);
+  });
+
+  it("is put back with the skipped occurrence when an edit is taken back", () => {
+    const agg = env("aggregator");
+    const base = storeOf(addSchedule(emptySchedules(), agg, { ...WEEKLY, until: "2026-12-31" }));
+    const skipped = storeOf(skipNext(base, agg, "sync"));
+    const edit = editSchedule(skipped, agg, { topic: "sync", at: { hour: 11, minute: 0 } });
+    if (!edit.ok || !edit.changed) throw new Error("no change");
+    const [made] = edit.records;
+    const record: ScheduleRecord = {
+      rid: "r-1",
+      ts: NOW / 1000,
+      kind: made.kind,
+      by: "aggregator",
+      before: made.before as string,
+      after: made.after as string,
+    };
+    const reverted = storeOf(
+      revertChange(edit.store, env("captain", { records: [record] }), "r-1"),
+    );
+    expect(sync(reverted)).toMatchObject({ rule: "weekly mon 10:00", until: "2026-12-31" });
+    expect(reverted.recent["sync"]).toEqual(skipped.recent["sync"]);
+    expect(skipped.recent["sync"]).toHaveLength(1);
   });
 });
 
