@@ -122,9 +122,21 @@ describe("an occurrence at its time", () => {
     await pass(supervisor);
     expect(world.commands.scheduleCalls()).toEqual([
       ["schedule", "take", KEY, "--note", NOTE.take],
-      ["schedule", "close", KEY, "done", "--note", NOTE.ended([`${WORK} done`])],
+      [
+        "schedule",
+        "close",
+        KEY,
+        "done",
+        "--note",
+        NOTE.ended([`${WORK} done`]),
+        "--parts",
+        JSON.stringify([{ name: WORK, outcome: "done" }]),
+      ],
     ]);
     expect(world.schedulesDoc().occurrences[KEY]).toBeUndefined();
+    expect(world.schedulesDoc().recent["weekly"]?.at(-1)).toMatchObject({
+      parts: [{ name: WORK, outcome: "done" }],
+    });
     expect(world.boardWrites().some((args) => args[0] === "close-propose")).toBe(false);
     supervisor.close();
   });

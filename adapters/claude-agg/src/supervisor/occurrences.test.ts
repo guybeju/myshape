@@ -59,6 +59,7 @@ function view(extra: Partial<WorkView> = {}): WorkView {
     schedules: schedules(),
     nowMs: AT - 5 * MIN,
     tasks: new Map(),
+    prs: new Map(),
     queued: [],
     live: new Set(),
     planned: new Map(),
@@ -179,6 +180,10 @@ describe("scheduleWork", () => {
       {
         key: KEY,
         note: "claude-agg：2 個 task 結束（s-at-20261207T0200Z-1 done、s-at-20261207T0200Z-2 failed）",
+        parts: [
+          { name: "s-at-20261207T0200Z-1", outcome: "done" },
+          { name: "s-at-20261207T0200Z-2", outcome: "failed" },
+        ],
       },
     ]);
     const running = tasks({ "s-at-20261207T0200Z-1": "done", "s-at-20261207T0200Z-2": "paused" });
@@ -190,6 +195,41 @@ describe("scheduleWork", () => {
     expect(
       scheduleWork(view({ tasks: ended, schedules: schedules(undefined, false) })).close,
     ).toHaveLength(1);
+  });
+
+  it("attaches each task's PR to its part, and the PR as the result when there is one", () => {
+    const ended = tasks({ "s-at-20261207T0200Z-1": "done", "s-at-20261207T0200Z-2": "done" });
+    const pr = "https://example.test/pull/1";
+    const one = scheduleWork(
+      view({
+        tasks: ended,
+        prs: new Map([
+          ["s-at-20261207T0200Z-1", pr],
+          ["other-1", "x"],
+        ]),
+      }),
+    );
+    expect(one.close[0]).toMatchObject({
+      link: pr,
+      parts: [
+        { name: "s-at-20261207T0200Z-1", outcome: "done", link: pr },
+        { name: "s-at-20261207T0200Z-2", outcome: "done" },
+      ],
+    });
+    const two = scheduleWork(
+      view({
+        tasks: ended,
+        prs: new Map([
+          ["s-at-20261207T0200Z-1", pr],
+          ["s-at-20261207T0200Z-2", "https://example.test/pull/2"],
+        ]),
+      }),
+    );
+    expect(two.close[0]).not.toHaveProperty("link");
+    expect(two.close[0]?.parts?.map((part) => part.link)).toEqual([
+      pr,
+      "https://example.test/pull/2",
+    ]);
   });
 
   it("closes an occurrence its planner planned nothing for", () => {

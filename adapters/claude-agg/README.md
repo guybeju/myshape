@@ -317,8 +317,11 @@ order new work is handed out in (`dispatch-order.ts`), and then:
     occurrence before its time, nor for one whose schedule does not ring
     (paused, all paused, or waiting for the user's enable);
   - once every task of the occurrence has ended it runs `schedule close <key>
-    done --note <line>`; a planner that finds nothing to do closes it the same
-    way. Queued work of an occurrence that ended before it started leaves the
+    done --note <line> --parts <json>`: one part per task, `done` or `failed`,
+    with the PR it opened as the part's link, and `--link <PR URL>` when
+    exactly one of them opened a PR; parts past the board's limits (20, 8192
+    bytes) are left out rather than have the close refused. A planner that
+    finds nothing to do closes it with only the note. Queued work of an occurrence that ended before it started leaves the
     queue;
   - on `schedule.missed`, a `soft-rt` occurrence is made up once (unless the
     notice has expired); a `hard-rt` or `none` one gets a `report` summary
