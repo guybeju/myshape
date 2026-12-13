@@ -101,25 +101,30 @@ function boardLink(link: string | undefined): string | undefined {
 }
 
 /**
- * The --link and --parts of a close, within the board's limits so the close
- * is never refused for them: a link it would refuse is left out, a part
- * without a name dropped, and the last parts dropped past the most parts or
+ * The parts the board takes: a part without a plain name dropped, a link it
+ * would refuse left out, and the last parts dropped past the most parts or
  * the most bytes.
  */
+function boardParts(parts: readonly ClosePart[]): ClosePart[] {
+  const kept = parts.flatMap((part) => {
+    const name = clip(part.name.replaceAll(/\s+/g, " "), PART_NAME_MAX);
+    if (name === "" || NOT_PLAIN.test(name)) return [];
+    const link = boardLink(part.link);
+    return [
+      link === undefined ? { name, outcome: part.outcome } : { name, outcome: part.outcome, link },
+    ];
+  });
+  kept.splice(PARTS_MAX);
+  while (kept.length > 0 && Buffer.byteLength(JSON.stringify(kept)) > PARTS_BYTES_MAX) kept.pop();
+  return kept;
+}
+
+/** The --link and --parts of a close, within the board's limits so the close is never refused for them. */
 function resultArgs(result: CloseResult): string[] {
   const args: string[] = [];
   const link = boardLink(result.link);
   if (link !== undefined) args.push("--link", link);
-  const parts = (result.parts ?? []).flatMap((part) => {
-    const name = clip(part.name.replaceAll(/\s+/g, " "), PART_NAME_MAX);
-    const partLink = boardLink(part.link);
-    return name === "" || NOT_PLAIN.test(name)
-      ? []
-      : [{ name, outcome: part.outcome, ...(partLink === undefined ? {} : { link: partLink }) }];
-  });
-  parts.splice(PARTS_MAX);
-  while (parts.length > 0 && Buffer.byteLength(JSON.stringify(parts)) > PARTS_BYTES_MAX)
-    parts.pop();
+  const parts = boardParts(result.parts ?? []);
   if (parts.length > 0) args.push("--parts", JSON.stringify(parts));
   return args;
 }

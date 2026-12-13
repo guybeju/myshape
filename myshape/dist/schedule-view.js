@@ -82,6 +82,12 @@ function stripCell(topics, series, entry) {
         note: entry.note ?? null,
         closed_at: closedAt,
         count: entry.count ?? null,
+        ...stripResult(topics, entry),
+    };
+}
+/** What an entry's close carried besides its outcome, and how long it was open. */
+function stripResult(topics, entry) {
+    return {
         link: entry.link ?? null,
         duration_s: entry.duration_s ?? null,
         parts: (entry.parts ?? []).map((part) => stripPart(topics, part)),
