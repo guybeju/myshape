@@ -20,16 +20,14 @@ import { join } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
-import { boardHome, CANARY, removeScratch, ScriptedQuery } from "./harness.test-helper.js";
+import { removeTrees } from "./fixtures.test-helper.js";
+import { boardHome, CANARY, ScriptedQuery, takeScratch } from "./harness.test-helper.js";
 import { main, plainEnv, USAGE, type MainDeps } from "./main.js";
 import { LOCK_NAME } from "./settings.js";
 import { PLANNER_DIR } from "./supervisor.js";
 
 const sandbox = realpathSync(mkdtempSync(join(tmpdir(), "claude-agg-main-")));
-afterAll(() => {
-  rmSync(sandbox, { recursive: true, force: true });
-  removeScratch();
-});
+afterAll(() => removeTrees([sandbox, ...takeScratch()]));
 const uid = process.getuid?.() ?? 0;
 const ENV = {
   PATH: process.env["PATH"] ?? "/usr/bin:/bin",

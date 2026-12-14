@@ -6,21 +6,19 @@
 // the board's command stay doubles.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
 import { spawnCommand, type RunCommand } from "./commands.js";
-import { Gate, init, removeScratch, result, workerOutput } from "./harness.test-helper.js";
+import { removeTrees } from "./fixtures.test-helper.js";
+import { Gate, init, result, takeScratch, workerOutput } from "./harness.test-helper.js";
 import { World } from "./world.test-helper.js";
 
 const sandbox = realpathSync(mkdtempSync(join(tmpdir(), "claude-agg-git-")));
-afterAll(() => {
-  rmSync(sandbox, { recursive: true, force: true });
-  removeScratch();
-});
+afterAll(() => removeTrees([sandbox, ...takeScratch()]));
 
 const GIT_ENV = {
   PATH: process.env["PATH"] ?? "/usr/bin:/bin",
