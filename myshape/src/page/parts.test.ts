@@ -87,7 +87,12 @@ function notes(node: FakeElement): string[] {
 const VIEW = { topics: {}, writes: [] } as unknown as View;
 
 /** A hands-on card's tools, closed: ☰ and ✎. */
-const TOOLS = ["  span.card-tools", '    button.tool "☰"', '    button.tool "✎"'];
+const TOOLS = [
+  "  span.card-tools",
+  "    span.card-menu-at",
+  '      button.tool "☰"',
+  '    button.tool "✎"',
+];
 
 const BUTTONS = ["  div.btns", '    button "做完了"', '    button "不做了"'];
 
