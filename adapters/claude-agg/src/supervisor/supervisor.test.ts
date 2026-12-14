@@ -557,18 +557,21 @@ describe("a main checkout that sets sandbox settings", () => {
     async (name) => {
       const world = oneTask([init("w1"), result(workerOutput("report"))]);
       const main = join(world.root, "..", `main-${name.replaceAll(/\W/g, "")}`);
-      mkdirSync(join(main, ".claude"), { recursive: true });
-      writeFileSync(join(main, name), JSON.stringify({ sandbox: { excludedCommands: ["git"] } }));
-      world.repoPath = main;
-      const supervisor = await world.start();
-      supervisor.tick();
-      await supervisor.idle();
-      const text = `主 checkout 的 ${name} 設了 sandbox，worker 不啟動。`;
-      expect(world.tasks()["build-1"]).toMatchObject({ state: "failed" });
-      expect(world.commands.summaries).toEqual([{ task: "build-1", kind: "failed", text }]);
-      expect(world.query.calls).toHaveLength(1);
-      supervisor.close();
-      rmSync(main, { recursive: true, force: true });
+      try {
+        mkdirSync(join(main, ".claude"), { recursive: true });
+        writeFileSync(join(main, name), JSON.stringify({ sandbox: { excludedCommands: ["git"] } }));
+        world.repoPath = main;
+        const supervisor = await world.start();
+        supervisor.tick();
+        await supervisor.idle();
+        const text = `主 checkout 的 ${name} 設了 sandbox，worker 不啟動。`;
+        expect(world.tasks()["build-1"]).toMatchObject({ state: "failed" });
+        expect(world.commands.summaries).toEqual([{ task: "build-1", kind: "failed", text }]);
+        expect(world.query.calls).toHaveLength(1);
+        supervisor.close();
+      } finally {
+        rmSync(main, { recursive: true, force: true });
+      }
     },
   );
 });

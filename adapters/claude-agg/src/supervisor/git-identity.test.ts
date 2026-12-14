@@ -256,7 +256,7 @@ describe("identityEnvCommand", () => {
   });
 
   it("leaves exactly those two lines in the env file, run once or again on resume", () => {
-    const dir = mkdtempSync(join(tmpdir(), "cagg-envfile-"));
+    const dir = mkdtempSync(join(scratch, "envfile-"));
     const envFile = join(dir, "sessionstart-hook-0.sh");
     const command = identityEnvCommand("/w/.claude-agg-identity/s-1/.gitconfig");
     for (let run = 0; run < 2; run += 1) {
@@ -266,7 +266,6 @@ describe("identityEnvCommand", () => {
     expect(readFileSync(envFile, "utf8")).toBe(
       "export GIT_CONFIG_GLOBAL='/w/.claude-agg-identity/s-1/.gitconfig'\nexport GIT_CONFIG_NOSYSTEM=1\n",
     );
-    rmSync(dir, { recursive: true, force: true });
   });
 
   it.each([

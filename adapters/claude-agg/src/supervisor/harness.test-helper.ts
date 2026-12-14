@@ -8,7 +8,6 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,7 +18,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
 import type { CommandRequest, CommandResult, PlainEnv, RunCommand } from "./commands.js";
-import { removeHomes, writeHome } from "./fixtures.test-helper.js";
+import { removeTrees, takeHomes, writeHome } from "./fixtures.test-helper.js";
 import { checkGitIdentity } from "./git-identity.js";
 import { PLUGIN_DIR, PLUGIN_NAME, STATUS_SKILL, WORKER_SKILL } from "./plugin.js";
 import type { QueryFn, QueryOptions, UserMessage } from "./sdk.js";
@@ -560,8 +559,12 @@ export function boardHome(queues: Topics, hashtags: Record<string, string[]> = {
 
 const roots: string[] = [];
 
+/** Takes every scratch home and worktree root made so far, for the caller to remove. */
+export function takeScratch(): string[] {
+  return [...takeHomes(), ...roots.splice(0)];
+}
+
 /** Removes every scratch home and worktree root; for `afterAll`. */
 export function removeScratch(): void {
-  removeHomes();
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+  removeTrees(takeScratch());
 }
