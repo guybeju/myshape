@@ -92,9 +92,11 @@ import { checkPlugin, checkPluginPlace } from "./plugin.js";
 import type { QueryFn } from "./sdk.js";
 import { followSession, PromptStream, type SessionReport } from "./session.js";
 import {
+  FORGE_TOOLS,
   plannerOptions,
   projectSandboxProblem,
   SESSION_MODE,
+  WORKER_TOOLS,
   workerOptions,
   type SessionContext,
 } from "./session-options.js";
@@ -1481,6 +1483,7 @@ export class Supervisor {
       mode: SESSION_MODE,
       apiKeySource: this.apiKeySource(),
       plugin: this.plugin,
+      tools: workerTools(forge),
       onStart: (init) => {
         task.session_id = init.session_id;
         if (init.model !== undefined) task.model = init.model;
@@ -1758,6 +1761,15 @@ function readIfThere(path: string): string | undefined {
  */
 export function sessionTmpdir(root: string): string {
   return mkdtempSync(join(realpathSync(root), "cagg-"));
+}
+
+/**
+ * The tools a worker's start message may list: the built-in tools its
+ * session options give it, and the forge tools for a ship (non-null `forge`),
+ * as workerOptions gives its forge server.
+ */
+function workerTools(forge: Forge | null): readonly string[] {
+  return forge === null ? WORKER_TOOLS : [...WORKER_TOOLS, ...FORGE_TOOLS];
 }
 
 /**

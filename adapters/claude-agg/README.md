@@ -209,7 +209,11 @@ order new work is handed out in (`dispatch-order.ts`), and then:
   It stops a session whose start message is not `default` or names another
   credential source than the settings select, and a worker session whose
   start message does not list that plugin at that path and its worker skill,
-  or lists a load error of it, logging what was missing;
+  or lists a load error of it, logging what was missing. It also stops a
+  worker session whose start message lists a tool its options do not give
+  it (one outside the built-in tools above, plus the two forge tools for a
+  ship worker), naming those tools, or lists no tools at all; fewer tools
+  pass. The planner's tools are not checked;
 - **sandboxes** each worker: its Bash commands run in the SDK's sandbox
   (bubblewrap and socat on Linux; on macOS the system's own sandbox), which
   must start or the session does not (`failIfUnavailable`), with no
