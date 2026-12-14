@@ -1,7 +1,9 @@
 // The small tools on every card that has a topic: ☰ opens a menu of quick
 // requests to the aggregator (需要更多資訊, 還要做嗎？) and the topic's
 // priority (改議題優先順序), and ✎ opens a box for a few words about the
-// card. Each request and each note is one `message` on the card's topic,
+// card. The menu opens right under ☰, or above it when the window has no
+// room under it (placeCardMenus); the box and the line of the last note go
+// at the card's foot. Each request and each note is one `message` on the card's topic,
 // its text naming the card exactly (cardRef), so whoever reads the note
 // needs no rule to act on it; a priority change is the move a drag sends. A
 // card with no topic gets no tools: a message needs one (contracts 7.1). A
@@ -14,6 +16,7 @@ import { scheduledTopics } from "./schedules.js";
 import { draftInput, topicName, writePill } from "./fields.js";
 import { BAD_WRITES, QUEUES, QUEUE_LABEL, agentName } from "./state.js";
 import type { Actions, Page, View, WriteView } from "./state.js";
+import type { Band } from "./touch.js";
 
 /** What a card is about, as its notes name it. */
 export interface CardSubject {
@@ -324,7 +327,7 @@ function toolButton(tools: Tools, panel: "menu" | "note", icon: string, label: s
   );
 }
 
-/** A card's tools: `buttons` go first in the card, `panel` last. */
+/** A card's tools: `buttons` (with ☰'s menu when open) go first in the card, `panel` last. */
 export interface CardTools {
   buttons: Child;
   panel: Child;
@@ -353,9 +356,53 @@ export function cardTools(
     buttons: h(
       "span",
       { class: "card-tools" },
-      toolButton(tools, "menu", "☰", "這張卡的選單"),
+      h(
+        "span",
+        { class: "card-menu-at" },
+        toolButton(tools, "menu", "☰", "這張卡的選單"),
+        menu ? menuPanel(tools) : null,
+      ),
       note ? toolButton(tools, "note", "✎", `寫給 ${agentName()}`) : null,
     ),
-    panel: [menu ? menuPanel(tools) : null, noting ? notePanel(tools) : null, sentLine(tools)],
+    panel: [noting ? notePanel(tools) : null, sentLine(tools)],
   };
+}
+
+/** How near the window's left edge a menu may come, in CSS pixels. */
+const EDGE = 8;
+
+/** Where an open menu goes: above its button or below it, and how far right it moves to stay on screen. */
+export interface MenuPlace {
+  up: boolean;
+  shift: number;
+}
+
+/**
+ * Where a menu of `size` goes from its ☰ at `button`, with `band` the part of
+ * the window the page's fixed bars leave free: below when it fits there, else
+ * on the side with more room; its right edge on the button's unless that
+ * would take its left edge past EDGE from the window's left.
+ */
+export function menuPlace(
+  button: Pick<DOMRect, "top" | "bottom" | "right">,
+  size: { width: number; height: number },
+  band: Band,
+): MenuPlace {
+  const below = band.bottom - button.bottom;
+  const above = button.top - band.top;
+  return {
+    up: below < size.height && above > below,
+    shift: Math.max(0, EDGE - (button.right - size.width)),
+  };
+}
+
+/** Places each open card menu under `root` by menuPlace; a redraw takes the place away, so call it after each. */
+export function placeCardMenus(root: ParentNode, band: Band): void {
+  for (const menu of root.querySelectorAll<HTMLElement>(".card-menu")) {
+    const anchor = (menu.parentElement as HTMLElement).getBoundingClientRect();
+    const size = { width: menu.offsetWidth, height: menu.offsetHeight };
+    const place = menuPlace(anchor, size, band);
+    menu.setAttribute("data-opens", place.up ? "up" : "down");
+    menu.style.right = `${-place.shift}px`;
+  }
 }

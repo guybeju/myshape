@@ -204,6 +204,35 @@ async function handsOn(page) {
 const messagesWith = (words) => received().filter((entry) => entry.kind === "message" && entry.text.includes(words));
 
 /**
+ * Where the open ☰ menu of `card` (an expression for the card) sits: "below"
+ * or "above" its button (touching it) or "apart"; its right edge "aligned" to
+ * the button's, or "nudged" to keep 8 px from the window's left; and whether
+ * it is "in" the window or "out".
+ */
+const menuSpot = (card) => `(() => {
+  const at = ${card}.querySelector(".card-menu-at");
+  const button = at.querySelector("button.tool").getBoundingClientRect();
+  const menu = at.querySelector(".card-menu").getBoundingClientRect();
+  const near = (a, b) => Math.abs(a - b) <= 4;
+  const side = near(menu.top, button.bottom) ? "below" : near(menu.bottom, button.top) ? "above" : "apart";
+  const edge = Math.abs(menu.right - button.right) <= 1 ? "aligned" : Math.abs(menu.left - 8) <= 1 ? "nudged" : "loose";
+  return [side, edge, menu.left >= 0 && menu.right <= innerWidth ? "in" : "out"].join(",");
+})()`;
+
+/**
+ * The open ☰ menu of `card` turns up when its button is near the bottom of
+ * a window `width` wide and `room` px taller than the button's bottom, then
+ * the window goes back to `width` x `height` with the menu below again.
+ */
+async function menuTurnsUp(page, card, { width, height, room, edge }) {
+  const bottom = await page.evaluate(`(() => { scrollTo(0, 0); return Math.round(${card}.querySelector(".card-menu-at").getBoundingClientRect().bottom); })()`);
+  await page.setViewport(width, bottom + room);
+  await page.waitFor(`the menu above its button near the window's bottom at ${width} px`, `${menuSpot(card)} === "above,${edge},in"`);
+  await page.setViewport(width, height);
+  await page.waitFor(`the menu below its button again at ${width} px`, `${menuSpot(card)} === "below,${edge},in"`);
+}
+
+/**
  * C74: a web address on a card is a link to a new tab; ☰ opens a menu that
  * Esc closes, and 需要更多資訊 reaches the stub as one message naming the
  * card; ✎ sends typed words the same way; a press on a topic card's ☰ starts
@@ -216,9 +245,15 @@ async function cardTools(page) {
   const links = await page.evaluate(`JSON.stringify([...${card}.querySelectorAll("a")].map((a) => [a.getAttribute("href"), a.target, a.rel]))`);
   if (links !== JSON.stringify([["https://example.invalid/r/4", "_blank", "noopener noreferrer"]]))
     throw new Error(`the address on the card must be one link to a new tab, without the period: ${links}`);
+  await page.evaluate(`window.__menuButton = ${card}.querySelector(".card-tools button")`);
   await page.click('[data-todo="k4"] .card-tools button', "☰");
   await page.waitFor("the card's menu", `${card}.querySelector(".card-menu") !== null`);
   await noFirstmate(page, "a card's menu");
+  const spot = await page.evaluate(menuSpot(card));
+  if (spot !== "below,aligned,in") throw new Error(`the menu must open right under its ☰ at 1300 px: ${spot}`);
+  if (!(await page.evaluate(`window.__menuButton === ${card}.querySelector(".card-tools button")`)))
+    throw new Error("opening the menu must keep its ☰ button, and the focus on it");
+  await menuTurnsUp(page, card, { width: 1300, height: 950, room: 60, edge: "aligned" });
   await page.evaluate(`${card}.querySelector(".card-menu button").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
   await page.waitFor("the menu closed by Esc", `${card}.querySelector(".card-menu") === null`);
   await page.click('[data-todo="k4"] .card-tools button', "☰");
@@ -251,6 +286,29 @@ async function cardTools(page) {
     return [start.defaultPrevented, document.querySelector(".topic.dragging") === null].join(",");
   })()`);
   if (dragged !== "true,true") throw new Error(`a press on a topic card's ☰ must start no drag: ${dragged}`);
+  await showTab(page, "待辦");
+}
+
+/**
+ * On a phone's 390 px a work row's ☰ sits at the row's left: its menu, with
+ * the priority moves open, opens under it, moved right only as far as keeps
+ * it inside the window, and turns up near the tabs at the bottom.
+ */
+async function cardMenuOnAPhone(page) {
+  await page.setViewport(390, 844);
+  await showTab(page, "動態");
+  const row = `[...document.querySelectorAll(".row.tooled")].find((row) => row.innerText.includes("j1 working"))`;
+  await page.waitFor("j1's row", `${row} !== undefined`);
+  await page.evaluate(`${row}.querySelector(".card-tools button").click()`);
+  await page.waitFor("j1's menu", `${row}.querySelector(".card-menu") !== null`);
+  await page.evaluate(`[...${row}.querySelectorAll(".card-menu button")].find((b) => b.textContent.startsWith("改議題優先順序")).click()`);
+  await page.waitFor("j1's priority moves", `${row}.querySelector(".card-moves") !== null`);
+  const spot = await page.evaluate(menuSpot(row));
+  if (spot !== "below,nudged,in") throw new Error(`the menu must open under its ☰ and stay inside 390 px: ${spot}`);
+  await menuTurnsUp(page, row, { width: 390, height: 844, room: 160, edge: "nudged" });
+  await page.evaluate(`${row}.querySelector(".card-menu button").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+  await page.waitFor("j1's menu closed", `${row}.querySelector(".card-menu") === null`);
+  await page.setViewport(1300, 950);
   await showTab(page, "待辦");
 }
 
@@ -412,6 +470,7 @@ async function connected(page) {
   await page.click("button.link", "回首頁");
   await handsOn(page);
   await cardTools(page);
+  await cardMenuOnAPhone(page);
 
   // AT10.5: the service stopped, then back; a home that stops answering goes stale.
   topic("stop");
