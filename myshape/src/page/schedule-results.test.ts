@@ -161,6 +161,34 @@ describe("an ended occurrence's result on its topic page", () => {
     expect(textOf(shown[2] as FakeElement)).not.toContain("⚠");
   });
 
+  it("gives a full row to an occurrence with a link or any part, and to no other", () => {
+    const part: StripPart = { name: "整理", outcome: "done", note: null, link: null, topic: null };
+    const root = section([
+      cell({}),
+      cell({ duration_s: 2700 }),
+      cell({ link: "out.md" }),
+      cell({ parts: [part] }),
+    ]);
+    expect(cells(root).map((element) => element.className.includes("has-result"))).toEqual([
+      false,
+      false,
+      true,
+      true,
+    ]);
+  });
+
+  it("names a part's topic by its id when the board no longer lists that topic", () => {
+    const part: StripPart = {
+      name: "週報",
+      outcome: "done",
+      note: null,
+      link: null,
+      topic: "gone",
+    };
+    const [shown] = cells(section([cell({ parts: [part] })]));
+    expect(textOf(shown as FakeElement)).toContain("做完 週報 → gone");
+  });
+
   it("opens the topic a part reports on", () => {
     const open = vi.fn();
     const part: StripPart = { name: "週報", outcome: "done", note: null, link: null, topic: other };
