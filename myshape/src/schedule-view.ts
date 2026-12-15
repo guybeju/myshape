@@ -221,8 +221,8 @@ function stripPart(topics: Frozen<TopicState>, part: Frozen<RecentPart>): StripP
   return {
     name: part.name,
     outcome: part.outcome,
-    note: part.note ?? null,
-    link: part.link ?? null,
+    note: part.note || null,
+    link: part.link || null,
     topic: part.topic === undefined ? null : resolveTopicId(topics.doc, part.topic),
   };
 }
@@ -253,9 +253,9 @@ function stripResult(
   entry: Frozen<RecentEntry>,
 ): Pick<StripCell, "link" | "duration_s" | "parts"> {
   return {
-    link: entry.link ?? null,
+    link: entry.link || null,
     duration_s: entry.duration_s ?? null,
-    parts: (entry.parts ?? []).map((part) => stripPart(topics, part)),
+    parts: (entry.parts || []).map((part) => stripPart(topics, part)),
   };
 }
 
@@ -310,7 +310,7 @@ function card(
     rings: rings(store, series),
     next: nextOf(store, id, nowMs),
     open: openOf(store, id, nowMs),
-    strip: (store.recent[id] ?? []).map((entry) => stripCell(topics, series, entry)).toReversed(),
+    strip: (store.recent[id] || []).map((entry) => stripCell(topics, series, entry)).toReversed(),
   };
 }
 

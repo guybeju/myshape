@@ -39,7 +39,7 @@ function partTopic(view, actions, part) {
     const topic = part.topic;
     if (topic === null)
         return null;
-    const name = view.topics[topic]?.name ?? topic;
+    const name = view.topics[topic]?.name || topic;
     return [" ", h("button", { class: "link", onclick: () => actions.open(topic) }, `→ ${name}`)];
 }
 /** Under one ended occurrence: how long it was open, its result's link and its parts. */
@@ -64,7 +64,7 @@ export function hasResult(cell) {
  * schedule that ran it, when, and its result. Nothing when there are none.
  */
 export function topicReportedParts(view, actions, id) {
-    const entries = view.schedules.parts_by_topic[id] ?? [];
+    const entries = view.schedules.parts_by_topic[id] || [];
     if (entries.length === 0)
         return null;
     return h("section", { "data-section": "reported-parts" }, h("h2", {}, "別的排程回報的子項目"), h("ul", { class: "parts" }, entries.map((entry) => h("li", { class: `part ${entry.part.outcome}`, title: entry.key }, h("button", { class: "link", onclick: () => actions.open(entry.topic) }, entry.title), ` ${entry.local}：`, partBody(entry.part)))));

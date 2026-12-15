@@ -177,7 +177,7 @@ function endedResult(
     const outcome = view.tasks.get(id) === "done" ? "done" : "failed";
     return link === undefined ? { name: id, outcome } : { name: id, outcome, link };
   });
-  const links = new Set(parts.flatMap((part) => part.link ?? []));
+  const links = new Set(parts.flatMap((part) => part.link || []));
   const [only] = links;
   return links.size === 1 && only !== undefined ? { link: only, parts } : { parts };
 }

@@ -44,7 +44,7 @@ function partBody(part: StripPart): Child {
 function partTopic(view: View, actions: Actions, part: StripPart): Child {
   const topic = part.topic;
   if (topic === null) return null;
-  const name = view.topics[topic]?.name ?? topic;
+  const name = view.topics[topic]?.name || topic;
   return [" ", h("button", { class: "link", onclick: () => actions.open(topic) }, `→ ${name}`)];
 }
 
@@ -83,7 +83,7 @@ export function hasResult(cell: StripCell): boolean {
  * schedule that ran it, when, and its result. Nothing when there are none.
  */
 export function topicReportedParts(view: View, actions: Actions, id: string): Child {
-  const entries = view.schedules.parts_by_topic[id] ?? [];
+  const entries = view.schedules.parts_by_topic[id] || [];
   if (entries.length === 0) return null;
   return h(
     "section",

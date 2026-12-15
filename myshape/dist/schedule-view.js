@@ -65,8 +65,8 @@ function stripPart(topics, part) {
     return {
         name: part.name,
         outcome: part.outcome,
-        note: part.note ?? null,
-        link: part.link ?? null,
+        note: part.note || null,
+        link: part.link || null,
         topic: part.topic === undefined ? null : resolveTopicId(topics.doc, part.topic),
     };
 }
@@ -88,9 +88,9 @@ function stripCell(topics, series, entry) {
 /** What an entry's close carried besides its outcome, and how long it was open. */
 function stripResult(topics, entry) {
     return {
-        link: entry.link ?? null,
+        link: entry.link || null,
         duration_s: entry.duration_s ?? null,
-        parts: (entry.parts ?? []).map((part) => stripPart(topics, part)),
+        parts: (entry.parts || []).map((part) => stripPart(topics, part)),
     };
 }
 /** The next `NEXT_SHOWN` occurrences the schedule would open, in its zone; none after its end date. */
@@ -138,7 +138,7 @@ function card(store, topics, id, nowMs) {
         rings: rings(store, series),
         next: nextOf(store, id, nowMs),
         open: openOf(store, id, nowMs),
-        strip: (store.recent[id] ?? []).map((entry) => stripCell(topics, series, entry)).toReversed(),
+        strip: (store.recent[id] || []).map((entry) => stripCell(topics, series, entry)).toReversed(),
     };
 }
 /** The parts a schedule's strip reports on topics other than its own, with when each happened. */

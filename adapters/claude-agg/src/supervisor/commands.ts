@@ -124,7 +124,7 @@ function resultArgs(result: CloseResult): string[] {
   const args: string[] = [];
   const link = boardLink(result.link);
   if (link !== undefined) args.push("--link", link);
-  const parts = boardParts(result.parts ?? []);
+  const parts = boardParts(result.parts || []);
   if (parts.length > 0) args.push("--parts", JSON.stringify(parts));
   return args;
 }
