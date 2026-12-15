@@ -288,6 +288,18 @@ describe("a schedule's card", () => {
       ],
     });
   });
+
+  it("tells an occurrence closed at once (0 seconds) from one with no duration", () => {
+    const store = emptySchedules();
+    store.series["sync"] = series("sync");
+    const done = { outcome: "done" as const, by: "aggregator" as const };
+    store.recent["sync"] = [
+      { key: key("sync", T - 7 * 24 * 60 * MINUTE), ...done },
+      { key: key("sync", T), ...done, duration_s: 0 },
+    ];
+    const strip = scheduleView(store, topics(), [], T).series[0]?.strip;
+    expect(strip?.map((cell) => cell.duration_s)).toEqual([0, null]);
+  });
 });
 
 describe("parts reported under another topic", () => {
