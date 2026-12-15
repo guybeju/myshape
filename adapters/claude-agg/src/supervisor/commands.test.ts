@@ -326,6 +326,34 @@ describe("BoardCommand's board writes", () => {
     expect(calls[2]?.args.slice(6)).toEqual(["--parts", JSON.stringify([part(1)])]);
   });
 
+  it("sends parts of exactly the board's most bytes whole, and drops the last one byte over", async () => {
+    const { run, calls } = scripted(ok(), ok());
+    const b = board(run);
+    const partsOf = (bytes: number) => {
+      const parts = Array.from({ length: PARTS_MAX }, (_, n) => ({
+        name: `p${String(n)}`,
+        outcome: "done" as const,
+        link: "y",
+      }));
+      let left = bytes - Buffer.byteLength(JSON.stringify(parts));
+      for (const part of parts) {
+        const more = Math.min(left, LINK_MAX - 1);
+        part.link += "y".repeat(more);
+        left -= more;
+      }
+      expect(Buffer.byteLength(JSON.stringify(parts))).toBe(bytes);
+      return parts;
+    };
+    const full = partsOf(PARTS_BYTES_MAX);
+    const over = partsOf(PARTS_BYTES_MAX + 1);
+    await b.scheduleCloseDone("s:20261130T0200Z", "n", { parts: full });
+    await b.scheduleCloseDone("s:20261130T0200Z", "n", { parts: over });
+    expect(calls.map((call) => call.args[7])).toEqual([
+      JSON.stringify(full),
+      JSON.stringify(over.slice(0, -1)),
+    ]);
+  });
+
   it("sends no schedule report for a key that is not an occurrence key", async () => {
     const { run, calls } = scripted();
     const b = board(run);

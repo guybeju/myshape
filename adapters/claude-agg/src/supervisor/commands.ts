@@ -115,7 +115,7 @@ function boardParts(parts: readonly ClosePart[]): ClosePart[] {
     ];
   });
   kept.splice(PARTS_MAX);
-  while (kept.length > 0 && Buffer.byteLength(JSON.stringify(kept)) > PARTS_BYTES_MAX) kept.pop();
+  while (Buffer.byteLength(JSON.stringify(kept)) > PARTS_BYTES_MAX) kept.pop();
   return kept;
 }
 
