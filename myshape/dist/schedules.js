@@ -1014,7 +1014,7 @@ function endedAs(store, key) {
  * never below zero.
  */
 export function durationOf(occurrence, endMs) {
-    const start = Date.parse(occurrence.taken_at ?? occurrence.opened_at);
+    const start = Date.parse(occurrence.taken_at || occurrence.opened_at);
     const end = Math.min(endMs, Date.parse(occurrence.closes_by));
     return Math.max(0, Math.floor((end - start) / 1000));
 }

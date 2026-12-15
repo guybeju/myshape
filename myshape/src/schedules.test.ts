@@ -668,6 +668,13 @@ describe("an occurrence's result: link, parts and duration", () => {
     expect(store.recent["sync"]?.[0]).not.toHaveProperty("parts");
   });
 
+  it("counts from the opening when a damaged file holds an empty take time", () => {
+    const damaged = open();
+    (damaged.occurrences[key] as { taken_at?: string }).taken_at = "";
+    const store = closeAt(damaged, at + 10 * MINUTE);
+    expect(store.recent["sync"]?.[0]).toMatchObject({ duration_s: 25 * 60 });
+  });
+
   it("stops the count at the occurrence's closes_by, and never counts below zero", () => {
     const late = closeAt(open(), at + 5 * 60 * MINUTE);
     expect(late.recent["sync"]?.[0]).toMatchObject({ duration_s: 75 * 60 });

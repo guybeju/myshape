@@ -164,6 +164,11 @@ function storedPart(raw) {
 export function storedParts(raw) {
     if (!Array.isArray(raw))
         return {};
-    const parts = raw.flatMap((entry) => storedPart(entry) ?? []);
+    const parts = [];
+    for (const entry of raw) {
+        const part = storedPart(entry);
+        if (part !== null)
+            parts.push(part);
+    }
     return parts.length === 0 ? {} : { parts };
 }

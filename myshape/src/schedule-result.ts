@@ -193,6 +193,10 @@ function storedPart(raw: unknown): RecentPart | null {
 /** A stored entry's whole parts; none when it has none that are whole. */
 export function storedParts(raw: unknown): { parts?: RecentPart[] } {
   if (!Array.isArray(raw)) return {};
-  const parts = (raw as unknown[]).flatMap((entry) => storedPart(entry) ?? []);
+  const parts: RecentPart[] = [];
+  for (const entry of raw as unknown[]) {
+    const part = storedPart(entry);
+    if (part !== null) parts.push(part);
+  }
   return parts.length === 0 ? {} : { parts };
 }

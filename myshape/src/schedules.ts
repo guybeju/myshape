@@ -1410,7 +1410,7 @@ function endedAs(store: Frozen<ScheduleStore>, key: string): string | null {
  * never below zero.
  */
 export function durationOf(occurrence: Frozen<Occurrence>, endMs: number): number {
-  const start = Date.parse(occurrence.taken_at ?? occurrence.opened_at);
+  const start = Date.parse(occurrence.taken_at || occurrence.opened_at);
   const end = Math.min(endMs, Date.parse(occurrence.closes_by));
   return Math.max(0, Math.floor((end - start) / 1000));
 }
