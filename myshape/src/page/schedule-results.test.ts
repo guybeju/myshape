@@ -161,6 +161,14 @@ describe("an ended occurrence's result on its topic page", () => {
     expect(textOf(shown[2] as FakeElement)).not.toContain("⚠");
   });
 
+  it("shows the note the close gave, and no empty one when it gave none", () => {
+    const root = section([cell({ note: "寄出了" }), cell({})]);
+    expect(cells(root).map((element) => byClass(element, "note").map(textOf))).toEqual([
+      ["寄出了"],
+      [],
+    ]);
+  });
+
   it("gives a full row to an occurrence with a link or any part, and to no other", () => {
     const part: StripPart = { name: "整理", outcome: "done", note: null, link: null, topic: null };
     const root = section([
