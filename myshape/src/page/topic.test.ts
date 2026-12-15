@@ -111,3 +111,54 @@ describe("a topic page's workers", () => {
     expect(textOf(second as FakeElement)).toContain("「已送達」只代表訊息到了轉達的 second");
   });
 });
+
+describe("the page of a topic another schedule reports on", () => {
+  beforeEach(() => {
+    stubDocument();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("shows who runs it, when it is marked, and the parts reported on it", () => {
+    const view = liveSizeView();
+    const [id = "", runner = ""] = Object.keys(view.topics);
+    const topic = view.topics[id];
+    if (topic === undefined) throw new Error("the fixture has no topic");
+    topic.recurring = {
+      kind: "topic",
+      id: runner,
+      cadence_text: "每週一",
+      at: "T",
+    };
+    const part = { name: "週報", outcome: "done" as const, note: null, link: null, topic: id };
+    view.schedules.parts_by_topic = {
+      [id]: [
+        {
+          series: "daily",
+          title: "每天的整理",
+          topic: runner,
+          key: "daily:20261130T0200Z",
+          local: "11-30（一）10:00",
+          outcome: "done",
+          part,
+        },
+      ],
+    };
+    const page = {
+      view,
+      drafts: new Map(),
+      pending: new Map(),
+      editing: new Set(),
+      open: new Set(),
+      filter: NO_FILTER,
+      updatesOf: id,
+    } as unknown as Page;
+    const shown = [topicPage(page, view, {} as Actions, id)]
+      .flat()
+      .map((node) => textOf(node as unknown as FakeElement))
+      .join("");
+    expect(shown).toContain(`由議題「${view.topics[runner]?.name ?? ""}」跑（每週一）`);
+    expect(shown).toContain("別的排程回報的子項目每天的整理 11-30（一）10:00：做完 週報");
+  });
+});
