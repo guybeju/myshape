@@ -134,6 +134,18 @@ describe("a worker's question", () => {
     supervisor.close();
   });
 
+  it("never proposes closing a topic another recurring job runs", async () => {
+    const world = oneTask([init("w1"), result(workerOutput("landed", { question: QUESTION }))]);
+    world.markRecurring("build", "daily");
+    const supervisor = await run(world);
+    expect(world.answer("build-1", "留")).toEqual({ outcome: "delivered" });
+    await pass(supervisor);
+
+    expect(world.holds()["build-1"]?.state).toBe("closed");
+    expect(world.boardWrites()).toEqual([]);
+    supervisor.close();
+  });
+
   it("lets the task be held again once the answer is passed on", async () => {
     const world = oneTask([init("w1"), result(workerOutput("report", { question: QUESTION }))]);
     const again = { ...QUESTION, title: "第二題" };

@@ -577,6 +577,17 @@ function prForSummary(summary, prEvents) {
 function heldTopic(view, id) {
     return Object.hasOwn(view.topics, id) ? id : null;
 }
+function recurringView(topics, mark) {
+    if (mark === undefined)
+        return null;
+    const { kind, id } = mark.run_by;
+    return {
+        kind,
+        id: kind === "topic" ? resolveTopicId(topics.doc, id) : id,
+        cadence_text: mark.cadence_text === undefined ? null : mark.cadence_text,
+        at: mark.at,
+    };
+}
 function topicViews(topics) {
     const views = {};
     for (const [id, topic] of Object.entries(topics.doc.topics)) {
@@ -590,6 +601,7 @@ function topicViews(topics) {
             kept_until: null,
             archived_at: null,
             created_at: topic.created_at,
+            recurring: recurringView(topics, topic.recurring),
         };
     }
     for (const [id, topic] of Object.entries(topics.archive.topics)) {
@@ -603,6 +615,7 @@ function topicViews(topics) {
             kept_until: null,
             archived_at: topic.archived_at,
             created_at: topic.created_at,
+            recurring: recurringView(topics, topic.recurring),
         };
     }
     return views;

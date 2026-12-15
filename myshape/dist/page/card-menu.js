@@ -1,5 +1,5 @@
 import { h } from "./dom.js";
-import { scheduledTopics } from "./schedules.js";
+import { scheduledTopics, timedTopics } from "./schedules.js";
 import { draftInput, topicName, writePill } from "./fields.js";
 import { BAD_WRITES, QUEUES, QUEUE_LABEL, agentName } from "./state.js";
 /** The most a message holds, in characters (actions.ts MESSAGE_MAX; page scripts cannot load it). */
@@ -71,10 +71,16 @@ export function latestSent(writes, topic, ref, nowMs) {
     const [newest = null] = mine.toSorted((a, b) => b.write.created_at - a.write.created_at);
     return newest;
 }
+/** Why a topic cannot leave 暫緩: its schedule or its recurring mark; null when it can. */
+function staysBecause(view, topic) {
+    if (scheduledTopics(view.schedules).has(topic))
+        return "有排程，位置由時間決定";
+    return timedTopics(view).has(topic) ? "由別的週期工作跑，位置由它決定" : null;
+}
 /**
  * The moves a topic's card offers: first and last in its queue, then the end
- * of each other queue; none when the topic is in no queue. A scheduled topic
- * stays in 暫緩, its place set by its time.
+ * of each other queue; none when the topic is in no queue. A scheduled topic,
+ * or one another recurring job runs, stays in 暫緩, its place set by its time.
  */
 export function priorityMoves(view, topic) {
     const queue = QUEUES.find((name) => view.queues[name].includes(topic));
@@ -82,7 +88,7 @@ export function priorityMoves(view, topic) {
         return [];
     const list = view.queues[queue];
     const [first = topic] = list;
-    const stays = scheduledTopics(view.schedules).has(topic) ? "有排程，位置由時間決定" : null;
+    const stays = staysBecause(view, topic);
     return [
         {
             label: "移到最前",
