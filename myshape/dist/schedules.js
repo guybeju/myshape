@@ -1349,7 +1349,7 @@ export function revertChange(store, env, rid) {
     const { before, after } = undo;
     const { id } = before;
     const next = clone(store);
-    restoreSnapshot(next, before, store.series[id], env);
+    restoreSnapshot(next, before, store, env);
     const name = (before.series ?? after.series)?.title ?? id;
     const topic = before.series ?? after.series;
     const text = `排程「${name}」撤回了 ${env.actor.label} 的改動（${rid}）`;
@@ -1388,9 +1388,15 @@ function changedSince(store, before, after, afterText) {
         return `排程 ${before.id} 刪掉已經超過 ${REVERT_DAYS} 天，不能撤回。`;
     return null;
 }
-/** Puts schedule `before.id` back as `before` says, with its advance skips. */
-function restoreSnapshot(next, before, current, env) {
+/** The note schedule `id` has now, live or deleted: the one an undo keeps. */
+function noteNow(store, id) {
+    const series = store.series[id] || store.removed[id];
+    return series ? storedNote(series.note) : {};
+}
+/** Puts schedule `before.id` of `store` back in `next` as `before` says, with its advance skips. */
+function restoreSnapshot(next, before, store, env) {
     const { id } = before;
+    const current = store.series[id];
     const others = (next.recent[id] ?? []).filter((entry) => !isAdvanceSkip(entry));
     const recent = [...others, ...before.skips.map((entry) => structuredClone(entry))];
     if (recent.length > 0)
@@ -1409,11 +1415,10 @@ function restoreSnapshot(next, before, current, env) {
         return;
     }
     const kept = current === undefined || current.seen === undefined ? {} : { seen: current.seen };
-    const { note } = current || next.removed[id] || before.series;
     const restored = {
         ...structuredClone(before.series),
         ...kept,
-        ...storedNote(note),
+        ...noteNow(store, id),
     };
     if (current?.checked_through !== undefined)
         restored.checked_through = current.checked_through;

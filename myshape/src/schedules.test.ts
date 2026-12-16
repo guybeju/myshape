@@ -3,6 +3,7 @@ import { changesInLastHour } from "./oversight.js";
 import { localLabel, occurrenceAfter, occurrenceKey, parseRule } from "./schedule-time.js";
 import {
   WATCHED,
+  REVERT_DAYS,
   addSchedule,
   closeOccurrence,
   deleteSchedule,
@@ -1301,6 +1302,8 @@ describe("schedule note", () => {
     expect(gone.store.removed["sync"]?.note).toBe(NOTE);
     const undo = env("captain", { records: [gone.record] });
     expect(seriesOf(storeOf(revertChange(gone.store, undo, "r1"))).note).toBe(NOTE);
+    const late = { ...undo, nowMs: NOW + (REVERT_DAYS + 1) * 24 * 3_600_000 };
+    expect(seriesOf(storeOf(revertChange(gone.store, late, "r1"))).note).toBe(NOTE);
 
     const made = recorded(addSchedule(emptySchedules(), env(), WEEKLY));
     const unmade = env("captain", { records: [made.record] });

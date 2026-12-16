@@ -1827,7 +1827,7 @@ export function revertChange(
   const { before, after } = undo;
   const { id } = before;
   const next = clone(store);
-  restoreSnapshot(next, before, store.series[id], env);
+  restoreSnapshot(next, before, store, env);
   const name = (before.series ?? after.series)?.title ?? id;
   const topic = before.series ?? after.series;
   const text = `排程「${name}」撤回了 ${env.actor.label} 的改動（${rid}）`;
@@ -1878,14 +1878,21 @@ function changedSince(
   return null;
 }
 
-/** Puts schedule `before.id` back as `before` says, with its advance skips. */
+/** The note schedule `id` has now, live or deleted: the one an undo keeps. */
+function noteNow(store: Frozen<ScheduleStore>, id: string): { note?: string } {
+  const series = store.series[id] || store.removed[id];
+  return series ? storedNote(series.note) : {};
+}
+
+/** Puts schedule `before.id` of `store` back in `next` as `before` says, with its advance skips. */
 function restoreSnapshot(
   next: ScheduleStore,
   before: Snapshot,
-  current: Frozen<Series> | undefined,
+  store: Frozen<ScheduleStore>,
   env: ScheduleEnv,
 ): void {
   const { id } = before;
+  const current = store.series[id];
   const others = (next.recent[id] ?? []).filter((entry) => !isAdvanceSkip(entry));
   const recent = [...others, ...before.skips.map((entry) => structuredClone(entry) as RecentEntry)];
   if (recent.length > 0) next.recent[id] = recent.slice(-next.settings.keep_runs);
@@ -1902,11 +1909,10 @@ function restoreSnapshot(
     return;
   }
   const kept = current === undefined || current.seen === undefined ? {} : { seen: current.seen };
-  const { note } = current || next.removed[id] || before.series;
   const restored: Series = {
     ...(structuredClone(before.series) as Series),
     ...kept,
-    ...storedNote(note),
+    ...noteNow(store, id),
   };
   if (current?.checked_through !== undefined) restored.checked_through = current.checked_through;
   restartCount(restored, env.nowMs);
