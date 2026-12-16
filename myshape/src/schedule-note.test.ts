@@ -35,7 +35,7 @@ describe("the note a request carries", () => {
   });
 
   it("refuses every other control character and the ones that reorder text", () => {
-    for (const bad of ["\u0000", "\u001B", "\r", "\u007F", "\u0085", "‮", "⁦"]) {
+    for (const bad of ["\u0000", "\u001B", "\r", "\u007F", "\u0085", "\u202E", "\u2066"]) {
       expect(asked(`a${bad}b`)).toEqual({ problem: expect.stringContaining("控制字元") as string });
     }
   });

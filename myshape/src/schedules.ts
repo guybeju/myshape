@@ -1350,7 +1350,7 @@ export function setNote(
   if ("ok" in schedule) return schedule;
   const { id, series } = schedule;
   const topic = topicOf(env, series);
-  if (note === (series.note ?? null))
+  if (note === (series.note || null))
     return unchanged(store, `ok ${topic} 排程${note === null ? "本來就沒有備註" : "的備註沒有變"}`);
   const next = clone(store);
   const noted = next.series[id] as Series;
@@ -1902,8 +1902,12 @@ function restoreSnapshot(
     return;
   }
   const kept = current === undefined || current.seen === undefined ? {} : { seen: current.seen };
-  const note = storedNote((current ?? next.removed[id])?.note);
-  const restored: Series = { ...(structuredClone(before.series) as Series), ...kept, ...note };
+  const { note } = current || next.removed[id] || before.series;
+  const restored: Series = {
+    ...(structuredClone(before.series) as Series),
+    ...kept,
+    ...storedNote(note),
+  };
   if (current?.checked_through !== undefined) restored.checked_through = current.checked_through;
   restartCount(restored, env.nowMs);
   next.series[id] = restored;

@@ -132,7 +132,7 @@ function card(store, topics, id, nowMs) {
         locked: series.locked,
         state: series.state,
         until: series.until ?? null,
-        note: series.note ?? null,
+        note: series.note || null,
         by: series.by,
         new: fresh,
         awaiting_enable: store.settings.aggregator_needs_enable && fresh,
