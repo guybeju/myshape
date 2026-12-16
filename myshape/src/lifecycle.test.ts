@@ -329,6 +329,78 @@ describe("the state of every card", () => {
     expect(stateOf(evaluation.cards, "agent\tmain\tasked-a\tNT")).toBeUndefined();
   });
 
+  describe.each(["live", "deferred"])("of a %s decision with no topic", (hold_bucket) => {
+    const ASK = { d: "2026-11-26T00:00:00Z Payroll" };
+    const flagsOf = (cards: Card[]): string[] =>
+      cards.filter((found) => found.state === "NT").map((found) => found.key);
+    /** The board's looks at decision `d`, read from a report, when it is new, a day old and three. */
+    function looks(extra: object) {
+      const ledger = {
+        status: "absent",
+        to_offset: 0,
+        to_prefix_sha256: "-",
+        more: false,
+        lines: [],
+      };
+      const sent = { schema: 1, ledger, holds: [{ id: "d", hold_bucket }], ...extra };
+      const parsed = parseReport(JSON.stringify(sent));
+      if (parsed.kind !== "ok") throw new Error(`report not read: ${parsed.kind}`);
+      const homes = [home("main", { report: parsed.report })];
+      const first = lookAt(homes, emptyLifecycle(), NOW);
+      const day = lookAt(homes, first.store, NOW + DAY);
+      const raised = lookAt(homes, day.store, NOW + 3 * DAY);
+      return {
+        cards: first.evaluation.cards,
+        hold: first.view.holds[0],
+        nudge: day.evaluation.nudge?.text ?? "",
+        members: raised.view.stalls.flatMap((stall) => stall.members.map((member) => member.key)),
+      };
+    }
+
+    it.each([
+      ["alone", {}, "hold\tmain\td"],
+      ["listed as a queued item too", { queued: [{ id: "d", captain: true }] }, "queued\tmain\td"],
+      ["asked by a running agent", { tasks: [{ id: "d", state: "working" }] }, "agent\tmain\td"],
+    ])("flags, reminds and raises its task once: %s", (_name, extra, key) => {
+      const { cards, nudge, members } = looks(extra);
+      expect(flagsOf(cards)).toEqual([`${key}\tNT`]);
+      expect(nudge.split("main/d（")).toHaveLength(2);
+      expect(members).toEqual([key]);
+    });
+
+    it("flags it beside another task with no topic", () => {
+      const { cards } = looks({ queued: [{ id: "other" }] });
+      expect(flagsOf(cards)).toEqual(["hold\tmain\td\tNT", "queued\tmain\tother\tNT"]);
+    });
+
+    it("flags nothing when it asks whether to open a topic, and carries the question", () => {
+      const asked = looks({ queued: [{ id: "d", captain: true }], topic_asks: ASK });
+      expect(flagsOf(asked.cards)).toEqual([]);
+      expect(asked.nudge).not.toContain("main/d");
+      expect(asked.members).toEqual([]);
+      expect(asked.hold?.topic_ask).toBe("Payroll");
+      expect(asked.hold?.live).toBe(hold_bucket === "live");
+    });
+
+    it("flags nothing once its task is tagged", () => {
+      const tagged = looks({ topics: { d: "hi 2026-11-26T00:00:00Z" }, topic_asks: ASK });
+      expect(flagsOf(tagged.cards)).toEqual([]);
+      expect(tagged.hold?.topic_ask).toBeUndefined();
+    });
+  });
+
+  it("flags a decision with no topic beside the same task id queued in another home", () => {
+    const homes = [
+      home("main", { report: report({ holds: [hold("d")] }) }),
+      home("far", { report: report({ queued: [queued("d", { topic_hint: null })] }) }),
+    ];
+    const { evaluation } = look(homes, emptyLifecycle(), {
+      context: { fresh: new Set(["main", "far"]) },
+    });
+    expect(stateOf(evaluation.cards, "hold\tmain\td\tNT")).toBe("NT");
+    expect(stateOf(evaluation.cards, "queued\tfar\td\tNT")).toBe("NT");
+  });
+
   it("does not flag a decision of a home read too long ago", () => {
     const { evaluation } = look([
       home("main", { lastOkAt: NOW - DAY, report: report({ holds: [hold("bare")] }) }),

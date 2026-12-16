@@ -86,7 +86,8 @@ D11 的負責人是船長、不計時，和 T6 一樣：沒有日期，沒有別
 看板不讀 `hold` 的文字、不認任何 aggregator 的 hold kind；`hold_until` 與 `turn` 是 aggregator 交過來的說法，沒有時照今天推導。日期過了一天還在、日期也沒改，日期就不再解釋這個等待：有 `hold` 的是 Q5，沒有的是 Q1。議題移到「暫緩」時底下的項目是 Q3、不計時；移回「高」或「一般」時從那一刻重新計時。移動議題只改看板自己的佇列與子卡的負責人和計時，派不派、停不停已在跑的 agent 都是 aggregator 的事。
 
 **沒有議題**（NT）是旗標，和上面的狀態並存：沒有議題的排隊項目、還在跑的 agent 與待決事項（讀到的 home 沒有過時的），aggregator 負責補標記，期限 NT。
-aggregator 回報裡有議題提問的（`topic_asks{}`，[contracts](contracts.markdown) C76）不算：它是 aggregator 刻意先不開議題、問船長要不要開，船長答了才有議題，所以不掛 NT。
+同一個 home 的同一個 task 同時是待決事項與排隊項目（或 agent）時，旗標只掛在排隊項目（或 agent）那一張，所以只提醒一次、只列一行。
+aggregator 回報裡有議題提問的（`topic_asks{}`，[contracts](contracts.markdown) C78）不算：它是 aggregator 刻意先不開議題、問船長要不要開，船長答了才有議題，所以不掛 NT。
 
 ### 2.4 agent（讀來的）
 

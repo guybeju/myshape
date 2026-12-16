@@ -381,14 +381,22 @@ function holdState(view: BoardView, context: LifecycleContext, hold: HoldView): 
   return firstState(HOLD_RULES, { hold, sent, readSince: since, visible }, "D1");
 }
 
-function holdCards(view: BoardView, context: LifecycleContext): Card[] {
+/**
+ * The decisions' cards. A decision whose task `others` (the queued items' and
+ * agents' cards) already flag as having no topic gets no second flag.
+ */
+function holdCards(view: BoardView, context: LifecycleContext, others: readonly Card[]): Card[] {
+  const flagged = new Set(
+    others.filter((other) => other.state === "NT").map((other) => other.label),
+  );
   return view.holds.flatMap((hold) => {
     const found = card(
       "hold",
       { home: hold.home, id: hold.task, topic: hold.topic, label: `${hold.home}/${hold.task}` },
       holdState(view, context, hold),
     );
-    return [found, ...(hold.stale ? [] : noTopic(found, hold.topic_ask))];
+    const flag = !hold.stale && !flagged.has(found.label);
+    return [found, ...(flag ? noTopic(found, hold.topic_ask) : [])];
   });
 }
 
@@ -634,11 +642,11 @@ function topicCards(view: BoardView, context: LifecycleContext): Card[] {
 
 /** The state of every card the board knows. */
 export function cardsOf(view: BoardView, context: LifecycleContext): Card[] {
+  const others = [...queuedCards(view, context), ...agentCards(view)];
   return [
     ...topicCards(view, context),
-    ...holdCards(view, context),
-    ...queuedCards(view, context),
-    ...agentCards(view),
+    ...holdCards(view, context, others),
+    ...others,
     ...questionCards(view, context),
     ...todoCards(view),
     ...scheduleCards(view, context),
