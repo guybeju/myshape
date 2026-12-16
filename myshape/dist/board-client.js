@@ -581,11 +581,13 @@ async function topicCommand(config, paths, sub, args) {
     await ensureRunning(config, paths);
     return finish(await send(config, paths, message));
 }
-const LIFECYCLE = {
+/** The subcommands that are not one operation's plain arguments, by name. */
+const HANDLERS = {
     status,
     stop: (_config, paths) => stop(paths),
     restart,
     open,
+    "schedule-note": scheduleNote,
 };
 async function run() {
     const { config, rest } = parseConfigArgs(process.argv.slice(2));
@@ -595,12 +597,10 @@ async function run() {
         return summaryCommand(config, paths, [sub, ...args]);
     if (sub === "todo-add")
         return todoAdd(config, paths, args);
-    if (sub === "schedule-note")
-        return scheduleNote(config, paths, args);
-    const lifecycle = LIFECYCLE[sub];
-    return lifecycle === undefined
-        ? topicCommand(config, paths, sub, args)
-        : lifecycle(config, paths);
+    const handler = HANDLERS[sub];
+    if (handler)
+        return handler(config, paths, args);
+    return topicCommand(config, paths, sub, args);
 }
 run().catch((error) => {
     if (error instanceof Exit) {

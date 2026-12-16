@@ -734,11 +734,16 @@ async function topicCommand(
   return finish(await send(config, paths, message));
 }
 
-const LIFECYCLE: Record<string, (config: BoardConfig, paths: BoardPaths) => Promise<never>> = {
+/** The subcommands that are not one operation's plain arguments, by name. */
+const HANDLERS: Record<
+  string,
+  (config: BoardConfig, paths: BoardPaths, args: string[]) => Promise<never>
+> = {
   status,
   stop: (_config, paths) => stop(paths),
   restart,
   open,
+  "schedule-note": scheduleNote,
 };
 
 async function run(): Promise<never> {
@@ -747,11 +752,9 @@ async function run(): Promise<never> {
   const [sub = "", ...args] = rest;
   if (sub === "summary" || sub === "retract") return summaryCommand(config, paths, [sub, ...args]);
   if (sub === "todo-add") return todoAdd(config, paths, args);
-  if (sub === "schedule-note") return scheduleNote(config, paths, args);
-  const lifecycle = LIFECYCLE[sub];
-  return lifecycle === undefined
-    ? topicCommand(config, paths, sub, args)
-    : lifecycle(config, paths);
+  const handler = HANDLERS[sub];
+  if (handler) return handler(config, paths, args);
+  return topicCommand(config, paths, sub, args);
 }
 
 run().catch((error: unknown) => {
