@@ -373,6 +373,11 @@ describe("the state of every card", () => {
       expect(flagsOf(cards)).toEqual(["hold\tmain\td\tNT", "queued\tmain\tother\tNT"]);
     });
 
+    it("flags it when only its queued item names a topic, in its body", () => {
+      const { cards } = looks({ queued: [{ id: "d", captain: true, topic_hint: "hi" }] });
+      expect(flagsOf(cards)).toEqual(["hold\tmain\td\tNT"]);
+    });
+
     it("flags nothing when it asks whether to open a topic, and carries the question", () => {
       const asked = looks({ queued: [{ id: "d", captain: true }], topic_asks: ASK });
       expect(flagsOf(asked.cards)).toEqual([]);
