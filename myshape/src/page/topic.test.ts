@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { elements, stubDocument, textOf } from "./fake-dom.test-helper.js";
+import { byClass, elements, stubDocument, textOf } from "./fake-dom.test-helper.js";
 import type { FakeElement } from "./fake-dom.test-helper.js";
 import { NO_FILTER } from "./filter.js";
 import { liveSizeView } from "./live-size.test-helper.js";
 import type { AgentView } from "#board/view.js";
-import type { Actions, Page } from "./state.js";
+import type { Actions, Page, View } from "./state.js";
 import { topicPage } from "./topic.js";
 
 describe("a topic page's updates", () => {
@@ -160,5 +160,80 @@ describe("the page of a topic another schedule reports on", () => {
       .join("");
     expect(shown).toContain(`由議題「${view.topics[runner]?.name ?? ""}」跑（每週一）`);
     expect(shown).toContain("別的排程回報的子項目每天的整理 11-30（一）10:00：做完 週報");
+  });
+});
+
+describe("getting about on a topic's page", () => {
+  beforeEach(() => {
+    stubDocument();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const view = liveSizeView();
+  const [id = ""] = Object.keys(view.topics);
+  const pageOf = (of: View, actions: Partial<Actions>, topic: string): FakeElement[] => {
+    const page = {
+      view: of,
+      drafts: new Map(),
+      pending: new Map(),
+      editing: new Set(),
+      open: new Set(),
+      filter: NO_FILTER,
+      updatesOf: topic,
+    } as unknown as Page;
+    return [topicPage(page, of, actions as Actions, topic)].flat() as unknown as FakeElement[];
+  };
+  const buttons = (actions: Partial<Actions>, topic: string): FakeElement[] =>
+    pageOf(view, actions, topic)
+      .flatMap((node) => elements(node))
+      .filter((element) => element.tagName === "button");
+  const press = (all: FakeElement[], words: string): void => {
+    const button = all.find((element) => textOf(element).includes(words));
+    if (button === undefined) throw new Error(`no button says ${words}`);
+    button.click();
+  };
+
+  it("goes back to the home page, also from a topic the board does not have", () => {
+    const open = vi.fn();
+    press(buttons({ open }, id), "← 回首頁");
+    expect(open.mock.calls).toEqual([[null]]);
+    const unknown = buttons({ open }, "no-such-topic");
+    expect(unknown.map(textOf)).toEqual(["回首頁"]);
+    press(unknown, "回首頁");
+    expect(open.mock.calls).toEqual([[null], [null]]);
+  });
+
+  it("sends the message box's text about this topic", () => {
+    const message = vi.fn();
+    press(buttons({ message }, id), "送給 ");
+    expect(message.mock.calls).toEqual([[id, `message:${id}`]]);
+  });
+
+  it("lists under the message box this topic's messages and notices, and nothing else", () => {
+    const [, other = ""] = Object.keys(view.topics);
+    const write = (kind: string, topic: string, text: string) => ({
+      id: text,
+      kind,
+      topic,
+      text,
+      state: "delivered",
+      error: null,
+      attempt: 1,
+      created_at: 1,
+    });
+    const writes = [
+      write("message", id, "這裡的訊息"),
+      write("notice", id, "這裡的通知"),
+      write("answer", id, "這裡的答覆"),
+      write("message", other, "別處的訊息"),
+    ];
+    const shown = pageOf({ ...view, writes } as unknown as View, {}, id)
+      .flatMap((node) => byClass(node, "wr"))
+      .map(textOf);
+    expect(shown).toHaveLength(2);
+    expect(shown.join("")).toContain("這裡的訊息");
+    expect(shown.join("")).toContain("這裡的通知");
   });
 });
