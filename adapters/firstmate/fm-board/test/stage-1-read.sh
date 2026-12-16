@@ -270,6 +270,30 @@ test_a_spawn_seeded_worker_is_unstarted() {
   pass "a worker whose harness never took its first turn is reported as unstarted"
 }
 
+# A captain-deferred hold with no date is the board's "deferred" bucket, not a
+# dated hold missing its date, which the board cannot read. Only newer snapshots
+# say "deferred", so a stand-in marks one hold that way in this one's output.
+test_a_deferred_hold_reaches_the_board_as_deferred() {
+  local home root out
+  home=$(tb_make_home read-deferred)
+  write_fleet "$home"
+  root="$TMP_ROOT/read-deferred-root"
+  read_root "$root"
+  # The stand-in has the archived-blocker fix's marker, so the reader runs it.
+  {
+    printf '#!/usr/bin/env bash\n# fm_backlog_archived_done_ids\nset -o pipefail\n'
+    printf '%q "$@" | jq %q\n' "$ROOT/bin/fm-fleet-snapshot.sh" \
+      'walk(if type == "object" and .id? == "live-hold" and has("hold_bucket") then .hold_bucket = "deferred" else . end)'
+  } > "$root/bin/fm-fleet-snapshot.sh"
+  chmod +x "$root/bin/fm-fleet-snapshot.sh"
+  out=$(FM_ROOT_OVERRIDE="$root" BOARD_READ="$root/bin/fm-topic-board-read.sh" read_board "$home" 0 -) ||
+    fail "read with a deferred hold failed"
+  assert_equals 'deferred|null' \
+    "$(printf '%s' "$out" | jq -r '.holds[] | select(.id == "live-hold") | "\(.hold_bucket)|\(.hold_until)"')" \
+    "a captain-deferred hold with no date must reach the board as deferred"
+  pass "a deferred hold reaches the board as deferred"
+}
+
 # bash 3.2 (the /bin/bash of macOS) reads the bytes of a non-ASCII character
 # that directly follows "$name" as part of the name, and then fails on an
 # unbound variable. Linux cannot show that failure, so the shape is checked.
@@ -287,4 +311,5 @@ fm_test_run test_first_read_reports_the_whole_home test_ledger_delta_and_continu
   test_a_very_large_ledger_can_be_read test_large_ledger_is_read_in_bounded_pieces \
   test_secondmates_and_in_home test_usage_and_failure \
   test_a_snapshot_without_the_archive_fix_is_exit_4 \
-  test_a_spawn_seeded_worker_is_unstarted test_variables_are_braced_before_wide_characters
+  test_a_spawn_seeded_worker_is_unstarted \
+  test_a_deferred_hold_reaches_the_board_as_deferred test_variables_are_braced_before_wide_characters

@@ -4,6 +4,9 @@ import {
   BoardCommand,
   clip,
   Git,
+  LINK_MAX,
+  PARTS_BYTES_MAX,
+  PARTS_MAX,
   pullRequestState,
   spawnCommand,
   type CommandRequest,
@@ -272,6 +275,83 @@ describe("BoardCommand's board writes", () => {
       ["schedule", "close", "weekly-sync:20261130T0200Z", "done", "--note", `${"x".repeat(199)}…`],
     ]);
     expect(calls.every((call) => call.input === undefined)).toBe(true);
+  });
+
+  it("closes with the result's link and parts when it has them", async () => {
+    const { run, calls } = scripted(ok());
+    const parts = [
+      { name: "s-at-20261130T0200Z-1", outcome: "done" as const, link: "https://example.test/1" },
+      { name: "s-at-20261130T0200Z-2", outcome: "failed" as const },
+    ];
+    const key = "s:20261130T0200Z";
+    expect(
+      await board(run).scheduleCloseDone(key, "n", { link: "https://example.test/1", parts }),
+    ).toBeUndefined();
+    expect(calls[0]?.args).toEqual([
+      "schedule",
+      "close",
+      key,
+      "done",
+      "--note",
+      "n",
+      "--link",
+      "https://example.test/1",
+      "--parts",
+      JSON.stringify(parts),
+    ]);
+  });
+
+  it("keeps the result within the board's bounds rather than have the close refused", async () => {
+    const { run, calls } = scripted(ok(), ok(), ok());
+    const b = board(run);
+    const key = "s:20261130T0200Z";
+    const part = (n: number, link?: string) => ({
+      name: `p${String(n)}`,
+      outcome: "done" as const,
+      ...(link === undefined ? {} : { link }),
+    });
+    const many = Array.from({ length: PARTS_MAX + 3 }, (_, n) => part(n));
+    await b.scheduleCloseDone(key, "n", { link: "x".repeat(LINK_MAX + 1), parts: many });
+    expect(calls[0]?.args.slice(6)).toEqual(["--parts", JSON.stringify(many.slice(0, PARTS_MAX))]);
+    const long = "y".repeat(LINK_MAX);
+    const heavy = Array.from({ length: PARTS_MAX }, (_, n) => part(n, long));
+    await b.scheduleCloseDone(key, "n", { link: "a\nb", parts: heavy });
+    const sent = calls[1]?.args.slice(6) ?? [];
+    expect(sent[0]).toBe("--parts");
+    expect(Buffer.byteLength(sent[1] ?? "")).toBeLessThanOrEqual(PARTS_BYTES_MAX);
+    expect(JSON.parse(sent[1] ?? "[]")).toEqual(heavy.slice(0, JSON.parse(sent[1] ?? "[]").length));
+    await b.scheduleCloseDone(key, "n", {
+      parts: [{ name: " \n", outcome: "done" }, part(1, "bad link")],
+    });
+    expect(calls[2]?.args.slice(6)).toEqual(["--parts", JSON.stringify([part(1)])]);
+  });
+
+  it("sends parts of exactly the board's most bytes whole, and drops the last one byte over", async () => {
+    const { run, calls } = scripted(ok(), ok());
+    const b = board(run);
+    const partsOf = (bytes: number) => {
+      const parts = Array.from({ length: PARTS_MAX }, (_, n) => ({
+        name: `p${String(n)}`,
+        outcome: "done" as const,
+        link: "y",
+      }));
+      let left = bytes - Buffer.byteLength(JSON.stringify(parts));
+      for (const part of parts) {
+        const more = Math.min(left, LINK_MAX - 1);
+        part.link += "y".repeat(more);
+        left -= more;
+      }
+      expect(Buffer.byteLength(JSON.stringify(parts))).toBe(bytes);
+      return parts;
+    };
+    const full = partsOf(PARTS_BYTES_MAX);
+    const over = partsOf(PARTS_BYTES_MAX + 1);
+    await b.scheduleCloseDone("s:20261130T0200Z", "n", { parts: full });
+    await b.scheduleCloseDone("s:20261130T0200Z", "n", { parts: over });
+    expect(calls.map((call) => call.args[7])).toEqual([
+      JSON.stringify(full),
+      JSON.stringify(over.slice(0, -1)),
+    ]);
   });
 
   it("sends no schedule report for a key that is not an occurrence key", async () => {

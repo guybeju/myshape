@@ -21,6 +21,7 @@ import {
   NOTE,
   occurrencePhase,
   workOf,
+  type OccurrenceClose,
 } from "./occurrences.js";
 import type { StateStore } from "./state-store.js";
 
@@ -108,10 +109,10 @@ export class ScheduleStep {
     });
   }
 
-  /** Closes each occurrence whose work has ended, once at a time. */
-  close(closes: readonly { key: string; note: string }[]): void {
-    for (const { key, note } of closes) {
-      this.send(`close ${key}`, () => this.host.board.scheduleCloseDone(key, note), {
+  /** Closes each occurrence whose work has ended, with its result, once at a time. */
+  close(closes: readonly OccurrenceClose[]): void {
+    for (const { key, note, ...result } of closes) {
+      this.send(`close ${key}`, () => this.host.board.scheduleCloseDone(key, note, result), {
         ok: () => this.host.log(SCHEDULE_LOG.closed(key)),
         problem: (problem) => this.host.log(SCHEDULE_LOG.notClosed(key, problem)),
       });

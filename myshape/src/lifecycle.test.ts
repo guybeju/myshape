@@ -161,10 +161,11 @@ function look(
     todos?: TodoStore;
     context?: Partial<LifecycleContext>;
     events?: JournalEvent[];
+    topics?: TopicState;
   } = {},
 ) {
   const input: ViewInput = {
-    topics: topics(),
+    topics: extra.topics ?? topics(),
     todos: extra.todos ?? emptyTodos(),
     homes,
     events: extra.events ?? [],
@@ -915,6 +916,7 @@ describe("an agent whose task has a decision not live yet", () => {
     ["blocked on visible work", { hold_bucket: "blocked", unresolved_blocker_ids: ["other"] }],
     ["blocked on unseen work", { hold_bucket: "blocked", unresolved_blocker_ids: ["ghost"] }],
     ["unreadable bucket", { hold_bucket: "unknown", unreadable: '"snoozed"' }],
+    ["deferred, no date", { hold_bucket: "deferred" }],
   ];
   const done = (holds: ReportHold[]): HomeSnapshot[] => [
     home("main", {
@@ -997,6 +999,17 @@ describe("an agent whose task has a decision not live yet", () => {
       expect(stateOf(evaluation.cards, "agent\tmain\td")).toBe("A10");
     },
   );
+
+  it("keeps a deferred decision with no date in D11: the captain's, never timed or reminded", () => {
+    const holds = readHolds([{ id: "d", hold_bucket: "deferred" }]);
+    const first = lookAt(done(holds), emptyLifecycle(), NOW);
+    const later = lookAt(done(holds), first.store, NOW + 400 * DAY);
+    expect(stateOf(later.evaluation.cards, "hold\tmain\td")).toBe("D11");
+    expect(LIFECYCLE.D11).toEqual({ owner: "captain", deadline: null });
+    expect(later.evaluation.memory.clocks["hold\tmain\td"]).toBeUndefined();
+    expect(later.evaluation.nudge).toBeNull();
+    expect(later.view.holds[0]?.live).toBe(false);
+  });
 
   it("keeps a decision with a real date in D3 until the date, then live, its agent A7", () => {
     const holds = readHolds([{ id: "d", hold_bucket: "dated", hold_until: "2026-11-28" }]);
@@ -1235,6 +1248,21 @@ describe("scheduleLines", () => {
     expect(stateOf(evaluation.cards, "schedule\ta")).toBe("S3");
     expect(stateOf(evaluation.cards, "schedule\tb")).toBe("S6");
   });
+
+  it("puts an ended schedule in S7, before all paused and a run nobody took, and its topic with the captain", () => {
+    const store = emptySchedules();
+    store.settings.all_paused = true;
+    store.series = { lt: series("lt", { state: "ended", until: "2026-11-30" }) };
+    const end = { key: "k", outcome: "untaken", by: "board" };
+    store.recent = { lt: [end, end, end, end, end] };
+    const lines = scheduleLines(store, (id) => id, []);
+    expect(lines[0]).toMatchObject({ state: "ended", unanswered: 5 });
+    const { evaluation } = look([home("main")], emptyLifecycle(), {
+      context: { schedules: lines, allPaused: true },
+    });
+    expect(stateOf(evaluation.cards, "schedule\tlt")).toBe("S7");
+    expect(stateOf(evaluation.cards, "topic\tlt")).toBe("T6");
+  });
 });
 
 describe("invariant I, over random reads and time", () => {
@@ -1373,6 +1401,69 @@ describe("the edges of each rule", () => {
     expect(stateOf(own.evaluation.cards, "topic\tlt")).toBe("T7");
     const ending = { ...emptyLifecycle(), kept: { idle: ago(0) } };
     expect(stateOf(look([home("main")], ending).evaluation.cards, "topic\tidle")).toBe("T2");
+  });
+
+  it("times a topic another recurring job runs like a scheduled one, work or none", () => {
+    const marked = topics();
+    marked.doc.topics["lt"]!.recurring = {
+      run_by: { kind: "topic", id: "hi" },
+      by: "aggregator",
+      at: ago(DAY),
+    };
+    expect(
+      stateOf(
+        look([home("main")], emptyLifecycle(), { topics: marked }).evaluation.cards,
+        "topic\tlt",
+      ),
+    ).toBe("T7");
+    const work = [
+      home("main", { report: report({ queued: [queued("q", { topic_hint: "lt" })] }) }),
+    ];
+    expect(
+      stateOf(look(work, emptyLifecycle(), { topics: marked }).evaluation.cards, "topic\tlt"),
+    ).toBe("T7");
+    const gone = structuredClone(marked);
+    gone.doc.topics["lt"]!.recurring!.run_by = { kind: "schedule", id: "removed" };
+    expect(
+      stateOf(
+        look([home("main")], emptyLifecycle(), { topics: gone }).evaluation.cards,
+        "topic\tlt",
+      ),
+    ).toBe("T7");
+    const outside = structuredClone(marked);
+    outside.doc.queues = { high: ["hi"], normal: ["idle", "lt"], later: [] };
+    expect(
+      stateOf(
+        look([home("main")], emptyLifecycle(), { topics: outside }).evaluation.cards,
+        "topic\tlt",
+      ),
+    ).toBe("T2");
+  });
+
+  it("starts a topic's T2 clock afresh when its recurring mark is cleared into a queue", () => {
+    const marked = topics();
+    marked.doc.topics["lt"]!.recurring = {
+      run_by: { kind: "topic", id: "hi" },
+      by: "aggregator",
+      at: ago(DAY),
+    };
+    const during = look([home("main")], seen([["topic\tlt", "T2", 5 * DAY]]), { topics: marked });
+    expect(stateOf(during.evaluation.cards, "topic\tlt")).toBe("T7");
+    expect(during.evaluation.memory.clocks["topic\tlt"]).toBeUndefined();
+    const cleared = topics();
+    cleared.doc.queues = { high: ["hi"], normal: ["idle", "lt"], later: [] };
+    const after = look(
+      [home("main")],
+      { ...emptyLifecycle(), ...during.evaluation.memory },
+      {
+        topics: cleared,
+      },
+    );
+    expect(stateOf(after.evaluation.cards, "topic\tlt")).toBe("T2");
+    expect(after.evaluation.memory.clocks["topic\tlt"]).toMatchObject({
+      state: "T2",
+      since: new Date(NOW).toISOString(),
+    });
   });
 
   it("knows no topic has no work before the root home's first good read, and keeps its clock", () => {

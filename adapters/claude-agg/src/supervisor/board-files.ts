@@ -29,6 +29,8 @@ export interface TopicsFile {
   merged: ReadonlyMap<string, string>;
   /** The topics that carry a close proposal (`close_proposal`) now. */
   proposed: ReadonlySet<string>;
+  /** The topics another recurring job runs: they carry a recurring mark (`recurring`). */
+  marked: ReadonlySet<string>;
 }
 
 /** The captain's hashtag settings (contract section 3.8), each at its default when missing or bad. */
@@ -75,6 +77,8 @@ export interface Series {
    * that does not ring gets no notice, so it gets no work either.
    */
   rings: boolean;
+  /** The schedule's note for the agent that runs it, when it has one. */
+  note?: string;
 }
 
 export interface Occurrence {
@@ -177,8 +181,18 @@ function parseQueues(doc: Json, path: string): Record<Queue, string[]> {
 /** data/topics.json: the topics not archived, the queues and the merges. */
 export function readTopicsFile(path: string): TopicsFile {
   const doc = readDocument(path) ?? {};
+  const merged = new Map<string, string>();
+  for (const [from, to] of Object.entries(objectField(doc, "merged", path))) {
+    if (typeof to === "string") merged.set(from, to);
+  }
+  return { ...parseTopics(doc, path), queues: parseQueues(doc, path), merged };
+}
+
+/** topics.json's live topics, with the ones that carry a close proposal or a recurring mark. */
+function parseTopics(doc: Json, path: string): Pick<TopicsFile, "topics" | "proposed" | "marked"> {
   const topics = new Map<string, Topic>();
   const proposed = new Set<string>();
+  const marked = new Set<string>();
   for (const [id, raw] of Object.entries(objectField(doc, "topics", path))) {
     if (!isTopicId(id) || !isRecord(raw)) continue;
     topics.set(id, {
@@ -187,12 +201,9 @@ export function readTopicsFile(path: string): TopicsFile {
       created_at: text(raw["created_at"]),
     });
     if (isRecord(raw["close_proposal"])) proposed.add(id);
+    if (isRecord(raw["recurring"])) marked.add(id);
   }
-  const merged = new Map<string, string>();
-  for (const [from, to] of Object.entries(objectField(doc, "merged", path))) {
-    if (typeof to === "string") merged.set(from, to);
-  }
-  return { topics, queues: parseQueues(doc, path), merged, proposed };
+  return { topics, proposed, marked };
 }
 
 /** data/topics-archive.json: the ids of the archived topics. */
@@ -290,7 +301,24 @@ function rings(raw: Json, settings: Json): boolean {
   return !(waiting && settings["aggregator_needs_enable"] === true);
 }
 
-/** data/myshape/schedules.json: each schedule's topic, rt and whether it rings; the occurrences. */
+/** The longest note the board stores on a schedule, in code points. */
+const NOTE_MAX = 2000;
+/** What the board never stores in one: controls but line break and tab, and direction controls. */
+const NOT_NOTE_TEXT = /[^\P{Cc}\n\t]|[\u202A-\u202E\u2066-\u2069]/u;
+
+/** The `note` field of a stored schedule: none when it is missing or not one the board stores. */
+function storedNote(note: unknown): { note?: string } {
+  if (typeof note !== "string" || note.trim() === "") return {};
+  return [...note].length > NOTE_MAX || NOT_NOTE_TEXT.test(note) ? {} : { note };
+}
+
+/** The note of the schedule the occurrence `key` belongs to, if it has one. */
+export function noteOf(schedules: SchedulesFile, key: string): { note?: string } {
+  const note = schedules.series.get(key.replace(/:.*/, ""))?.note;
+  return note === undefined ? {} : { note };
+}
+
+/** data/myshape/schedules.json: each schedule's topic, rt, note and whether it rings; the occurrences. */
 export function readSchedulesFile(path: string): SchedulesFile {
   const doc = readDocument(path) ?? {};
   const settings = objectField(doc, "settings", path);
@@ -298,7 +326,12 @@ export function readSchedulesFile(path: string): SchedulesFile {
   for (const [id, raw] of Object.entries(objectField(doc, "series", path))) {
     if (!isRecord(raw) || typeof raw["topic"] !== "string") continue;
     const rt = oneOf(RT_VALUES, raw["rt"]) ?? "none";
-    series.set(id, { topic: raw["topic"], rt, rings: rings(raw, settings) });
+    series.set(id, {
+      topic: raw["topic"],
+      rt,
+      rings: rings(raw, settings),
+      ...storedNote(raw["note"]),
+    });
   }
   const occurrences = new Map<string, Occurrence>();
   for (const [key, raw] of Object.entries(objectField(doc, "occurrences", path))) {

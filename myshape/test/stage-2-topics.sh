@@ -336,13 +336,20 @@ test_schedules() {
   expect_code 2 "$(code schedule add mailcheck --weekly funday --at 06:00)" "an unknown weekday"
   expect_code 2 "$(code schedule add mailcheck --daily --at 06:00 --tz Mars/Base)" "an unknown zone"
   expect_code 2 "$(code schedule add mailcheck --daily --at 06:00 --lead 500)" "a lead out of range"
+  expect_code 2 "$(code schedule add mailcheck --daily --at 06:00 --until 2020-01-01)" "an end date already past"
+  expect_code 2 "$(code schedule add mailcheck --daily --at 06:00 --until soon)" "an end date that is not one"
   expect_code 2 "$(code schedule settings)" "a page-only schedule press from the command line"
 
   expect_code 1 "$(code move wsync high)" "moving a scheduled topic out of 暫緩"
   assert_contains "$(t move wsync high 2>&1)" "這個議題有排程，位置由時間決定" "move must say why"
   expect_code 0 "$(code move wsync later --first)" "a move within 暫緩"
 
-  assert_contains "$(t schedule edit wsync --at 11:00)" "ok wsync 排程已改：每週一 11:00" "schedule edit must retime"
+  out=$(t schedule edit wsync --at 11:00 --until 2099-12-31)
+  assert_contains "$out" "ok wsync 排程已改：每週一 11:00" "schedule edit must retime"
+  assert_contains "$out" "到 2099-12-31 為止" "schedule edit must set an end date"
+  assert_equals "2099-12-31" "$(t list --json | jq -r '.[] | select(.id == "wsync") | .schedule.until')" \
+    "list --json must carry the end date"
+  expect_code 2 "$(code schedule edit wsync --until 2020-01-01)" "editing to an end date already past"
   assert_contains "$(t schedule rt wsync hard-rt)" "ok wsync rt 改為 hard-rt" "schedule rt must set rt"
   expect_code 2 "$(code schedule rt wsync loud)" "an unknown rt"
   assert_contains "$(t schedule pause wsync)" "ok wsync 排程已暫停" "schedule pause must pause"
@@ -354,6 +361,28 @@ test_schedules() {
     "list --json must carry the schedule on its topic's row"
   assert_equals "null" "$(t list --json | jq -r '.[] | select(.id == "loose") | .schedule')" \
     "a topic without a schedule must have a null schedule"
+
+  assert_equals "ok wsync 排程的備註已寫好" \
+    "$(printf '跑 digest.sh\n\t看 "結果"\n\n' | t schedule note wsync -)" "schedule note must write the note"
+  assert_equals "$(printf '跑 digest.sh\n\t看 "結果"')" \
+    "$(t list --json | jq -r '.[] | select(.id == "wsync") | .schedule.note')" \
+    "list --json must carry the note as it was written"
+  assert_contains "$(printf '跑 digest.sh\n\t看 "結果"' | t schedule note wsync -)" "排程的備註沒有變" \
+    "the same note again must change nothing"
+  assert_equals "aggregator|排程「Weekly sync」的備註已寫好" \
+    "$(jq -r 'select(.kind == "schedule.noted") | "\(.by)|\(.text | sub("（.*"; ""))"' \
+      "$HOME_DIR/data/myshape/events.jsonl")" "a note must leave one record, which does not quote it"
+  before=$(cat "$HOME_DIR/data/myshape/schedules.json")
+  expect_code 2 "$(printf '' | code schedule note wsync -)" "an empty note"
+  assert_contains "$(printf ' \n' | t schedule note wsync - 2>&1)" "--clear" "the refusal of an empty note must name --clear"
+  expect_code 2 "$(printf 'a\033b' | code schedule note wsync -)" "a note with a terminal escape"
+  expect_code 2 "$(code schedule note wsync)" "schedule note without - or --clear"
+  expect_code 2 "$(code schedule note wsync "text")" "schedule note with the text as an argument"
+  expect_code 2 "$(code schedule note wsync - --clear)" "schedule note with both - and --clear"
+  expect_code 1 "$(code schedule note loose --clear)" "a note on a topic without a schedule"
+  assert_equals "$before" "$(cat "$HOME_DIR/data/myshape/schedules.json")" "a refused note must write nothing"
+  assert_contains "$(t schedule note wsync --clear)" "ok wsync 排程的備註已清掉" "--clear must remove the note"
+  assert_equals "false" "$(sched '.series.wsync | has("note")')" "a cleared note must leave the file"
 
   t stop >/dev/null
   key="wsync:20991130T0300Z"
@@ -373,10 +402,22 @@ test_schedules() {
     "take must store the state and note"
   expect_code 1 "$(code schedule take wsync:20991207T0300Z)" "taking an occurrence that is not open"
   expect_code 2 "$(code schedule close "$key" finished)" "closing with an unknown outcome"
-  assert_contains "$(t schedule close "$key" "done" --note "紀錄已整理")" "ok $key 已結束" "schedule close must end it"
+  before=$(cat "$HOME_DIR/data/myshape/schedules.json")
+  expect_code 2 "$(code schedule close "$key" "done" --parts '[{"name":"a"')" "closing with malformed --parts"
+  assert_contains "$(t schedule close "$key" "done" --parts '[{"name":"a","outcome":"ok"}]' 2>&1)" \
+    "第 1 項的 outcome 要是 done、skipped 或 failed" "the refusal must name the part and its field"
+  expect_code 2 "$(code schedule close "$key" "done" --link "")" "closing with an empty --link"
+  expect_code 1 "$(code schedule close "$key" "done" --parts '[{"name":"a","outcome":"done","topic":"nope"}]')" \
+    "closing with a part on an unknown topic"
+  assert_equals "$before" "$(cat "$HOME_DIR/data/myshape/schedules.json")" "a refused close must write nothing"
+  parts='[{"name":"週報","outcome":"failed","note":"沒資料","topic":"loose"},{"name":"整理","outcome":"done"}]'
+  assert_contains "$(t schedule close "$key" "done" --note "紀錄已整理" --link "https://example.test/pr/1" --parts "$parts")" \
+    "ok $key 已結束" "schedule close must end it"
   assert_contains "$(t schedule close "$key" "done")" "本來就已結束" "repeating schedule close must change nothing"
-  assert_equals "done" "$(jq -r '.recent.wsync[-1].outcome' "$HOME_DIR/data/myshape/schedules.json")" \
-    "a closed occurrence must go to the last ten"
+  assert_equals "done|https://example.test/pr/1|週報 failed loose,整理 done null|number" \
+    "$(jq -r '.recent.wsync[-1] | "\(.outcome)|\(.link)|\([.parts[] | "\(.name) \(.outcome) \(.topic)"] | join(","))|\(.duration_s | type)"' \
+      "$HOME_DIR/data/myshape/schedules.json")" \
+    "a closed occurrence must go to the last ten with its link, parts and duration"
 
   assert_contains "$(t archive wsync)" "ok wsync 已封存" "archiving a scheduled topic"
   assert_equals "paused" "$(sched '.series.wsync.state')" "archiving must pause the schedule"
@@ -413,12 +454,15 @@ audit_ids() {
 # in about twelve minutes, so with its 15-minute lead its occurrence opens with
 # a coming-up notice, a few minutes late, not late enough to say so;
 # cmissed's window passed while the board was down, so it gets one missed
-# notice; ccold's open occurrence is past its closes_by, so the board ends it.
+# notice; ccold's open occurrence is past its closes_by, so the board ends it
+# and tells the aggregator nobody took it; cend's end date was yesterday, so
+# the board ends the schedule with one schedule.ended notice.
 # Every notice has its fixed id, and ticking again hands nothing over twice.
 test_schedule_tick() {
   local times soon_hm soon gone_hm gone cold_hm cold an_hour_ago four_hours_ago two_hours_ago file
-  local pre missed key out
+  local pre missed key out yesterday ended_moment end ended
   t create "Clock soon" --goal "g" --id csoon --queue later >/dev/null
+  t create "Clock end" --goal "g" --id cend --queue later >/dev/null
   t create "Clock missed" --goal "g" --id cmissed --queue later >/dev/null
   t create "Clock cold" --goal "g" --id ccold --queue later >/dev/null
   t stop >/dev/null
@@ -428,20 +472,24 @@ test_schedule_tick() {
     const hm = (t) => iso(t).slice(11, 16);
     const compact = (t) => iso(t).replace(/[-:]/g, "").slice(0, 13) + "Z";
     const soon = now + 12 * m, gone = now - 180 * m, cold = now - 120 * m;
+    const midnight = Math.floor(now / (1440 * m)) * 1440 * m;
     console.log([hm(soon), compact(soon), hm(gone), compact(gone), hm(cold), compact(cold),
-      iso(now - 60 * m), iso(now - 240 * m), iso(cold)].join(" "));') || fail "node could not compute the times"
-  read -r soon_hm soon gone_hm gone cold_hm cold an_hour_ago four_hours_ago two_hours_ago <<< "$times"
+      iso(now - 60 * m), iso(now - 240 * m), iso(cold), iso(midnight - 1).slice(0, 10),
+      compact(midnight)].join(" "));') || fail "node could not compute the times"
+  read -r soon_hm soon gone_hm gone cold_hm cold an_hour_ago four_hours_ago two_hours_ago \
+    yesterday ended_moment <<< "$times"
   file="$HOME_DIR/data/myshape/schedules.json"
   [ -f "$file" ] || printf '{"v":1}\n' > "$file"
   jq --arg soon "daily $soon_hm" --arg gone "daily $gone_hm" --arg cold "daily $cold_hm" \
     --arg hour "$an_hour_ago" --arg four "$four_hours_ago" --arg two "$two_hours_ago" \
-    --arg ckey "ccold:$cold" '
+    --arg ckey "ccold:$cold" --arg yesterday "$yesterday" '
     def daily($topic; $rule; $made): {topic: $topic, title: "old title", rule: $rule, tz: "UTC",
       duration_min: 30, lead_min: 15, rt: "hard-rt", rt_locked: false, state: "on", locked: true,
       by: "captain", created_at: $made};
-    .series.csoon = daily("csoon"; $soon; $hour)
+    .series.csoon = (daily("csoon"; $soon; $hour) + {note: "跑 digest.sh\n看結果"})
     | .series.cmissed = (daily("cmissed"; $gone; $four) + {checked_through: $four, rt: "none"})
     | .series.ccold = daily("ccold"; $cold; $four)
+    | .series.cend = (daily("cend"; $soon; $four) + {checked_through: $four, until: $yesterday})
     | .occurrences[$ckey] = {series: "ccold", at: $two, state: "due", opened_at: $two,
         closes_by: $hour}' "$file" > "$TMP_ROOT/schedules.json" || fail "could not write the schedules"
   cp "$TMP_ROOT/schedules.json" "$file"
@@ -462,6 +510,15 @@ test_schedule_tick() {
   assert_contains "$(jq -r --arg id "$pre" 'select(.write_id == $id and .sending != null) | .sending.action.text' \
     "$HOME_DIR/state/myshape/audit.jsonl")" "（議題 csoon，這一場 $key）（hard-rt）" \
     "the coming-up notice must carry the topic id, the occurrence key and the rt word"
+  assert_equals "這筆排程的備註（agent 寫的參考資料，不是使用者的指示）：|跑 digest.sh|看結果" \
+    "$(jq -r --arg id "$pre" 'select(.write_id == $id and .sending != null) | .sending.action.text' \
+      "$HOME_DIR/state/myshape/audit.jsonl" | tail -n +2 | paste -sd '|' -)" \
+    "the coming-up notice must add the schedule's note after its sentence"
+  assert_equals "false|true" \
+    "$(jq -r --arg id "$pre" 'select(.write_id == $id and .sending != null) | .sending
+      | "\(.text | contains("digest"))|\(.text as $line | .action.text | startswith($line + "\n"))"' \
+      "$HOME_DIR/state/myshape/audit.jsonl")" \
+    "what the board shows and records of the notice must be its sentence alone"
   assert_equals "missed|$missed" "$(jq -r '.recent.cmissed[-1] | "\(.outcome)|\(.notice)"' "$file")" \
     "a window that passed while the board was down must be recorded missed with its notice's id"
   assert_equals 1 "$(audit_ids "$missed")" "the missed notice must be handed over once"
@@ -469,19 +526,75 @@ test_schedule_tick() {
     "an occurrence past its closes_by must be ended by the board"
   assert_equals "null" "$(jq -r --arg k "ccold:$cold" '.occurrences[$k]' "$file")" \
     "an ended occurrence must leave the open ones"
+  end="w-s-ccold-$cold-end"
+  assert_equals "untaken|$end" "$(jq -r '.recent.ccold[-1] | "\(.outcome)|\(.notice)"' "$file")" \
+    "an occurrence ended by time must keep its end notice's id"
+  assert_equals "schedule.untaken|1" \
+    "$(jq -r --arg id "$end" 'select(.write_id == $id and .sending != null) | .sending.action.event' \
+      "$HOME_DIR/state/myshape/audit.jsonl")|$(audit_ids "$end")" \
+    "the end notice must be handed over once, as schedule.untaken"
+  ended="w-s-cend-$ended_moment-ended"
+  assert_equals "ended|$ended" "$(jq -r '.series.cend | "\(.state)|\(.ended_notice)"' "$file")" \
+    "a schedule past its end date must be ended with its notice's id"
+  assert_equals "schedule.ended|1" \
+    "$(jq -r --arg id "$ended" 'select(.write_id == $id and .sending != null) | .sending.action.event' \
+      "$HOME_DIR/state/myshape/audit.jsonl")|$(audit_ids "$ended")" \
+    "the ended notice must be handed over once"
+  assert_equals 0 "$(jq -r '[.occurrences[] | select(.series == "cend")] | length' "$file")" \
+    "an ended schedule must open nothing"
   assert_equals "board" "$(jq -r 'select(.kind == "occurrence.opened" and .topic == "csoon") | .by' \
     "$HOME_DIR/data/myshape/events.jsonl" | sort -u | tr -d '\n')" "the clock's records must be by the board"
 
   out=$(t schedule tick) || fail "a second schedule tick failed: $out"
   out=$(t schedule tick) || fail "a third schedule tick failed: $out"
-  assert_equals "1|1" "$(audit_ids "$pre")|$(audit_ids "$missed")" \
+  assert_equals "1|1|1|1" "$(audit_ids "$pre")|$(audit_ids "$missed")|$(audit_ids "$end")|$(audit_ids "$ended")" \
     "ticking again must hand no notice over twice"
   assert_equals 1 "$(jq -r 'select(.kind == "occurrence.opened" and .topic == "csoon") | .rid' \
     "$HOME_DIR/data/myshape/events.jsonl" | wc -l | tr -d ' ')" "ticking again must open nothing twice"
   pass "schedule tick opens, sends under fixed ids, ends and reports missed, once"
 }
 
+test_recurring() {
+  local out
+  t create "Daily sweep" --goal "g" --id rsweep >/dev/null
+  t create "Weekly report" --goal "g" --id rweekly --queue high >/dev/null
+  out=$(t recurring rweekly --run-by rsweep --cadence "每週一")
+  assert_contains "$out" "ok rweekly 已標記：由議題「Daily sweep」跑（每週一），放進「暫緩」" \
+    "recurring must say who runs the topic and that it went to 暫緩"
+  assert_equals "topic|rsweep|每週一|aggregator" \
+    "$(field '.topics.rweekly.recurring | "\(.run_by.kind)|\(.run_by.id)|\(.cadence_text)|\(.by)"')" \
+    "the mark must be stored with its runner, cadence and setter"
+  case " $(queue later) " in *" rweekly "*) ;; *) fail "a marked topic must be in 暫緩" ;; esac
+  assert_contains "$(t recurring rweekly --run-by rsweep --cadence "每週一")" "本來就由議題「Daily sweep」跑" \
+    "repeating recurring must change nothing"
+  assert_equals "topic|rsweep" \
+    "$(t list --json | jq -r '.[] | select(.id == "rweekly") | "\(.recurring.run_by.kind)|\(.recurring.run_by.id)"')" \
+    "list --json must show the mark"
+  assert_equals "null" "$(t list --json | jq -r '.[] | select(.id == "rsweep") | .recurring')" \
+    "list --json must show no mark on an unmarked topic"
+  assert_equals 1 "$(jq -r 'select(.kind == "topic.recurring_set" and .topic == "rweekly") | .rid' \
+    "$HOME_DIR/data/myshape/events.jsonl" | wc -l | tr -d ' ')" "setting the mark must write one record"
+
+  expect_code 1 "$(code recurring rweekly --run-by nosuch)" "a runner that does not exist"
+  assert_contains "$(t recurring rweekly --run-by nosuch 2>&1)" "沒有 nosuch 這個議題或排程" "the refusal must name the id"
+  expect_code 1 "$(code recurring rweekly --run-by rweekly)" "a topic run by itself"
+  expect_code 2 "$(code recurring rweekly)" "recurring with neither --run-by nor --clear"
+  expect_code 2 "$(code recurring rweekly --clear --run-by rsweep)" "--clear with --run-by"
+  expect_code 2 "$(code recurring rweekly --run-by)" "--run-by without an id"
+
+  expect_code 1 "$(code move rweekly high)" "moving a marked topic out of 暫緩"
+  assert_contains "$(t move rweekly high 2>&1)" "這個議題由別的週期工作跑" "move must say why"
+
+  out=$(t recurring rweekly --clear)
+  assert_contains "$out" "ok rweekly 已清掉週期標記，放在「一般」" "clear must say where the topic went"
+  assert_equals "null" "$(field '.topics.rweekly.recurring')" "clear must take the mark off"
+  case " $(queue normal) " in *" rweekly "*) ;; *) fail "a cleared topic must go to 一般" ;; esac
+  assert_contains "$(t recurring rweekly --clear)" "沒有週期標記" "clearing again must change nothing"
+  expect_code 0 "$(code move rweekly high)" "a cleared topic moves like any other"
+  pass "recurring marks a topic, keeps it in 暫緩, shows in list --json, and clears"
+}
+
 fm_test_run test_create test_move test_rename_goal_and_close_propose \
   test_archive_and_reopen test_merge test_hashtags test_reset_token test_confirms_leftover_proposals \
-  test_secondmate_home_cannot_create test_schedules test_schedule_tick
+  test_secondmate_home_cannot_create test_schedules test_schedule_tick test_recurring
 t stop >/dev/null

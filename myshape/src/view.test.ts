@@ -805,6 +805,26 @@ describe("holds and questions", () => {
     expect(byTask["due"]).toMatchObject({ live: true, note: "延到 2026-07-09，日期到了" });
   });
 
+  it("shows a deferred decision with no date as waiting, counted in no queue", () => {
+    const view = buildView(
+      input({
+        homes: [
+          home("main", {
+            report: report({ holds: [hold("d", { hold_bucket: "deferred" })] }),
+          }),
+        ],
+      }),
+    );
+    expect(view.holds[0]).toMatchObject({
+      live: false,
+      deferred_reason: "沒有定日期",
+      hold_until: null,
+      unreadable: null,
+      note: null,
+    });
+    expect(view.turns.filter((turn) => turn.kind === "hold")).toEqual([]);
+  });
+
   describe("a dated decision", () => {
     const at = (nowMs: number, hold_until: string): { live: boolean; turns: number } => {
       const view = buildView(
@@ -1417,6 +1437,7 @@ describe("topics", () => {
       kept_until: null,
       archived_at: null,
       created_at: "",
+      recurring: null,
     });
     expect(view.topics["n2"]?.created_at).toBe("2026-06-02T00:00:00Z");
     expect(view.topics["hi"]).toMatchObject({ queue: "high", close_reason: null });
@@ -1431,7 +1452,38 @@ describe("topics", () => {
       kept_until: null,
       archived_at: "2026-06-01T00:00:00Z",
       created_at: "",
+      recurring: null,
     });
+  });
+
+  it("carries a recurring mark with its runner, a topic's merges followed", () => {
+    const state = topics();
+    state.doc.merged = { old: "hi" };
+    state.doc.topics["lt"]!.recurring = {
+      run_by: { kind: "topic", id: "old" },
+      cadence_text: "每週一",
+      by: "aggregator",
+      at: "2026-12-11T00:00:00Z",
+    };
+    state.archive.topics["gone"]!.recurring = {
+      run_by: { kind: "schedule", id: "old" },
+      by: "aggregator",
+      at: "2026-12-10T00:00:00Z",
+    };
+    const view = buildView(input({ topics: state }));
+    expect(view.topics["lt"]?.recurring).toEqual({
+      kind: "topic",
+      id: "hi",
+      cadence_text: "每週一",
+      at: "2026-12-11T00:00:00Z",
+    });
+    expect(view.topics["gone"]?.recurring).toEqual({
+      kind: "schedule",
+      id: "old",
+      cadence_text: null,
+      at: "2026-12-10T00:00:00Z",
+    });
+    expect(view.topics["hi"]?.recurring).toBeNull();
   });
 
   it("does not share its queues with the topic state", () => {

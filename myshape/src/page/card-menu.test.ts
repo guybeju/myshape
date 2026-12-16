@@ -9,7 +9,9 @@ import {
   cardRef,
   cardTools,
   latestSent,
+  menuPlace,
   noteText,
+  placeCardMenus,
   priorityMoves,
   sentAs,
 } from "./card-menu.js";
@@ -148,12 +150,23 @@ function queues(high: string[], normal: string[], later: string[]): Pick<View, "
   return { queues: { high, normal, later } };
 }
 
-function noSchedules(): Pick<View, "schedules"> {
-  return { schedules: { series: [] } } as unknown as Pick<View, "schedules">;
+function noSchedules(): Pick<View, "schedules" | "topics"> {
+  return { schedules: { series: [] }, topics: {} } as unknown as Pick<View, "schedules" | "topics">;
 }
 
-function scheduled(topic: string): Pick<View, "schedules"> {
-  return { schedules: { series: [{ topic }] } } as unknown as Pick<View, "schedules">;
+function scheduled(topic: string): Pick<View, "schedules" | "topics"> {
+  return { schedules: { series: [{ topic }] }, topics: {} } as unknown as Pick<
+    View,
+    "schedules" | "topics"
+  >;
+}
+
+function marked(topic: string): Pick<View, "schedules" | "topics"> {
+  const mark = { kind: "topic", id: "daily", cadence_text: null, at: "2026-12-11T00:00:00Z" };
+  return { schedules: { series: [] }, topics: { [topic]: { recurring: mark } } } as unknown as Pick<
+    View,
+    "schedules" | "topics"
+  >;
 }
 
 type Move = { label: string; queue: Queue; anchor: Anchor; why: string | null };
@@ -187,6 +200,18 @@ describe("the moves of a topic's priority", () => {
       "有排程，位置由時間決定",
       "有排程，位置由時間決定",
     ]);
+  });
+
+  it("keep a topic another recurring job runs in 暫緩, saying why", () => {
+    const moves = priorityMoves({ ...queues([], [], ["m", "y"]), ...marked("m") }, "m");
+    expect(moves.map((move) => move.why)).toEqual([
+      "已經在最前",
+      null,
+      "由別的週期工作跑，位置由它決定",
+      "由別的週期工作跑，位置由它決定",
+    ]);
+    const other = priorityMoves({ ...queues([], [], ["m", "y"]), ...marked("m") }, "y");
+    expect(other.map((move) => move.why)).toEqual([null, "已經在最後", null, null]);
   });
 
   it("are none for a topic in no queue, such as an archived one", () => {
@@ -234,6 +259,11 @@ function buttons(root: unknown): FakeElement[] {
   return elements(root).filter((element) => element.tagName === "button");
 }
 
+/** ☰ and ✎, without the buttons of an open menu. */
+function toolButtons(root: unknown): FakeElement[] {
+  return buttons(root).filter((element) => element.className === "tool");
+}
+
 function press(root: unknown, words: string): void {
   const button = buttons(root).find((element) => textOf(element).startsWith(words));
   if (button === undefined) throw new Error(`no button ${words}`);
@@ -257,13 +287,17 @@ describe("a card's tools", () => {
   it("are ☰ and ✎ alone while closed, each opening its own panel", () => {
     const { actions, calls } = recorder();
     const tools = cardTools(pageWith([]), VIEW, actions, DECISION, true);
-    expect(tools.panel).toEqual([null, null, null]);
+    expect(tools.panel).toEqual([null, null]);
     const [menu, note] = buttons(tools.buttons);
     expect([textOf(menu as FakeElement), textOf(note as FakeElement)]).toEqual(["☰", "✎"]);
     expect(menu?.getAttribute("aria-label")).toBe("這張卡的選單");
     expect(note?.getAttribute("aria-label")).toBe("寫給 plain");
     expect(menu?.getAttribute("aria-expanded")).toBe("false");
     expect(byClass(tools.buttons, "card-tools")).toHaveLength(1);
+    const anchors = byClass(tools.buttons, "card-menu-at");
+    expect(anchors.map((anchor) => anchor.childNodes.map((child) => textOf(child)))).toEqual([
+      ["☰"],
+    ]);
     menu?.click();
     note?.click();
     expect(calls).toEqual([
@@ -277,8 +311,12 @@ describe("a card's tools", () => {
     const { actions, calls } = recorder();
     const tools = cardTools(pageWith([`menu:${KEY}`]), VIEW, actions, DECISION, true);
     expect(buttons(tools.buttons)[0]?.getAttribute("aria-expanded")).toBe("true");
-    const menu = byClass(tools.panel, "card-menu")[0] as FakeElement;
+    const menu = byClass(tools.buttons, "card-menu")[0] as FakeElement;
     expect(menu.getAttribute("role")).toBe("menu");
+    expect(byClass(tools.panel, "card-menu")).toEqual([]);
+    const anchor = menu.parentNode as FakeElement;
+    expect(anchor.className).toBe("card-menu-at");
+    expect(anchor.childNodes).toEqual([buttons(tools.buttons)[0], menu]);
     press(menu, "需要更多資訊");
     press(menu, "還要做嗎？");
     expect(calls).toEqual([
@@ -295,12 +333,12 @@ describe("a card's tools", () => {
     const key = "決定:billing:home main/task once";
     const first = recorder();
     press(
-      cardTools(pageWith([`menu:${key}`]), VIEW, first.actions, subject, true).panel,
+      cardTools(pageWith([`menu:${key}`]), VIEW, first.actions, subject, true).buttons,
       "需要更多資訊",
     );
     const again = recorder();
     const tools = cardTools(pageWith([`menu:${key}`]), VIEW, again.actions, subject, true);
-    const button = buttons(tools.panel).find((element) => textOf(element).startsWith("需要更多"));
+    const button = buttons(tools.buttons).find((element) => textOf(element).startsWith("需要更多"));
     expect(textOf(button as FakeElement)).toBe("需要更多資訊（剛送出）");
     expect(button?.getAttribute("disabled")).toBe("");
     button?.click();
@@ -308,7 +346,7 @@ describe("a card's tools", () => {
     vi.setSystemTime(9_000_000 + REPEAT_MS);
     const later = recorder();
     press(
-      cardTools(pageWith([`menu:${key}`]), VIEW, later.actions, subject, true).panel,
+      cardTools(pageWith([`menu:${key}`]), VIEW, later.actions, subject, true).buttons,
       "需要更多資訊",
     );
     expect(later.calls[0]?.[0]).toBe("send");
@@ -323,10 +361,10 @@ describe("a card's tools", () => {
       DECISION,
       true,
     );
-    const [menuButton, noteButton] = buttons(tools.buttons) as [FakeElement, FakeElement];
+    const [menuButton, noteButton] = toolButtons(tools.buttons) as [FakeElement, FakeElement];
     keydown(menuButton, "Escape");
     keydown(noteButton, "Escape");
-    keydown(byClass(tools.panel, "card-menu")[0] as FakeElement, "Escape");
+    keydown(byClass(tools.buttons, "card-menu")[0] as FakeElement, "Escape");
     keydown(byClass(tools.panel, "card-note")[0] as FakeElement, "Escape");
     keydown(menuButton, "Enter");
     expect(calls).toEqual([
@@ -344,14 +382,14 @@ describe("a card's tools", () => {
   it("open the priority moves under 改議題優先順序, each sent as the move a drag sends", () => {
     const { actions, calls } = recorder();
     const closed = cardTools(pageWith([`menu:${KEY}`]), VIEW, actions, DECISION, true);
-    expect(buttons(closed.panel).map(textOf)).toEqual([
+    expect(buttons(byClass(closed.buttons, "card-menu")).map(textOf)).toEqual([
       "需要更多資訊",
       "還要做嗎？",
       "改議題優先順序…",
     ]);
-    press(closed.panel, "改議題優先順序");
+    press(closed.buttons, "改議題優先順序");
     const open = cardTools(pageWith([`menu:${KEY}`, `move:${KEY}`]), VIEW, actions, DECISION, true);
-    const moves = buttons(open.panel).slice(3);
+    const moves = buttons(byClass(open.buttons, "card-menu")).slice(3);
     expect(moves.map(textOf)).toEqual([
       "移到最前（已經在最前）",
       "移到最後（已經在最後）",
@@ -359,7 +397,7 @@ describe("a card's tools", () => {
       "移到「暫緩」",
     ]);
     expect(moves.map((move) => move.getAttribute("disabled"))).toEqual(["", "", null, null]);
-    press(open.panel, "移到「一般」");
+    press(open.buttons, "移到「一般」");
     expect(calls).toEqual([
       ["toggle", `move:${KEY}`],
       ["move", "billing", "normal", { last: true }],
@@ -371,7 +409,7 @@ describe("a card's tools", () => {
     const subject = { ...TOPIC_CARD, topic: "old" };
     const key = "議題:old:";
     const tools = cardTools(pageWith([`menu:${key}`]), VIEW, recorder().actions, subject, true);
-    const last = buttons(tools.panel).at(-1) as FakeElement;
+    const last = buttons(byClass(tools.buttons, "card-menu")).at(-1) as FakeElement;
     expect(textOf(last)).toBe("改議題優先順序（議題已封存，沒有優先順序）");
     expect(last.getAttribute("disabled")).toBe("");
     const lost = { ...VIEW, topics: {} } as unknown as View;
@@ -385,7 +423,7 @@ describe("a card's tools", () => {
       },
       true,
     );
-    expect(textOf(buttons(none.panel).at(-1) as FakeElement)).toBe(
+    expect(textOf(buttons(byClass(none.buttons, "card-menu")).at(-1) as FakeElement)).toBe(
       "改議題優先順序（這個議題不在任何佇列裡）",
     );
   });
@@ -396,8 +434,8 @@ describe("a card's tools", () => {
     expect(loose).toEqual({ buttons: null, panel: null });
     const open = pageWith([`menu:${KEY}`, `note:${KEY}`]);
     const answered = cardTools(open, VIEW, actions, DECISION, false);
-    expect(buttons(answered.buttons).map(textOf)).toEqual(["☰"]);
-    expect(byClass(answered.panel, "card-menu")).toHaveLength(1);
+    expect(toolButtons(answered.buttons).map(textOf)).toEqual(["☰"]);
+    expect(byClass(answered.buttons, "card-menu")).toHaveLength(1);
     expect(byClass(answered.panel, "card-note")).toEqual([]);
   });
 
@@ -454,5 +492,61 @@ describe("a card's tools", () => {
       true,
     );
     expect(textOf(byClass(odd.panel, "wr")[0] as FakeElement)).toBe("odd 還要做嗎？");
+  });
+});
+
+/** A box on screen from its edges. */
+function rect(top: number, bottom: number, left: number, right: number): DOMRect {
+  return { top, bottom, left, right } as DOMRect;
+}
+
+describe("where an open card menu goes", () => {
+  const band = { top: 50, bottom: 800 };
+  const menu = { width: 200, height: 120 };
+
+  it("opens below its button when the menu fits under it, even exactly", () => {
+    expect(menuPlace(rect(100, 124, 300, 330), menu, band)).toEqual({ up: false, shift: 0 });
+    expect(menuPlace(rect(600, 680, 300, 330), menu, band).up).toBe(false);
+  });
+
+  it("opens above its button when the menu does not fit under it and there is more room above", () => {
+    expect(menuPlace(rect(600, 681, 300, 330), menu, band).up).toBe(true);
+  });
+
+  it("stays below when it fits on neither side but has more room below, or as much", () => {
+    const short = { top: 50, bottom: 200 };
+    expect(menuPlace(rect(100, 124, 300, 330), menu, short).up).toBe(false);
+    expect(menuPlace(rect(110, 140, 300, 330), menu, short).up).toBe(false);
+    expect(menuPlace(rect(111, 140, 300, 330), menu, short).up).toBe(true);
+  });
+
+  it("moves right just enough to keep 8 px from the window's left edge", () => {
+    expect(menuPlace(rect(100, 124, 100, 208), menu, band).shift).toBe(0);
+    expect(menuPlace(rect(100, 124, 100, 207), menu, band).shift).toBe(1);
+    expect(menuPlace(rect(100, 124, 100, 145), menu, band).shift).toBe(63);
+  });
+});
+
+/** An open menu as placeCardMenus reads and marks it, inside its ☰'s anchor at `at`. */
+function laidOut(at: DOMRect, width: number, height: number) {
+  const marks = new Map<string, string>();
+  return {
+    marks,
+    style: { right: "" },
+    offsetWidth: width,
+    offsetHeight: height,
+    parentElement: { getBoundingClientRect: () => at },
+    setAttribute: (name: string, value: string) => marks.set(name, value),
+  };
+}
+
+describe("placing the open card menus on the page", () => {
+  it("marks each open menu up or down and moves it right to stay on screen", () => {
+    const low = laidOut(rect(700, 724, 600, 630), 200, 120);
+    const left = laidOut(rect(100, 124, 100, 145), 200, 120);
+    const root = { querySelectorAll: (css: string) => (css === ".card-menu" ? [low, left] : []) };
+    placeCardMenus(root as unknown as ParentNode, { top: 50, bottom: 800 });
+    expect([low.marks.get("data-opens"), low.style.right]).toEqual(["up", "0px"]);
+    expect([left.marks.get("data-opens"), left.style.right]).toEqual(["down", "-63px"]);
   });
 });

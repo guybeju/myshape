@@ -14,6 +14,8 @@
 #   myshape.sh goal <topic-id> <one line>
 #   myshape.sh archive <topic-id>
 #   myshape.sh reopen <topic-id> [--queue <queue>]
+#   myshape.sh recurring <topic-id> --run-by <topic-or-schedule-id> [--cadence <one line>]
+#   myshape.sh recurring <topic-id> --clear [--queue <queue>]
 #   myshape.sh summary [--home <secondmate-id>] <task-id> <ready|report|failed|landed> -
 #   myshape.sh retract [--home <secondmate-id>] <task-id> <ready|report|failed|landed> -
 #   myshape.sh which [--home <secondmate-id>] <task-id>
@@ -22,15 +24,17 @@
 #   myshape.sh todo done <task-id>
 #   myshape.sh todo failed <task-id> --reason <one line>
 #   myshape.sh todo obsolete <task-id> --reason <one line>
-#   myshape.sh schedule add <topic-id> --daily|--weekly <days> --at HH:MM [--tz <zone>] [--duration <min>] [--lead <min>] [--rt soft-rt|hard-rt|none]
-#   myshape.sh schedule edit <topic-id> [--daily|--weekly <days>] [--at HH:MM] [--tz <zone>] [--duration <min>] [--lead <min>]
+#   myshape.sh schedule add <topic-id> --daily|--weekly <days> --at HH:MM [--tz <zone>] [--duration <min>] [--lead <min>] [--rt soft-rt|hard-rt|none] [--until YYYY-MM-DD]
+#   myshape.sh schedule edit <topic-id> [--daily|--weekly <days>] [--at HH:MM] [--tz <zone>] [--duration <min>] [--lead <min>] [--until YYYY-MM-DD|none]
 #   myshape.sh schedule pause <topic-id>
 #   myshape.sh schedule resume <topic-id>
 #   myshape.sh schedule skip <topic-id>
 #   myshape.sh schedule rt <topic-id> soft-rt|hard-rt|none
+#   myshape.sh schedule note <topic-id> -
+#   myshape.sh schedule note <topic-id> --clear
 #   myshape.sh schedule delete <topic-id>
 #   myshape.sh schedule take <key> [--note <one line>]
-#   myshape.sh schedule close <key> done|skipped [--note <one line>]
+#   myshape.sh schedule close <key> done|skipped [--note <one line>] [--link <url or path>] [--parts <json>]
 #   myshape.sh schedule tick
 #   myshape.sh open | status | stop | restart | reset-token
 #
@@ -169,7 +173,17 @@
 # and --duration how long an occurrence nobody takes stays open; left out,
 # the captain's settings decide. --rt soft-rt|hard-rt orders the topics that
 # are up at the same time and appears in their notices; it never changes
-# when anything is sent.
+# when anything is sent. --until is the last local date the schedule rings
+# on, in its time zone: today or later, and edit --until none clears it.
+#
+# note keeps what the next agent should know about the schedule's job, read
+# from stdin: free text in as many lines as needed, at most 2000 characters,
+# tabs allowed, trailing white space dropped. It replaces the note before it,
+# and --clear removes it; empty text is refused. The page shows it, list
+# --json carries it, and the coming-up, due and missed notices add it after
+# their own sentence, as it is when the notice is made. Like take and close it
+# is allowed on a locked schedule, and it never counts as a schedule change
+# against the captain's hourly limit.
 #
 # The board's clock checks every 30 seconds while the service runs; tick runs
 # that same check once, now. An occurrence opens at its time less the lead,
@@ -177,6 +191,11 @@
 # due notice (schedule.due); one the aggregator took before its time gets no
 # due notice. Nobody taking it ends it at its time plus the duration; a taken
 # one ends when the aggregator closes it, at the latest at its closes_by.
+# One that ends by time gets a notice, schedule.untaken or
+# schedule.timed_out, unless the captain set it to be only recorded. Once
+# the day of --until has passed and nothing of it is open, the schedule is
+# ended (state ended) with one schedule.ended notice; pause, resume and skip
+# refuse it, and edit --until to a later date or none switches it on again.
 # After the board was not running, an occurrence still inside its window
 # opens as usual and its notice says how late it is; for each schedule whose
 # window passed entirely, the latest missed occurrence gets one missed notice
@@ -192,14 +211,35 @@
 # goes to 暫緩. Archiving the topic pauses its schedule. Delete the schedule
 # to make it an ordinary topic again.
 #
+# recurring marks a topic that another recurring job runs, such as a weekly
+# report a daily job does on Mondays, so the board does not take it for a
+# topic with no work. --run-by names the job by id only: a live topic first
+# (merges followed), else a schedule; anything else, an archived topic, or
+# the topic itself is refused. --cadence is an optional line for people to
+# read. A marked topic stays in 暫緩 like a scheduled one (setting the mark
+# moves it there) and is listed on the page's 排程 tab with who runs it;
+# move refuses taking it out, reopen puts it back there, archiving keeps the
+# mark, and a merge keeps the mark of the topic that stays (the other's moves
+# over when it has none). --clear takes the mark off and puts the topic last
+# in --queue (normal by default; 暫緩 while it has its own schedule), where
+# the ordinary queue rules apply again. list --json shows the mark.
+#
 # The aggregator may change only schedules that are not locked (the
 # captain's are locked by default) and delete only those it made; rt has its
 # own lock. It may make at most the captain's limit of active schedules and
 # of changes an hour, and the occurrences of a schedule it makes or retimes
 # do not ring within the captain's first-ring minutes (60 by default): the
 # reply names the earliest one. take reports that the aggregator took an
-# open occurrence; close reports that it ended, done or skipped. Both are
-# allowed on a locked schedule. The settings, the locks, pausing everything,
+# open occurrence; close reports that it ended, done or skipped. close may
+# also carry the result: --link, one line, a URL or a path (at most 500
+# characters), and --parts, a JSON list of 1 to 20 sub-items (at most 8192
+# bytes), each {"name", "outcome": done|skipped|failed, "note"?, "link"?,
+# "topic"?}, where topic names a live topic the sub-item reports on and the
+# page shows it under that topic too. A malformed one, or an unknown or
+# archived topic, refuses the whole close. The board adds how long the
+# occurrence was open, from its take (or its opening) to its end. Closing an
+# ended occurrence again changes nothing, result included. take and close
+# are allowed on a locked schedule. The settings, the locks, pausing everything,
 # undoing a change and marking a schedule seen are only on the page. These
 # are guard rails against a careless or misled aggregator, not a boundary:
 # the socket does not check who is calling.
@@ -208,9 +248,10 @@
 # <topic-id>, now, the occurrence's state (upcoming, due or taken), its key,
 # and the name, with its rt in brackets. An occurrence past its closes_by has
 # ended, whatever the file still says. list --json keeps one row per topic
-# and adds two fields to each: schedule (null, or its id, rule, tz, state,
-# rt and locked) and occurrence (null, or the open one's key, at, state,
-# closes_by, taken_at and note).
+# and adds three fields to each: schedule (null, or its id, rule, tz, state,
+# rt, locked, until and note), occurrence (null, or the open one's key, at, state,
+# closes_by, taken_at and note) and recurring (null, or the mark as
+# topics.json stores it: run_by with its kind and id, cadence_text, by, at).
 #
 # retract takes the task's latest summary of that kind off the board when it
 # turned out to be wrong; stdin is the reason. The line stays in the file.
@@ -326,12 +367,19 @@ $(tb_hashtag_topics_jq)"'
     def follow($merged; $hops):
       if $hops > 64 or $merged[.] == null then . else $merged[.] | follow($merged; $hops + 1) end;
     def ended($now): (try (.closes_by | fromdateiso8601) catch 0) <= $now;
+    # A note the board would keep (schedule-note.ts storedNote); any other value is none.
+    def note_or_null:
+      if type == "string" and test("[^[:space:]]") and length <= 2000
+        and (explode | all(. == 9 or . == 10 or (. >= 32 and . < 127)
+          or (. > 159 and . < 8234) or (. > 8238 and . < 8294) or . > 8297))
+      then . else null end;
     def rank: {"hard-rt": 0, "soft-rt": 1} [.] // 2;
     $live[0] as $doc
     | ($kept[0] // {}) as $store
     | [ ($store.series // {}) | to_entries[]
         | {id: .key, topic: (.value.topic | follow($doc.merged // {}; 0)), rule: .value.rule,
-           tz: .value.tz, state: .value.state, rt: .value.rt, locked: .value.locked} ] as $series
+           tz: .value.tz, state: .value.state, rt: .value.rt, locked: .value.locked,
+           until: (.value.until // null), note: (.value.note | note_or_null)} ] as $series
     | [ ($store.occurrences // {}) | to_entries[] | select(.value | ended(now) | not)
         | {key: .key, series: .value.series, at: .value.at, state: .value.state,
            closes_by: .value.closes_by, taken_at: (.value.taken_at // null),
@@ -346,12 +394,15 @@ $(tb_hashtag_topics_jq)"'
       [ ("high", "normal", "later") as $queue
         | ($doc.queues[$queue] // []) | to_entries[]
         | {id: .value, status: "confirmed", queue: $queue, position: (.key + 1),
-           name: ($doc.topics[.value].name // "")} ] as $queued
+           name: ($doc.topics[.value].name // ""),
+           recurring: ($doc.topics[.value].recurring // null)} ] as $queued
     | [ $queued[].id ] as $placed
     | [ $doc.topics | to_entries[] | .key as $id | select($placed | index([$id]) | not)
-        | {id: .key, status: "confirmed", queue: null, position: null, name: .value.name} ] as $loose
+        | {id: .key, status: "confirmed", queue: null, position: null, name: .value.name,
+           recurring: (.value.recurring // null)} ] as $loose
     | [ ($gone[0].topics // {}) | to_entries[]
-        | {id: .key, status: "archived", queue: null, position: null, name: .value.name} ] as $archived
+        | {id: .key, status: "archived", queue: null, position: null, name: .value.name,
+           recurring: (.value.recurring // null)} ] as $archived
     | [ ($queued + $loose + $archived)[] | scheduled ] as $all
     | (if $filtered then hashtag_topics($tags[0] // {}; $doc; $hashtag) else null end) as $tagged
     | (if $tagged == null then $all else [ $all[] | select(.id as $id | any($tagged[]; . == $id)) ] end) as $rows
@@ -499,14 +550,14 @@ cmd_todo() {
   esac
 }
 
-SCHEDULE_SUBS="add、edit、pause、resume、skip、rt、delete、take、close、tick"
+SCHEDULE_SUBS="add、edit、pause、resume、skip、rt、note、delete、take、close、tick"
 
 cmd_schedule() {
   local sub=${1:-}
   [ "$#" -gt 0 ] || usage_error "schedule 的用法是 ${SCHEDULE_SUBS} 其中之一"
   shift
   case "$sub" in
-    add | edit | pause | resume | skip | rt | delete | take | close | tick) cmd_service "schedule-$sub" "$@" ;;
+    add | edit | pause | resume | skip | rt | note | delete | take | close | tick) cmd_service "schedule-$sub" "$@" ;;
     *) usage_error "schedule 不認得 ${sub}；可用的是 ${SCHEDULE_SUBS}" ;;
   esac
 }
@@ -619,7 +670,8 @@ main() {
       return 0
       ;;
     open | list | hashtags | todo | schedule | split | create | merge | close-propose | move | rename | \
-      hashtag | goal | archive | reopen | summary | retract | which | find | status | stop | restart | reset-token) ;;
+      hashtag | goal | archive | reopen | recurring | summary | retract | which | find | status | stop | \
+      restart | reset-token) ;;
     *) usage_error "不認得的子命令：$sub" ;;
   esac
   refuse_old_name FM_HOME "${FM_HOME:-}" "${MYSHAPE_HOME:-}" MYSHAPE_HOME "$BOARD_HOME"

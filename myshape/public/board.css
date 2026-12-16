@@ -66,16 +66,19 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .upd.system{color:var(--mute);font-style:italic}
 .wr{font-size:12px;margin-top:4px;padding:4px 6px;background:var(--code);border-radius:4px}
 .wr.bad{background:var(--bad)}
-/* A card's tools (card-menu.ts): ☰ and ✎ at its top right, their panels at its foot. */
+/* A card's tools (card-menu.ts): ☰ and ✎ at its top right. ☰'s menu pops up right under it, or above
+   it when placeCardMenus finds no room below, over the cards around it; ✎'s box is at the card's foot. */
 .card-tools{float:right;display:flex;gap:2px;margin-left:6px}
 .card-tools .tool{padding:0 6px;line-height:1.5;border-color:transparent;background:none;color:var(--mute)}
 .card-tools .tool:hover,.card-tools .tool:focus-visible,.card-tools .tool[aria-expanded="true"]{border-color:var(--line);color:var(--ink)}
 .topic.lifted .card-tools .tool{color:inherit}
-.card-menu{clear:both;display:flex;flex-direction:column;align-items:flex-start;gap:4px;margin-top:6px;padding:6px;border:1px solid var(--line);border-radius:4px;background:var(--card)}
+.card-menu-at{position:relative;display:flex}
+.card-menu{position:absolute;top:100%;right:0;z-index:4;width:max-content;max-width:min(24rem,calc(100vw - 16px));display:flex;flex-direction:column;align-items:flex-start;gap:4px;margin-top:2px;padding:6px;border:1px solid var(--line);border-radius:4px;background:var(--card);color:var(--ink);box-shadow:0 2px 10px var(--shadow);cursor:auto;text-align:left}
+.card-menu[data-opens="up"]{top:auto;bottom:100%;margin:0 0 2px}
 .card-moves{display:flex;flex-wrap:wrap;gap:4px;padding-left:12px}
 .card-note{clear:both}
 .row.tooled{flex-wrap:wrap}
-.row.tooled>.card-menu,.row.tooled>.card-note,.row.tooled>.wr{flex-basis:100%}
+.row.tooled>.card-note,.row.tooled>.wr{flex-basis:100%}
 .note{font-size:12px;color:var(--mute)}
 .banner{padding:10px 16px;background:var(--red);color:var(--on-color)}
 .banner.warn{background:var(--warn);color:var(--ink);border-bottom:1px solid var(--warn-line)}
@@ -130,11 +133,17 @@ table.settings input[type=text]{width:7em}
 .pill.new{background:var(--red);color:var(--on-color);border-color:var(--red)}
 .schedules{background:var(--sched);border-radius:6px;padding:8px;margin-bottom:10px}
 .schedules h3{margin-top:0}
+.series-note{white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4;max-height:10em;overflow:auto;border-left:3px solid var(--line);padding:2px 8px;margin:2px 0 6px}
 .strip{display:flex;gap:4px;flex-wrap:wrap}
 .strip .cell{border:1px solid var(--line);border-radius:4px;padding:4px 6px;font-size:12px;background:var(--card);min-width:7em}
 .strip .cell .t{color:var(--mute)}
 .strip .cell.missed,.strip .cell.untaken,.strip .cell.timed_out{background:var(--warn)}
 .strip .cell.done{background:var(--ok)}
+.strip .cell.alert{border:2px solid var(--red);font-weight:600}
+.strip .cell.has-result{flex-basis:100%}
+.strip .cell .result,.strip .cell .parts{font-weight:400;overflow-wrap:anywhere}
+ul.parts{margin:4px 0 0;padding-left:1.2em}
+ul.parts .part.failed .pill{background:var(--warn);border-color:var(--warn-line)}
 .usage{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:8px;margin-bottom:10px}
 .usage h3{margin-top:4px}
 .usage-group{margin-top:6px}

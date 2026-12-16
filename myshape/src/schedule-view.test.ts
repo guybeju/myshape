@@ -2,11 +2,11 @@
 // order and its closes_by cut, each schedule's card, and the aggregator's
 // recent changes.
 import { describe, expect, it } from "vitest";
-import { nowOrder, openKeys, scheduleView } from "#board/schedule-view.js";
-import { emptySchedules } from "#board/schedules.js";
-import type { Occurrence, ScheduleRecord, ScheduleStore, Series } from "#board/schedules.js";
-import { emptyState } from "#board/topics.js";
-import type { TopicState } from "#board/topics.js";
+import { nowOrder, openKeys, scheduleView } from "./schedule-view.js";
+import { emptySchedules } from "./schedules.js";
+import type { Occurrence, ScheduleRecord, ScheduleStore, Series } from "./schedules.js";
+import { emptyState } from "./topics.js";
+import type { TopicState } from "./topics.js";
 
 const MINUTE = 60_000;
 // Monday 2026-11-30 10:00 in Taipei.
@@ -167,6 +167,30 @@ describe("a schedule's card", () => {
     });
   });
 
+  it("lists no occurrence after its end date, and none once it ended", () => {
+    const store = emptySchedules();
+    store.series["sync"] = series("sync", { rule: "weekly mon,thu 10:00", until: "2026-12-07" });
+    const [card] = scheduleView(store, topics(), [], T + 1).series;
+    expect(card?.until).toBe("2026-12-07");
+    expect(card?.next.map((entry) => entry.local)).toEqual([
+      "12-03（四）10:00",
+      "12-07（一）10:00",
+    ]);
+    store.series["sync"] = series("sync", { state: "ended", until: "2026-11-29" });
+    const [ended] = scheduleView(store, topics(), [], T + 1).series;
+    expect(ended).toMatchObject({ state: "ended", until: "2026-11-29", next: [], rings: false });
+    store.series["sync"] = series("sync");
+    expect(scheduleView(store, topics(), [], T + 1).series[0]?.until).toBeNull();
+  });
+
+  it("carries the note with its line breaks, or null without one", () => {
+    const store = emptySchedules();
+    store.series["sync"] = series("sync", { note: "一\n\t二" });
+    store.series["mail"] = series("mail");
+    const notes = scheduleView(store, topics(), [], T).series.map((card) => [card.id, card.note]);
+    expect(Object.fromEntries(notes)).toEqual({ sync: "一\n\t二", mail: null });
+  });
+
   it("marks the aggregator's unseen schedule 新, and as waiting for 啟用 when the setting says so", () => {
     const store = emptySchedules();
     store.series["mail"] = series("mail", { by: "aggregator", seen: false, locked: false });
@@ -213,6 +237,9 @@ describe("a schedule's card", () => {
         note: null,
         closed_at: T - 3 * 24 * 60 * MINUTE,
         count: null,
+        link: null,
+        duration_s: null,
+        parts: [],
       },
       {
         key: key("sync", T - week),
@@ -223,6 +250,9 @@ describe("a schedule's card", () => {
         note: "會議紀錄已整理",
         closed_at: T - week + 80 * MINUTE,
         count: null,
+        link: null,
+        duration_s: null,
+        parts: [],
       },
       {
         key: key("sync", T - 2 * week),
@@ -233,8 +263,99 @@ describe("a schedule's card", () => {
         note: null,
         closed_at: null,
         count: 3,
+        link: null,
+        duration_s: null,
+        parts: [],
       },
     ]);
+  });
+
+  it("carries each result's link, duration and parts, a part's topic with merges followed", () => {
+    const store = emptySchedules();
+    store.series["sync"] = series("sync");
+    store.recent["sync"] = [
+      {
+        key: key("sync", T),
+        outcome: "done",
+        by: "aggregator",
+        duration_s: 2700,
+        link: "https://example.test/1",
+        parts: [
+          { name: "週報", outcome: "failed", note: "沒資料", link: "r.md", topic: "old-sync" },
+          { name: "整理", outcome: "done" },
+        ],
+      },
+    ];
+    const cell = scheduleView(store, topics(), [], T).series[0]?.strip[0];
+    expect(cell).toMatchObject({
+      link: "https://example.test/1",
+      duration_s: 2700,
+      parts: [
+        { name: "週報", outcome: "failed", note: "沒資料", link: "r.md", topic: "sync" },
+        { name: "整理", outcome: "done", note: null, link: null, topic: null },
+      ],
+    });
+  });
+
+  it("tells an occurrence closed at once (0 seconds) from one with no duration", () => {
+    const store = emptySchedules();
+    store.series["sync"] = series("sync");
+    const done = { outcome: "done" as const, by: "aggregator" as const };
+    store.recent["sync"] = [
+      { key: key("sync", T - 7 * 24 * 60 * MINUTE), ...done },
+      { key: key("sync", T), ...done, duration_s: 0 },
+    ];
+    const strip = scheduleView(store, topics(), [], T).series[0]?.strip;
+    expect(strip?.map((cell) => cell.duration_s)).toEqual([0, null]);
+  });
+});
+
+describe("parts reported under another topic", () => {
+  it("lists them under that topic, newest first, not under the schedule's own", () => {
+    const store = emptySchedules();
+    store.series["sync"] = series("old-sync");
+    store.series["ops"] = series("ops");
+    const day = 24 * 60 * MINUTE;
+    const part = (name: string, topic: string) => ({ name, outcome: "done" as const, topic });
+    store.recent["sync"] = [
+      { key: key("sync", T - day), outcome: "done", by: "aggregator", parts: [part("一", "mail")] },
+      {
+        key: key("sync", T),
+        outcome: "done",
+        by: "aggregator",
+        parts: [part("二", "mail"), part("自己", "sync"), { name: "沒有", outcome: "done" }],
+      },
+    ];
+    store.recent["ops"] = [
+      {
+        key: key("ops", T - 2 * day),
+        outcome: "done",
+        by: "aggregator",
+        parts: [part("三", "mail")],
+      },
+    ];
+    store.recent["gone"] = [
+      { key: key("gone", T), outcome: "done", by: "aggregator", parts: [part("刪掉的", "mail")] },
+    ];
+    const view = scheduleView(store, topics(), [], T);
+    expect(Object.keys(view.parts_by_topic)).toEqual(["mail"]);
+    expect(
+      view.parts_by_topic["mail"]?.map((entry) => [
+        entry.series,
+        entry.topic,
+        entry.local,
+        entry.part.name,
+      ]),
+    ).toEqual([
+      ["sync", "sync", "11-30（一）10:00", "二"],
+      ["sync", "sync", "11-29（日）10:00", "一"],
+      ["ops", "ops", "11-28（六）10:00", "三"],
+    ]);
+    expect(view.parts_by_topic["mail"]?.[0]).toMatchObject({
+      title: "old-sync",
+      key: key("sync", T),
+      outcome: "done",
+    });
   });
 });
 
@@ -249,6 +370,8 @@ describe("the settings and the recent changes", () => {
     expect(view.defaults.lead_min).toBe(15);
     expect(view.ranges.lead_min).toEqual([0, 120]);
     expect(view.missed_modes).toEqual(["notice", "due", "record"]);
+    expect(view.end_notice_modes).toEqual(["notice", "record"]);
+    expect(view.ranges.keep_runs).toEqual([10, 100]);
     expect(view.rt_values).toEqual(["none", "soft-rt", "hard-rt"]);
     expect(view.active).toBe(1);
     expect(view.series.map((entry) => entry.id)).toEqual(["mail", "sync"]);

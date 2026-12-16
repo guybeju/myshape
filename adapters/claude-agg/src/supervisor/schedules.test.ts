@@ -6,7 +6,7 @@
 // occurrence twice nor loses one. The fake board plays take and close against
 // the scratch home's schedules.json, as the board does.
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
@@ -122,10 +122,71 @@ describe("an occurrence at its time", () => {
     await pass(supervisor);
     expect(world.commands.scheduleCalls()).toEqual([
       ["schedule", "take", KEY, "--note", NOTE.take],
-      ["schedule", "close", KEY, "done", "--note", NOTE.ended([`${WORK} done`])],
+      [
+        "schedule",
+        "close",
+        KEY,
+        "done",
+        "--note",
+        NOTE.ended([`${WORK} done`]),
+        "--parts",
+        JSON.stringify([{ name: WORK, outcome: "done" }]),
+      ],
     ]);
     expect(world.schedulesDoc().occurrences[KEY]).toBeUndefined();
+    expect(world.schedulesDoc().recent["weekly"]?.at(-1)).toMatchObject({
+      parts: [{ name: WORK, outcome: "done" }],
+    });
     expect(world.boardWrites().some((args) => args[0] === "close-propose")).toBe(false);
+    supervisor.close();
+  });
+
+  it("hands its planner the schedule's note from the file, as it is at that time", async () => {
+    const world = scheduled();
+    const note = "跑 digest.sh\n看結果";
+    world.writeSchedules({ weekly: { topic: "weekly", note: "舊的" } }, { [KEY]: { at: AT } });
+    const supervisor = await world.start();
+    world.notice("schedule.upcoming", KEY, "weekly");
+    await pass(supervisor);
+    world.writeSchedules(
+      { weekly: { topic: "weekly", note } },
+      { [KEY]: { at: AT, state: "taken" } },
+    );
+    world.nowMs = Date.parse(AT);
+    planOne(world);
+    await pass(supervisor);
+    const prompt = world.query.calls[0]?.prompts[0];
+    expect(prompt).toContain(`"note": ${JSON.stringify(note)}`);
+    expect(prompt).not.toContain("舊的");
+    await supervisor.idle();
+    supervisor.close();
+  });
+
+  it("is closed with the PR its work opened, as its link and on that task's part", async () => {
+    const world = scheduled();
+    world.nowMs = Date.parse(AT);
+    world.writeSchedules({ weekly: { topic: "weekly" } }, { [KEY]: { at: AT, state: "taken" } });
+    const failed = "weekly-at-20261127T0215Z-2";
+    const pr = "https://github.com/o/r/pull/1";
+    const entry = { kind: "ship", title: "做", repo: "app", detail: "x" };
+    const tasks = {
+      [WORK]: { ...entry, state: "done", pr_url: pr },
+      [failed]: { ...entry, state: "failed", pr_url: null },
+    };
+    mkdirSync(join(world.agg, "tags"), { recursive: true, mode: 0o700 });
+    writeFileSync(join(world.agg, "tasks.json"), JSON.stringify({ v: 1, tasks }));
+    for (const id of [WORK, failed])
+      writeFileSync(join(world.agg, "tags", id), "weekly 2026-11-27T02:15:00Z\n");
+    const supervisor = await world.start();
+    await pass(supervisor);
+    expect(world.schedulesDoc().occurrences[KEY]).toBeUndefined();
+    expect(world.schedulesDoc().recent["weekly"]?.at(-1)).toMatchObject({
+      link: pr,
+      parts: [
+        { name: WORK, outcome: "done", link: pr },
+        { name: failed, outcome: "failed" },
+      ],
+    });
     supervisor.close();
   });
 
@@ -287,7 +348,7 @@ describe("a missed occurrence", () => {
 
   it("is made up once when soft-rt, though its topic is in 暫緩", async () => {
     const world = scheduled("soft-rt");
-    world.writeSchedules({ weekly: { topic: "weekly", rt: "soft-rt" } });
+    world.writeSchedules({ weekly: { topic: "weekly", rt: "soft-rt", note: "跑 digest.sh" } });
     world.endOccurrence(KEY);
     planOne(world, "補做");
     world.query.worker.push({ messages: [init("w"), result(workerOutput("report"))] });
@@ -300,6 +361,7 @@ describe("a missed occurrence", () => {
     await supervisor.idle();
     await pass(supervisor);
     expect(Object.keys(world.tasks())).toEqual(["weekly-at-20261126T0215Z-makeup-1"]);
+    expect(world.query.calls[0]?.prompts[0]).toContain('"note": "跑 digest.sh"');
     expect(world.tasks()["weekly-at-20261126T0215Z-makeup-1"]?.state).toBe("done");
     expect(world.inbox().waiting).toEqual([]);
     expect(world.commands.scheduleCalls()).toEqual([]);

@@ -209,7 +209,11 @@ order new work is handed out in (`dispatch-order.ts`), and then:
   It stops a session whose start message is not `default` or names another
   credential source than the settings select, and a worker session whose
   start message does not list that plugin at that path and its worker skill,
-  or lists a load error of it, logging what was missing;
+  or lists a load error of it, logging what was missing. It also stops a
+  worker session whose start message lists a tool its options do not give
+  it (one outside the built-in tools above, plus the two forge tools for a
+  ship worker), naming those tools, or lists no tools at all; fewer tools
+  pass. The planner's tools are not checked;
 - **sandboxes** each worker: its Bash commands run in the SDK's sandbox
   (bubblewrap and socat on Linux; on macOS the system's own sandbox), which
   must start or the session does not (`failIfUnavailable`), with no
@@ -308,17 +312,24 @@ order new work is handed out in (`dispatch-order.ts`), and then:
     sessions running plus the places kept stay under 2. Nothing running is
     stopped;
   - at the occurrence's time (its `at` in the file, since a taken occurrence
-    gets no `schedule.due`) the planner plans from the topic's goal, and its
+    gets no `schedule.due`) the planner plans from the topic's goal and the
+    schedule's note (read from `schedules.json`, given as data), and its
     tasks are dispatched though the topic stays in 暫緩. Nothing starts for an
     occurrence before its time, nor for one whose schedule does not ring
     (paused, all paused, or waiting for the user's enable);
   - once every task of the occurrence has ended it runs `schedule close <key>
-    done --note <line>`; a planner that finds nothing to do closes it the same
-    way. Queued work of an occurrence that ended before it started leaves the
+    done --note <line> --parts <json>`: one part per task, `done` or `failed`,
+    with the PR it opened as the part's link, and `--link <PR URL>` when
+    exactly one of them opened a PR; parts past the board's limits (20, 8192
+    bytes) are left out rather than have the close refused. A planner that
+    finds nothing to do closes it with only the note. Queued work of an occurrence that ended before it started leaves the
     queue;
   - on `schedule.missed`, a `soft-rt` occurrence is made up once (unless the
     notice has expired); a `hard-rt` or `none` one gets a `report` summary
     saying it was missed, filed under the topic;
+  - `schedule.untaken`, `schedule.timed_out` (the board ended an occurrence at
+    its closing time) and `schedule.ended` (a schedule passed its end date)
+    are logged and retired: nothing is made up or started for them;
   - an occurrence's tasks are named after it (`<schedule>-at-<UTC>-<n>`, a
     make-up `<schedule>-at-<UTC>-makeup-<n>`, the missed report's carrier
     `<schedule>-at-<UTC>-missed`, at most 64 characters, with a long schedule

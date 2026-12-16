@@ -8,7 +8,6 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,10 +18,11 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
 import type { CommandRequest, CommandResult, PlainEnv, RunCommand } from "./commands.js";
-import { removeHomes, writeHome } from "./fixtures.test-helper.js";
+import { removeTrees, takeHomes, writeHome } from "./fixtures.test-helper.js";
 import { checkGitIdentity } from "./git-identity.js";
 import { PLUGIN_DIR, PLUGIN_NAME, STATUS_SKILL, WORKER_SKILL } from "./plugin.js";
 import type { QueryFn, QueryOptions, UserMessage } from "./sdk.js";
+import { WORKER_TOOLS } from "./session-options.js";
 import { PLANNER_DIR } from "./supervisor.js";
 
 export const CANARY = "sk-ant-oat01-CANARY-not-a-real-token";
@@ -45,7 +45,10 @@ export const ENV: PlainEnv = {
 /** The plugin as a session that loaded it lists it: this checkout's plugin, links resolved. */
 export const LOADED_PLUGIN = { name: PLUGIN_NAME, path: realpathSync(PLUGIN_DIR) };
 
-/** A start message; it lists the supervisor's plugin and its two skills as loaded. */
+/**
+ * A start message; it lists the supervisor's plugin and its two skills as
+ * loaded, and a worker's built-in tools.
+ */
 export function init(
   session: string,
   mode = "default",
@@ -61,6 +64,7 @@ export function init(
     model,
     plugins: [LOADED_PLUGIN],
     skills: ["update-config", WORKER_SKILL, STATUS_SKILL],
+    tools: [...WORKER_TOOLS],
   };
 }
 
@@ -356,6 +360,16 @@ interface ScheduleDoc {
   save: () => void;
 }
 
+/** The link and parts a `schedule close` carries, as the board stores them. */
+function closeResult(args: readonly string[]): Json {
+  const stored: Json = {};
+  const link = args.indexOf("--link");
+  if (link !== -1) stored["link"] = args[link + 1] ?? "";
+  const parts = args.indexOf("--parts");
+  if (parts !== -1) stored["parts"] = JSON.parse(args[parts + 1] ?? "[]") as unknown;
+  return stored;
+}
+
 /**
  * Plays git (worktree add, remove, list; rev-list), the board's command
  * (status, open, summary, and schedule take and close against the home's
@@ -429,7 +443,10 @@ export class FakeCommands {
     if (existsSync(dirname(file))) appendFileSync(file, `${JSON.stringify(record)}\n`);
   }
 
-  /** `schedule take <key> --note <n>` and `schedule close <key> done|skipped --note <n>`. */
+  /**
+   * `schedule take <key> --note <n>` and `schedule close <key> done|skipped
+   * --note <n> [--link <l>] [--parts <json>]`.
+   */
   private schedule(request: CommandRequest): CommandResult {
     const [, sub, key = "", ...rest] = request.args;
     const path = `${request.env["MYSHAPE_HOME"] ?? ""}/data/myshape/schedules.json`;
@@ -449,7 +466,7 @@ export class FakeCommands {
     };
     const note = rest[rest.indexOf("--note") + 1] ?? "";
     if (sub === "take") return this.take(file, key, note);
-    if (sub === "close") return this.close(file, key, rest[0] ?? "", note);
+    if (sub === "close") return this.close(file, key, rest[0] ?? "", note, closeResult(rest));
     return done(2, "", `unplayed schedule ${String(sub)}`);
   }
 
@@ -469,14 +486,20 @@ export class FakeCommands {
     return done(0, `ok ${key} 已接下\n`);
   }
 
-  private close(file: ScheduleDoc, key: string, outcome: string, note: string): CommandResult {
+  private close(
+    file: ScheduleDoc,
+    key: string,
+    outcome: string,
+    note: string,
+    stored: Json,
+  ): CommandResult {
     if (this.closeStatus !== 0) return done(this.closeStatus, "", "沒有回答");
     const series = key.split(":")[0] ?? "";
     const recent = file.recent[series] ?? [];
     if (recent.some((entry) => entry["key"] === key)) return done(0, `ok ${key} 本來就已結束\n`);
     if (!this.isOpen(file, key)) return done(1, "", `${key} 不是開著的一場。`);
     delete file.occurrences[key];
-    file.recent[series] = [...recent, { key, outcome, by: "aggregator", note }];
+    file.recent[series] = [...recent, { key, outcome, by: "aggregator", note, ...stored }];
     file.save();
     return done(0, `ok ${key} 已結束\n`);
   }
@@ -560,8 +583,12 @@ export function boardHome(queues: Topics, hashtags: Record<string, string[]> = {
 
 const roots: string[] = [];
 
+/** Takes every scratch home and worktree root made so far, for the caller to remove. */
+export function takeScratch(): string[] {
+  return [...takeHomes(), ...roots.splice(0)];
+}
+
 /** Removes every scratch home and worktree root; for `afterAll`. */
 export function removeScratch(): void {
-  removeHomes();
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+  removeTrees(takeScratch());
 }

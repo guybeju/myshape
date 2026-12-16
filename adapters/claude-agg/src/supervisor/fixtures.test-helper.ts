@@ -1,7 +1,7 @@
 // Test helpers: scratch board homes and the seeded generator (mulberry32) the
 // property tests use, so a failing case can be replayed from its seed.
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -24,11 +24,53 @@ export function boardPath(home: string, file: keyof HomeFiles): string {
   return join(home, ...PATHS[file]);
 }
 
+/** Makes `dir` and every folder under it writable again, so what it holds can be removed. */
+function allowRemoval(dir: string): void {
+  chmodSync(dir, 0o700);
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) allowRemoval(join(dir, entry.name));
+  }
+}
+
+/** Removes `path` and all it holds, a folder a failed test left read-only included. */
+function removeTree(path: string): void {
+  try {
+    rmSync(path, { recursive: true, force: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EACCES") throw error;
+    allowRemoval(path);
+    rmSync(path, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Removes every one of `paths` that it can, then throws one error naming each
+ * it could not, so one stuck folder never leaves the rest behind.
+ */
+export function removeTrees(paths: readonly string[]): void {
+  const failures: Error[] = [];
+  for (const path of paths) {
+    try {
+      removeTree(path);
+    } catch (error) {
+      failures.push(new Error(`could not remove ${path}: ${String(error)}`, { cause: error }));
+    }
+  }
+  if (failures.length > 0) {
+    throw new AggregateError(failures, failures.map((failure) => failure.message).join("\n"));
+  }
+}
+
 const homes: string[] = [];
+
+/** Takes the scratch homes `writeHome` made, for the caller to remove. */
+export function takeHomes(): string[] {
+  return homes.splice(0);
+}
 
 /** Removes every scratch home `writeHome` made; for `afterAll`. */
 export function removeHomes(): void {
-  for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
+  removeTrees(takeHomes());
 }
 
 /** A new scratch board home holding the given files; a string is written as is. */

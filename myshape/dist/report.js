@@ -6,7 +6,7 @@ import { parseMachines } from "./machines.js";
 import { parseMetrics } from "./metrics.js";
 export const REPORT_SCHEMA = 1;
 const ON_ANSWER = ["close", "release"];
-export const HOLD_BUCKETS = ["live", "aged", "dated", "blocked"];
+export const HOLD_BUCKETS = ["live", "aged", "dated", "deferred", "blocked"];
 /** How often a further home may be read, and how long one read may take, in seconds. */
 export const READ_EVERY_S = { min: 1, max: 3600 };
 export const READ_TIMEOUT_S = { min: 1, max: 3600 };
@@ -62,6 +62,9 @@ function holdTimeOf(raw, bucket) {
             hold_until: stringField(raw, "hold_until"),
             unreadable: shownValue(raw["hold_bucket"]),
         };
+    // Deferred with no date set: a date sent along with it means nothing.
+    if (bucket === "deferred")
+        return { hold_until: null };
     if (bucket !== "dated")
         return { hold_until: stringField(raw, "hold_until") };
     const until = untilOf(raw["hold_until"]);

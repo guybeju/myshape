@@ -40,6 +40,7 @@ import {
 } from "./harness.test-helper.js";
 import { PLUGIN_DIR, PluginError } from "./plugin.js";
 import { LOCK_NAME, SettingsError } from "./settings.js";
+import { FORGE_TOOLS, WORKER_TOOLS } from "./session-options.js";
 import { identityEnvCommand } from "./git-identity.js";
 import { Supervisor, withForge } from "./supervisor.js";
 import { REPO, World } from "./world.test-helper.js";
@@ -306,6 +307,39 @@ describe("how a worker can end", () => {
     expect(world.query.aborted).toBe(1);
   });
 
+  it("stops a worker whose start lists a tool outside its list, and logs it", async () => {
+    const wide = { ...init("w1"), tools: [...WORKER_TOOLS, "WebFetch"] };
+    const world = await runOne([wide, result(workerOutput("report"))]);
+    const text = "session 開始時有清單以外的工具 WebFetch，已停下。";
+    expect(world.tasks()["build-1"]?.state).toBe("failed");
+    expect(world.commands.summaries).toEqual([{ task: "build-1", kind: "failed", text }]);
+    expect(world.logs).toContain(`task build-1: ${text}`);
+    expect(world.query.aborted).toBe(1);
+  });
+
+  it("lets a ship worker's start list the forge tools", async () => {
+    const ship = { ...init("w1"), tools: [...WORKER_TOOLS, ...FORGE_TOOLS] };
+    const world = await runOne([ship, result(workerOutput("report"))]);
+    expect(world.tasks()["build-1"]?.state).toBe("done");
+    expect(world.query.aborted).toBe(0);
+  });
+
+  it("stops a scout worker whose start lists a forge tool", async () => {
+    const world = new World({ normal: ["build"] });
+    const scout = plan([{ title: "看看", repo: "app", kind: "scout", prompt: "只交報告" }]);
+    world.query.planner.push({ messages: [init("p1", "default"), result(scout)] });
+    const wide = { ...init("w1"), tools: [...WORKER_TOOLS, ...FORGE_TOOLS] };
+    world.query.worker.push({ messages: [wide, result(workerOutput("report"))] });
+    const supervisor = await world.start();
+    supervisor.tick();
+    await supervisor.idle();
+    supervisor.close();
+    const text = `session 開始時有清單以外的工具 ${FORGE_TOOLS.join("、")}，已停下。`;
+    expect(world.tasks()["build-1"]?.state).toBe("failed");
+    expect(world.commands.summaries).toEqual([{ task: "build-1", kind: "failed", text }]);
+    expect(world.query.aborted).toBe(1);
+  });
+
   it("records failed when the output does not match the schema", async () => {
     const world = await runOne([init("w1"), result({ outcome: "ready", summary: "x" })]);
     expect(world.commands.summaries).toEqual([
@@ -557,18 +591,21 @@ describe("a main checkout that sets sandbox settings", () => {
     async (name) => {
       const world = oneTask([init("w1"), result(workerOutput("report"))]);
       const main = join(world.root, "..", `main-${name.replaceAll(/\W/g, "")}`);
-      mkdirSync(join(main, ".claude"), { recursive: true });
-      writeFileSync(join(main, name), JSON.stringify({ sandbox: { excludedCommands: ["git"] } }));
-      world.repoPath = main;
-      const supervisor = await world.start();
-      supervisor.tick();
-      await supervisor.idle();
-      const text = `主 checkout 的 ${name} 設了 sandbox，worker 不啟動。`;
-      expect(world.tasks()["build-1"]).toMatchObject({ state: "failed" });
-      expect(world.commands.summaries).toEqual([{ task: "build-1", kind: "failed", text }]);
-      expect(world.query.calls).toHaveLength(1);
-      supervisor.close();
-      rmSync(main, { recursive: true, force: true });
+      try {
+        mkdirSync(join(main, ".claude"), { recursive: true });
+        writeFileSync(join(main, name), JSON.stringify({ sandbox: { excludedCommands: ["git"] } }));
+        world.repoPath = main;
+        const supervisor = await world.start();
+        supervisor.tick();
+        await supervisor.idle();
+        const text = `主 checkout 的 ${name} 設了 sandbox，worker 不啟動。`;
+        expect(world.tasks()["build-1"]).toMatchObject({ state: "failed" });
+        expect(world.commands.summaries).toEqual([{ task: "build-1", kind: "failed", text }]);
+        expect(world.query.calls).toHaveLength(1);
+        supervisor.close();
+      } finally {
+        rmSync(main, { recursive: true, force: true });
+      }
     },
   );
 });

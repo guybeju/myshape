@@ -24,6 +24,7 @@ import type { HoldEntry, TaskEntry } from "#agg/state-files.js";
 import { askFirst, type AskedWork } from "./ask-first.js";
 import {
   hasSummary,
+  noteOf,
   readBoard,
   readTodos,
   type Board,
@@ -92,9 +93,11 @@ import { checkPlugin, checkPluginPlace } from "./plugin.js";
 import type { QueryFn } from "./sdk.js";
 import { followSession, PromptStream, type SessionReport } from "./session.js";
 import {
+  FORGE_TOOLS,
   plannerOptions,
   projectSandboxProblem,
   SESSION_MODE,
+  WORKER_TOOLS,
   workerOptions,
   type SessionContext,
 } from "./session-options.js";
@@ -209,8 +212,13 @@ interface StatusRules {
   topic: (topic: string) => TopicStatus;
 }
 
-/** Whether a topic (merges followed) has a schedule: a recurring topic is never proposed closed. */
-function hasSchedule(board: Board, topic: string): boolean {
+/**
+ * Whether a topic (merges followed) recurs: it has a schedule, or another
+ * recurring job runs it (its recurring mark). A recurring topic is never
+ * proposed closed.
+ */
+function isRecurring(board: Board, topic: string): boolean {
+  if (board.topics.marked.has(topic)) return true;
   return [...board.schedules.series.values()].some(
     (series) => followMerges(board.topics.merged, series.topic) === topic,
   );
@@ -642,10 +650,16 @@ export class Supervisor {
       .filter((entry) => this.workRef(entry.id, this.current(entry.topic_hint)) !== undefined)
       .map((entry) => entry.id);
     const live = new Set([...this.live.values()].flatMap((entry) => entry.occurrence ?? []));
+    const prs = new Map(
+      [...this.tasks].flatMap(([id, task]) =>
+        task.pr_url == null ? [] : [[id, task.pr_url] as const],
+      ),
+    );
     return scheduleWork({
       schedules: this.schedules,
       nowMs: this.deps.nowMs(),
       tasks,
+      prs,
       queued,
       live,
       planned: this.plannedFor,
@@ -1194,7 +1208,8 @@ export class Supervisor {
       vocabulary: hashtagList(this.boardNow ?? readBoard(this.settings.home)),
     };
     if (purpose !== undefined) {
-      brief.occurrence = { key: purpose.ref.key, at: purpose.at, makeUp: purpose.ref.makeUp };
+      const { key, makeUp } = purpose.ref;
+      brief.occurrence = { key, at: purpose.at, makeUp, ...noteOf(this.schedules, key) };
     }
     if (nudged) brief.nudged = true;
     return brief;
@@ -1481,6 +1496,7 @@ export class Supervisor {
       mode: SESSION_MODE,
       apiKeySource: this.apiKeySource(),
       plugin: this.plugin,
+      tools: workerTools(forge),
       onStart: (init) => {
         task.session_id = init.session_id;
         if (init.model !== undefined) task.model = init.model;
@@ -1594,7 +1610,7 @@ export class Supervisor {
       this.log(`cannot read the board's files: ${(error as Error).message}`);
       return;
     }
-    if (hasSchedule(board, topic)) return;
+    if (isRecurring(board, topic)) return;
     const tags = this.store.readTags();
     const tasks = new Map(
       [...this.tasks].filter(
@@ -1758,6 +1774,15 @@ function readIfThere(path: string): string | undefined {
  */
 export function sessionTmpdir(root: string): string {
   return mkdtempSync(join(realpathSync(root), "cagg-"));
+}
+
+/**
+ * The tools a worker's start message may list: the built-in tools its
+ * session options give it, and the forge tools for a ship (non-null `forge`),
+ * as workerOptions gives its forge server.
+ */
+function workerTools(forge: Forge | null): readonly string[] {
+  return forge === null ? WORKER_TOOLS : [...WORKER_TOOLS, ...FORGE_TOOLS];
 }
 
 /**

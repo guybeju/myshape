@@ -775,13 +775,14 @@ function notifyDelay() {
 }
 /**
  * Hands the aggregator one notice about something that happened on the
- * board; under a fixed id, handing it in again does nothing.
+ * board; under a fixed id, handing it in again does nothing. `line` is what
+ * the board itself shows and records of it.
  */
-function submitNotice(service, notice, topic, fixed) {
-    service.writes.submit({ channel: "auto", home: MAIN_HOME, task: null, topic, text: notice.text, action: notice }, fixed);
+function submitNotice(service, notice, topic, fixed, line = notice.text) {
+    service.writes.submit({ channel: "auto", home: MAIN_HOME, task: null, topic, text: line, action: notice }, fixed);
 }
 function submitScheduleNotice(service, notice) {
-    submitNotice(service, notice.action, notice.topic, notice.fixed);
+    submitNotice(service, notice.action, notice.topic, notice.fixed, notice.line);
 }
 /** Gives up on the not yet handed over notices of occurrences that have ended. */
 function voidEndedNotices(service) {

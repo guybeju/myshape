@@ -1,5 +1,5 @@
 import { h } from "./dom.js";
-import { scheduledTopics } from "./schedules.js";
+import { scheduledTopics, timedTopics } from "./schedules.js";
 import { draftInput, topicName, writePill } from "./fields.js";
 import { BAD_WRITES, QUEUES, QUEUE_LABEL, agentName } from "./state.js";
 /** The most a message holds, in characters (actions.ts MESSAGE_MAX; page scripts cannot load it). */
@@ -71,10 +71,16 @@ export function latestSent(writes, topic, ref, nowMs) {
     const [newest = null] = mine.toSorted((a, b) => b.write.created_at - a.write.created_at);
     return newest;
 }
+/** Why a topic cannot leave 暫緩: its schedule or its recurring mark; null when it can. */
+function staysBecause(view, topic) {
+    if (scheduledTopics(view.schedules).has(topic))
+        return "有排程，位置由時間決定";
+    return timedTopics(view).has(topic) ? "由別的週期工作跑，位置由它決定" : null;
+}
 /**
  * The moves a topic's card offers: first and last in its queue, then the end
- * of each other queue; none when the topic is in no queue. A scheduled topic
- * stays in 暫緩, its place set by its time.
+ * of each other queue; none when the topic is in no queue. A scheduled topic,
+ * or one another recurring job runs, stays in 暫緩, its place set by its time.
  */
 export function priorityMoves(view, topic) {
     const queue = QUEUES.find((name) => view.queues[name].includes(topic));
@@ -82,7 +88,7 @@ export function priorityMoves(view, topic) {
         return [];
     const list = view.queues[queue];
     const [first = topic] = list;
-    const stays = scheduledTopics(view.schedules).has(topic) ? "有排程，位置由時間決定" : null;
+    const stays = staysBecause(view, topic);
     return [
         {
             label: "移到最前",
@@ -215,7 +221,33 @@ export function cardTools(page, view, actions, subject, note) {
     const ref = () => cardRef(mine, topicName(view, topic));
     const tools = { page, view, actions, subject: mine, key, ref };
     return {
-        buttons: h("span", { class: "card-tools" }, toolButton(tools, "menu", "☰", "這張卡的選單"), note ? toolButton(tools, "note", "✎", `寫給 ${agentName()}`) : null),
-        panel: [menu ? menuPanel(tools) : null, noting ? notePanel(tools) : null, sentLine(tools)],
+        buttons: h("span", { class: "card-tools" }, h("span", { class: "card-menu-at" }, toolButton(tools, "menu", "☰", "這張卡的選單"), menu ? menuPanel(tools) : null), note ? toolButton(tools, "note", "✎", `寫給 ${agentName()}`) : null),
+        panel: [noting ? notePanel(tools) : null, sentLine(tools)],
     };
+}
+/** How near the window's left edge a menu may come, in CSS pixels. */
+const EDGE = 8;
+/**
+ * Where a menu of `size` goes from its ☰ at `button`, with `band` the part of
+ * the window the page's fixed bars leave free: below when it fits there, else
+ * on the side with more room; its right edge on the button's unless that
+ * would take its left edge past EDGE from the window's left.
+ */
+export function menuPlace(button, size, band) {
+    const below = band.bottom - button.bottom;
+    const above = button.top - band.top;
+    return {
+        up: below < size.height && above > below,
+        shift: Math.max(0, EDGE - (button.right - size.width)),
+    };
+}
+/** Places each open card menu under `root` by menuPlace; a redraw takes the place away, so call it after each. */
+export function placeCardMenus(root, band) {
+    for (const menu of root.querySelectorAll(".card-menu")) {
+        const anchor = menu.parentElement.getBoundingClientRect();
+        const size = { width: menu.offsetWidth, height: menu.offsetHeight };
+        const place = menuPlace(anchor, size, band);
+        menu.setAttribute("data-opens", place.up ? "up" : "down");
+        menu.style.right = `${-place.shift}px`;
+    }
 }

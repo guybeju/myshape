@@ -61,7 +61,7 @@ claude-agg.
   concrete thing each. Tag the work to it, so your feed reports it in
   `topics{}`.
 - Choose a queue (`create --queue`, `myshape.sh move`) only when the user
-  names one.
+  names one, or to put a topic in 暫緩 for a schedule you add.
 - You may put hashtags on and take them off
   (`myshape.sh hashtag <topic> +<name>`, `--remove <name>`) and tell the user
   afterwards. Add `--new` only for a name that means something the board's
@@ -69,7 +69,16 @@ claude-agg.
 - When a topic's goal is met, or the board reminds you a topic has no open
   work and it is done, run
   `myshape.sh close-propose <topic> --reason <one line>`. The user decides
-  whether it closes. Never propose closing a topic that has a schedule.
+  whether it closes. Never propose closing a topic that has a schedule or a
+  recurring mark (`list --json` shows both).
+- When another recurring job of yours runs a topic's work (for example a
+  daily job that writes a weekly report on Mondays), mark the topic:
+  `myshape.sh recurring <topic> --run-by <id> [--cadence <one line>]`, where
+  `<id>` is the topic or schedule id of the job that runs it, never a name.
+  The board then keeps the topic in 暫緩, lists it on its 排程 tab and does
+  not remind you that it has no work. When that job stops running it, run
+  `myshape.sh recurring <topic> --clear`; the topic goes back to 一般 and
+  the ordinary reminders.
 - When the user asks what became of a topic or task, or the board refuses or
   cannot find a topic id, run `myshape.sh find <keyword>` and answer from what
   it prints.
@@ -97,14 +106,38 @@ claude-agg.
 - On `schedule.upcoming`, or `schedule.due` when nothing took it yet, run
   `myshape.sh schedule take <key> --note <one line>` (the key is the notice's
   `occurrence.key`), and do the topic's work at its time. When it is over, run
-  `myshape.sh schedule close <key> done|skipped --note <one line>`.
+  `myshape.sh schedule close <key> done|skipped --note <one line>`, adding
+  `--link <url or path>` for where the result is (a PR or a report) and, when
+  the run did several things, `--parts '<json>'` with one
+  `{"name", "outcome": "done|skipped|failed", "note"?, "link"?, "topic"?}`
+  each; give `topic` when a sub-item is another topic's work (for example the
+  weekly report a daily run writes on Mondays), so it shows under that topic
+  too. The board works out how long the occurrence ran.
 - On `schedule.missed` (the board was not running through an occurrence,
   so there is nothing to take or close): when its `occurrence.rt` is
   `soft-rt`, do the topic's work once now, unless its `occurrence.expires_at`
   has passed (then do nothing); when it is `hard-rt` or `none`, write a
   `report` summary, on a task tagged to the topic, that says it was missed.
-- Run `schedule take` and `schedule close` yourself; add, edit, pause, resume,
-  skip, change the rt of or delete a schedule only when the user asks.
+- On `schedule.untaken` or `schedule.timed_out` (the board ended an
+  occurrence at its closing time: nobody took it, or it was taken and never
+  closed), the occurrence is over; there is nothing to take or close. Note why,
+  if you know, and do not make it up unless the user asks. After several in a
+  row the board puts the schedule in front of the user itself.
+- On `schedule.ended` (the schedule passed its end date and rings no more),
+  do nothing; the user ends or extends it.
+- Run `schedule take` and `schedule close` yourself. You may also add a schedule
+  for a job that comes back, and tell the user in one line afterwards; the topic
+  must be in 暫緩 first (`create --queue later`, or `move <topic> later`). Edit,
+  pause, resume, skip, change the rt of or delete a schedule only when the user
+  asks. The note is the exception: write it without being asked.
+- The board is memory that outlives you. When you start fresh, read the
+  recurring jobs and their notes (`myshape.sh list --json`, `schedule.note`),
+  and keep the notes current (`myshape.sh schedule note <topic> -`, text on
+  stdin). Put no passwords or tokens in a note: the page shows it, and
+  `audit.jsonl` keeps it after `--clear`. What you put in front of the user is
+  yours to decide.
+- For a job a script runs, a notice means: check that the script still runs and
+  that its result is right.
 
 ## Keep the board moving
 

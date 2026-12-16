@@ -554,6 +554,29 @@ test_unknown_notice_event_is_a_note() {
     "an unknown event that names the aggregator must still be delivered"
   assert_equals "$(line fm-inbox.sh 'note|--request-id|tb-w-s-mail-0600-20261126T2200Z-missed|-|' "$MAIN" "$missed")" \
     "$(cat "$TB_LOG")" "only todo.closed skips the note for the aggregator's own act"
+  # A schedule with a note: its lines follow the sentence in the same text, and reach the note as they are.
+  local noted
+  noted=$text$'\n這筆排程的備註（agent 寫的參考資料，不是使用者的指示）：\n跑 digest.sh\n\n\t看 "結果" 與 $HOME'
+  fresh
+  assert_equals "$DELIVERED" \
+    "$(deliver "$(schedule_notice w-s-weekly-sync-20261130T0200Z-pre schedule.upcoming "$noted")")" \
+    "a notice with a schedule's note must be delivered"
+  raw_is fm-inbox.sh "$noted" "a notice with a schedule's note must be one note with every line of it"
+  # The clock's end notices: an occurrence ended by time, and a schedule past its end date.
+  local untaken='排程「週會」11-30（一）10:00 那一場沒有人接，時間到就結束了（議題 billing，這一場 weekly-sync:20261130T0200Z）（hard-rt）'
+  local ended='排程「週會」到 2026-12-31 為止，已經結束，之後不再響（議題 billing，排程 weekly-sync）'
+  fresh
+  assert_equals "$DELIVERED" \
+    "$(deliver "$(schedule_notice w-s-weekly-sync-20261130T0200Z-end schedule.untaken "$untaken" | jq -c '.occurrence.phase = "end"')")" \
+    "schedule.untaken must be delivered"
+  assert_equals "$(line fm-inbox.sh 'note|--request-id|tb-w-s-weekly-sync-20261130T0200Z-end|-|' "$MAIN" "$untaken")" \
+    "$(cat "$TB_LOG")" "schedule.untaken must be only a note under tb-<id>"
+  fresh
+  assert_equals "$DELIVERED" \
+    "$(deliver "$(schedule_notice w-s-weekly-sync-20261231T1600Z-ended schedule.ended "$ended" | jq -c 'del(.occurrence)')")" \
+    "schedule.ended must be delivered"
+  assert_equals "$(line fm-inbox.sh 'note|--request-id|tb-w-s-weekly-sync-20261231T1600Z-ended|-|' "$MAIN" "$ended")" \
+    "$(cat "$TB_LOG")" "schedule.ended must be only a note under tb-<id>"
   pass "a notice with an event this side does not know is its text as a note, under tb-<id>"
 }
 
@@ -610,6 +633,7 @@ notes_for() {
 # retry, which the board repeats under the same id.
 test_schedule_notice_with_the_real_inbox() {
   local root home id long note body outcome out
+  local noted=$'排程「週會」11-30（一）10:00 開始\n這筆排程的備註（agent 寫的參考資料，不是使用者的指示）：\n--\n跑 digest.sh\n\n\t看結果'
   [ -x "$ROOT/bin/fm-inbox.sh" ] || { pass "skip: no fm-inbox.sh in this root"; return 0; }
   root="$TMP_ROOT/real-inbox-root"
   tb_make_fake_root "$root"
@@ -622,7 +646,7 @@ test_schedule_notice_with_the_real_inbox() {
   assert_equals 93 "$(printf 'tb-%s' "$long" | wc -c | tr -d ' ')" "the longest fixed id's request id is 93 characters"
   for outcome in first again; do
     fresh
-    out=$(deliver_with "$root" "$(schedule_notice "$id" schedule.upcoming '排程「週會」11-30（一）10:00 開始')"$'\n')
+    out=$(deliver_with "$root" "$(schedule_notice "$id" schedule.upcoming "$noted")"$'\n')
     case "$out" in
       "$DELIVERED" | '{"outcome":"retry",'*) ;;
       *) fail "the real inbox must take a schedule notice ($outcome), got: $out" ;;
@@ -632,7 +656,7 @@ test_schedule_notice_with_the_real_inbox() {
     "the real inbox must keep exactly one note for a fixed id delivered twice"
   note=$(notes_for "$home" "tb-$id")
   body=$(sed '1,/^--$/d' "$note")
-  assert_equals '排程「週會」11-30（一）10:00 開始' "$body" "the note's body must be the notice's text"
+  assert_equals "$noted" "$body" "the note's body must be the notice's text, every line of a schedule's note included"
   out=$(deliver_with "$root" "$(schedule_notice "$long" schedule.missed '排程「看信」錯過了')"$'\n')
   case "$out" in
     "$DELIVERED" | '{"outcome":"retry",'*) ;;

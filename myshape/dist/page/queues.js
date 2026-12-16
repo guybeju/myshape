@@ -7,7 +7,7 @@ import { dropHint } from "./drop.js";
 import { isShown } from "./filter.js";
 import { ORDER_LABEL, cardOrder, sortCards } from "./sort.js";
 import { topicChips } from "./tags.js";
-import { listedSeries, scheduledTopics } from "./schedules.js";
+import { listedMarked, listedSeries, timedTopics } from "./schedules.js";
 function lightCounts(agents) {
     return Object.keys(LIGHT_LABEL)
         .map((name) => ({ name, count: agents.filter((agent) => agent.light === name).length }))
@@ -44,19 +44,26 @@ export function topicCard(page, view, actions, id, shown) {
     h("span", { class: "handle", role: "img", "aria-label": "按住拖曳" }, "⠿"), tools.buttons, h("button", { class: "link name", onclick: () => actions.open(id) }, topic.name), subtitle(topic.goal), topicMeta(view, id, topic.close_reason !== null), topicChips(view, id), matchedFields(shown, id), tools.panel);
 }
 /**
- * The topics a queue's lane lists: those the filter shows, without the
- * scheduled ones, which stay in 暫緩 but are listed on the 排程 tab and cannot be dragged.
+ * The topics a queue's lane lists: those the filter shows, without the ones
+ * a schedule or another recurring job runs, which stay in 暫緩 but are
+ * listed on the 排程 tab and cannot be dragged.
  */
 export function queueTopics(view, queue, shown) {
-    const scheduled = scheduledTopics(view.schedules);
-    return view.queues[queue].filter((id) => isShown(shown, id) && !scheduled.has(id));
+    const timed = timedTopics(view);
+    return view.queues[queue].filter((id) => isShown(shown, id) && !timed.has(id));
 }
-/** Under 暫緩's heading: how many scheduled topics the 排程 tab lists instead; nothing for none. */
+/**
+ * Under 暫緩's heading: how many topics the 排程 tab lists instead, scheduled
+ * or run by another recurring job; nothing for none.
+ */
 function scheduledNote(view, actions, shown) {
-    const count = listedSeries(view.schedules, view.topics, shown).length;
+    const scheduled = listedSeries(view.schedules, view.topics, shown).length;
+    const marked = listedMarked(view, shown).length;
+    const count = scheduled + marked;
     if (count === 0)
         return null;
-    return h("p", { class: "note sched-note" }, `另有 ${count} 個有排程的議題，列在`, h("button", { class: "link", onclick: () => actions.setTab("schedules") }, "「排程」分頁"));
+    const which = marked === 0 ? "有排程的" : "有排程或由別的週期工作跑的";
+    return h("p", { class: "note sched-note" }, `另有 ${count} 個${which}議題，列在`, h("button", { class: "link", onclick: () => actions.setTab("schedules") }, "「排程」分頁"));
 }
 /**
  * A queue's box, its cards in `order`. `data-filtered` says whether a filter

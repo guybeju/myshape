@@ -3,6 +3,8 @@
 // pausing everything, undoing a change and marking the aggregator's changes
 // seen are the captain's own presses and run only from the page.
 import { stringField } from "./files.js";
+import { requestedNote } from "./schedule-note.js";
+import { closeResultOf } from "./schedule-result.js";
 import { parseClock, parseDays } from "./schedule-time.js";
 import * as schedules from "./schedules.js";
 /** What a schedule operation knows besides the store. */
@@ -52,22 +54,34 @@ function minutes(raw, flag) {
         ? value
         : { problem: `${flag} 要是整數（分鐘）` };
 }
+/**
+ * The end date a request names: a date (schedules.ts checks it), none or
+ * null to clear it, undefined when it names none.
+ */
+function untilOf(raw) {
+    if (raw === undefined)
+        return undefined;
+    if (raw === null || raw === "none")
+        return null;
+    return typeof raw === "string" ? raw : { problem: "--until 要是 YYYY-MM-DD，或 none 清除" };
+}
 /** The parts of `schedule add` and `schedule edit` that may be left out, or why one is malformed. */
 function options(args) {
     const days = daysOf(args);
     const at = clockOf(args);
     const duration = minutes(args["duration"], "--duration");
     const lead = minutes(args["lead"], "--lead");
+    const until = untilOf(args["until"]);
     const zone = args["tz"];
     const rt = args["rt"];
-    for (const part of [days, at, duration, lead])
+    for (const part of [days, at, duration, lead, until])
         if (isProblem(part))
             return part;
     if (zone !== undefined && typeof zone !== "string")
         return { problem: "--tz 要是時區名稱" };
     if (rt !== undefined && !isRt(rt))
         return { problem: "--rt 只能是 soft-rt、hard-rt、none" };
-    const given = { days, at, duration, lead, tz: zone, rt };
+    const given = { days, at, duration, lead, tz: zone, rt, until };
     return Object.fromEntries(Object.entries(given).filter(([, value]) => value !== undefined));
 }
 /** What `schedule add` or `schedule edit` asks for, or why it is malformed. */
@@ -152,6 +166,16 @@ export const scheduleOperations = {
         commitFile: "schedules",
         run: onTopic((ctx, env, topic) => schedules.deleteSchedule(ctx.schedules, env, topic)),
     },
+    "schedule-note": {
+        channel: "socket",
+        commitFile: "schedules",
+        run: (ctx, args) => {
+            const asked = requestedNote(args);
+            if ("problem" in asked)
+                return usage(asked.problem);
+            return onTopic((inner, env, topic) => schedules.setNote(inner.schedules, env, topic, asked.note))(ctx, args);
+        },
+    },
     "schedule-take": {
         channel: "socket",
         commitFile: "schedules",
@@ -164,7 +188,10 @@ export const scheduleOperations = {
             const outcome = args["outcome"];
             if (!isOutcome(outcome))
                 return usage("結束要寫 done 或 skipped。");
-            return onOccurrence((inner, env, key, note) => schedules.closeOccurrence(inner.schedules, env, key, outcome, note))(ctx, args);
+            const result = closeResultOf(args, ctx.topics);
+            if ("problem" in result)
+                return { ok: false, code: result.code, line: result.problem };
+            return onOccurrence((inner, env, key, note) => schedules.closeOccurrence(inner.schedules, env, key, outcome, note, result))(ctx, args);
         },
     },
     "schedule-settings": {

@@ -13,7 +13,7 @@ import type {
 } from "./report.js";
 import { orNull } from "./files.js";
 import { QUEUES, resolveTopicId } from "./topics.js";
-import type { Queue, TopicState } from "./topics.js";
+import type { Queue, RecurringMark, RunnerKind, TopicState } from "./topics.js";
 import { itemTopic } from "./todos.js";
 import type { ItemState, TodoStep, TodoStore } from "./todos.js";
 import { emptyLifecycle, evaluate } from "./lifecycle.js";
@@ -249,6 +249,16 @@ export interface TopicView {
   archived_at: string | null;
   /** When the board created the topic (topics.json); "" when the file has no readable time. */
   created_at: string;
+  /** Who runs it when another recurring job does (contracts 3.1); null for none. */
+  recurring: RecurringView | null;
+}
+
+/** A topic's recurring mark as the page shows it: its runner, a topic's with merges followed. */
+export interface RecurringView {
+  kind: RunnerKind;
+  id: string;
+  cadence_text: string | null;
+  at: string;
 }
 
 /**
@@ -395,6 +405,8 @@ function deferredReason(hold: ReportHold): string | null {
       return "已放超過 14 天";
     case "dated":
       return datedReason(hold);
+    case "deferred":
+      return "沒有定日期";
     case "blocked":
       return `等 ${hold.unresolved_blocker_ids.join("、")} 完成`;
     case "unknown":
@@ -966,6 +978,20 @@ function heldTopic(view: BoardView, id: string): string | null {
   return Object.hasOwn(view.topics, id) ? id : null;
 }
 
+function recurringView(
+  topics: Frozen<TopicState>,
+  mark: Frozen<RecurringMark> | undefined,
+): RecurringView | null {
+  if (mark === undefined) return null;
+  const { kind, id } = mark.run_by;
+  return {
+    kind,
+    id: kind === "topic" ? resolveTopicId(topics.doc, id) : id,
+    cadence_text: mark.cadence_text === undefined ? null : mark.cadence_text,
+    at: mark.at,
+  };
+}
+
 function topicViews(topics: Frozen<TopicState>): Record<string, TopicView> {
   const views: Record<string, TopicView> = {};
   for (const [id, topic] of Object.entries(topics.doc.topics)) {
@@ -979,6 +1005,7 @@ function topicViews(topics: Frozen<TopicState>): Record<string, TopicView> {
       kept_until: null,
       archived_at: null,
       created_at: topic.created_at,
+      recurring: recurringView(topics, topic.recurring),
     };
   }
   for (const [id, topic] of Object.entries(topics.archive.topics)) {
@@ -992,6 +1019,7 @@ function topicViews(topics: Frozen<TopicState>): Record<string, TopicView> {
       kept_until: null,
       archived_at: topic.archived_at,
       created_at: topic.created_at,
+      recurring: recurringView(topics, topic.recurring),
     };
   }
   return views;

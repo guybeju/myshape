@@ -68,6 +68,7 @@ export const LIFECYCLE = {
   D8: timed("D8"),
   D9: timed("D9"),
   D10: board,
+  D11: captain,
   // queued items (read)
   Q1: timed("Q1"),
   Q2: captain,
@@ -106,6 +107,7 @@ export const LIFECYCLE = {
   S4: captain,
   S5: captain,
   S6: timed("S6"),
+  S7: end,
   // 沒人接 cards (stored)
   N1: { owner: "aggregator", deadline: "members" },
   N2: captain,
@@ -208,7 +210,7 @@ export interface ScheduleLine {
   id: string;
   topic: string;
   title: string;
-  state: "on" | "paused";
+  state: "on" | "paused" | "ended";
   /** Whether its last pause, by its records, was the aggregator's. */
   pausedByAggregator: boolean;
   waitsEnable: boolean;
@@ -366,6 +368,7 @@ const HOLD_RULES: Rules<HoldFacts> = [
   ["D9", ({ hold }) => hold.unreadable !== null],
   ["D4", ({ hold, visible }) => hold.bucket === "blocked" && visible()],
   ["D5", ({ hold }) => hold.bucket === "blocked"],
+  ["D11", ({ hold }) => hold.bucket === "deferred"],
   ["D3", ({ hold }) => !hold.live],
 ];
 
@@ -533,6 +536,7 @@ function todoCards(view: BoardView): Card[] {
 
 /** A schedule's state, first match wins (spec/lifecycle.markdown, 排程). */
 function scheduleState(context: LifecycleContext, line: ScheduleLine): CardState {
+  if (line.state === "ended") return "S7";
   if (context.allPaused) return "S5";
   if (line.waitsEnable) return "S4";
   if (line.state === "paused") return line.pausedByAggregator ? "S3" : "S2";
@@ -585,7 +589,10 @@ const TOPIC_RULES: Rules<TopicFacts> = [
   ["T8", ({ topic }) => topic === undefined || topic.status === "archived"],
   ["T10", ({ topic }) => topic?.queue === null],
   ["T3", ({ topic }) => topic?.close_reason !== null],
-  ["T7", ({ topic, scheduled }) => topic?.queue === "later" && scheduled],
+  [
+    "T7",
+    ({ topic, scheduled }) => topic?.queue === "later" && (scheduled || topic.recurring !== null),
+  ],
   ["T6", ({ topic }) => topic?.queue === "later"],
   ["T4", ({ kept }) => kept],
   ["T1", ({ busy }) => busy],
@@ -600,7 +607,7 @@ function topicState(
 ): CardState {
   const facts: TopicFacts = {
     topic: view.topics[id],
-    scheduled: context.schedules.some((line) => line.topic === id),
+    scheduled: context.schedules.some((line) => line.topic === id && line.state !== "ended"),
     kept:
       Object.hasOwn(context.store.kept, id) &&
       Date.parse(context.store.kept[id] as string) > context.nowMs,

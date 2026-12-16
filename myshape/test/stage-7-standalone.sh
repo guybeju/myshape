@@ -428,6 +428,48 @@ test_a_connected_aggregators_failures_show() {
   pass "with an aggregator connected, failures and spent retries still show"
 }
 
+# A notice that waits, then expires unsent: what the page lists as waiting and
+# the record the expiry leaves hold the notice's sentence, never the schedule's
+# note, which only the aggregator gets.
+test_a_note_stays_out_of_the_boards_own_lines() {
+  local home file times hm compact made key pre expired
+  home=$(sa_home noted)
+  sa "$home" open >/dev/null || fail "open failed"
+  sa "$home" create "Noted" --goal "g" --id noted --queue later >/dev/null
+  sa "$home" schedule add noted --daily --at 00:00 --tz UTC --lead 15 --duration 30 >/dev/null
+  printf '跑 digest.sh\n看結果\n' | sa "$home" schedule note noted - >/dev/null || fail "schedule note failed"
+  sa "$home" stop >/dev/null
+  # Up in about twelve minutes, inside its lead: no command makes one ring this soon.
+  times=$(node -e '
+    const m = 60000, at = (Math.floor(Date.now() / m) + 12) * m;
+    const iso = (t) => new Date(t).toISOString().replace(/\.\d{3}Z$/, "Z");
+    console.log(iso(at).slice(11, 16), iso(at).replace(/[-:]/g, "").slice(0, 13) + "Z", iso(at - 60 * m));') ||
+    fail "node could not compute the times"
+  read -r hm compact made <<< "$times"
+  file=$home/data/myshape/schedules.json
+  jq --arg rule "daily $hm" --arg made "$made" '.series.noted += {rule: $rule, created_at: $made}
+    | del(.series.noted.checked_through)' "$file" > "$TMP_ROOT/noted.json" || fail "could not write the schedule"
+  cp "$TMP_ROOT/noted.json" "$file"
+  sa "$home" open >/dev/null || fail "open failed"
+  sa "$home" schedule tick >/dev/null || fail "schedule tick failed"
+  key=noted:$compact
+  pre=w-s-noted-$compact-pre
+  assert_equals "waiting|true|false" \
+    "$(api_state "$home" --arg id "$pre" '.writes[] | select(.id == $id)
+      | "\(.state)|\(.text | startswith("排程「Noted」"))|\(tojson | contains("digest"))"')" \
+    "the page must list the waiting notice by its sentence, without the note"
+  assert_equals $'跑 digest.sh\n看結果' "$(api_state "$home" '.schedules.series[] | select(.id == "noted") | .note')" \
+    "the page's data must carry the note on the schedule"
+  sa "$home" schedule close "$key" skipped >/dev/null || fail "schedule close failed"
+  sa "$home" schedule tick >/dev/null || fail "schedule tick failed"
+  expired=$(jq -r 'select(.kind == "writes.expired") | "\(.topic)|\(.text)"' "$home/data/myshape/events.jsonl")
+  assert_contains "$expired" "noted|沒送：這一場已經結束" "the expired notice must leave a record"
+  assert_contains "$expired" "排程「Noted」" "the record must hold the notice's sentence"
+  if grep -q digest "$home/data/myshape/events.jsonl"; then fail "no record may quote the note"; fi
+  sa "$home" stop >/dev/null
+  pass "a notice's note is in no waiting line on the page and in no record of its expiry"
+}
+
 test_status_and_stop() {
   local out port
   out=$(t status)
@@ -532,5 +574,6 @@ fm_test_run test_the_environment_is_hardened test_help_needs_nothing test_the_to
   test_open_and_the_running_service test_the_agents_topic_commands test_summaries_with_nothing_connected \
   test_the_http_side test_old_forms test_page_actions_complete_with_nothing_connected \
   test_nothing_fails_with_nothing_connected test_waiting_survives_a_crash \
-  test_an_aggregator_receives_the_waiting_writes test_a_connected_aggregators_failures_show test_status_and_stop \
+  test_an_aggregator_receives_the_waiting_writes test_a_connected_aggregators_failures_show \
+  test_a_note_stays_out_of_the_boards_own_lines test_status_and_stop \
   test_only_the_boards_files test_lifecycle test_nothing_is_left

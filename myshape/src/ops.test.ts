@@ -65,6 +65,7 @@ const FIXTURES = {
   archive: { args: { id: "a" }, fromPage: true },
   keep: { args: { id: "b" }, fromPage: true },
   reopen: { args: { id: "z" }, fromPage: false },
+  recurring: { args: { id: "b", "run-by": "a", cadence: "每週一" }, fromPage: false },
   "todo-add": {
     args: { id: "fresh", title: "登入", topic: "a", action: "登入 VPN", commands: [] },
     fromPage: false,
@@ -106,6 +107,7 @@ const FIXTURES = {
   "schedule-skip": { args: { topic: "d" }, fromPage: false },
   "schedule-rt": { args: { topic: "d", rt: "hard-rt" }, fromPage: false },
   "schedule-delete": { args: { topic: "g" }, fromPage: false },
+  "schedule-note": { args: { topic: "d", text: "跑 digest.sh\n看結果" }, fromPage: false },
   "schedule-take": { args: { key: "d:20261121T0010Z", note: "有空位再開" }, fromPage: false },
   "schedule-close": { args: { key: "d:20261121T0010Z", outcome: "done" }, fromPage: false },
   "schedule-settings": { args: { lead_min: 20 }, fromPage: true },
@@ -455,6 +457,204 @@ describe("every operation in the table", () => {
   });
 });
 
+describe("the recurring mark", () => {
+  function apply(board: StoredBoard, op: string, args: Record<string, unknown>, fromPage = false) {
+    return applyOperation(target, board, { op, args, fromPage }, WHO);
+  }
+
+  function mark(
+    board: StoredBoard,
+    id: string,
+    runBy: string,
+    extra: Record<string, unknown> = {},
+  ) {
+    return apply(board, "recurring", { id, "run-by": runBy, ...extra });
+  }
+
+  it("is set by the aggregator naming a live topic, merges followed, and saved with its records", () => {
+    const board = readBoard(paths).board;
+    const merged = apply(board, "merge", { from: "c", into: "e" }).board;
+    const result = mark(merged, "a", "c", { cadence: "每週一" });
+    expect(result.response).toEqual({
+      ok: true,
+      line: "ok a 已標記：由議題「E」跑（每週一），放進「暫緩」",
+    });
+    expect(result.committed).toBe("topics");
+    expect(result.dispatchable).toEqual([]);
+    const saved = readBoard(paths).board.topics.doc;
+    expect(saved.topics["a"]?.recurring).toEqual({
+      run_by: { kind: "topic", id: "e" },
+      cadence_text: "每週一",
+      by: "aggregator",
+      at: NOW,
+    });
+    expect(saved.queues.high).toEqual([]);
+    expect(saved.queues.later.at(-1)).toBe("a");
+    expect(journalLines().map((line) => [line.kind, line.by])).toContainEqual([
+      "topic.recurring_set",
+      "aggregator",
+    ]);
+  });
+
+  it("names a schedule when no live topic has the id", () => {
+    const board = readBoard(paths).board;
+    const archived = apply(board, "archive", { id: "f" }).board;
+    const result = mark(archived, "b", "f");
+    expect(result.response.line).toBe("ok b 已標記：由排程「F」跑，放進「暫緩」");
+    expect(result.board.topics.doc.topics["b"]?.recurring?.run_by).toEqual({
+      kind: "schedule",
+      id: "f",
+    });
+  });
+
+  it("refuses a runner that is unknown, archived, or the topic itself", () => {
+    const board = readBoard(paths).board;
+    expect(mark(board, "b", "nope").response).toEqual({
+      ok: false,
+      code: "refused",
+      line: "沒有 nope 這個議題或排程；--run-by 要是議題或排程的 id（myshape.sh list 看有哪些）。",
+    });
+    expect(mark(board, "b", "z").response).toMatchObject({
+      code: "refused",
+      line: "議題 z 已封存；--run-by 要是沒封存的議題或排程的 id。",
+    });
+    const self = "議題不能由它自己跑：--run-by 要是另一個議題或另一個議題的排程。";
+    expect(mark(board, "b", "b").response).toMatchObject({ code: "refused", line: self });
+    const archived = apply(board, "archive", { id: "d" }).board;
+    expect(mark(archived, "d", "a").response).toMatchObject({
+      line: "議題 d 已封存，要先 reopen。",
+    });
+    const merged = apply(board, "merge", { from: "c", into: "e" }).board;
+    expect(mark(merged, "e", "c").response).toMatchObject({ line: self });
+    expect(mark(board, "f", "f").response).toMatchObject({ line: self });
+    const scheduleOnly = apply(board, "archive", { id: "f" }).board;
+    const onItself = apply(scheduleOnly, "merge", { from: "c", into: "a" }).board;
+    expect(mark(onItself, "a", "c").response).toMatchObject({ line: self });
+  });
+
+  it("says how to use it when the arguments are wrong, and changes nothing", () => {
+    const board = readBoard(paths).board;
+    for (const args of [
+      { id: "b" },
+      { "run-by": "a" },
+      { id: "b", "run-by": 3 },
+      { id: "b", "run-by": "a", cadence: 3 },
+      { id: "b", "run-by": "a", queue: "high" },
+      { id: "b", clear: true, "run-by": "a" },
+      { id: "b", clear: true, cadence: "x" },
+      { id: "b", clear: true, queue: "top" },
+    ]) {
+      const result = apply(board, "recurring", args);
+      expect(result.response).toMatchObject({ ok: false, code: "usage" });
+      expect(result.response.line).toContain("recurring <議題 id> --run-by");
+      expect(result.committed).toBeNull();
+    }
+    expect(apply(board, "recurring", { id: "b", "run-by": "a" }, true).response).toMatchObject({
+      ok: false,
+      code: "refused",
+    });
+    expect(journalLines()).toEqual([]);
+  });
+
+  it("keeps a marked topic in 暫緩 against a move, until the mark is cleared", () => {
+    const marked = mark(readBoard(paths).board, "b", "a").board;
+    expect(apply(marked, "move", { id: "b", queue: "high" }, true).response).toEqual({
+      ok: false,
+      code: "refused",
+      line: "這個議題由別的週期工作跑，位置由它決定；要移出「暫緩」，先清掉標記。",
+    });
+    const within = apply(marked, "move", { id: "b", queue: "later", first: true });
+    expect(within.board.topics.doc.queues.later[0]).toBe("b");
+    const cleared = apply(marked, "recurring", { id: "b", clear: true });
+    expect(cleared.response.line).toBe("ok b 已清掉週期標記，放在「一般」");
+    expect(cleared.board.topics.doc.queues.normal).toEqual(["b"]);
+    expect(cleared.dispatchable).toEqual(["b"]);
+    expect(apply(cleared.board, "move", { id: "b", queue: "high" }).response).toMatchObject({
+      ok: true,
+    });
+    const high = apply(marked, "recurring", { id: "b", clear: true, queue: "high" });
+    expect(high.board.topics.doc.queues.high).toEqual(["a", "b"]);
+  });
+
+  it("leaves a topic with its own schedule in 暫緩 when the mark is cleared", () => {
+    const marked = mark(readBoard(paths).board, "d", "a").board;
+    const cleared = apply(marked, "recurring", { id: "d", clear: true, queue: "high" });
+    expect(cleared.response.line).toBe("ok d 已清掉週期標記，放在「暫緩」");
+    expect(cleared.board.topics.doc.queues.later).toContain("d");
+    expect(cleared.dispatchable).toEqual([]);
+  });
+
+  it("brings a marked topic back to 暫緩 when it is reopened", () => {
+    const marked = mark(readBoard(paths).board, "b", "a").board;
+    const archived = apply(marked, "archive", { id: "b" }).board;
+    const reopened = apply(archived, "reopen", { id: "b", queue: "high" });
+    expect(reopened.response.line).toBe(
+      "ok b 已重開，放進「暫緩」（由別的週期工作跑，這種議題放在「暫緩」）",
+    );
+    expect(reopened.board.topics.doc.queues.later).toContain("b");
+    expect(reopened.dispatchable).toEqual([]);
+    const plain = apply(apply(readBoard(paths).board, "archive", { id: "c" }).board, "reopen", {
+      id: "c",
+      queue: "high",
+    });
+    expect(plain.board.topics.doc.queues.high).toContain("c");
+  });
+
+  it("refuses a merge that would leave the kept mark naming the topic that stays", () => {
+    const board = readBoard(paths).board;
+    const refusal = "會由它自己跑；先清掉週期標記（recurring --clear）再合併。";
+    const runnerIn = mark(board, "c", "e").board;
+    expect(apply(runnerIn, "merge", { from: "e", into: "c" }).response).toMatchObject({
+      code: "refused",
+      line: `合併之後「C」${refusal}`,
+    });
+    expect(apply(runnerIn, "merge", { from: "c", into: "e" }).response).toMatchObject({
+      code: "refused",
+      line: `合併之後「E」${refusal}`,
+    });
+    const bySchedule = mark(board, "c", "d").board;
+    expect(apply(bySchedule, "merge", { from: "c", into: "d" }).response).toMatchObject({
+      line: `合併之後「D」${refusal}`,
+    });
+    const elsewhere = apply(runnerIn, "merge", { from: "c", into: "a" });
+    expect(elsewhere.response.line).toContain("ok c 已併入 a，週期標記跟著過來，議題放在「暫緩」");
+    expect(elsewhere.board.topics.doc.topics["a"]?.recurring?.run_by.id).toBe("e");
+    expect(apply(runnerIn, "merge", { from: "c", into: "c" }).response).toMatchObject({
+      line: "不能把議題併進它自己。",
+    });
+    expect(apply(runnerIn, "merge", { from: "c", into: "nope" }).response.line).toContain(
+      "沒有 nope 這個議題",
+    );
+  });
+
+  it("stops at a runner schedule that is gone when checking a merge", () => {
+    const board = readBoard(paths).board;
+    const archived = apply(board, "archive", { id: "f" }).board;
+    const bySchedule = mark(archived, "c", "f").board;
+    const deleted = apply(bySchedule, "schedule-delete", { topic: "f" });
+    expect(deleted.response).toMatchObject({ ok: true });
+    expect(deleted.board.schedules.series["f"]).toBeUndefined();
+    const merged = apply(deleted.board, "merge", { from: "e", into: "c" });
+    expect(merged.response).toMatchObject({ ok: true });
+    expect(merged.board.topics.doc.topics["c"]?.recurring?.run_by).toEqual({
+      kind: "schedule",
+      id: "f",
+    });
+  });
+
+  it("refuses an id no topic has in move, reopen and merge, looking for no mark on it", () => {
+    const board = readBoard(paths).board;
+    const NO_TOPIC = {
+      ok: false,
+      code: "refused",
+      line: "沒有 nosuch 這個議題。用 list --all 看有哪些。",
+    };
+    expect(apply(board, "move", { id: "nosuch", queue: "high" }).response).toEqual(NO_TOPIC);
+    expect(apply(board, "reopen", { id: "nosuch" }).response).toEqual(NO_TOPIC);
+    expect(apply(board, "merge", { from: "nosuch", into: "b" }).response).toEqual(NO_TOPIC);
+  });
+});
+
 describe("the queue rules of scheduled topics", () => {
   function apply(board: StoredBoard, op: string, args: Record<string, unknown>, fromPage = false) {
     return applyOperation(target, board, { op, args, fromPage }, WHO);
@@ -496,6 +696,37 @@ describe("the queue rules of scheduled topics", () => {
     expect(apply(merged.board, "schedule-pause", { topic: "a" }).response).toMatchObject({
       ok: true,
       line: "ok a 排程已暫停",
+    });
+  });
+
+  it("a note follows the schedule through a merge, and the reply names the topic it is on", () => {
+    const { args } = FIXTURES["schedule-note"];
+    const noted = apply(readBoard(paths).board, "schedule-note", args);
+    expect(noted.response).toEqual({ ok: true, line: "ok d 排程的備註已寫好" });
+    expect(noted.records).toMatchObject([{ kind: "schedule.noted", topic: "d", by: "aggregator" }]);
+    expect(JSON.stringify(noted.records)).not.toContain("digest");
+    const merged = apply(noted.board, "merge", { from: "d", into: "a" });
+    expect(merged.board.schedules.series["d"]?.note).toBe("跑 digest.sh\n看結果");
+    const cleared = apply(merged.board, "schedule-note", { topic: "a", clear: true });
+    expect(cleared.response).toEqual({ ok: true, line: "ok a 排程的備註已清掉" });
+    expect(readBoard(paths).board.schedules.series["d"]?.note).toBeUndefined();
+  });
+
+  it("a note needs a topic and a text or clear, and is not the page's to change", () => {
+    const board = readBoard(paths).board;
+    const line = (args: Record<string, unknown>, fromPage = false) =>
+      apply(board, "schedule-note", args, fromPage).response;
+    expect(line({ text: "x" })).toEqual({ ok: false, code: "usage", line: "需要議題 id。" });
+    expect(line({ topic: "d" })).toMatchObject({ ok: false, code: "usage" });
+    expect(line({ topic: "d", text: " " })).toEqual({
+      ok: false,
+      code: "usage",
+      line: "備註是空的；要清掉備註，用 schedule note <議題 id> --clear。",
+    });
+    expect(line({ topic: "d", text: "x" }, true)).toEqual({
+      ok: false,
+      code: "refused",
+      line: "schedule-note 只能從指令送。",
     });
   });
 
@@ -580,13 +811,16 @@ describe("closing an occurrence on the page", () => {
   it("tells the aggregator with a fixed sentence once its notices went out", () => {
     const applied = close(withNotices(readBoard(paths).board), true);
     expect(applied.response).toMatchObject({ ok: true });
+    const line =
+      "排程「D」11-21（六）08:10 那一場，使用者在看板上跳過了，不用準備了（議題 d，這一場 d:20261121T0010Z）";
     expect(applied.scheduleNotices).toEqual([
       {
         topic: "d",
+        line,
         action: {
           kind: "notice",
           event: "schedule.closed",
-          text: "排程「D」11-21（六）08:10 那一場，使用者在看板上跳過了，不用準備了（議題 d，這一場 d:20261121T0010Z）",
+          text: line,
           topic: { id: "d", name: "D" },
           occurrence: {
             key: KEY,
@@ -603,6 +837,41 @@ describe("closing an occurrence on the page", () => {
   it("sends nothing for the aggregator's own close, or before any notice went out", () => {
     expect(close(withNotices(readBoard(paths).board), false).scheduleNotices).toEqual([]);
     expect(close(readBoard(paths).board, true).scheduleNotices).toEqual([]);
+  });
+
+  function closeWith(extra: Record<string, unknown>) {
+    const board = readBoard(paths).board;
+    const applied = applyOperation(
+      target,
+      board,
+      { op: "schedule-close", args: { key: KEY, outcome: "done", ...extra }, fromPage: false },
+      WHO,
+    );
+    return { board, applied };
+  }
+
+  it("stores the link and the parts the close carries", () => {
+    const parts = [{ name: "週報", outcome: "done", topic: "a" }];
+    const { applied } = closeWith({ link: "https://example.test/1", parts: JSON.stringify(parts) });
+    expect(applied.response).toMatchObject({ ok: true });
+    expect(applied.board.schedules.recent["d"]?.at(-1)).toMatchObject({
+      outcome: "done",
+      link: "https://example.test/1",
+      parts,
+    });
+  });
+
+  it("refuses a malformed result or an unknown topic, and changes nothing", () => {
+    for (const [extra, code] of [
+      [{ parts: "[" }, "usage"],
+      [{ link: "a\nb" }, "usage"],
+      [{ parts: JSON.stringify([{ name: "x", outcome: "done", topic: "nope" }]) }, "refused"],
+    ] as const) {
+      const { board, applied } = closeWith(extra);
+      expect(applied.response).toMatchObject({ ok: false, code });
+      expect(applied.board).toBe(board);
+      expect(applied.records).toEqual([]);
+    }
   });
 });
 
@@ -727,6 +996,7 @@ describe("each operation's arguments", () => {
     usage("schedule-add", { ...later, daily: true, at: "06:00", lead: "-1" });
     usage("schedule-add", { ...later, daily: true, at: "06:00", tz: 8 });
     usage("schedule-add", { ...later, daily: true, at: "06:00", rt: "urgent" });
+    usage("schedule-add", { ...later, daily: true, at: "06:00", until: 20991231 });
     usage("schedule-edit", { at: "06:00" });
     usage("schedule-rt", { topic: "d", rt: "urgent" });
     usage("schedule-pause", {});
@@ -745,6 +1015,7 @@ describe("each operation's arguments", () => {
       lead: 0,
       tz: "Europe/London",
       rt: "soft-rt",
+      until: "2099-12-31",
     });
     expect(added.board.schedules.series["e"]).toMatchObject({
       rule: "weekly mon,thu 09:30",
@@ -753,7 +1024,17 @@ describe("each operation's arguments", () => {
       tz: "Europe/London",
       rt: "soft-rt",
       by: "aggregator",
+      until: "2099-12-31",
     });
+    for (const cleared of ["none", null]) {
+      const edited = applyOperation(
+        target,
+        added.board,
+        { op: "schedule-edit", args: { topic: "e", until: cleared }, fromPage: false },
+        WHO,
+      );
+      expect(edited.board.schedules.series["e"]).not.toHaveProperty("until");
+    }
     const rt = reply("schedule-rt", { topic: "d", rt: "none" });
     expect(rt.response).toEqual({ ok: true, line: "ok d rt 本來就是 none" });
   });

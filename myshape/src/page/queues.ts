@@ -2,7 +2,8 @@
 // The page scrolls as a whole; no lane scrolls on its own. On a narrow screen
 // the lanes stack and the segment buttons choose the one board.css shows. The
 // cards are listed in the order chosen on the 待辦 tab (sort.ts). Scheduled
-// topics stay in 暫緩 but are listed on the 排程 tab; 暫緩 says how many.
+// topics and those another recurring job runs stay in 暫緩 but are listed on
+// the 排程 tab; 暫緩 says how many.
 import type { CardOrder } from "#board/hashtags.js";
 import type { Queue } from "#board/topics.js";
 import type { AgentView } from "#board/view.js";
@@ -17,7 +18,7 @@ import { dropHint } from "./drop.js";
 import { isShown } from "./filter.js";
 import { ORDER_LABEL, cardOrder, sortCards } from "./sort.js";
 import { topicChips } from "./tags.js";
-import { listedSeries, scheduledTopics } from "./schedules.js";
+import { listedMarked, listedSeries, timedTopics } from "./schedules.js";
 
 /** The topics the captain's filter shows, with what each matched; null when nothing is filtered. */
 export type Shown = Map<string, string[]> | null;
@@ -98,22 +99,29 @@ export function topicCard(
 }
 
 /**
- * The topics a queue's lane lists: those the filter shows, without the
- * scheduled ones, which stay in 暫緩 but are listed on the 排程 tab and cannot be dragged.
+ * The topics a queue's lane lists: those the filter shows, without the ones
+ * a schedule or another recurring job runs, which stay in 暫緩 but are
+ * listed on the 排程 tab and cannot be dragged.
  */
 export function queueTopics(view: View, queue: Queue, shown: Shown): string[] {
-  const scheduled = scheduledTopics(view.schedules);
-  return view.queues[queue].filter((id) => isShown(shown, id) && !scheduled.has(id));
+  const timed = timedTopics(view);
+  return view.queues[queue].filter((id) => isShown(shown, id) && !timed.has(id));
 }
 
-/** Under 暫緩's heading: how many scheduled topics the 排程 tab lists instead; nothing for none. */
+/**
+ * Under 暫緩's heading: how many topics the 排程 tab lists instead, scheduled
+ * or run by another recurring job; nothing for none.
+ */
 function scheduledNote(view: View, actions: Actions, shown: Shown): Child {
-  const count = listedSeries(view.schedules, view.topics, shown).length;
+  const scheduled = listedSeries(view.schedules, view.topics, shown).length;
+  const marked = listedMarked(view, shown).length;
+  const count = scheduled + marked;
   if (count === 0) return null;
+  const which = marked === 0 ? "有排程的" : "有排程或由別的週期工作跑的";
   return h(
     "p",
     { class: "note sched-note" },
-    `另有 ${count} 個有排程的議題，列在`,
+    `另有 ${count} 個${which}議題，列在`,
     h("button", { class: "link", onclick: () => actions.setTab("schedules") }, "「排程」分頁"),
   );
 }

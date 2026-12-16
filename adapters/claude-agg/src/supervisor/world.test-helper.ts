@@ -129,6 +129,19 @@ export class World {
     writeFileSync(path, JSON.stringify(doc));
   }
 
+  /** Gives a topic in data/topics.json the recurring mark another recurring job's topic sets. */
+  markRecurring(id: string, runBy: string): void {
+    const path = join(this.home, "data", "topics.json");
+    const doc = JSON.parse(readFileSync(path, "utf8")) as { topics: Record<string, object> };
+    const mark = {
+      run_by: { kind: "topic", id: runBy },
+      by: "aggregator",
+      at: "2026-12-11T00:00:00Z",
+    };
+    doc.topics[id] = { ...doc.topics[id], recurring: mark };
+    writeFileSync(path, JSON.stringify(doc));
+  }
+
   tasks(): Record<string, TaskEntry> {
     return (
       JSON.parse(readFileSync(join(this.agg, "tasks.json"), "utf8")) as {
@@ -186,7 +199,7 @@ export class World {
    * these schedules (on, captain's, locked) and these open occurrences.
    */
   writeSchedules(
-    series: Record<string, { topic: string; rt?: string; state?: string }>,
+    series: Record<string, { topic: string; rt?: string; state?: string; note?: string }>,
     occurrences: Record<string, { at: string; state?: string; closes_by?: string }> = {},
     settings: Record<string, unknown> = {},
   ): void {

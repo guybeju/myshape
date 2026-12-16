@@ -98,7 +98,10 @@ export const KEEP_MAX_DAYS = 90;
 export const TURN_ORDER = ["hold", "close", "idle", "stall"];
 /** The longest deadline a minute setting may take: invariant I wants every one finite. */
 const MAX_MINUTES = KEEP_MAX_DAYS * DAY;
-/** S6 counts the occurrences schedules.json keeps in `recent`: ten. */
+/**
+ * S6 counts the occurrences schedules.json keeps in `recent`, `keep_runs` of
+ * them, which is never fewer than ten: so a run of up to ten always fits.
+ */
 const MAX_OCCURRENCES = 10;
 /** What a setting's numbers count, and the most they may be. */
 function unitOf(state) {

@@ -11,16 +11,19 @@ import {
   formHints,
   hiddenAwaitingEnableCount,
   lastMissed,
+  listedMarked,
   lockLabel,
   liveNow,
   listedSeries,
   nextLine,
   outcomeLabel,
   rtHint,
+  runnerLine,
   scheduleOn,
   scheduledTopics,
   settingWords,
   silentReason,
+  timedTopics,
 } from "./schedules.js";
 
 function entry(key: string, closesBy: number, rt: NowEntry["rt"] = "none"): NowEntry {
@@ -58,6 +61,8 @@ function card(extra: Partial<ScheduleCard> = {}): ScheduleCard {
     rt_locked: false,
     locked: true,
     state: "on",
+    until: null,
+    note: null,
     by: "captain",
     new: false,
     awaiting_enable: false,
@@ -181,11 +186,24 @@ describe("the words", () => {
     expect(silentReason(card({ rings: false }), true)).toBe("所有排程暫停中");
     expect(silentReason(card({ rings: false, awaiting_enable: true }), false)).toBe("等你按啟用");
     expect(silentReason(card({ rings: false }), false)).toBe("不會響");
+    expect(silentReason(card({ rings: false, state: "ended", until: "2026-12-10" }), true)).toBe(
+      "已結束（到 2026-12-10 為止）",
+    );
+    expect(settingWords("end_notice", "notice")).toBe("送一則通知");
+    expect(settingWords("end_notice", "record")).toBe("只記錄");
+    expect(settingWords("keep_runs", 30)).toBe("30 場");
+    expect(settingWords("missed", "later" as never)).toBe("later");
   });
 
   it("names the next occurrence, and the last one when it was missed", () => {
     expect(nextLine(card())).toBe("下一場 11-30（一）10:00 · 每週一 10:00");
     expect(nextLine(card({ next: [] }))).toBe("每週一 10:00");
+    expect(nextLine(card({ until: "2026-12-31" }))).toBe(
+      "下一場 11-30（一）10:00 · 每週一 10:00 · 到 2026-12-31 為止",
+    );
+    expect(nextLine(card({ next: [], until: "2026-11-29" }))).toBe(
+      "沒有下一場 · 每週一 10:00 · 到 2026-11-29 為止",
+    );
     const cell = {
       key: "k",
       local: "",
@@ -194,6 +212,9 @@ describe("the words", () => {
       note: null,
       closed_at: null,
       count: null,
+      link: null,
+      duration_s: null,
+      parts: [],
     };
     expect(lastMissed(card())).toBe(false);
     expect(lastMissed(card({ strip: [{ ...cell, outcome: "missed" }] }))).toBe(true);
@@ -242,6 +263,7 @@ describe("the add and edit form", () => {
     drafts.set("schedule-lead:mail", "20");
     drafts.set("schedule-duration:mail", "30");
     drafts.set("schedule-rt:mail", "hard-rt");
+    drafts.set("schedule-until:mail", "2026-12-31");
     expect(formBody(drafts, "mail", undefined)).toEqual({
       topic: "mail",
       at: "06:00",
@@ -249,6 +271,7 @@ describe("the add and edit form", () => {
       tz: "Asia/Taipei",
       lead: 20,
       duration: 30,
+      until: "2026-12-31",
       rt: "hard-rt",
     });
     // Editing: the time stays unless typed, and rt has its own control.
@@ -261,6 +284,8 @@ describe("the add and edit form", () => {
       at: "10:00",
       weekly: "mon",
     });
+    editing.set("schedule-until:sync", "none");
+    expect(formBody(editing, "sync", card())).toMatchObject({ until: "none" });
     expect(formBody(new Map(), "x", undefined)).toEqual({ topic: "x", at: "", daily: true });
   });
 
@@ -270,6 +295,7 @@ describe("the add and edit form", () => {
       tz: "時區（這台機器的時區）",
       lead: "提前幾分鐘（15）",
       duration: "時段長度（60 分）",
+      until: "最後一天 YYYY-MM-DD（沒有）",
       save: "建立排程",
     });
     expect(
@@ -283,8 +309,12 @@ describe("the add and edit form", () => {
       tz: "時區（Asia/Taipei）",
       lead: "提前幾分鐘（7）",
       duration: "時段長度（30 分）",
+      until: "最後一天 YYYY-MM-DD（沒有）",
       save: "儲存",
     });
+    expect(formHints(card({ until: "2026-12-31" }), DEFAULT_SETTINGS).until).toBe(
+      "最後一天 YYYY-MM-DD（2026-12-31）",
+    );
   });
 });
 
@@ -315,5 +345,64 @@ describe("the settings panel and the buttons", () => {
   it("says 啟用 enables every waiting schedule when there is more than one", () => {
     expect(enableLabel(1, "plain")).toBe("啟用（並把它標成看過）");
     expect(enableLabel(3, "plain")).toBe("啟用（plain 建的 3 筆新排程會一起啟用，並標成看過）");
+  });
+});
+
+describe("the topics another recurring job runs", () => {
+  const mark = { kind: "topic" as const, id: "daily", cadence_text: null, at: "T" };
+  const topics = {
+    weekly: { name: "週報", status: "confirmed" as const, recurring: mark },
+    both: { name: "兩個都有", status: "confirmed" as const, recurring: mark },
+    plain: { name: "一般", status: "confirmed" as const, recurring: null },
+    daily: { name: "每日整理", status: "confirmed" as const, recurring: null },
+    gone: { name: "封存的", status: "archived" as const, recurring: mark },
+  };
+  const view = {
+    queues: { high: ["daily"], normal: [], later: ["plain", "both", "weekly"] },
+    topics,
+    schedules: { series: [card({ id: "s-both", topic: "both" })] },
+  };
+
+  it("are listed in 暫緩's order, without one that has its own schedule or the filter hides", () => {
+    expect(listedMarked(view, null)).toEqual(["weekly"]);
+    expect(listedMarked(view, new Map([["plain", []]]))).toEqual([]);
+    expect(listedMarked(view, new Map([["weekly", []]]))).toEqual(["weekly"]);
+  });
+
+  it("skip an id in 暫緩 that the page has no topic for", () => {
+    const later = { ...view, queues: { ...view.queues, later: ["ghost", "weekly"] } };
+    expect(listedMarked(later, null)).toEqual(["weekly"]);
+  });
+
+  it("stay put with the scheduled ones, whether live or archived", () => {
+    expect([...timedTopics(view)].toSorted()).toEqual(["both", "gone", "weekly"]);
+  });
+
+  it("name their runner, linked, and say when it is archived or gone", () => {
+    expect(runnerLine(view, { kind: "topic", id: "daily" })).toEqual({
+      topic: "daily",
+      words: "議題「每日整理」",
+      problem: null,
+    });
+    expect(runnerLine(view, { kind: "topic", id: "gone" })).toEqual({
+      topic: "gone",
+      words: "議題「封存的」",
+      problem: "已封存",
+    });
+    expect(runnerLine(view, { kind: "topic", id: "nope" })).toEqual({
+      topic: null,
+      words: "議題 nope",
+      problem: "議題已不在",
+    });
+    expect(runnerLine(view, { kind: "schedule", id: "s-both" })).toEqual({
+      topic: "both",
+      words: "排程「週會」",
+      problem: null,
+    });
+    expect(runnerLine(view, { kind: "schedule", id: "s-old" })).toEqual({
+      topic: null,
+      words: "排程 s-old",
+      problem: "排程已不在",
+    });
   });
 });

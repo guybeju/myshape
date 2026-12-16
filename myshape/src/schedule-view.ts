@@ -1,6 +1,6 @@
 // What the page shows of the schedules (schedules.json): the 現在 strip of
 // open occurrences in the order the board publishes them, one card per
-// schedule with its next occurrences and its last ten, the settings with
+// schedule with its next occurrences and its last `keep_runs`, the settings with
 // their defaults and ranges, and the aggregator's recent schedule changes.
 // Local times are worked out here, since page scripts cannot load the time
 // maths. Pure: the service passes the store, the topics, the records and now.
@@ -12,6 +12,7 @@ import { describeRule, localLabel, occurrenceAfter } from "./schedule-time.js";
 import type { Weekday } from "./schedule-time.js";
 import {
   DEFAULT_SETTINGS,
+  END_NOTICE_MODES,
   MISSED_MODES,
   RANGES,
   RT_VALUES,
@@ -21,10 +22,12 @@ import {
   hasEnded,
   instantOf,
   isNew,
+  isPastEnd,
   nextOccurrence,
   ruleOf,
 } from "./schedules.js";
 import type {
+  EndNoticeMode,
   MissedMode,
   OccurrenceState,
   RecentEntry,
@@ -34,6 +37,7 @@ import type {
   Series,
   Settings,
 } from "./schedules.js";
+import type { PartOutcome, RecentPart } from "./schedule-result.js";
 import { resolveTopicId } from "./topics.js";
 import type { TopicState } from "./topics.js";
 
@@ -57,7 +61,7 @@ export interface NowEntry {
   closes_local: string;
 }
 
-/** One of a schedule's last ten occurrences, as a cell of its record strip. */
+/** One of a schedule's last `keep_runs` occurrences, as a cell of its record strip. */
 export interface StripCell {
   key: string;
   local: string;
@@ -69,6 +73,33 @@ export interface StripCell {
   closed_at: number | null;
   /** How many occurrences a missed entry stands for, when more than one. */
   count: number | null;
+  /** The result's URL or path, drawn through the page's links.ts. */
+  link: string | null;
+  /** Whole seconds it was open, from its take (or opening) to its end; null when never opened. */
+  duration_s: number | null;
+  parts: StripPart[];
+}
+
+/** One sub-item of an occurrence; `topic` is the topic it reports on now, merges followed. */
+export interface StripPart {
+  name: string;
+  outcome: PartOutcome;
+  note: string | null;
+  link: string | null;
+  topic: string | null;
+}
+
+/** A sub-item another schedule's occurrence reported on a topic, for that topic's page. */
+export interface TopicPart {
+  /** The schedule that ran it, its title and the topic it is on now. */
+  series: string;
+  title: string;
+  topic: string;
+  key: string;
+  local: string;
+  /** How the whole occurrence ended. */
+  outcome: string;
+  part: StripPart;
 }
 
 /** One schedule as its card and its topic page show it. */
@@ -91,6 +122,10 @@ export interface ScheduleCard {
   rt_locked: boolean;
   locked: boolean;
   state: Series["state"];
+  /** The last local date it rings on, or null for none. */
+  until: string | null;
+  /** The note for the agent that runs it next, with its line breaks, or null. */
+  note: string | null;
   by: Series["by"];
   /** Made by the aggregator and not yet seen by the captain. */
   new: boolean;
@@ -110,6 +145,7 @@ export interface ScheduleView {
   defaults: Settings;
   ranges: typeof RANGES;
   missed_modes: readonly MissedMode[];
+  end_notice_modes: readonly EndNoticeMode[];
   rt_values: readonly Rt[];
   /** How many schedules are switched on. */
   active: number;
@@ -117,6 +153,11 @@ export interface ScheduleView {
   now: NowEntry[];
   /** The aggregator's schedule changes since the captain last marked them seen, newest first. */
   recent: RecentChange[];
+  /**
+   * The parts of the schedules' last `keep_runs` that name a topic other than
+   * their schedule's, by that topic (merges followed), newest first.
+   */
+  parts_by_topic: Record<string, TopicPart[]>;
 }
 
 const RT_RANK: Record<Rt, number> = { "hard-rt": 0, "soft-rt": 1, none: 2 };
@@ -178,7 +219,21 @@ function nowEntries(
   return entries.toSorted(nowOrder);
 }
 
-function stripCell(series: Frozen<Series>, entry: Frozen<RecentEntry>): StripCell {
+function stripPart(topics: Frozen<TopicState>, part: Frozen<RecentPart>): StripPart {
+  return {
+    name: part.name,
+    outcome: part.outcome,
+    note: part.note || null,
+    link: part.link || null,
+    topic: part.topic === undefined ? null : resolveTopicId(topics.doc, part.topic),
+  };
+}
+
+function stripCell(
+  topics: Frozen<TopicState>,
+  series: Frozen<Series>,
+  entry: Frozen<RecentEntry>,
+): StripCell {
   const at = instantOf(entry.key);
   const closedAt = msOrNull(entry.closed_at);
   return {
@@ -190,16 +245,30 @@ function stripCell(series: Frozen<Series>, entry: Frozen<RecentEntry>): StripCel
     note: entry.note ?? null,
     closed_at: closedAt,
     count: entry.count ?? null,
+    ...stripResult(topics, entry),
   };
 }
 
-/** The next `NEXT_SHOWN` occurrences the schedule would open, in its zone. */
+/** What an entry's close carried besides its outcome, and how long it was open. */
+function stripResult(
+  topics: Frozen<TopicState>,
+  entry: Frozen<RecentEntry>,
+): Pick<StripCell, "link" | "duration_s" | "parts"> {
+  return {
+    link: entry.link || null,
+    duration_s: entry.duration_s ?? null,
+    parts: (entry.parts || []).map((part) => stripPart(topics, part)),
+  };
+}
+
+/** The next `NEXT_SHOWN` occurrences the schedule would open, in its zone; none after its end date. */
 function nextOf(store: Frozen<ScheduleStore>, id: string, nowMs: number): ScheduleCard["next"] {
   const series = store.series[id] as Frozen<Series>;
   const rule = ruleOf(series);
   const next: ScheduleCard["next"] = [];
+  if (series.state === "ended") return next;
   let at = nextOccurrence(store, id, nowMs);
-  while (next.length < NEXT_SHOWN) {
+  while (next.length < NEXT_SHOWN && !isPastEnd(series, at)) {
     next.push({ at, local: localLabel(series.tz, at) });
     at = occurrenceAfter(rule, series.tz, at);
   }
@@ -236,14 +305,45 @@ function card(
     rt_locked: series.rt_locked,
     locked: series.locked,
     state: series.state,
+    until: series.until ?? null,
+    note: series.note || null,
     by: series.by,
     new: fresh,
     awaiting_enable: store.settings.aggregator_needs_enable && fresh,
     rings: rings(store, series),
     next: nextOf(store, id, nowMs),
     open: openOf(store, id, nowMs),
-    strip: (store.recent[id] ?? []).map((entry) => stripCell(series, entry)).toReversed(),
+    strip: (store.recent[id] || []).map((entry) => stripCell(topics, series, entry)).toReversed(),
   };
+}
+
+/** The parts a schedule's strip reports on topics other than its own, with when each happened. */
+function reportedElsewhere(owner: ScheduleCard): { at: number; entry: TopicPart }[] {
+  const { id: series, title, topic } = owner;
+  return owner.strip.flatMap((cell) =>
+    cell.parts
+      .filter((part) => part.topic !== null && part.topic !== topic)
+      .map((part) => ({
+        at: instantOf(cell.key),
+        entry: {
+          series,
+          title,
+          topic,
+          key: cell.key,
+          local: cell.local,
+          outcome: cell.outcome,
+          part,
+        },
+      })),
+  );
+}
+
+/** The parts each card's strip reports on another topic, by that topic, newest first. */
+function partsByTopic(cards: readonly ScheduleCard[]): Record<string, TopicPart[]> {
+  const found = cards.flatMap(reportedElsewhere).toSorted((a, b) => b.at - a.at);
+  const byTopic: Record<string, TopicPart[]> = {};
+  for (const { entry } of found) (byTopic[entry.part.topic as string] ??= []).push(entry);
+  return byTopic;
 }
 
 /** What the page shows of the schedules. `records` are the board's saved records, oldest first. */
@@ -254,15 +354,18 @@ export function scheduleView(
   nowMs: number,
 ): ScheduleView {
   const ids = Object.keys(store.series).toSorted();
+  const series = ids.map((id) => card(store, topics, id, nowMs));
   return {
     settings: { ...store.settings },
     defaults: { ...DEFAULT_SETTINGS },
     ranges: RANGES,
     missed_modes: MISSED_MODES,
+    end_notice_modes: END_NOTICE_MODES,
     rt_values: RT_VALUES,
     active: activeCount(store),
-    series: ids.map((id) => card(store, topics, id, nowMs)),
+    series,
     now: nowEntries(store, topics, nowMs),
     recent: oversight.recentChanges(records, WATCHED),
+    parts_by_topic: partsByTopic(series),
   };
 }
