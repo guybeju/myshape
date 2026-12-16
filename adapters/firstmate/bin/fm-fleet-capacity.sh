@@ -237,7 +237,7 @@ read_local() {
     fi
   fi
   home_list=
-  for state in "${states[@]}"; do
+  for state in ${states[@]+"${states[@]}"}; do
     if [ "$state" = "$STATE" ]; then home=$FM_HOME; else home=$(dirname "$state"); fi
     home_list="$home_list$home
 "
