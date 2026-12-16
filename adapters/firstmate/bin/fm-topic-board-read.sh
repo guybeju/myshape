@@ -164,7 +164,7 @@ topics_section() {
 
 # Write {"<task-id>": "<topic question content>"} for every task whose
 # data/<task-id>/topic-ask asks the captain whether to open a topic to
-# <out-file> (the board's topic_asks{}, contracts C76).
+# <out-file> (the board's topic_asks{}, contracts C78).
 topic_asks_section() {
   tb_tag_files_json "$DATA"/*/topic-ask > "$1"
 }

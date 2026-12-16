@@ -91,7 +91,7 @@ export interface AgentView {
   detail: string;
   topic: string | null;
   unsorted_reason: string | null;
-  /** What the aggregator asks the captain to open as a topic, on work it left without one on purpose (C76). */
+  /** What the aggregator asks the captain to open as a topic, on work it left without one on purpose (C78). */
   topic_ask?: string;
   updated_at: number | null;
   stale: boolean;
@@ -108,7 +108,7 @@ export interface QueuedView {
   kind: string;
   title: string;
   topic: string | null;
-  /** What the aggregator asks the captain to open as a topic, on work it left without one on purpose (C76). */
+  /** What the aggregator asks the captain to open as a topic, on work it left without one on purpose (C78). */
   topic_ask?: string;
   /** What keeps the item from being dispatched, or null when nothing does. */
   waiting: string | null;
@@ -172,7 +172,7 @@ export interface HoldView {
   /** The ids a blocked decision waits for. */
   blockers: string[];
   topic: string | null;
-  /** What the aggregator asks the captain to open as a topic, on work it left without one on purpose (C76). */
+  /** What the aggregator asks the captain to open as a topic, on work it left without one on purpose (C78). */
   topic_ask?: string;
   stale: boolean;
   /** When the hold was set, as the home reported it, or null; the page lists 等你決定 by it. */

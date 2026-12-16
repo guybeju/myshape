@@ -42,7 +42,7 @@ EOF
     "project=sample" "harness=claude" "kind=ship" "mode=ship" "yolo=off"
   printf 'needs-decision: choose an API shape\n' > "$home/state/run-a.status"
   printf 'billing 2026-07-01T00:00:00Z\nt2 2026-07-02T00:00:00Z\n' > "$home/data/run-a/topic"
-  # A topic question (contracts C76): the item asks whether to open a topic.
+  # A topic question (contracts C78): the item asks whether to open a topic.
   mkdir -p "$home/data/live-hold"
   printf '2026-07-03T00:00:00Z Route choices\n' > "$home/data/live-hold/topic-ask"
 }

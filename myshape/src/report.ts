@@ -157,7 +157,7 @@ export interface HomeReport {
   /**
    * Task id to the raw text of its topic question: the aggregator asks the
    * captain whether the work should become a topic, so the item has none yet
-   * on purpose (C76). Absent in a report that has none.
+   * on purpose (C78). Absent in a report that has none.
    */
   topic_asks?: Record<string, string>;
   ledger: ReportLedger;
