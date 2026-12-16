@@ -42,6 +42,8 @@ test_creates_both_files() {
     "the main rules must route a missing-summary notice to the summary command"
   assert_contains "$(cat "$home/data/captain.md")" "刪除只在我明講時跑，備註除外" \
     "the main rules must say the schedule's note needs no request from the captain"
+  assert_contains "$(cat "$home/data/captain.md")" "排程你可以自己加（議題要先在暫緩，新議題用 \`create --queue later\`），事後告訴我一行" \
+    "the main rules must say the first mate may add a schedule itself, and tell the captain"
   assert_contains "$(cat "$home/data/captain.md")" "myshape.sh schedule note <議題 id> -" \
     "the main rules must say how to keep a schedule's note"
   assert_contains "$out" "已註冊的 secondmate" "install-rules must list the secondmates"
@@ -216,7 +218,7 @@ test_templates() {
     bytes=$(wc -c < "$RULES/$name.md.tmpl" | tr -d ' ')
     total=$((total + (bytes + 2) / 3))
   done
-  [ "$total" -lt 1980 ] || fail "the three templates cost about $total tokens of startup memory; keep them under 1980"
+  [ "$total" -lt 2007 ] || fail "the three templates cost about $total tokens of startup memory; keep them under 2007"
   for name in captain.block captain-shared.block; do
     assert_equals "$BEGIN" "$(head -n 1 "$RULES/$name.md.tmpl" | cut -c1-${#BEGIN})" "$name must start with the begin marker"
     assert_equals "$END" "$(tail -n 1 "$RULES/$name.md.tmpl")" "$name must end with the end marker"
