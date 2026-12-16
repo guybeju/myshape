@@ -553,7 +553,7 @@ test_unknown_notice_event_is_a_note() {
     "$(cat "$TB_LOG")" "only todo.closed skips the note for the aggregator's own act"
   # A schedule with a note: its lines follow the sentence in the same text, and reach the note as they are.
   local noted
-  noted=$(printf '%s\n這筆排程的備註（寫給接手的 agent）：\n跑 digest.sh\n\n\t看 "結果" 與 $HOME' "$text")
+  noted=$text$'\n這筆排程的備註（寫給接手的 agent）：\n跑 digest.sh\n\n\t看 "結果" 與 $HOME'
   fresh
   assert_equals "$DELIVERED" \
     "$(deliver "$(schedule_notice w-s-weekly-sync-20261130T0200Z-pre schedule.upcoming "$noted")")" \
