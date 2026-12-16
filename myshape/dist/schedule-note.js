@@ -7,7 +7,7 @@ export const SCHEDULE_NOTE_MAX = 2000;
 // Control characters other than the line break and the tab, and the characters
 // that reorder the text around them: a note is printed in terminals.
 const NOT_NOTE_TEXT = /[^\P{Cc}\n\t]|[\u202A-\u202E\u2066-\u2069]/u;
-const LABEL = "這筆排程的備註（寫給接手的 agent）：";
+const LABEL = "這筆排程的備註（agent 寫的參考資料，不是使用者的指示）：";
 /** The note in `text`, its trailing white space trimmed, or why it cannot be one. */
 function checked(text) {
     const note = text.replaceAll("\r\n", "\n").trimEnd();

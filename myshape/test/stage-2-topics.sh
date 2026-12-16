@@ -510,7 +510,7 @@ test_schedule_tick() {
   assert_contains "$(jq -r --arg id "$pre" 'select(.write_id == $id and .sending != null) | .sending.action.text' \
     "$HOME_DIR/state/myshape/audit.jsonl")" "（議題 csoon，這一場 $key）（hard-rt）" \
     "the coming-up notice must carry the topic id, the occurrence key and the rt word"
-  assert_equals "這筆排程的備註（寫給接手的 agent）：|跑 digest.sh|看結果" \
+  assert_equals "這筆排程的備註（agent 寫的參考資料，不是使用者的指示）：|跑 digest.sh|看結果" \
     "$(jq -r --arg id "$pre" 'select(.write_id == $id and .sending != null) | .sending.action.text' \
       "$HOME_DIR/state/myshape/audit.jsonl" | tail -n +2 | paste -sd '|' -)" \
     "the coming-up notice must add the schedule's note after its sentence"

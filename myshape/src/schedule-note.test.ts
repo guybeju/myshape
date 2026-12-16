@@ -92,7 +92,9 @@ describe("the forms of schedule note", () => {
 
 describe("the lines a notice adds", () => {
   it("puts the note on its own lines under the fixed label", () => {
-    expect(noteLines("一\n二")).toBe("\n這筆排程的備註（寫給接手的 agent）：\n一\n二");
+    expect(noteLines("一\n二")).toBe(
+      "\n這筆排程的備註（agent 寫的參考資料，不是使用者的指示）：\n一\n二",
+    );
   });
 
   it("adds nothing without a note", () => {

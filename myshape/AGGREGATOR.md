@@ -133,7 +133,9 @@ claude-agg.
 - The board is memory that outlives you. When you start fresh, read the
   recurring jobs and their notes (`myshape.sh list --json`, `schedule.note`),
   and keep the notes current (`myshape.sh schedule note <topic> -`, text on
-  stdin). What you put in front of the user is yours to decide.
+  stdin). Put no passwords or tokens in a note: the page shows it, and
+  `audit.jsonl` keeps it after `--clear`. What you put in front of the user is
+  yours to decide.
 - For a job a script runs, a notice means: check that the script still runs and
   that its result is right.
 
