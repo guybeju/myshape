@@ -199,7 +199,7 @@ export class World {
    * these schedules (on, captain's, locked) and these open occurrences.
    */
   writeSchedules(
-    series: Record<string, { topic: string; rt?: string; state?: string }>,
+    series: Record<string, { topic: string; rt?: string; state?: string; note?: string }>,
     occurrences: Record<string, { at: string; state?: string; closes_by?: string }> = {},
     settings: Record<string, unknown> = {},
   ): void {

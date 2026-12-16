@@ -77,6 +77,8 @@ export interface Series {
    * that does not ring gets no notice, so it gets no work either.
    */
   rings: boolean;
+  /** The schedule's note for the agent that runs it, when it has one. */
+  note?: string;
 }
 
 export interface Occurrence {
@@ -299,7 +301,24 @@ function rings(raw: Json, settings: Json): boolean {
   return !(waiting && settings["aggregator_needs_enable"] === true);
 }
 
-/** data/myshape/schedules.json: each schedule's topic, rt and whether it rings; the occurrences. */
+/** The longest note the board stores on a schedule, in code points. */
+const NOTE_MAX = 2000;
+/** What the board never stores in one: controls but line break and tab, and direction controls. */
+const NOT_NOTE_TEXT = /[^\P{Cc}\n\t]|[\u202A-\u202E\u2066-\u2069]/u;
+
+/** The `note` field of a stored schedule: none when it is missing or not one the board stores. */
+function storedNote(note: unknown): { note?: string } {
+  if (typeof note !== "string" || note.trim() === "") return {};
+  return [...note].length > NOTE_MAX || NOT_NOTE_TEXT.test(note) ? {} : { note };
+}
+
+/** The note of the schedule the occurrence `key` belongs to, if it has one. */
+export function noteOf(schedules: SchedulesFile, key: string): { note?: string } {
+  const note = schedules.series.get(key.replace(/:.*/, ""))?.note;
+  return note === undefined ? {} : { note };
+}
+
+/** data/myshape/schedules.json: each schedule's topic, rt, note and whether it rings; the occurrences. */
 export function readSchedulesFile(path: string): SchedulesFile {
   const doc = readDocument(path) ?? {};
   const settings = objectField(doc, "settings", path);
@@ -307,7 +326,12 @@ export function readSchedulesFile(path: string): SchedulesFile {
   for (const [id, raw] of Object.entries(objectField(doc, "series", path))) {
     if (!isRecord(raw) || typeof raw["topic"] !== "string") continue;
     const rt = oneOf(RT_VALUES, raw["rt"]) ?? "none";
-    series.set(id, { topic: raw["topic"], rt, rings: rings(raw, settings) });
+    series.set(id, {
+      topic: raw["topic"],
+      rt,
+      rings: rings(raw, settings),
+      ...storedNote(raw["note"]),
+    });
   }
   const occurrences = new Map<string, Occurrence>();
   for (const [key, raw] of Object.entries(objectField(doc, "occurrences", path))) {

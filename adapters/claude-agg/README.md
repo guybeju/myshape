@@ -312,7 +312,8 @@ order new work is handed out in (`dispatch-order.ts`), and then:
     sessions running plus the places kept stay under 2. Nothing running is
     stopped;
   - at the occurrence's time (its `at` in the file, since a taken occurrence
-    gets no `schedule.due`) the planner plans from the topic's goal, and its
+    gets no `schedule.due`) the planner plans from the topic's goal and the
+    schedule's note (read from `schedules.json`, given as data), and its
     tasks are dispatched though the topic stays in 暫緩. Nothing starts for an
     occurrence before its time, nor for one whose schedule does not ring
     (paused, all paused, or waiting for the user's enable);

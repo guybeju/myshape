@@ -141,6 +141,27 @@ describe("an occurrence at its time", () => {
     supervisor.close();
   });
 
+  it("hands its planner the schedule's note from the file, as it is at that time", async () => {
+    const world = scheduled();
+    const note = "跑 digest.sh\n看結果";
+    world.writeSchedules({ weekly: { topic: "weekly", note: "舊的" } }, { [KEY]: { at: AT } });
+    const supervisor = await world.start();
+    world.notice("schedule.upcoming", KEY, "weekly");
+    await pass(supervisor);
+    world.writeSchedules(
+      { weekly: { topic: "weekly", note } },
+      { [KEY]: { at: AT, state: "taken" } },
+    );
+    world.nowMs = Date.parse(AT);
+    planOne(world);
+    await pass(supervisor);
+    const prompt = world.query.calls[0]?.prompts[0];
+    expect(prompt).toContain(`"note": ${JSON.stringify(note)}`);
+    expect(prompt).not.toContain("舊的");
+    await supervisor.idle();
+    supervisor.close();
+  });
+
   it("is closed with the PR its work opened, as its link and on that task's part", async () => {
     const world = scheduled();
     world.nowMs = Date.parse(AT);
@@ -327,7 +348,7 @@ describe("a missed occurrence", () => {
 
   it("is made up once when soft-rt, though its topic is in 暫緩", async () => {
     const world = scheduled("soft-rt");
-    world.writeSchedules({ weekly: { topic: "weekly", rt: "soft-rt" } });
+    world.writeSchedules({ weekly: { topic: "weekly", rt: "soft-rt", note: "跑 digest.sh" } });
     world.endOccurrence(KEY);
     planOne(world, "補做");
     world.query.worker.push({ messages: [init("w"), result(workerOutput("report"))] });
@@ -340,6 +361,7 @@ describe("a missed occurrence", () => {
     await supervisor.idle();
     await pass(supervisor);
     expect(Object.keys(world.tasks())).toEqual(["weekly-at-20261126T0215Z-makeup-1"]);
+    expect(world.query.calls[0]?.prompts[0]).toContain('"note": "跑 digest.sh"');
     expect(world.tasks()["weekly-at-20261126T0215Z-makeup-1"]?.state).toBe("done");
     expect(world.inbox().waiting).toEqual([]);
     expect(world.commands.scheduleCalls()).toEqual([]);
