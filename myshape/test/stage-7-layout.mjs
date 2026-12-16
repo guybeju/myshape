@@ -2,7 +2,8 @@
 // a headless Firefox for stage-7-page.sh: at 390 px nothing reaches past the
 // window's edge on any of the home page's tabs, with the schedule settings
 // open under 排程 and the deadline and hashtag settings under 更多, and on the
-// topic page, and the 佇列 tab shows one lane as wide as the page; at 1300 px
+// topic page, a schedule's long note scrolls in its own place below the
+// schedule's lines, and the 佇列 tab shows one lane as wide as the page; at 1300 px
 // it shows its three lanes side by side, none scrolling on its own. 佇列 is a
 // tab of its own at both widths. The 用量 line is on screen on every tab: in
 // the header at 1300 px, just above the tabs, two lines at most, at 390 px.
@@ -56,6 +57,24 @@ const lanePlace = `(() => {
 
 /** How many queue lists scroll on their own; the page scrolls as a whole instead. */
 const listsThatScroll = `[...document.querySelectorAll(".queue .list")].filter((list) => ["auto", "scroll"].includes(getComputedStyle(list).overflowY)).length`;
+
+/**
+ * Fails unless the one note on screen is text with its line breaks, low enough
+ * to scroll in its own place, and below the schedule's time inside `around`.
+ */
+async function noteKeepsItsPlace(page, around, where) {
+  const found = JSON.parse(await page.evaluate(`(() => {
+    const notes = [...document.querySelectorAll(".series-note")].filter((note) => note.getClientRects().length > 0);
+    const note = notes[0], box = note?.getBoundingClientRect();
+    const time = [...(note?.closest(${JSON.stringify(around)})?.querySelectorAll("*") ?? [])]
+      .find((el) => el.children.length === 0 && el.textContent.includes("09:00"))?.getBoundingClientRect();
+    return JSON.stringify({ notes: notes.length, lines: note?.innerText.split("\\n").length, markup: note?.children.length,
+      low: box?.height <= 200 && note?.scrollHeight > note?.clientHeight, below: time?.bottom <= box?.top });
+  })()`));
+  const wanted = { notes: 1, lines: 42, markup: 0, low: true, below: true };
+  if (JSON.stringify(found) !== JSON.stringify(wanted))
+    throw new Error(`${where}: the note must be ${JSON.stringify(wanted)}, got ${JSON.stringify(found)}`);
+}
 
 /** Shows a part of the home page by its tab, as the captain does. */
 async function showTab(page, label) {
@@ -164,6 +183,17 @@ export default async (page) => {
   if ((await page.evaluate(lanePlace)) !== "one") throw new Error("at 390 px the 佇列 tab must show one lane as wide as the page (C42)");
   if ((await page.evaluate(listsThatScroll)) !== 0) throw new Error("no lane may scroll on its own");
   await shot(page, "390-queue");
+  await showTab(page, "排程");
+  await noteKeepsItsPlace(page, ".card", "the 排程 tab at 390 px");
+  await shot(page, "390-schedules");
+  await page.click(".card[data-schedule] button", "排程的議題");
+  await page.waitFor("the scheduled topic's page", `document.querySelector('section[data-section="schedule"]') !== null`);
+  await noteKeepsItsPlace(page, "section", "the topic page at 390 px");
+  await fitsTheWidth(page, "the page of a topic with a schedule");
+  await checkScheme(page, "the page of a topic with a schedule at 390 px");
+  await shot(page, "390-schedule-topic");
+  await page.click("button.link", "回首頁");
+  await page.waitFor("the home page again", `document.querySelector(".tabs") !== null`);
   await openTheSettings(page);
   await fitsTheWidth(page, "the home page with its settings open");
   await checkScheme(page, "the home page at 390 px");

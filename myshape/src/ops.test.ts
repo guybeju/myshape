@@ -107,6 +107,7 @@ const FIXTURES = {
   "schedule-skip": { args: { topic: "d" }, fromPage: false },
   "schedule-rt": { args: { topic: "d", rt: "hard-rt" }, fromPage: false },
   "schedule-delete": { args: { topic: "g" }, fromPage: false },
+  "schedule-note": { args: { topic: "d", text: "跑 digest.sh\n看結果" }, fromPage: false },
   "schedule-take": { args: { key: "d:20261121T0010Z", note: "有空位再開" }, fromPage: false },
   "schedule-close": { args: { key: "d:20261121T0010Z", outcome: "done" }, fromPage: false },
   "schedule-settings": { args: { lead_min: 20 }, fromPage: true },
@@ -698,6 +699,37 @@ describe("the queue rules of scheduled topics", () => {
     });
   });
 
+  it("a note follows the schedule through a merge, and the reply names the topic it is on", () => {
+    const { args } = FIXTURES["schedule-note"];
+    const noted = apply(readBoard(paths).board, "schedule-note", args);
+    expect(noted.response).toEqual({ ok: true, line: "ok d 排程的備註已寫好" });
+    expect(noted.records).toMatchObject([{ kind: "schedule.noted", topic: "d", by: "aggregator" }]);
+    expect(JSON.stringify(noted.records)).not.toContain("digest");
+    const merged = apply(noted.board, "merge", { from: "d", into: "a" });
+    expect(merged.board.schedules.series["d"]?.note).toBe("跑 digest.sh\n看結果");
+    const cleared = apply(merged.board, "schedule-note", { topic: "a", clear: true });
+    expect(cleared.response).toEqual({ ok: true, line: "ok a 排程的備註已清掉" });
+    expect(readBoard(paths).board.schedules.series["d"]?.note).toBeUndefined();
+  });
+
+  it("a note needs a topic and a text or clear, and is not the page's to change", () => {
+    const board = readBoard(paths).board;
+    const line = (args: Record<string, unknown>, fromPage = false) =>
+      apply(board, "schedule-note", args, fromPage).response;
+    expect(line({ text: "x" })).toEqual({ ok: false, code: "usage", line: "需要議題 id。" });
+    expect(line({ topic: "d" })).toMatchObject({ ok: false, code: "usage" });
+    expect(line({ topic: "d", text: " " })).toEqual({
+      ok: false,
+      code: "usage",
+      line: "備註是空的；要清掉備註，用 schedule note <議題 id> --clear。",
+    });
+    expect(line({ topic: "d", text: "x" }, true)).toEqual({
+      ok: false,
+      code: "refused",
+      line: "schedule-note 只能從指令送。",
+    });
+  });
+
   it("archiving pauses the schedule and ends its open occurrence in schedules.json, with records", () => {
     const archived = apply(readBoard(paths).board, "archive", { id: "d" });
     expect(archived.committed).toBe("topics");
@@ -779,13 +811,16 @@ describe("closing an occurrence on the page", () => {
   it("tells the aggregator with a fixed sentence once its notices went out", () => {
     const applied = close(withNotices(readBoard(paths).board), true);
     expect(applied.response).toMatchObject({ ok: true });
+    const line =
+      "排程「D」11-21（六）08:10 那一場，使用者在看板上跳過了，不用準備了（議題 d，這一場 d:20261121T0010Z）";
     expect(applied.scheduleNotices).toEqual([
       {
         topic: "d",
+        line,
         action: {
           kind: "notice",
           event: "schedule.closed",
-          text: "排程「D」11-21（六）08:10 那一場，使用者在看板上跳過了，不用準備了（議題 d，這一場 d:20261121T0010Z）",
+          text: line,
           topic: { id: "d", name: "D" },
           occurrence: {
             key: KEY,

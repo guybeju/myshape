@@ -116,6 +116,7 @@ function board(): View {
           rule_text: "每週一 09:00",
           rings: true,
           until: null,
+          note: null,
           strip: [],
         },
       ],

@@ -3,6 +3,7 @@ import { cardTools } from "./card-menu.js";
 import { draftInput } from "./fields.js";
 import { recentCard, settingsTable, topicLink } from "./parts.js";
 import { FORM_DAYS, STATE_LABEL, awaitingEnableCount, enableLabel, flipDay, formBody, formDays, formHints, lastMissed, lockLabel, listedMarked, listedSeries, liveNow, nextLine, untilLine, outcomeLabel, rtHint, runnerLine, scheduleOn, settingWords, silentReason, } from "./schedules.js";
+import { linked } from "./links.js";
 import { hasResult, resultLines, standsOut } from "./schedule-results.js";
 import { agentName } from "./state.js";
 function rtPill(rt) {
@@ -11,6 +12,18 @@ function rtPill(rt) {
 function rtNote(rt) {
     const hint = rtHint(rt, agentName());
     return hint === null ? null : h("div", { class: "note" }, hint);
+}
+/**
+ * The note for the agent that runs the schedule next, as it was written. It
+ * comes after the schedule's own lines, and a long one scrolls in its place.
+ */
+function seriesNote(card) {
+    if (card.note === null)
+        return null;
+    return [
+        h("div", { class: "note" }, "給接手的 agent 的備註："),
+        h("div", { class: "series-note" }, linked(card.note)),
+    ];
 }
 /** The captain's 這一場結束: asked once on the page, then done or skipped. */
 function closeButtons(page, actions, key) {
@@ -71,7 +84,7 @@ function scheduleCard(page, view, actions, card) {
     const tools = cardTools(page, view, actions, subject, true);
     return h("div", { class: "card", "data-schedule": card.id }, tools.buttons, topicLink(view, card.topic, actions), h("div", { class: "note" }, nextLine(card)), h("div", { class: "meta" }, marks(view, card)), 
     // checked here too, so a card that does not wait has no empty .btns row
-    card.awaiting_enable ? h("div", { class: "btns" }, enableButton(view, actions, card)) : null, tools.panel);
+    card.awaiting_enable ? h("div", { class: "btns" }, enableButton(view, actions, card)) : null, seriesNote(card), tools.panel);
 }
 /**
  * Who runs a marked topic: 由 <the runner, linked> 跑, its cadence, and a
@@ -322,6 +335,7 @@ function scheduleDetails(page, view, actions, card) {
         rtNote(card.rt),
         h("div", { class: "note" }, upcomingLine(card)),
         h("div", { class: "note" }, minutesLine(card)),
+        seriesNote(card),
         open === undefined ? null : nowCard(page, view, actions, open),
         controls(page, view, actions, card),
         page.open.has(`schedule-form:${card.topic}`)

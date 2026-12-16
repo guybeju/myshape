@@ -124,6 +124,8 @@ export interface ScheduleCard {
   state: Series["state"];
   /** The last local date it rings on, or null for none. */
   until: string | null;
+  /** The note for the agent that runs it next, with its line breaks, or null. */
+  note: string | null;
   by: Series["by"];
   /** Made by the aggregator and not yet seen by the captain. */
   new: boolean;
@@ -304,6 +306,7 @@ function card(
     locked: series.locked,
     state: series.state,
     until: series.until ?? null,
+    note: series.note || null,
     by: series.by,
     new: fresh,
     awaiting_enable: store.settings.aggregator_needs_enable && fresh,

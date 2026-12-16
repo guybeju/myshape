@@ -132,6 +132,7 @@ table.settings input[type=text]{width:7em}
 .pill.new{background:var(--red);color:var(--on-color);border-color:var(--red)}
 .schedules{background:var(--sched);border-radius:6px;padding:8px;margin-bottom:10px}
 .schedules h3{margin-top:0}
+.series-note{white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4;max-height:10em;overflow:auto;border-left:3px solid var(--line);padding:2px 8px;margin:2px 0 6px}
 .strip{display:flex;gap:4px;flex-wrap:wrap}
 .strip .cell{border:1px solid var(--line);border-radius:4px;padding:4px 6px;font-size:12px;background:var(--card);min-width:7em}
 .strip .cell .t{color:var(--mute)}

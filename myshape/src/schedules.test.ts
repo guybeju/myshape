@@ -3,6 +3,7 @@ import { changesInLastHour } from "./oversight.js";
 import { localLabel, occurrenceAfter, occurrenceKey, parseRule } from "./schedule-time.js";
 import {
   WATCHED,
+  REVERT_DAYS,
   addSchedule,
   closeOccurrence,
   deleteSchedule,
@@ -20,6 +21,7 @@ import {
   revertChange,
   setAllPaused,
   setLock,
+  setNote,
   setPaused,
   setRt,
   skipNext,
@@ -1185,5 +1187,136 @@ describe("properties", () => {
       duration: 30,
       maxOpen: 180,
     });
+  });
+});
+
+describe("schedule note", () => {
+  const NOTE = "跑 ~/bin/digest.sh\n看結果對不對";
+
+  function noted(store = added(), note: string | null = NOTE): ScheduleStore {
+    return storeOf(setNote(store, env(), "sync", note));
+  }
+
+  /** The store after the aggregator's change, with the record the change left. */
+  function recorded(result: ScheduleResult): { store: ScheduleStore; record: ScheduleRecord } {
+    if (!result.ok || !result.changed) throw new Error("no change");
+    const { kind, before, after } = result.records[0];
+    const record = { rid: "r1", ts: NOW / 1000, kind, by: "aggregator", before, after };
+    return { store: result.store, record: record as ScheduleRecord };
+  }
+
+  it("writes, replaces and clears the note, with one record that does not quote it", () => {
+    const steps: [ScheduleStore, string | null, string][] = [
+      [added(), NOTE, "寫好"],
+      [noted(), "另一段", "寫好"],
+      [noted(), null, "清掉"],
+    ];
+    for (const [store, note, word] of steps) {
+      const result = setNote(store, env(), "sync", note);
+      expect(seriesOf(storeOf(result)).note).toBe(note ?? undefined);
+      expect(lineOf(result)).toBe(`ok sync 排程的備註已${word}`);
+      if (!result.ok || !result.changed) throw new Error("no change");
+      expect(result.records).toEqual([
+        {
+          kind: "schedule.noted",
+          topic: "sync",
+          text: `排程「週會」的備註已${word}（first-mate-label 用指令）`,
+        },
+      ]);
+    }
+    expect("note" in seriesOf(noted(noted(), null))).toBe(false);
+  });
+
+  it("changes only the note", () => {
+    const before = added();
+    const { note, ...rest } = seriesOf(noted(before));
+    expect(note).toBe(NOTE);
+    expect(rest).toEqual(seriesOf(before));
+  });
+
+  it("changes nothing when the note is already that, or is already gone", () => {
+    const same = setNote(noted(), env(), "sync", NOTE);
+    expect(same).toMatchObject({ ok: true, changed: false, line: "ok sync 排程的備註沒有變" });
+    const none = setNote(added(), env(), "sync", null);
+    expect(none).toMatchObject({ ok: true, changed: false, line: "ok sync 排程本來就沒有備註" });
+  });
+
+  it("refuses a topic without a schedule", () => {
+    expect(lineOf(setNote(added(), env(), "mail", NOTE))).toBe("refused: 議題 mail 沒有排程。");
+  });
+
+  it("is allowed on a locked schedule and with the hourly cap used up, and counts toward no cap", () => {
+    const ts = NOW / 1000;
+    const full = Array.from({ length: 10 }, () => ({
+      ts,
+      kind: "schedule.edited",
+      by: "aggregator",
+    })) as ScheduleRecord[];
+    const locked = added();
+    expect(seriesOf(locked).locked).toBe(true);
+    const capped = env("aggregator", { records: full });
+    expect(lineOf(setRt(added("aggregator"), capped, "sync", "soft-rt"))).toContain("refused");
+    expect(seriesOf(storeOf(setNote(locked, capped, "sync", NOTE))).note).toBe(NOTE);
+    expect(WATCHED.changes.has("schedule.noted")).toBe(false);
+  });
+
+  it("stays through pause, resume, an edit and archiving", () => {
+    const paused = storeOf(setPaused(noted(), env("captain"), "sync", true));
+    expect(seriesOf(paused).note).toBe(NOTE);
+    const resumed = storeOf(setPaused(paused, env("captain"), "sync", false));
+    expect(seriesOf(resumed).note).toBe(NOTE);
+    const edited = editSchedule(resumed, env("captain"), {
+      topic: "sync",
+      at: { hour: 9, minute: 0 },
+    });
+    expect(seriesOf(storeOf(edited)).note).toBe(NOTE);
+    expect(pauseForArchive(noted(), env(), "sync")?.store.series["sync"]?.note).toBe(NOTE);
+  });
+
+  it("follows the topic into the one it was merged into", () => {
+    const merged = env();
+    const topics = topicsFixture();
+    topics.doc.merged = { sync: "hot" };
+    const result = setNote(noted(), { ...merged, topics }, "hot", "新的");
+    expect(lineOf(result)).toBe("ok hot 排程的備註已寫好");
+    expect(seriesOf(storeOf(result)).note).toBe("新的");
+  });
+
+  it("is in no record's before or after", () => {
+    const { record } = recorded(setRt(noted(added("aggregator")), env(), "sync", "soft-rt"));
+    expect(`${record.before}${record.after}`).not.toContain("digest");
+  });
+
+  it("does not stand in the way of undoing an earlier change, and the newest note stays", () => {
+    const change = recorded(setRt(noted(added("aggregator")), env(), "sync", "soft-rt"));
+    const later = noted(change.store, "新的");
+    const undo = env("captain", { records: [change.record] });
+    const series = seriesOf(storeOf(revertChange(later, undo, "r1")));
+    expect(series).toMatchObject({ rt: "none", note: "新的", seen: false });
+    const cleared = noted(change.store, null);
+    expect("note" in seriesOf(storeOf(revertChange(cleared, undo, "r1")))).toBe(false);
+  });
+
+  it("comes back with a deleted schedule, and goes with one whose making is undone", () => {
+    const gone = recorded(deleteSchedule(noted(added("aggregator")), env(), "sync"));
+    expect(gone.store.removed["sync"]?.note).toBe(NOTE);
+    const undo = env("captain", { records: [gone.record] });
+    expect(seriesOf(storeOf(revertChange(gone.store, undo, "r1"))).note).toBe(NOTE);
+    const late = { ...undo, nowMs: NOW + (REVERT_DAYS + 1) * 24 * 3_600_000 };
+    expect(seriesOf(storeOf(revertChange(gone.store, late, "r1"))).note).toBe(NOTE);
+
+    const made = recorded(addSchedule(emptySchedules(), env(), WEEKLY));
+    const unmade = env("captain", { records: [made.record] });
+    expect(storeOf(revertChange(noted(made.store), unmade, "r1")).removed["sync"]?.note).toBe(NOTE);
+  });
+
+  it("is read back from the file; a file without one, or with a damaged one, keeps the schedule", () => {
+    const reread = (store: ScheduleStore): ScheduleStore =>
+      parseSchedules(JSON.parse(JSON.stringify(store)));
+    expect(reread(noted())).toEqual(noted());
+    expect(reread(added())).toEqual(added());
+    const damaged = noted();
+    (damaged.series["sync"] as unknown as Record<string, unknown>)["note"] = "a\u0000b";
+    expect(reread(damaged)).toEqual(added());
   });
 });

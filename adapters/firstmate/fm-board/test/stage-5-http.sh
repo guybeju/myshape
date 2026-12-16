@@ -382,6 +382,10 @@ two_step() {
   api "$1" "${2%\}},\"confirm\":\"$code\"}" | jq -e '.ok == true' >/dev/null
 }
 
+note_sched() {
+  printf 'run digest.sh\ncheck the result\n' | t schedule note sched -
+}
+
 # Guard 3.5: every socket operation and every page route, sent once, saves
 # the records it should, and only those; a new operation or route without a
 # case here fails.
@@ -391,7 +395,7 @@ test_every_change_leaves_a_record() {
   routes=$(node --input-type=module -e "import('$ROOT/myshape/dist/api.js').then((m) => console.log(Object.keys(m.ROUTES).sort().join('|')))")
   covered_ops="archive close-propose create goal hashtag-add hashtag-remove merge move recurring"
   covered_ops="$covered_ops rename reopen schedule-add schedule-close schedule-delete schedule-edit"
-  covered_ops="$covered_ops schedule-pause schedule-resume schedule-rt schedule-skip schedule-take split"
+  covered_ops="$covered_ops schedule-note schedule-pause schedule-resume schedule-rt schedule-skip schedule-take split"
   covered_ops="$covered_ops todo-add todo-done todo-failed todo-obsolete"
   covered_routes="GET state|POST agents/tag|POST cards/snooze|POST direct|POST hashtags/add|POST hashtags/color|POST hashtags/delete|POST hashtags/lock|POST hashtags/merge|POST hashtags/remove|POST hashtags/rename|POST hashtags/revert|POST hashtags/seen|POST hashtags/settings|POST holds/answer|POST lifecycle/answer|POST lifecycle/settings|POST messages|POST programs/confirm|POST refresh"
   covered_routes="$covered_routes|POST schedules/add|POST schedules/close|POST schedules/delete|POST schedules/edit|POST schedules/lock|POST schedules/pause|POST schedules/pause-all|POST schedules/resume|POST schedules/revert|POST schedules/rt|POST schedules/seen|POST schedules/settings|POST schedules/skip"
@@ -422,6 +426,8 @@ test_every_change_leaves_a_record() {
   records_after schedule.created "schedule add" t schedule add sched --weekly mon --at 10:00
   records_after schedule.edited "schedule edit" t schedule edit sched --at 11:00
   records_after schedule.rt_changed "schedule rt" t schedule rt sched hard-rt
+  records_after schedule.noted "schedule note" note_sched
+  records_after schedule.noted "schedule note --clear" t schedule note sched --clear
   records_after schedule.paused "schedule pause" t schedule pause sched
   records_after schedule.resumed "schedule resume" t schedule resume sched
   records_after schedule.skipped "schedule skip" t schedule skip sched

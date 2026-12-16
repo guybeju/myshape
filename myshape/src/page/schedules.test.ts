@@ -62,6 +62,7 @@ function card(extra: Partial<ScheduleCard> = {}): ScheduleCard {
     locked: true,
     state: "on",
     until: null,
+    note: null,
     by: "captain",
     new: false,
     awaiting_enable: false,
