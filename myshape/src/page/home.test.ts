@@ -956,6 +956,39 @@ describe("the 動態 tab", () => {
     expect(card(hold("h-web", "有議題的決定", "web", true))).not.toContain("歸到…");
   });
 
+  it("files a deferred decision with no topic from 之後再決定, and shows its topic question", () => {
+    const deferred = (task: string, extra: object = {}): object => ({
+      ...(hold(task, task, null, false) as object),
+      bucket: "deferred",
+      deferred_reason: "沒有定日期",
+      ...extra,
+    });
+    const tag = vi.fn();
+    const card = (entry: object): FakeElement =>
+      holdCard(
+        page("priority"),
+        busy(),
+        { tag } as unknown as Actions,
+        entry as HoldView,
+        true,
+      ) as unknown as FakeElement;
+    const bare = card(deferred("h-bare"));
+    expect(textOf(bare)).toContain("暫緩：沒有定日期");
+    expect(textOf(bare)).toContain("未分類");
+    const asked = card(deferred("h-ask", { topic_ask: "Payroll" }));
+    expect(textOf(asked)).toContain("暫緩：沒有定日期");
+    expect(textOf(asked)).toContain("問你要不要開議題：Payroll");
+    for (const [shown, task] of [
+      [bare, "h-bare"],
+      [asked, "h-ask"],
+    ] as const) {
+      const menu = elements(shown).find((element) => element.tagName === "select")!;
+      expect(textOf(menu)).toContain("歸到…");
+      menu.listeners.get("change")!({ target: { value: "web" } });
+      expect(tag).toHaveBeenLastCalledWith("main", task, "web");
+    }
+  });
+
   it("files queued work with no topic from 未分類, and shows its topic question", () => {
     const view = busy() as unknown as Record<string, unknown>;
     const item = (task: string, extra: object = {}): unknown => ({

@@ -48,6 +48,8 @@ test_creates_both_files() {
     "the main rules must say the first mate may add a schedule itself, and tell the captain"
   assert_contains "$(cat "$home/data/captain.md")" "myshape.sh schedule note <議題 id> -" \
     "the main rules must say how to keep a schedule's note"
+  assert_contains "$(cat "$home/data/captain-shared.md")" "這個 home 有 \`bin/fm-topic-ask.sh\` 就跑 \`bin/fm-topic-ask.sh <task-id> <議題名稱>\` 再 hold 問我；沒有就照平常做。" \
+    "the shared rules must ask about a new topic only where the home has the command for it"
   assert_contains "$out" "已註冊的 secondmate" "install-rules must list the secondmates"
   assert_equals "$(cat "$RULES/captain.block.md.tmpl")" "$(cat "$home/data/captain.md")" "a new captain.md must be exactly the template"
   assert_equals "$(cat "$RULES/captain-shared.header.md.tmpl" "$RULES/captain-shared.block.md.tmpl")" "$(cat "$home/data/captain-shared.md")" \
