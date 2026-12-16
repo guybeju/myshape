@@ -126,7 +126,14 @@ claude-agg.
 - On `schedule.ended` (the schedule passed its end date and rings no more),
   do nothing; the user ends or extends it.
 - Run `schedule take` and `schedule close` yourself; add, edit, pause, resume,
-  skip, change the rt of or delete a schedule only when the user asks.
+  skip, change the rt of or delete a schedule only when the user asks. The
+  note is the exception: write it without being asked.
+- The board is memory that outlives you. When you start fresh, read the
+  recurring jobs and their notes (`myshape.sh list --json`, `schedule.note`).
+- Keep each note current for the next agent: `myshape.sh schedule note <topic> -`
+  with the text on stdin. What you put in front of the user is yours to decide.
+- For a job a script runs, a coming-up, due or missed notice means: check that
+  the script still runs and that its result is right.
 
 ## Keep the board moving
 
