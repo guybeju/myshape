@@ -6,7 +6,7 @@
 // occurrence twice nor loses one. The fake board plays take and close against
 // the scratch home's schedules.json, as the board does.
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
@@ -138,6 +138,34 @@ describe("an occurrence at its time", () => {
       parts: [{ name: WORK, outcome: "done" }],
     });
     expect(world.boardWrites().some((args) => args[0] === "close-propose")).toBe(false);
+    supervisor.close();
+  });
+
+  it("is closed with the PR its work opened, as its link and on that task's part", async () => {
+    const world = scheduled();
+    world.nowMs = Date.parse(AT);
+    world.writeSchedules({ weekly: { topic: "weekly" } }, { [KEY]: { at: AT, state: "taken" } });
+    const failed = "weekly-at-20261127T0215Z-2";
+    const pr = "https://github.com/o/r/pull/1";
+    const entry = { kind: "ship", title: "做", repo: "app", detail: "x" };
+    const tasks = {
+      [WORK]: { ...entry, state: "done", pr_url: pr },
+      [failed]: { ...entry, state: "failed", pr_url: null },
+    };
+    mkdirSync(join(world.agg, "tags"), { recursive: true, mode: 0o700 });
+    writeFileSync(join(world.agg, "tasks.json"), JSON.stringify({ v: 1, tasks }));
+    for (const id of [WORK, failed])
+      writeFileSync(join(world.agg, "tags", id), "weekly 2026-11-27T02:15:00Z\n");
+    const supervisor = await world.start();
+    await pass(supervisor);
+    expect(world.schedulesDoc().occurrences[KEY]).toBeUndefined();
+    expect(world.schedulesDoc().recent["weekly"]?.at(-1)).toMatchObject({
+      link: pr,
+      parts: [
+        { name: WORK, outcome: "done", link: pr },
+        { name: failed, outcome: "failed" },
+      ],
+    });
     supervisor.close();
   });
 
