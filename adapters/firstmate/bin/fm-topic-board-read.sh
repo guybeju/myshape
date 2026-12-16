@@ -17,10 +17,13 @@
 # --board-input when the snapshot beside it offers that option (its argument
 # parser has that case label; tb_snapshot_mode in bin/fm-board-lib.sh), else --json; this script does
 # not parse status logs or state files itself. The exceptions
-# are two lines of a hold's body: its origin ("Captain hold origin:") and what
+# are three lines of a hold's body: its origin ("Captain hold origin:"), what
 # answering it does ("Captain hold on answer: close|release", from
 # fm-captain-hold.sh hold --on-answer), reported as on_answer, null when the
-# hold records neither value.
+# hold records neither value, and what each option does ("Captain hold option
+# results: <JSON array of {option, result}>", from a fork's fm-captain-hold.sh
+# hold --option), reported as option_results, null when the hold has no such
+# line or its value is not a JSON array; the board checks each entry.
 #
 # ledger.status is "delta" (lines follow), "absent" (no ledger file), or
 # "continuity-broken" (the ledger is shorter than <ledger-offset> or its first
@@ -434,7 +437,11 @@ main() {
                                | .origin ][0] // ""),
                     on_answer: ([ (.body_lines // [])[]
                                   | capture("^Captain hold on answer: (?<v>close|release)$")
-                                  | .v ][0] // null)} ],
+                                  | .v ][0] // null),
+                    option_results: ([ (.body_lines // [])[]
+                                       | capture("^Captain hold option results: (?<v>.*)$")
+                                       | .v | (try fromjson catch null)
+                                       | select(type == "array") ][0] // null)} ],
         queued: [ $snap.backlog.records[]
                   | select(.structured == true and .state == "queued")
                   | {id, kind: (.kind // ""), title: (.title // ""), hold: .hold_reason,

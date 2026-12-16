@@ -93,6 +93,7 @@ function hold(id: string, extra: Partial<ReportHold> = {}): ReportHold {
     hold_age_days: 1,
     origin: "",
     on_answer: null,
+    option_results: null,
     hold_set: null,
     ...extra,
   };
@@ -253,6 +254,56 @@ describe("the state of every card", () => {
       stateOf(evaluation.cards, `hold\tmain\t${id}`),
     );
     expect(states).toEqual(["D1", "D3", "D1", "D4", "D5", "D9"]);
+  });
+
+  it("puts a decision put off by a delivered answer by its date, not in D8", () => {
+    const write = (taskId: string, state: string, settledAt: number | null = NOW - 5000) => ({
+      kind: "answer",
+      home: "main",
+      task: taskId,
+      topic: null,
+      state,
+      question_sha256: "sha",
+      mode: "defer",
+      settledAt,
+    });
+    const ids = ["put-off", "due-again", "unread", "sending", "failed"];
+    const { evaluation } = look(
+      [
+        home("main", {
+          report: report({
+            holds: [
+              hold("put-off", { hold_bucket: "dated", hold_until: "2026-12-30" }),
+              hold("due-again", { hold_bucket: "dated", hold_until: "2026-11-01" }),
+              hold("unread", { hold_bucket: "dated", hold_until: "2026-12-30" }),
+              hold("sending"),
+              hold("failed"),
+            ],
+          }),
+        }),
+      ],
+      emptyLifecycle(),
+      {
+        context: {
+          writes: [
+            write("put-off", "delivered"),
+            write("due-again", "delivered"),
+            // Delivered after the last good read began: still the board's to finish.
+            write("unread", "delivered", NOW - 1000),
+            write("sending", "retrying"),
+            write("failed", "unknown"),
+          ],
+          questions: new Map(ids.map((id) => [`main\t${id}`, "sha"])),
+        },
+      },
+    );
+    expect(ids.map((id) => stateOf(evaluation.cards, `hold\tmain\t${id}`))).toEqual([
+      "D3",
+      "D1",
+      "D6",
+      "D6",
+      "D7",
+    ]);
   });
 
   it("puts a decision whose answer is being sent, failed, or delivered but still open in D6, D7, D8", () => {

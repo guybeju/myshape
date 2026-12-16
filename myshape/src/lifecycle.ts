@@ -200,6 +200,8 @@ export interface WriteLine {
   topic: string | null;
   state: string;
   question_sha256: string | null;
+  /** An answer's mode (done, release or defer); null for other writes. Absent counts as null. */
+  mode?: string | null;
   /** When the write reached its state, epoch ms, or null when the board does not know. */
   settledAt: number | null;
 }
@@ -370,8 +372,11 @@ const HOLD_RULES: Rules<HoldFacts> = [
 function holdState(view: BoardView, context: LifecycleContext, hold: HoldView): CardState {
   const visible = (): boolean => visibleWait(view, hold.home, hold.blockers, new Set([hold.task]));
   const answer = answerOf(context, hold);
-  const sent = answer === undefined ? null : answer.state;
   const since = answer !== undefined && readSince(context, answer);
+  // A delivered deferral leaves the decision open on purpose: once a read
+  // since shows it, the decision is put off (D3) or due again (D1), not D8.
+  const deferred = answer?.mode === "defer" && answer.state === "delivered" && since;
+  const sent = answer === undefined || deferred ? null : answer.state;
   return firstState(HOLD_RULES, { hold, sent, readSince: since, visible }, "D1");
 }
 

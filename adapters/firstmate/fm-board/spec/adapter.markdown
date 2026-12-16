@@ -83,6 +83,7 @@ session start 只要 `bind` 寫了設定檔，就印一次 `看板服務：已�
 | --- | --- | --- |
 | `bin/fm-fleet-snapshot.sh` 的封存 blocker 修正（第 1 節） | 有：它的文字裡有 `fm_backlog_archived_done_ids`（那個修正呼叫 `bin/fm-backlog-archive-lib.sh` 的這個函式）；檔案不在或讀不了不算缺，讀取照舊失敗 | exit 4。Done 的保留搬進封存檔的 blocker 被當成沒完成：`holds[].unresolved_blocker_ids`、`hold_bucket` 的 `blocked`、`queued[].blockers` 會說項目在等已經做完的事，這是錯的資料 |
 | `fm-captain-hold.sh hold --on-answer` 寫的 `Captain hold on answer:` 那一行 | 不檢查 | 照常回報：`holds[].on_answer` 是 `null`，contracts 第 4 節允許的值，完整的 fork 上沒帶這個旗標開的 hold 也是 `null`；頁面當成沒有記下，照預設處理 |
+| `fm-captain-hold.sh hold --option` 寫的 `Captain hold option results:` 那一行，與 `answers` 的 `defer` 加日期 | 不檢查 | 照常回報：`holds[].option_results` 是 `null`，每個選項照 `on_answer` 處理，看板不會送 `defer` |
 | `fm-captain-hold.sh` 寫的 `state/captain-hold-events.jsonl` | 不檢查 | 照常回報：`closed_holds[]` 照樣取自 backlog 與封存檔的 Resolution 紀錄，只有 `opened_at`、`closed_at` 是 `null`（C13 的「不知道」）；看板用讀到的時間，兩次讀取之間開了又關的待決事項不補記開啟 |
 | `bin/fm-session-start.sh` 裡的呼叫點（第 9 節） | 不檢查 | 和讀取無關：開 session 時不啟動看板；看板在跑、在讀時，回報不受影響 |
 
@@ -122,7 +123,7 @@ fork 補上的方法：把 `carry` 的這個修正移植過去，也就是 `bin/
 
 彙整腳本 `fm-topic-board-read.sh` 的輸出（contracts 第 4 節的形狀）：
 
-- `tasks[]`、`holds[]` 取自 `fm-fleet-snapshot.sh`：它的參數解析有 `--board-input` 這個 case 標籤時（某一行以 `--board-input)` 或 `--json|--board-input)` 這樣的標籤開頭；只出現在註解或 usage 文字裡不算）用 `--board-input`，沒有時用 `--json`（`fm-board-lib.sh` 的 `tb_snapshot_mode`）；`tasks` 與 `backlog.records[]`。`holds[]` 只收 `hold_kind` 是 captain 的紀錄，原因以 `動手：` 開頭的也收（第 3.3 節）。`origin` 從 hold 內文的 `Captain hold origin:` 那一行取出，取不到就是空字串。`on_answer` 取自 `Captain hold on answer:` 那一行（`fm-captain-hold.sh hold --on-answer` 寫的），沒有那一行或值不是 `close`、`release` 就是 `null`。
+- `tasks[]`、`holds[]` 取自 `fm-fleet-snapshot.sh`：它的參數解析有 `--board-input` 這個 case 標籤時（某一行以 `--board-input)` 或 `--json|--board-input)` 這樣的標籤開頭；只出現在註解或 usage 文字裡不算）用 `--board-input`，沒有時用 `--json`（`fm-board-lib.sh` 的 `tb_snapshot_mode`）；`tasks` 與 `backlog.records[]`。`holds[]` 只收 `hold_kind` 是 captain 的紀錄，原因以 `動手：` 開頭的也收（第 3.3 節）。`origin` 從 hold 內文的 `Captain hold origin:` 那一行取出，取不到就是空字串。`on_answer` 取自 `Captain hold on answer:` 那一行（`fm-captain-hold.sh hold --on-answer` 寫的），沒有那一行或值不是 `close`、`release` 就是 `null`。`option_results` 取自 `Captain hold option results:` 那一行的 JSON 陣列（`fm-captain-hold.sh hold --option` 寫的），原樣交出，每一筆由看板檢查；沒有那一行或不是 JSON 陣列就是 `null`。
 - `holds[].hold_set` 取自 snapshot 的 `hold_set`（`Captain hold set:` 那一行）。
 - `queued[]` 是 snapshot 的每一筆排隊中的 backlog 項目：`hold` 是 hold 的原因原文，`captain` 是 hold kind 是不是 `captain`，`blockers` 是 `unresolved_blocker_ids`，`topic_hint` 取自內文的 `topic:` 那一行；`hold_until` 是 hold 的日期（`tasks-axi hold --until`，沒有是 `null`），`turn` 只在 hold kind 是 `load` 時是 `true`：等容量的項目，有空位 first mate 照 `order` 派，看板把它當成排到就做（contracts C14）。其他 kind（`external`、`parked`、`future`）與派工計畫的 `看板佇列：` hold 都是 `false`。
 - `closed_holds[]` 是每一筆最新的 Resolution 紀錄（`Resolution recorded by fm-captain-hold.`，或已經退役的 `fm-decision-hold` 寫的），來自 snapshot 的每一筆 backlog 項目（放行的還在佇列裡，也算），加上 `--closed-since` 的游標之後 Done 的保留搬進封存檔的。
@@ -269,6 +270,7 @@ snapshot 的 JSON 裡用到的欄位（少了哪一個，對應的東西就從�
 | `backlog.records[]` 的 `hold_kind`（`captain`；排隊項目另看 `load`）、`hold_reason`、`hold_bucket`（`live`、`aged`、`dated`、`blocked`）、`hold_until`、`hold_age_days`、`unresolved_blocker_ids` | 待決事項、排隊項目在等什麼；排隊項目的 `hold_until` 與 `turn`（第 3.1 節） |
 | `backlog.records[].body_lines[]` 裡 `Captain hold origin: <id>` 那一行 | 待決事項沒有自己的議題標記時，跟著來源 task 的議題 |
 | `backlog.records[].body_lines[]` 裡 `Captain hold on answer: close\|release` 那一行 | 作答時送 `done` 還是 `release`（第 8 節） |
+| `backlog.records[].body_lines[]` 裡 `Captain hold option results: <JSON 陣列>` 那一行 | 按某個選項作答時送 `done`、`release` 或 `defer`（contracts 第 8 節） |
 | `backlog.records[].body_lines[]` 裡 `topic: <議題 id>` 那一行 | 排隊中的項目沒有議題標記時用它（C51）；first mate 轉交項目時寫的 |
 | `backlog.records[].hold_set` | `holds[].hold_set` |
 | `backlog.records[].body_lines[]` 裡的 Resolution 紀錄（`Resolution recorded by fm-captain-hold.`、`Decision digest:`、`Resolution mode:`、`Captain decision:` 或 `Reconciliation evidence:`，與其後的 `Captain answered this call through …`、`Answer:`、`Answer as shown to the captain:`） | `closed_holds[]`；封存檔裡的同樣格式，項目行是 `- [x] <id> - <標題> (…) (hold: <原因>)`，內文縮兩格 |
@@ -282,7 +284,7 @@ argv 的確切形狀與結果怎麼判在第 3.2 節。
 | `bin/fm-inbox.sh note --request-id <id> -` | exit 0 是送到（重放同一個 id 也是 0）；exit 3 是存了但沒叫醒 first mate，用同一個 id 重放會補叫醒；其他是失敗 | 替身：`fm-board/test/stage-2-deliver.sh`；`stage-4-writes.sh` 的 `test_message_to_firstmate`、`test_answer_notice_survives_a_restart`、`test_dispatchable_notice`、`test_decisions_made_on_the_page_reach_firstmate` |
 | `bin/fm-send.sh <task-id> <文字>` 與 `<sm> --fire-and-forget <16 位十六進位> <文字>` | exit 0 是送到；exit 3 是自己重試後仍未確認；不接受 `--` 終止符，所以開頭是 `/`、`$`、`!`、`-` 的文字由看板擋下 | 替身：`fm-board/test/stage-2-deliver.sh`；`stage-4-writes.sh` 的 `test_direct_message`、`test_retries_run_out` |
 | `bin/fm-on.sh <sm> <指令…>` 與 `--stdin` | 在遠端 home 執行並把 stdout、exit code 傳回；exit 255 是連線層失敗，可以重試 | 替身：`fm-board/test/stage-2-deliver.sh`、`stage-3-data.sh`（遠端 home 是本機的目錄）、`stage-4-writes.sh` 的 `test_answers`、`test_tagging` |
-| `bin/fm-captain-hold.sh answers --source myshape`，stdin 一行 `<task-id>\t<answer>\t<label>\t<mode>` | 逐行讀 stdout：`closed: <id>` 是成功；`skipped: <id> (already closed)`、`(… records a different captain decision …)`、`(not held for the captain)` 是別處已處理；其他的 `skipped:`、`refused:` 是失敗。`mode` 是 `done` 或 `release` | 替身：`fm-board/test/stage-2-deliver.sh`；`stage-4-writes.sh` 的 `test_answers`、`stage-5-http.sh` 的 `test_answer_takes_two_steps`。真的：`stage-2-deliver.sh` 的 `test_answer_with_the_real_hold_tool`（`done`）與 `stage-4-writes.sh` 的 `test_hands_on_hold_with_the_real_hold_tool`（`release`），只有裝了 `tasks-axi` 才跑 |
+| `bin/fm-captain-hold.sh answers --source myshape`，stdin 一行 `<task-id>\t<answer>\t<label>\t<mode>`，`defer` 另加第五欄 `<YYYY-MM-DD>` | 逐行讀 stdout：`closed: <id>` 是成功，`defer` 的 `recorded: <id>`（記下答覆、延到那天）也是；`skipped: <id> (already closed)`、`(… records a different captain decision …)`、`(not held for the captain)` 是別處已處理；其他的 `skipped:`、`refused:` 是失敗。`mode` 是 `done`、`release` 或 `defer`，`defer` 一定帶日期、其他的不帶 | 替身：`fm-board/test/stage-2-deliver.sh`（`defer` 在 `test_answer_defers_to_a_day`；上游 `main` 的 `answers` 沒有 `defer`，所以沒有真的那一種）；`stage-4-writes.sh` 的 `test_answers`、`stage-5-http.sh` 的 `test_answer_takes_two_steps`。真的：`stage-2-deliver.sh` 的 `test_answer_with_the_real_hold_tool`（`done`）與 `stage-4-writes.sh` 的 `test_hands_on_hold_with_the_real_hold_tool`（`release`），只有裝了 `tasks-axi` 才跑 |
 
 ## 8. fork 裡新增的檔案與限制
 

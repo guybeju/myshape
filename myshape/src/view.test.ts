@@ -10,6 +10,8 @@ import {
   buildView,
   isFresh,
   evaluateBoard,
+  optionOutcomes,
+  optionResultFor,
   parseOptions,
   parseTags,
   placeTask,
@@ -54,6 +56,7 @@ function hold(id: string, extra: Partial<ReportHold> = {}): ReportHold {
     hold_age_days: 1,
     origin: "",
     on_answer: null,
+    option_results: null,
     hold_set: null,
     ...extra,
   };
@@ -128,6 +131,24 @@ describe("parseTags and parseOptions", () => {
     expect(parseOptions("選項：A|B")).toEqual([]);
     expect(parseOptions("沒有選項")).toEqual([]);
     expect(parseOptions("")).toEqual([]);
+  });
+
+  it("uses a hold's option results only when they name exactly its options, in order", () => {
+    const results = [
+      { option: "派", result: { kind: "release" as const } },
+      { option: "先不要", result: { kind: "later" as const, days: 14 } },
+    ];
+    const outcomes = (question: string, option_results = results) =>
+      optionOutcomes(hold("h", { question, option_results }));
+    expect(outcomes("派嗎？\n選項：派 | 先不要")).toEqual(results);
+    expect(outcomes("派嗎？\n選項：先不要 | 派")).toBeNull();
+    expect(outcomes("派嗎？\n選項：派 | 先不要 | 改天")).toBeNull();
+    expect(outcomes("派嗎？\n選項：派 | 不要")).toBeNull();
+    expect(outcomes("派嗎？")).toBeNull();
+    expect(optionOutcomes(hold("h", { question: "選項：派 | 先不要" }))).toBeNull();
+    expect(optionResultFor(results, "先不要")).toEqual({ kind: "later", days: 14 });
+    expect(optionResultFor(results, "文字作答")).toBeNull();
+    expect(optionResultFor(null, "派")).toBeNull();
   });
 });
 
@@ -743,6 +764,7 @@ describe("holds and questions", () => {
       options: [],
       on_answer: "release",
       on_answer_recorded: false,
+      option_results: null,
       live: true,
       deferred_reason: null,
       hold_until: null,

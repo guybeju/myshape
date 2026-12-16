@@ -29,6 +29,7 @@ function hold(id: string, extra: Partial<ReportHold> = {}): ReportHold {
     hold_age_days: 0,
     origin: "",
     on_answer: "close",
+    option_results: null,
     hold_set: SET,
     ...extra,
   };

@@ -188,12 +188,16 @@ describe("a decision's confirmation step", () => {
     vi.unstubAllGlobals();
   });
 
-  /** The step's words while it waits until `expiresAt`. */
-  function step(expiresAt: number): string {
+  /** The step's words while it waits until `expiresAt`, for an answer `body` to a hold with `extra`. */
+  function step(
+    expiresAt: number,
+    body: Record<string, unknown> = { answer: "好" },
+    extra: Partial<HoldView> = {},
+  ): string {
     const key = "answer:main/t1";
     const pending = {
       path: "holds/answer",
-      body: { answer: "好" },
+      body,
       confirm: null,
       expiresAt,
       data: {},
@@ -213,6 +217,8 @@ describe("a decision's confirmation step", () => {
       live: true,
       on_answer: "release",
       on_answer_recorded: true,
+      option_results: null,
+      ...extra,
     } as unknown as HoldView;
     const drawn = holdCard(page, VIEW, {} as Actions, hold, false);
     return byClass(drawn, "confirm").map(textOf).join("");
@@ -222,6 +228,39 @@ describe("a decision's confirmation step", () => {
     expect(step(Number.POSITIVE_INFINITY)).toContain("你的答覆：「好」");
     expect(step(Number.POSITIVE_INFINITY)).not.toMatch(/Infinity|秒有效/);
     expect(step(Date.now() + 60_000)).toContain("這次確認還有 60 秒有效。");
+  });
+
+  it("names the option picked and what it does, when the hold records a result for it", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-16T10:00:00Z"));
+    try {
+      const dispatchCard = {
+        question: "派這個工作嗎？\n選項：派 | 先不要 | 不做",
+        options: ["派", "先不要", "不做"],
+        option_results: [
+          { option: "派", result: { kind: "release" } },
+          { option: "先不要", result: { kind: "later", days: 14 } },
+          { option: "不做", result: { kind: "close" } },
+        ],
+      } as Partial<HoldView>;
+      const picked = (label: string): string =>
+        step(Number.POSITIVE_INFINITY, { answer: label, label }, dispatchCard);
+      expect(picked("先不要")).toContain(
+        "選「先不要」：送出後這一項不結束，先放著；14 天後（2026-12-30）這個決定再回到你面前。",
+      );
+      expect(picked("派")).toContain("選「派」：送出後解除等待，這一項回到排隊中");
+      expect(picked("不做")).toContain("選「不做」：送出後這一項就結束，標成完成。");
+      // A typed answer is no option: the step says what the hold records for any answer.
+      const typed = step(
+        Number.POSITIVE_INFINITY,
+        { answer: "先等等", label: "文字作答" },
+        dispatchCard,
+      );
+      expect(typed).toContain("送出後解除等待，這一項回到排隊中");
+      expect(typed).not.toContain("選「");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -371,6 +410,7 @@ function decision(extra: Partial<HoldView> = {}): HoldView {
     options: ["好"],
     on_answer: "release",
     on_answer_recorded: true,
+    option_results: null,
     live: true,
     deferred_reason: null,
     hold_until: null,

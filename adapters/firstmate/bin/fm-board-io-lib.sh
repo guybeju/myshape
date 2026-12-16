@@ -720,6 +720,7 @@ fmb_answer_verdict() {
   while IFS= read -r line; do
     line=$(printf '%s' "$line" | sed -E 's/^[[:space:]]+|[[:space:]]+$//g')
     [ "$line" != "closed: $task" ] || { printf 'closed\n'; return; }
+    [ "$line" != "recorded: $task" ] || { printf 'closed\n'; return; }
     case "$line" in "skipped: $task "* | "refused: $task "*) [ -n "$verdict" ] || verdict=$line ;; esac
   done <<< "$FMB_OUT"
   case "$verdict" in
@@ -737,16 +738,26 @@ fmb_answer_verdict() {
 }
 
 fmb_deliver_answer() {
-  local home task answer label mode name remote=0 line verdict
+  local home task answer label mode until name remote=0 line verdict
   home=$(fmb_field "$1" .home)
   task=$(fmb_field "$1" .task)
   answer=$(fmb_field "$1" .answer)
   label=$(fmb_field "$1" .label)
   mode=$(fmb_field "$1" .mode)
+  until=$(fmb_field "$1" .until)
   tb_valid_id "$task" && [ -n "$answer" ] || { fmb_outcome failed "作答紀錄不完整"; return; }
-  case "$mode" in done | release) ;; *) fmb_outcome failed "mode 只能是 done 或 release"; return ;; esac
+  case "$mode" in done | release | defer) ;; *) fmb_outcome failed "mode 只能是 done、release 或 defer"; return ;; esac
+  # A deferral comes back on a day (fm-captain-hold.sh answers, fifth field); only a deferral has one.
+  if [ "$mode" = defer ]; then
+    [[ "$until" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { fmb_outcome failed "defer 要帶 until 日期（YYYY-MM-DD）"; return; }
+  elif [ -n "$until" ]; then
+    fmb_outcome failed "只有 defer 可以帶 until"
+    return
+  fi
   case "$answer$label" in *$'\t'* | *$'\n'*) fmb_outcome failed "答案與選項只能有一行，不能有 tab"; return ;; esac
-  line="$task"$'\t'"$answer"$'\t'"$label"$'\t'"$mode"$'\n'
+  line="$task"$'\t'"$answer"$'\t'"$label"$'\t'"$mode"
+  [ -z "$until" ] || line+=$'\t'"$until"
+  line+=$'\n'
   if [ "$home" = main ]; then
     fmb_run "$line" "$SCRIPT_DIR/fm-captain-hold.sh" answers --source myshape
   else

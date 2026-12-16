@@ -48,6 +48,21 @@ export interface ReportQueued {
 export type OnAnswer = "close" | "release";
 const ON_ANSWER: readonly OnAnswer[] = ["close", "release"];
 
+/** The longest "later" an option may carry, in days. */
+export const LATER_MAX_DAYS = 90;
+
+/** What picking one option does: close the item, release it, or put the call off that many days. */
+export type OptionResult =
+  | { kind: "close" }
+  | { kind: "release" }
+  | { kind: "later"; days: number };
+
+/** One option of a decision and what picking it does, as the aggregator recorded it on the hold. */
+export interface OptionOutcome {
+  option: string;
+  result: OptionResult;
+}
+
 export const HOLD_BUCKETS = ["live", "aged", "dated", "blocked"] as const;
 /** A bucket the board knows, or "unknown" for any other word: that decision is unreadable (D9), not dropped. */
 export type HoldBucket = (typeof HOLD_BUCKETS)[number] | "unknown";
@@ -69,6 +84,13 @@ export interface ReportHold {
   origin: string;
   /** Null when the hold records no outcome, or the home's code is too old to report one. */
   on_answer: OnAnswer | null;
+  /**
+   * What each option does when picked, in the hold's option order; null when
+   * the hold records none, the home's code is too old to report it, or any
+   * entry cannot be read. The view uses it only when it names exactly the
+   * question's options (view.ts optionOutcomes).
+   */
+  option_results: OptionOutcome[] | null;
   /** When the hold was set ("Captain hold set:", UTC ISO or a date); null when unknown. */
   hold_set: string | null;
 }
@@ -192,6 +214,29 @@ function onAnswerOf(value: unknown): OnAnswer | null {
   return found === undefined ? null : found;
 }
 
+const LATER = /^later:([1-9][0-9]?)d$/;
+
+function optionResultOf(value: unknown): OptionResult | null {
+  if (value === "close" || value === "release") return { kind: value };
+  const later = typeof value === "string" ? LATER.exec(value) : null;
+  if (later === null) return null;
+  const days = Number(later[1]);
+  return days <= LATER_MAX_DAYS ? { kind: "later", days } : null;
+}
+
+/** The recorded option results, or null when there are none or any entry cannot be read. */
+function optionResultsOf(value: unknown): OptionOutcome[] | null {
+  if (!Array.isArray(value) || value.length === 0) return null;
+  const outcomes: OptionOutcome[] = [];
+  for (const entry of value) {
+    if (!isRecord(entry) || typeof entry["option"] !== "string") return null;
+    const result = optionResultOf(entry["result"]);
+    if (result === null) return null;
+    outcomes.push({ option: entry["option"], result });
+  }
+  return outcomes;
+}
+
 /** A value the board could not read, as it shows it: the JSON it got, cut to 64 characters. */
 function shownValue(value: unknown): string {
   return String(JSON.stringify(value)).slice(0, 64);
@@ -262,6 +307,7 @@ function parseHold(raw: Record<string, unknown>): ReportHold | null {
     hold_age_days: typeof age === "number" ? age : null,
     origin: textField(raw, "origin"),
     on_answer: onAnswerOf(raw["on_answer"]),
+    option_results: optionResultsOf(raw["option_results"]),
     hold_set: stringField(raw, "hold_set"),
   };
 }

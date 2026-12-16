@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ROUTES, createApi, stateView } from "./api.js";
 import type { ApiHost } from "./api.js";
 import { PC_ONLY_ROUTES } from "./http.js";
+import { bindingOf } from "./confirm.js";
 
 /** A host whose every route can run to its end, recording the board operations it reaches. */
 function recordingHost(ops: string[], snoozes: Record<string, unknown>[] = []): ApiHost {
@@ -122,5 +123,43 @@ describe("the route that puts a card off", () => {
   it("is a POST only, like every change", async () => {
     const api = createApi(recordingHost([]));
     expect((await api("GET", "cards/snooze", new URLSearchParams(), {})).status).toBe(404);
+  });
+});
+
+describe("the route that answers a decision", () => {
+  it("binds its code to the result of the option picked, so a different option needs a new code", async () => {
+    const issued: string[] = [];
+    const hold = {
+      id: "call-1",
+      question: "派這個工作嗎？\n選項：派 | 先不要",
+      on_answer: "release",
+      option_results: [
+        { option: "派", result: { kind: "release" } },
+        { option: "先不要", result: { kind: "later", days: 14 } },
+      ],
+    };
+    const host: ApiHost = {
+      ...recordingHost([]),
+      actionContext: () => ({ homes: [{ id: "main", report: { holds: [hold] } }] }) as never,
+      confirm: {
+        issue: (binding: string) => {
+          issued.push(binding);
+          return { confirm: "c-1", expires_at: 0 };
+        },
+        redeem: () => false,
+      } as never,
+    };
+    const ask = (label: string) =>
+      createApi(host)("POST", "holds/answer", new URLSearchParams(), {
+        home: "main",
+        task: "call-1",
+        answer: label,
+        label,
+      });
+    await ask("派");
+    await ask("先不要");
+    const bound = (answer: string, plan: string): string =>
+      bindingOf("answer", "main", "call-1", hold.question, answer, plan);
+    expect(issued).toEqual([bound("派", "release"), bound("先不要", "defer:14")]);
   });
 });

@@ -73,8 +73,30 @@ export function writeRows(page, actions, matches, limit = 5) {
         .slice(0, limit)
         .map((write) => writeRow(page, actions, write));
 }
+const DAY_MS = 86_400_000;
+/**
+ * What sending the option labelled `label` will do to the item, naming the
+ * option, when the hold records a result for it (HoldView option_results);
+ * null otherwise. A "later" names the UTC day the call comes back, the day
+ * the board sends (actions.ts daysLater).
+ */
+function optionOutcomeText(hold, label, nowMs) {
+    const result = hold.option_results?.find((outcome) => outcome.option === label)?.result;
+    if (result === undefined)
+        return null;
+    const picked = `選「${label}」：`;
+    if (result.kind === "close")
+        return `${picked}送出後這一項就結束，標成完成。`;
+    if (result.kind === "release")
+        return `${picked}送出後解除等待，這一項回到排隊中，由 ${agentName()} 接著做。`;
+    const day = new Date(nowMs + result.days * DAY_MS).toISOString().slice(0, 10);
+    return `${picked}送出後這一項不結束，先放著；${String(result.days)} 天後（${day}）這個決定再回到你面前。`;
+}
 /** What sending an answer will do to the item, in the words the card shows. */
-function answerOutcomeText(hold) {
+function answerOutcomeText(hold, label, nowMs) {
+    const picked = optionOutcomeText(hold, label, nowMs);
+    if (picked !== null)
+        return picked;
     const outcome = hold.on_answer === "close"
         ? "送出後這一項就結束，標成完成。"
         : `送出後解除等待，這一項回到排隊中，由 ${agentName()} 接著做。`;
@@ -89,7 +111,7 @@ function answerConfirm(page, actions, key, hold) {
     // The step shows before the board's code comes (two-step.ts ask); how long it holds comes with the code.
     const seconds = Math.max(0, Math.round((pending.expiresAt - Date.now()) / 1000));
     const holds = Number.isFinite(pending.expiresAt) ? `這次確認還有 ${seconds} 秒有效。` : "";
-    return h("div", { class: "confirm" }, h("div", {}, `你的答覆：「${String(pending.body["answer"])}」`), h("div", { class: "note" }, `會記成你的答覆並通知 ${agentName()}。看板自己不會合併或捨棄。${holds}`), h("div", { class: "note outcome" }, answerOutcomeText(hold)), h("div", { class: "btns" }, h("button", { class: "danger", onclick: () => actions.confirm(key) }, "送出"), h("button", { onclick: () => actions.cancel(key) }, "取消")));
+    return h("div", { class: "confirm" }, h("div", {}, `你的答覆：「${String(pending.body["answer"])}」`), h("div", { class: "note" }, `會記成你的答覆並通知 ${agentName()}。看板自己不會合併或捨棄。${holds}`), h("div", { class: "note outcome" }, answerOutcomeText(hold, String(pending.body["label"] ?? ""), Date.now())), h("div", { class: "btns" }, h("button", { class: "danger", onclick: () => actions.confirm(key) }, "送出"), h("button", { onclick: () => actions.cancel(key) }, "取消")));
 }
 function holdMeta(view, actions, hold, showTopic) {
     return h("div", { class: "meta" }, showTopic ? topicLink(view, hold.topic, actions) : null, h("span", { class: "pill" }, hold.home), cardTimes(hold.hold_set, null), hold.live

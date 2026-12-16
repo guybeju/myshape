@@ -21,6 +21,11 @@ const FULL = {
       hold_age_days: 4,
       origin: "t1",
       on_answer: "close",
+      option_results: [
+        { option: "派", result: "release" },
+        { option: "先不要", result: "later:14d" },
+        { option: "不做", result: "close" },
+      ],
       hold_set: "2026-11-20T06:10:00Z",
     },
     { id: "h2", hold_bucket: "weird" },
@@ -238,6 +243,11 @@ describe("parseReport", () => {
           hold_age_days: 4,
           origin: "t1",
           on_answer: "close",
+          option_results: [
+            { option: "派", result: { kind: "release" } },
+            { option: "先不要", result: { kind: "later", days: 14 } },
+            { option: "不做", result: { kind: "close" } },
+          ],
           hold_set: "2026-11-20T06:10:00Z",
         },
         // A bucket the board does not know keeps the decision, unreadable (D9), with the word sent.
@@ -252,6 +262,7 @@ describe("parseReport", () => {
           hold_age_days: null,
           origin: "",
           on_answer: null,
+          option_results: null,
           hold_set: null,
         },
       ],
@@ -361,11 +372,51 @@ describe("parseReport", () => {
     });
   });
 
+  it("reads a hold's option results only when every entry is readable", () => {
+    const results = (option_results: unknown) =>
+      ok({
+        schema: 1,
+        tasks: [],
+        holds: [{ id: "h", hold_bucket: "live", option_results }],
+        status_decisions: [],
+        ledger: { status: "absent", to_offset: 0, to_prefix_sha256: "-" },
+      }).holds[0]?.option_results;
+    expect(
+      results([
+        { option: "a", result: "later:1d" },
+        { option: "b", result: "later:90d" },
+      ]),
+    ).toEqual([
+      { option: "a", result: { kind: "later", days: 1 } },
+      { option: "b", result: { kind: "later", days: 90 } },
+    ]);
+    for (const bad of [
+      "later:0d",
+      "later:91d",
+      "later",
+      "later:14",
+      "later:2099-01-01",
+      "finish",
+      3,
+    ])
+      expect(
+        results([
+          { option: "a", result: "close" },
+          { option: "b", result: bad },
+        ]),
+      ).toBeNull();
+    expect(results([{ option: 3, result: "close" }])).toBeNull();
+    expect(results([{ result: "close" }])).toBeNull();
+    expect(results(["close"])).toBeNull();
+    expect(results([])).toBeNull();
+    expect(results(null)).toBeNull();
+  });
+
   it("fills defaults for everything optional", () => {
     const report = ok({
       schema: 1,
       tasks: [{ id: "t" }],
-      holds: [{ id: "h", hold_bucket: "live", on_answer: "finish" }],
+      holds: [{ id: "h", hold_bucket: "live", on_answer: "finish", option_results: "release" }],
       status_decisions: [{ id: "q" }],
       ledger: { status: "absent", to_offset: 0, to_prefix_sha256: "-" },
     });
@@ -385,6 +436,7 @@ describe("parseReport", () => {
           hold_age_days: null,
           origin: "",
           on_answer: null,
+          option_results: null,
           hold_set: null,
         },
       ],

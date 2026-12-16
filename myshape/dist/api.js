@@ -82,9 +82,10 @@ const merge = (host, body) => {
     return twoStep(host, body, bindingOf("merge", from, into), () => fromTopicOp(host.topicOp("merge", { from, into })));
 };
 /**
- * Answering closes or releases the hold, as the hold recorded, and cannot be
- * taken back, so it always takes two steps. The code is bound to the question
- * and that outcome, so a hold rewritten between the steps is refused.
+ * Answering closes, releases or defers the hold, as the hold recorded for the
+ * option picked, and cannot be taken back, so it always takes two steps. The
+ * code is bound to the question and that outcome, so a hold rewritten between
+ * the steps is refused.
  */
 const answer = (host, body) => {
     const context = host.actionContext();
@@ -94,8 +95,10 @@ const answer = (host, body) => {
     const hold = actions.findHold(context, home, task);
     if (hold === undefined)
         return fail(409, "refused", "這個待決事項已經不在了（可能已經有人答了）。");
-    const binding = bindingOf("answer", home, task, hold.question, text, actions.answerMode(hold));
-    return twoStep(host, body, binding, () => fromAction(actions.answer(context, { home, task, answer: text, label: field(body, "label") }, "browser")));
+    const label = field(body, "label");
+    const plan = actions.answerPlanKey(actions.answerPlan(hold, label));
+    const binding = bindingOf("answer", home, task, hold.question, text, plan);
+    return twoStep(host, body, binding, () => fromAction(actions.answer(context, { home, task, answer: text, label }, "browser")));
 };
 /**
  * The captain's 不做了 and 好，撤下: the item leaves the page and cannot be put

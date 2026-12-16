@@ -696,6 +696,7 @@ function lifecycleContext(service: Service): LifecycleContext {
     topic: write.topic === null ? null : resolve(write.topic),
     state: write.state,
     question_sha256: write.action.kind === "answer" ? write.action.question_sha256 : null,
+    mode: write.action.kind === "answer" ? write.action.mode : null,
     settledAt: service.writes.settledAt(write.id),
   }));
   const questions = homes.flatMap((home) =>

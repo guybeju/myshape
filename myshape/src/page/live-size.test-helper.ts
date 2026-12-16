@@ -81,6 +81,7 @@ function hold(home: number, index: number): ReportHold {
     hold_age_days: index,
     origin: "",
     on_answer: null,
+    option_results: null,
     hold_set: null,
   };
 }

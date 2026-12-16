@@ -25,6 +25,7 @@
       "hold_age_days": 0,
       "origin": "",
       "on_answer": "close",
+      "option_results": null,
       "hold_set": "2026-11-18T00:00:00Z"
     }
   ],

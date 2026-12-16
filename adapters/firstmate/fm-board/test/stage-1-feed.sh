@@ -82,6 +82,7 @@ write_main_fleet() {
   Captain hold set: 2026-07-20T00:00:00Z
   Captain hold origin: run-a
   Captain hold on answer: close
+  Captain hold option results: [{"option":"A","result":"close"},{"option":"B","result":"later:14d"}]
 - [ ] call-later - Later call (repo: sample) (kind: captain) (hold: 之後再看) (hold-kind: captain) (hold-until: 2026-12-01)
   Captain hold set: 2026-07-20T00:00:00Z
 - [ ] q-parked - Parked (repo: sample) (kind: ship) (hold: 等 CI 修好)

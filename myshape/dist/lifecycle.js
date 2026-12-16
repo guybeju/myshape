@@ -188,8 +188,11 @@ const HOLD_RULES = [
 function holdState(view, context, hold) {
     const visible = () => visibleWait(view, hold.home, hold.blockers, new Set([hold.task]));
     const answer = answerOf(context, hold);
-    const sent = answer === undefined ? null : answer.state;
     const since = answer !== undefined && readSince(context, answer);
+    // A delivered deferral leaves the decision open on purpose: once a read
+    // since shows it, the decision is put off (D3) or due again (D1), not D8.
+    const deferred = answer?.mode === "defer" && answer.state === "delivered" && since;
+    const sent = answer === undefined || deferred ? null : answer.state;
     return firstState(HOLD_RULES, { hold, sent, readSince: since, visible }, "D1");
 }
 function holdCards(view, context) {

@@ -75,6 +75,9 @@ export interface OccurrenceRef {
   expires_at?: string;
 }
 
+/** What an answer asks the aggregator to do with the decision's item. */
+export type AnswerMode = "done" | "release" | "defer";
+
 /** What a write asks the aggregator to do: the action record without its envelope (v, id, attempt). */
 export type Action =
   | { kind: "message"; topic: TopicRef; text: string }
@@ -85,7 +88,10 @@ export type Action =
       task: string;
       answer: string;
       label: string;
-      mode: "done" | "release";
+      /** done closes the item, release lets it go on, defer puts the call off until `until`. */
+      mode: AnswerMode;
+      /** The day a deferred call comes back (YYYY-MM-DD, UTC); only with mode defer. */
+      until?: string;
       question_sha256: string;
       topic: TopicRef | null;
     }
