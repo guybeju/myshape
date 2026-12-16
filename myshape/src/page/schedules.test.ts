@@ -211,6 +211,9 @@ describe("the words", () => {
       note: null,
       closed_at: null,
       count: null,
+      link: null,
+      duration_s: null,
+      parts: [],
     };
     expect(lastMissed(card())).toBe(false);
     expect(lastMissed(card({ strip: [{ ...cell, outcome: "missed" }] }))).toBe(true);

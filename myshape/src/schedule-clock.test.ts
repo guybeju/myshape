@@ -178,6 +178,7 @@ describe("ending", () => {
         by: "board",
         note: "沒有人接（時間到）",
         closed_at: "2026-11-30T03:00:00Z",
+        duration_s: 75 * 60 - 10,
         notice: END,
         notices: { pre: PRE, start: START },
       },
@@ -210,6 +211,7 @@ describe("ending", () => {
       outcome: "timed_out",
       by: "board",
       note: "10:40 有空位再開",
+      duration_s: 178 * 60,
     });
   });
 
@@ -224,7 +226,10 @@ describe("ending", () => {
 
   it("honours a closes_by already past whatever the state says, after a long stop", () => {
     const result = at(T + 5 * 60 * MINUTE, opened());
-    expect(after(result).recent["sync"]?.[0]?.outcome).toBe("untaken");
+    expect(after(result).recent["sync"]?.[0]).toMatchObject({
+      outcome: "untaken",
+      duration_s: 75 * 60 - 10,
+    });
     expect(kinds(result)).toEqual(["occurrence.closed"]);
   });
 });

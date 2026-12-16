@@ -229,6 +229,9 @@ describe("a schedule's card", () => {
         note: null,
         closed_at: T - 3 * 24 * 60 * MINUTE,
         count: null,
+        link: null,
+        duration_s: null,
+        parts: [],
       },
       {
         key: key("sync", T - week),
@@ -239,6 +242,9 @@ describe("a schedule's card", () => {
         note: "會議紀錄已整理",
         closed_at: T - week + 80 * MINUTE,
         count: null,
+        link: null,
+        duration_s: null,
+        parts: [],
       },
       {
         key: key("sync", T - 2 * week),
@@ -249,8 +255,99 @@ describe("a schedule's card", () => {
         note: null,
         closed_at: null,
         count: 3,
+        link: null,
+        duration_s: null,
+        parts: [],
       },
     ]);
+  });
+
+  it("carries each result's link, duration and parts, a part's topic with merges followed", () => {
+    const store = emptySchedules();
+    store.series["sync"] = series("sync");
+    store.recent["sync"] = [
+      {
+        key: key("sync", T),
+        outcome: "done",
+        by: "aggregator",
+        duration_s: 2700,
+        link: "https://example.test/1",
+        parts: [
+          { name: "週報", outcome: "failed", note: "沒資料", link: "r.md", topic: "old-sync" },
+          { name: "整理", outcome: "done" },
+        ],
+      },
+    ];
+    const cell = scheduleView(store, topics(), [], T).series[0]?.strip[0];
+    expect(cell).toMatchObject({
+      link: "https://example.test/1",
+      duration_s: 2700,
+      parts: [
+        { name: "週報", outcome: "failed", note: "沒資料", link: "r.md", topic: "sync" },
+        { name: "整理", outcome: "done", note: null, link: null, topic: null },
+      ],
+    });
+  });
+
+  it("tells an occurrence closed at once (0 seconds) from one with no duration", () => {
+    const store = emptySchedules();
+    store.series["sync"] = series("sync");
+    const done = { outcome: "done" as const, by: "aggregator" as const };
+    store.recent["sync"] = [
+      { key: key("sync", T - 7 * 24 * 60 * MINUTE), ...done },
+      { key: key("sync", T), ...done, duration_s: 0 },
+    ];
+    const strip = scheduleView(store, topics(), [], T).series[0]?.strip;
+    expect(strip?.map((cell) => cell.duration_s)).toEqual([0, null]);
+  });
+});
+
+describe("parts reported under another topic", () => {
+  it("lists them under that topic, newest first, not under the schedule's own", () => {
+    const store = emptySchedules();
+    store.series["sync"] = series("old-sync");
+    store.series["ops"] = series("ops");
+    const day = 24 * 60 * MINUTE;
+    const part = (name: string, topic: string) => ({ name, outcome: "done" as const, topic });
+    store.recent["sync"] = [
+      { key: key("sync", T - day), outcome: "done", by: "aggregator", parts: [part("一", "mail")] },
+      {
+        key: key("sync", T),
+        outcome: "done",
+        by: "aggregator",
+        parts: [part("二", "mail"), part("自己", "sync"), { name: "沒有", outcome: "done" }],
+      },
+    ];
+    store.recent["ops"] = [
+      {
+        key: key("ops", T - 2 * day),
+        outcome: "done",
+        by: "aggregator",
+        parts: [part("三", "mail")],
+      },
+    ];
+    store.recent["gone"] = [
+      { key: key("gone", T), outcome: "done", by: "aggregator", parts: [part("刪掉的", "mail")] },
+    ];
+    const view = scheduleView(store, topics(), [], T);
+    expect(Object.keys(view.parts_by_topic)).toEqual(["mail"]);
+    expect(
+      view.parts_by_topic["mail"]?.map((entry) => [
+        entry.series,
+        entry.topic,
+        entry.local,
+        entry.part.name,
+      ]),
+    ).toEqual([
+      ["sync", "sync", "11-30（一）10:00", "二"],
+      ["sync", "sync", "11-29（日）10:00", "一"],
+      ["ops", "ops", "11-28（六）10:00", "三"],
+    ]);
+    expect(view.parts_by_topic["mail"]?.[0]).toMatchObject({
+      title: "old-sync",
+      key: key("sync", T),
+      outcome: "done",
+    });
   });
 });
 

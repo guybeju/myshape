@@ -360,6 +360,16 @@ interface ScheduleDoc {
   save: () => void;
 }
 
+/** The link and parts a `schedule close` carries, as the board stores them. */
+function closeResult(args: readonly string[]): Json {
+  const stored: Json = {};
+  const link = args.indexOf("--link");
+  if (link !== -1) stored["link"] = args[link + 1] ?? "";
+  const parts = args.indexOf("--parts");
+  if (parts !== -1) stored["parts"] = JSON.parse(args[parts + 1] ?? "[]") as unknown;
+  return stored;
+}
+
 /**
  * Plays git (worktree add, remove, list; rev-list), the board's command
  * (status, open, summary, and schedule take and close against the home's
@@ -433,7 +443,10 @@ export class FakeCommands {
     if (existsSync(dirname(file))) appendFileSync(file, `${JSON.stringify(record)}\n`);
   }
 
-  /** `schedule take <key> --note <n>` and `schedule close <key> done|skipped --note <n>`. */
+  /**
+   * `schedule take <key> --note <n>` and `schedule close <key> done|skipped
+   * --note <n> [--link <l>] [--parts <json>]`.
+   */
   private schedule(request: CommandRequest): CommandResult {
     const [, sub, key = "", ...rest] = request.args;
     const path = `${request.env["MYSHAPE_HOME"] ?? ""}/data/myshape/schedules.json`;
@@ -453,7 +466,7 @@ export class FakeCommands {
     };
     const note = rest[rest.indexOf("--note") + 1] ?? "";
     if (sub === "take") return this.take(file, key, note);
-    if (sub === "close") return this.close(file, key, rest[0] ?? "", note);
+    if (sub === "close") return this.close(file, key, rest[0] ?? "", note, closeResult(rest));
     return done(2, "", `unplayed schedule ${String(sub)}`);
   }
 
@@ -473,14 +486,20 @@ export class FakeCommands {
     return done(0, `ok ${key} 已接下\n`);
   }
 
-  private close(file: ScheduleDoc, key: string, outcome: string, note: string): CommandResult {
+  private close(
+    file: ScheduleDoc,
+    key: string,
+    outcome: string,
+    note: string,
+    stored: Json,
+  ): CommandResult {
     if (this.closeStatus !== 0) return done(this.closeStatus, "", "沒有回答");
     const series = key.split(":")[0] ?? "";
     const recent = file.recent[series] ?? [];
     if (recent.some((entry) => entry["key"] === key)) return done(0, `ok ${key} 本來就已結束\n`);
     if (!this.isOpen(file, key)) return done(1, "", `${key} 不是開著的一場。`);
     delete file.occurrences[key];
-    file.recent[series] = [...recent, { key, outcome, by: "aggregator", note }];
+    file.recent[series] = [...recent, { key, outcome, by: "aggregator", note, ...stored }];
     file.save();
     return done(0, `ok ${key} 已結束\n`);
   }

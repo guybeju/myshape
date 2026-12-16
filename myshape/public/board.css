@@ -137,6 +137,11 @@ table.settings input[type=text]{width:7em}
 .strip .cell .t{color:var(--mute)}
 .strip .cell.missed,.strip .cell.untaken,.strip .cell.timed_out{background:var(--warn)}
 .strip .cell.done{background:var(--ok)}
+.strip .cell.alert{border:2px solid var(--red);font-weight:600}
+.strip .cell.has-result{flex-basis:100%}
+.strip .cell .result,.strip .cell .parts{font-weight:400;overflow-wrap:anywhere}
+ul.parts{margin:4px 0 0;padding-left:1.2em}
+ul.parts .part.failed .pill{background:var(--warn);border-color:var(--warn-line)}
 .usage{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:8px;margin-bottom:10px}
 .usage h3{margin-top:4px}
 .usage-group{margin-top:6px}

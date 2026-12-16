@@ -380,10 +380,22 @@ test_schedules() {
     "take must store the state and note"
   expect_code 1 "$(code schedule take wsync:20991207T0300Z)" "taking an occurrence that is not open"
   expect_code 2 "$(code schedule close "$key" finished)" "closing with an unknown outcome"
-  assert_contains "$(t schedule close "$key" "done" --note "紀錄已整理")" "ok $key 已結束" "schedule close must end it"
+  before=$(cat "$HOME_DIR/data/myshape/schedules.json")
+  expect_code 2 "$(code schedule close "$key" "done" --parts '[{"name":"a"')" "closing with malformed --parts"
+  assert_contains "$(t schedule close "$key" "done" --parts '[{"name":"a","outcome":"ok"}]' 2>&1)" \
+    "第 1 項的 outcome 要是 done、skipped 或 failed" "the refusal must name the part and its field"
+  expect_code 2 "$(code schedule close "$key" "done" --link "")" "closing with an empty --link"
+  expect_code 1 "$(code schedule close "$key" "done" --parts '[{"name":"a","outcome":"done","topic":"nope"}]')" \
+    "closing with a part on an unknown topic"
+  assert_equals "$before" "$(cat "$HOME_DIR/data/myshape/schedules.json")" "a refused close must write nothing"
+  parts='[{"name":"週報","outcome":"failed","note":"沒資料","topic":"loose"},{"name":"整理","outcome":"done"}]'
+  assert_contains "$(t schedule close "$key" "done" --note "紀錄已整理" --link "https://example.test/pr/1" --parts "$parts")" \
+    "ok $key 已結束" "schedule close must end it"
   assert_contains "$(t schedule close "$key" "done")" "本來就已結束" "repeating schedule close must change nothing"
-  assert_equals "done" "$(jq -r '.recent.wsync[-1].outcome' "$HOME_DIR/data/myshape/schedules.json")" \
-    "a closed occurrence must go to the last ten"
+  assert_equals "done|https://example.test/pr/1|週報 failed loose,整理 done null|number" \
+    "$(jq -r '.recent.wsync[-1] | "\(.outcome)|\(.link)|\([.parts[] | "\(.name) \(.outcome) \(.topic)"] | join(","))|\(.duration_s | type)"' \
+      "$HOME_DIR/data/myshape/schedules.json")" \
+    "a closed occurrence must go to the last ten with its link, parts and duration"
 
   assert_contains "$(t archive wsync)" "ok wsync 已封存" "archiving a scheduled topic"
   assert_equals "paused" "$(sched '.series.wsync.state')" "archiving must pause the schedule"

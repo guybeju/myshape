@@ -803,6 +803,41 @@ describe("closing an occurrence on the page", () => {
     expect(close(withNotices(readBoard(paths).board), false).scheduleNotices).toEqual([]);
     expect(close(readBoard(paths).board, true).scheduleNotices).toEqual([]);
   });
+
+  function closeWith(extra: Record<string, unknown>) {
+    const board = readBoard(paths).board;
+    const applied = applyOperation(
+      target,
+      board,
+      { op: "schedule-close", args: { key: KEY, outcome: "done", ...extra }, fromPage: false },
+      WHO,
+    );
+    return { board, applied };
+  }
+
+  it("stores the link and the parts the close carries", () => {
+    const parts = [{ name: "週報", outcome: "done", topic: "a" }];
+    const { applied } = closeWith({ link: "https://example.test/1", parts: JSON.stringify(parts) });
+    expect(applied.response).toMatchObject({ ok: true });
+    expect(applied.board.schedules.recent["d"]?.at(-1)).toMatchObject({
+      outcome: "done",
+      link: "https://example.test/1",
+      parts,
+    });
+  });
+
+  it("refuses a malformed result or an unknown topic, and changes nothing", () => {
+    for (const [extra, code] of [
+      [{ parts: "[" }, "usage"],
+      [{ link: "a\nb" }, "usage"],
+      [{ parts: JSON.stringify([{ name: "x", outcome: "done", topic: "nope" }]) }, "refused"],
+    ] as const) {
+      const { board, applied } = closeWith(extra);
+      expect(applied.response).toMatchObject({ ok: false, code });
+      expect(applied.board).toBe(board);
+      expect(applied.records).toEqual([]);
+    }
+  });
 });
 
 describe("a result that says it changed nothing", () => {

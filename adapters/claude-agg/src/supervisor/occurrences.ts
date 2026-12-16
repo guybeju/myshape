@@ -13,7 +13,7 @@
 import { createHash } from "node:crypto";
 
 import type { Rt, SchedulesFile } from "./board-files.js";
-import { clip, NOTE_MAX } from "./commands.js";
+import { clip, NOTE_MAX, type ClosePart } from "./commands.js";
 
 export { isOccurrenceKey, NOTE_MAX } from "./commands.js";
 
@@ -95,6 +95,8 @@ export interface WorkView {
   nowMs: number;
   /** Every task in tasks.json, with its state. */
   tasks: ReadonlyMap<string, TaskState>;
+  /** The PR URL of each task in tasks.json that opened one. */
+  prs: ReadonlyMap<string, string>;
   /** The ids in queued.json. */
   queued: readonly string[];
   /** The occurrence keys a session (planner or worker) runs for now. */
@@ -108,10 +110,18 @@ export interface WorkView {
 export interface ScheduleWork {
   /** Open occurrences whose work has not started: each keeps one place free. */
   reserved: Set<string>;
-  /** Open occurrences whose work has all ended: close each `done` with its note. */
-  close: { key: string; note: string }[];
+  /** Open occurrences whose work has all ended: close each `done` with its note and result. */
+  close: OccurrenceClose[];
   /** Queued tasks whose occurrence ended before they started: take them off the queue. */
   drop: string[];
+}
+
+/** How one occurrence is closed: its note, and for one whose tasks ran, a part per task and its PR. */
+export interface OccurrenceClose {
+  key: string;
+  note: string;
+  link?: string;
+  parts?: ClosePart[];
 }
 
 export const NOTE = {
@@ -150,8 +160,26 @@ function oneOccurrence(key: string, rings: boolean, view: WorkView, work: Schedu
   const ended = tasks.every((id) => ENDED.has(view.tasks.get(id) ?? "working"));
   if (ended && workFor(key, view.queued).length === 0) {
     const states = tasks.map((id) => `${id} ${view.tasks.get(id) ?? ""}`);
-    work.close.push({ key, note: NOTE.ended(states) });
+    work.close.push({ key, note: NOTE.ended(states), ...endedResult(tasks, view) });
   }
+}
+
+/**
+ * An ended occurrence's result: a part per task, done or failed, with the PR
+ * it opened; and the PR as the occurrence's link when exactly one was opened.
+ */
+function endedResult(
+  tasks: readonly string[],
+  view: WorkView,
+): Omit<OccurrenceClose, "key" | "note"> {
+  const parts = tasks.map((id): ClosePart => {
+    const link = view.prs.get(id);
+    const outcome = view.tasks.get(id) === "done" ? "done" : "failed";
+    return link === undefined ? { name: id, outcome } : { name: id, outcome, link };
+  });
+  const links = new Set(parts.flatMap((part) => part.link || []));
+  const [only] = links;
+  return links.size === 1 && only !== undefined ? { link: only, parts } : { parts };
 }
 
 /**

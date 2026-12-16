@@ -137,6 +137,7 @@ function board(): View {
       ],
       recent: [],
       settings: { all_paused: false },
+      parts_by_topic: {},
     },
   } as unknown as View;
 }

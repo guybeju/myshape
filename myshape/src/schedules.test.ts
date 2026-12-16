@@ -599,6 +599,7 @@ describe("taking and closing an occurrence", () => {
         by: "aggregator",
         note: "會議紀錄已整理",
         closed_at: "2026-11-26T06:00:00Z",
+        duration_s: 0,
       },
     ]);
     expect(closeOccurrence(store, env(), key, "done")).toMatchObject({ changed: false });
@@ -628,6 +629,99 @@ describe("taking and closing an occurrence", () => {
     expect(store.recent["sync"]?.[0]?.key).toBe(
       occurrenceKey("sync", at + 2 * 7 * 24 * 60 * MINUTE),
     );
+  });
+});
+
+describe("an occurrence's result: link, parts and duration", () => {
+  const at = Date.UTC(2026, 10, 30, 2, 0);
+  const key = "sync:20261130T0200Z";
+  const open = (): ScheduleStore => withOpen(added("captain"), at, at + 60 * MINUTE);
+  const taken = (): ScheduleStore =>
+    storeOf(takeOccurrence(open(), env("aggregator", { nowMs: at + 2 * MINUTE }), key));
+  const closeAt = (store: ScheduleStore, ms: number, result?: object) =>
+    storeOf(closeOccurrence(store, env("aggregator", { nowMs: ms }), key, "done", "n", result));
+  const parts = [
+    { name: "整理", outcome: "done" as const },
+    { name: "週報", outcome: "failed" as const, note: "沒資料", topic: "mail" },
+  ];
+
+  it("stores the link and parts, and the time from take to close", () => {
+    const store = closeAt(taken(), at + 47 * MINUTE, { link: "https://example.test/1", parts });
+    expect(store.recent["sync"]).toEqual([
+      {
+        key,
+        outcome: "done",
+        by: "aggregator",
+        note: "n",
+        closed_at: "2026-11-30T02:47:00Z",
+        duration_s: 45 * 60,
+        link: "https://example.test/1",
+        parts,
+      },
+    ]);
+  });
+
+  it("counts an occurrence never taken from its opening", () => {
+    const store = closeAt(open(), at + 10 * MINUTE);
+    expect(store.recent["sync"]?.[0]).toMatchObject({ duration_s: 25 * 60 });
+    expect(store.recent["sync"]?.[0]).not.toHaveProperty("link");
+    expect(store.recent["sync"]?.[0]).not.toHaveProperty("parts");
+  });
+
+  it("counts from the opening when a damaged file holds an empty take time", () => {
+    const damaged = open();
+    (damaged.occurrences[key] as { taken_at?: string }).taken_at = "";
+    const store = closeAt(damaged, at + 10 * MINUTE);
+    expect(store.recent["sync"]?.[0]).toMatchObject({ duration_s: 25 * 60 });
+  });
+
+  it("stops the count at the occurrence's closes_by, and never counts below zero", () => {
+    const late = closeAt(open(), at + 5 * 60 * MINUTE);
+    expect(late.recent["sync"]?.[0]).toMatchObject({ duration_s: 75 * 60 });
+    const early = closeAt(open(), at - 30 * MINUTE);
+    expect(early.recent["sync"]?.[0]).toMatchObject({ duration_s: 0 });
+  });
+
+  it("keeps only the link, or only the parts, when only one is given", () => {
+    expect(closeAt(open(), at, { link: "out.md" }).recent["sync"]?.[0]).toMatchObject({
+      link: "out.md",
+    });
+    const onlyParts = closeAt(open(), at, { parts }).recent["sync"]?.[0];
+    expect(onlyParts).toMatchObject({ parts });
+    expect(onlyParts).not.toHaveProperty("link");
+  });
+
+  it("changes nothing when an ended occurrence is closed again with a result", () => {
+    const store = closeAt(open(), at, { link: "a" });
+    const again = closeOccurrence(store, env(), key, "done", undefined, { link: "b" });
+    expect(again).toMatchObject({ changed: false });
+  });
+
+  it("gives an occurrence ended by another change its duration too", () => {
+    const store = storeOf(
+      deleteSchedule(taken(), env("captain", { nowMs: at + 32 * MINUTE }), "sync"),
+    );
+    expect(store.recent["sync"]?.[0]).toMatchObject({ outcome: "skipped", duration_s: 30 * 60 });
+  });
+
+  it("reads entries written before these fields, and drops only a bad field", () => {
+    const store = parseSchedules({
+      v: 1,
+      recent: {
+        sync: [
+          { key, outcome: "done", by: "aggregator", closed_at: "2026-11-30T03:00:00Z" },
+          { key, outcome: "done", by: "aggregator", duration_s: -1, link: "", parts: "x" },
+          { key, outcome: "done", by: "aggregator", duration_s: 1.5, parts: [{ name: "a" }] },
+          { key, outcome: "done", by: "aggregator", duration_s: 0, link: "l", parts },
+        ],
+      },
+    });
+    expect(store.recent["sync"]).toEqual([
+      { key, outcome: "done", by: "aggregator", closed_at: "2026-11-30T03:00:00Z" },
+      { key, outcome: "done", by: "aggregator" },
+      { key, outcome: "done", by: "aggregator" },
+      { key, outcome: "done", by: "aggregator", duration_s: 0, link: "l", parts },
+    ]);
   });
 });
 

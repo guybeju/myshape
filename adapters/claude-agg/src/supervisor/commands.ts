@@ -72,6 +72,62 @@ export interface BoardTodo {
 
 /** The board's limit for a `schedule take` or `close` note: one line, at most 200 code points. */
 export const NOTE_MAX = 200;
+/** The board's limits for a close's result (contracts 3.9): a link's code points, the parts, their JSON. */
+export const LINK_MAX = 500;
+export const PARTS_MAX = 20;
+export const PARTS_BYTES_MAX = 8192;
+const PART_NAME_MAX = 80;
+
+/** One sub-item of an occurrence's close: one of its tasks, and the PR it opened. */
+export interface ClosePart {
+  name: string;
+  outcome: "done" | "failed";
+  link?: string;
+}
+
+/** What a close reports besides its note. */
+export interface CloseResult {
+  link?: string;
+  parts?: readonly ClosePart[];
+}
+
+/** What the board refuses in a line of text: control characters and the ones that reorder text. */
+const NOT_PLAIN = /[\p{Cc}\u202A-\u202E\u2066-\u2069]/u;
+
+/** A link the board takes: one run of plain characters, no spaces, within its limit. */
+function boardLink(link: string | undefined): string | undefined {
+  if (link === undefined || link === "" || [...link].length > LINK_MAX) return undefined;
+  return NOT_PLAIN.test(link) || /\s/.test(link) ? undefined : link;
+}
+
+/**
+ * The parts the board takes: a part without a plain name dropped, a link it
+ * would refuse left out, and the last parts dropped past the most parts or
+ * the most bytes.
+ */
+function boardParts(parts: readonly ClosePart[]): ClosePart[] {
+  const kept = parts.flatMap((part) => {
+    const name = clip(part.name.replaceAll(/\s+/g, " "), PART_NAME_MAX);
+    if (name === "" || NOT_PLAIN.test(name)) return [];
+    const link = boardLink(part.link);
+    return [
+      link === undefined ? { name, outcome: part.outcome } : { name, outcome: part.outcome, link },
+    ];
+  });
+  kept.splice(PARTS_MAX);
+  while (Buffer.byteLength(JSON.stringify(kept)) > PARTS_BYTES_MAX) kept.pop();
+  return kept;
+}
+
+/** The --link and --parts of a close, within the board's limits so the close is never refused for them. */
+function resultArgs(result: CloseResult): string[] {
+  const args: string[] = [];
+  const link = boardLink(result.link);
+  if (link !== undefined) args.push("--link", link);
+  const parts = boardParts(result.parts || []);
+  if (parts.length > 0) args.push("--parts", JSON.stringify(parts));
+  return args;
+}
 
 const OCCURRENCE_KEY = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}:\d{8}T\d{4}Z$/;
 
@@ -199,18 +255,27 @@ export class BoardCommand {
 
   /**
    * Reports that the agent's work for an occurrence ended (`myshape.sh
-   * schedule close <key> done --note <line>`). It never closes one as skipped.
+   * schedule close <key> done --note <line> [--link <url>] [--parts <json>]`),
+   * with its result kept within the board's limits. It never closes one as skipped.
    */
-  scheduleCloseDone(key: string, note: string): Promise<string | undefined> {
-    return this.occurrenceWrite(["close", key, "done"], note);
+  scheduleCloseDone(
+    key: string,
+    note: string,
+    result: CloseResult = {},
+  ): Promise<string | undefined> {
+    return this.occurrenceWrite(["close", key, "done"], note, resultArgs(result));
   }
 
-  private async occurrenceWrite(args: string[], note: string): Promise<string | undefined> {
+  private async occurrenceWrite(
+    args: string[],
+    note: string,
+    extra: readonly string[] = [],
+  ): Promise<string | undefined> {
     const key = args[1] ?? "";
     if (!isOccurrenceKey(key))
       return `myshape.sh schedule ${args[0] ?? ""}: not an occurrence key: ${key}`;
     const line = clip(note.replaceAll(/\s+/g, " "), NOTE_MAX);
-    return this.write(["schedule", ...args, "--note", line]);
+    return this.write(["schedule", ...args, "--note", line, ...extra]);
   }
 
   /** Starts the board service when `myshape.sh status` does not say it runs. */

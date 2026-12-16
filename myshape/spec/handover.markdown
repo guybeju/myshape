@@ -235,6 +235,7 @@ C19 在 2026-11-18 改定：作答時送 `done` 還是 `release`，照開 hold �
 - 程式退回沒有 `aggregator_must_mark_new` 的舊版時，下一次存 `hashtags.json` 會丟掉這個設定，舊版也不要求 `--new`；回到新版時它是預設的「要」，使用者關掉過的要再關一次。舊版不認得 `--new` 與 `--new-hashtag`，用了是用法錯。
 - 程式退回沒有週期標記（C76）的舊版時，下一次存 `topics.json` 會丟掉每個議題的 `recurring`；有標記的議題留在「暫緩」，舊版把它當成一般的暫緩議題（T6），畫在「暫緩」欄。回到新版時要重跑 `recurring` 標記。
 - 程式退回沒有 `history` 或 `todos` 欄位的舊版時，下一次存檔會丟掉這兩個欄位（見 [rollout](../../fm-board/spec/rollout.markdown)）；退回看板自己存項目之前的版本時，看板上的項目不會顯示（`data/myshape/todos.json` 留著，回到新版又會出現）。退回項目沒有步驟（C66）之前的版本時，舊版不顯示步驟，下一次存 `todos.json` 會丟掉每個項目的 `steps`，回到新版時那些卡片只剩步驟之前的部分，要重跑一次 `todo add`。
+- 程式退回 `recent` 沒有 `link`、`parts`、`duration_s`（contracts 第 3.9 節「一場的結果」）之前的版本時，舊版不顯示它們，下一次存 `schedules.json` 會丟掉每一筆的這三個欄位；回到新版時那幾場只剩結果與 note。舊版不認得 `schedule close` 的 `--link` 與 `--parts`，用了是用法錯。
 - first mate 自己直接做、沒有派 worker 的項目，在關掉之前會被 `order` 列在「可派」。
 - 經 secondmate 轉達的訊息，看板在送到 secondmate 時就記成已送達。secondmate 之後回報轉不出去，頁面不會改，使用者只會從 first mate 在聊天裡的回報知道。
 - 排隊中的項目沒有議題標記時用內文的 `topic:` 那一行（C51）；內文沒有那一行的轉交項目，在 secondmate 派工之前仍顯示成沒標議題。

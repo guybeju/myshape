@@ -23,6 +23,7 @@ import type { ClosedEntry } from "./parts.js";
 import { QUEUE_LABEL, agentName } from "./state.js";
 import { topicTagEditor } from "./tags.js";
 import { topicRecurring, topicSchedule } from "./schedule-parts.js";
+import { topicReportedParts } from "./schedule-results.js";
 import { queueCards } from "./cards.js";
 import { shownTurns } from "./wait.js";
 import type { Actions, Page, View } from "./state.js";
@@ -372,6 +373,7 @@ export function topicPage(page: Page, view: View, actions: Actions, id: string):
       header(page, view, actions, id),
       topicRecurring(view, actions, id),
       topicSchedule(page, view, actions, id),
+      topicReportedParts(view, actions, id),
       handsOn(page, view, actions, id),
       decisions(page, view, actions, id),
       updates(page, view, actions, id),

@@ -649,10 +649,16 @@ export class Supervisor {
       .filter((entry) => this.workRef(entry.id, this.current(entry.topic_hint)) !== undefined)
       .map((entry) => entry.id);
     const live = new Set([...this.live.values()].flatMap((entry) => entry.occurrence ?? []));
+    const prs = new Map(
+      [...this.tasks].flatMap(([id, task]) =>
+        task.pr_url == null ? [] : [[id, task.pr_url] as const],
+      ),
+    );
     return scheduleWork({
       schedules: this.schedules,
       nowMs: this.deps.nowMs(),
       tasks,
+      prs,
       queued,
       live,
       planned: this.plannedFor,
