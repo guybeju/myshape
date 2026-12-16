@@ -16,6 +16,7 @@ import { exchange, request } from "./ipc.js";
 import { boardPaths, isPort, parseConfigArgs } from "./layout.js";
 import { endpointOf, socketPath } from "./pipe.js";
 import { NOT_THIS_HOME_LINE, NO_LONGER_ANSWERS_LINE, REQUEST_TIMEOUT_MS, STOPPED_LINE, UNPROVEN_STATE_LINE, } from "./protocol.js";
+import { noteArgs } from "./schedule-note.js";
 const EXIT_REFUSED = 1;
 const EXIT_USAGE = 2;
 const EXIT_UNKNOWN_OUTCOME = 3;
@@ -520,6 +521,15 @@ async function summaryCommand(config, paths, [op, ...args]) {
     await ensureRunning(config, paths);
     return finish(await send(config, paths, request(String(op), withFlags({ task, kind, text }, parsed))));
 }
+/** schedule-note reads its text from stdin: `schedule-note <topic> -`, or `--clear` without one. */
+async function scheduleNote(config, paths, args) {
+    const { positional, flags } = parseArgs(args, [], ["clear"]);
+    const note = noteArgs(positional, flags.has("clear"), () => fs.readFileSync(0, "utf8"), () => {
+        throw new Exit(EXIT_USAGE, "schedule note 的用法：myshape.sh schedule note <議題 id> -（備註走 stdin），或 --clear 清掉");
+    });
+    await ensureRunning(config, paths);
+    return finish(await send(config, paths, request("schedule-note", note)));
+}
 /** todo-add reads the item, one JSON object built by myshape.sh, from stdin. */
 async function todoAdd(config, paths, args) {
     let item = null;
@@ -585,6 +595,8 @@ async function run() {
         return summaryCommand(config, paths, [sub, ...args]);
     if (sub === "todo-add")
         return todoAdd(config, paths, args);
+    if (sub === "schedule-note")
+        return scheduleNote(config, paths, args);
     const lifecycle = LIFECYCLE[sub];
     return lifecycle === undefined
         ? topicCommand(config, paths, sub, args)

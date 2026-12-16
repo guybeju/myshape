@@ -2,11 +2,14 @@
 // (schedule.upcoming), due (schedule.due), missed (schedule.missed), closed
 // on the page (schedule.closed), ended by time (schedule.untaken,
 // schedule.timed_out), and a schedule past its end date (schedule.ended).
-// Each `text` is a fixed sentence
-// filled with the topic's name and id, the time, the occurrence key and the
-// fixed rt word, because Firstmate's side forwards only `text`; the
-// schedule's own title is never in it. The structured `occurrence` goes along.
+// Each is a fixed sentence filled with the topic's name and id, the time, the
+// occurrence key and the fixed rt word; the schedule's own title is never in
+// it. The coming up, due and missed ones add the schedule's note after it, on
+// its own lines (schedule-note.ts), as it is when the notice is made. Both go
+// in `text`, because Firstmate's side forwards only that; the structured
+// `occurrence` goes along.
 import type { Frozen } from "./records.js";
+import { noteLines } from "./schedule-note.js";
 import { compactUtc, isoSeconds, localIso, localLabel, occurrenceAfter } from "./schedule-time.js";
 import { effective, endOf, ruleOf } from "./schedules.js";
 import type { Rt, ScheduleStore, Series } from "./schedules.js";
@@ -22,6 +25,8 @@ export type ClockPhase = "pre" | "start" | "missed" | "end" | "ended";
 /** A notice for the write engine: the topic it is about, and the fixed id when the clock sends it. */
 export interface ScheduleNotice {
   topic: string;
+  /** The fixed sentence alone: what the board shows and records of the notice. */
+  line: string;
   action: NoticeAction;
   fixed?: FixedId;
 }
@@ -93,6 +98,11 @@ function tail(about: Subject): string {
   return `（議題 ${about.topicId}，這一場 ${about.key}）`;
 }
 
+/** The text of a notice that tells an agent to look at the job: the sentence, then the note. */
+function withNote(about: Subject, sentence: string): string {
+  return `${sentence}${noteLines(about.series.note)}`;
+}
+
 function notice(
   about: Subject,
   event: NoticeAction["event"],
@@ -149,14 +159,16 @@ export function clockNotice(
     const text = `排程「${about.name}」${when} 開始，還有 ${left} 分鐘${tail(about)}${lateSaid}${rt}`;
     return {
       topic: about.topicId,
-      action: notice(about, "schedule.upcoming", text, occurrenceRef),
+      line: text,
+      action: notice(about, "schedule.upcoming", withNote(about, text), occurrenceRef),
       fixed: { id },
     };
   }
   const text = `排程「${about.name}」${when} 時間到了${tail(about)}${lateSaid}${rt}`;
   return {
     topic: about.topicId,
-    action: notice(about, "schedule.due", text, occurrenceRef),
+    line: text,
+    action: notice(about, "schedule.due", withNote(about, text), occurrenceRef),
     fixed: { id, supersedes: [noticeId(occurrence.series, occurrence.atMs, "pre")] },
   };
 }
@@ -185,7 +197,8 @@ export function missedNotice(
   const expires = missedExpiry(store, occurrence.series, occurrence.atMs);
   return {
     topic: about.topicId,
-    action: notice(about, "schedule.missed", text, {
+    line: text,
+    action: notice(about, "schedule.missed", withNote(about, text), {
       ...ref(about, "missed"),
       expires_at: isoSeconds(expires),
     }),
@@ -207,6 +220,7 @@ export function closedNotice(
     `${tail(about)}${RT_WORD[about.series.rt]}`;
   return {
     topic: about.topicId,
+    line: text,
     action: notice(about, "schedule.closed", text, ref(about, "closed")),
   };
 }
@@ -236,6 +250,7 @@ export function endNotice(
   const expires = missedExpiry(store, occurrence.series, occurrence.atMs);
   return {
     topic: about.topicId,
+    line: text,
     action: notice(about, `schedule.${occurrence.outcome}`, text, {
       ...ref(about, "end"),
       expires_at: isoSeconds(expires),
@@ -260,6 +275,7 @@ export function endedNotice(
     `（議題 ${topicId}，排程 ${seriesId}）`;
   return {
     topic: topicId,
+    line: text,
     action: { kind: "notice", event: "schedule.ended", text, topic: { id: topicId, name } },
     fixed: { id: noticeId(seriesId, endMs, "ended") },
   };

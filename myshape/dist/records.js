@@ -54,6 +54,7 @@ export const RECORD_KINDS = [
     "schedule.resumed",
     "schedule.skipped",
     "schedule.rt_changed",
+    "schedule.noted",
     "schedule.deleted",
     "schedule.merged",
     "schedule.locked",

@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 import {
   clockNotice,
   closedNotice,
+  endNotice,
+  endedNotice,
   lateWords,
   missedExpiry,
   missedNotice,
@@ -163,6 +165,51 @@ describe("names in the notices", () => {
     );
     expect(() => missedNotice(emptySchedules(), topics(), occurrence)).toThrow("沒有排程 sync");
   });
+});
+
+describe("the schedule's note in the notices", () => {
+  const NOTE = "跑 ~/bin/digest.sh\n結果在 digests/";
+  const LINES = `\n這筆排程的備註（寫給接手的 agent）：\n${NOTE}`;
+  const occurrence = { series: "sync", key: KEY, atMs: T };
+  const timing = { nowMs: T, dueMs: T, expiresMs: T + 60 * MINUTE };
+  const build = {
+    "schedule.upcoming": (from: ScheduleStore) =>
+      clockNotice(from, topics(), { ...occurrence, phase: "pre" }, timing),
+    "schedule.due": (from: ScheduleStore) =>
+      clockNotice(from, topics(), { ...occurrence, phase: "start" }, timing),
+    "schedule.missed": (from: ScheduleStore) => missedNotice(from, topics(), occurrence),
+    "schedule.closed": (from: ScheduleStore) =>
+      closedNotice(from, topics(), { ...occurrence, outcome: "done" }),
+    "schedule.untaken": (from: ScheduleStore) =>
+      endNotice(from, topics(), { ...occurrence, outcome: "untaken" }),
+    "schedule.timed_out": (from: ScheduleStore) =>
+      endNotice(from, topics(), { ...occurrence, outcome: "timed_out" }),
+    "schedule.ended": (from: ScheduleStore) => endedNotice(from, topics(), "sync"),
+  } as const;
+  const until = { until: "2026-12-31" };
+
+  it.each(["schedule.upcoming", "schedule.due", "schedule.missed"] as const)(
+    "%s says its fixed sentence first, unchanged, then the note; the board's own line has no note",
+    (event) => {
+      const without = build[event](store(until));
+      const noted = build[event](store({ ...until, note: NOTE }));
+      expect(noted.action.event).toBe(event);
+      expect(noted.action.text).toBe(`${without.action.text}${LINES}`);
+      expect(noted.line).toBe(without.action.text);
+      expect(without.line).toBe(without.action.text);
+      expect({ ...noted.action, text: "" }).toEqual({ ...without.action, text: "" });
+    },
+  );
+
+  it.each(["schedule.closed", "schedule.untaken", "schedule.timed_out", "schedule.ended"] as const)(
+    "%s does not carry it",
+    (event) => {
+      const noted = build[event](store({ ...until, note: NOTE }));
+      expect(noted.action.event).toBe(event);
+      expect(noted).toEqual(build[event](store(until)));
+      expect(noted.line).toBe(noted.action.text);
+    },
+  );
 });
 
 describe("words", () => {

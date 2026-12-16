@@ -173,6 +173,11 @@ test_the_page_narrow_and_dark() {
   sa "$home" create "窄螢幕" --goal "在 390 px 寬的視窗裡也要放得下的目標，寫長一點才看得出會不會換行" --id narrow --new-hashtag 版面 >/dev/null
   sa "$home" create "排程的議題" --goal "g" --id timed --queue later >/dev/null
   sa "$home" schedule add timed --daily --at 09:00 --tz UTC >/dev/null
+  # A note at its cap: short lines, markup, then one long word with nowhere to break.
+  node -e '
+    const text = Array.from({ length: 40 }, (_, at) => `第 ${at + 1} 行\n`).join("") + "<img src=x onerror=alert(1)>\n";
+    process.stdout.write(text + "x".repeat(2000 - [...text].length));' |
+    sa "$home" schedule note timed - >/dev/null || fail "schedule note failed"
   sa "$home" todo add k1 "登入 VPN" --topic narrow --do "用公司帳號登入" \
     --cmd "sudo openconnect --protocol=anyconnect --user=someone-with-a-long-name vpn.example.com" >/dev/null
   for scheme in light dark; do

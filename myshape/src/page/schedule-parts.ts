@@ -35,6 +35,7 @@ import {
   settingWords,
   silentReason,
 } from "./schedules.js";
+import { linked } from "./links.js";
 import { hasResult, resultLines, standsOut } from "./schedule-results.js";
 import { agentName } from "./state.js";
 import type { Actions, Page, View } from "./state.js";
@@ -49,6 +50,18 @@ function rtPill(rt: Rt): Child {
 function rtNote(rt: Rt): Child {
   const hint = rtHint(rt, agentName());
   return hint === null ? null : h("div", { class: "note" }, hint);
+}
+
+/**
+ * The note for the agent that runs the schedule next, as it was written. It
+ * comes after the schedule's own lines, and a long one scrolls in its place.
+ */
+function seriesNote(card: ScheduleCard): Child {
+  if (card.note === null) return null;
+  return [
+    h("div", { class: "note" }, "給接手的 agent 的備註："),
+    h("div", { class: "series-note" }, linked(card.note)),
+  ];
 }
 
 /** The captain's 這一場結束: asked once on the page, then done or skipped. */
@@ -164,6 +177,7 @@ function scheduleCard(page: Page, view: View, actions: Actions, card: ScheduleCa
     h("div", { class: "meta" }, marks(view, card)),
     // checked here too, so a card that does not wait has no empty .btns row
     card.awaiting_enable ? h("div", { class: "btns" }, enableButton(view, actions, card)) : null,
+    seriesNote(card),
     tools.panel,
   );
 }
@@ -620,6 +634,7 @@ function scheduleDetails(page: Page, view: View, actions: Actions, card: Schedul
     rtNote(card.rt),
     h("div", { class: "note" }, upcomingLine(card)),
     h("div", { class: "note" }, minutesLine(card)),
+    seriesNote(card),
     open === undefined ? null : nowCard(page, view, actions, open),
     controls(page, view, actions, card),
     page.open.has(`schedule-form:${card.topic}`)
