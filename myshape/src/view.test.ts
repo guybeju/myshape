@@ -804,6 +804,26 @@ describe("holds and questions", () => {
     expect(byTask["due"]).toMatchObject({ live: true, note: "延到 2026-07-09，日期到了" });
   });
 
+  it("shows a deferred decision with no date as waiting, counted in no queue", () => {
+    const view = buildView(
+      input({
+        homes: [
+          home("main", {
+            report: report({ holds: [hold("d", { hold_bucket: "deferred" })] }),
+          }),
+        ],
+      }),
+    );
+    expect(view.holds[0]).toMatchObject({
+      live: false,
+      deferred_reason: "沒有定日期",
+      hold_until: null,
+      unreadable: null,
+      note: null,
+    });
+    expect(view.turns.filter((turn) => turn.kind === "hold")).toEqual([]);
+  });
+
   describe("a dated decision", () => {
     const at = (nowMs: number, hold_until: string): { live: boolean; turns: number } => {
       const view = buildView(

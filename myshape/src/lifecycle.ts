@@ -68,6 +68,7 @@ export const LIFECYCLE = {
   D8: timed("D8"),
   D9: timed("D9"),
   D10: board,
+  D11: captain,
   // queued items (read)
   Q1: timed("Q1"),
   Q2: captain,
@@ -363,6 +364,7 @@ const HOLD_RULES: Rules<HoldFacts> = [
   ["D9", ({ hold }) => hold.unreadable !== null],
   ["D4", ({ hold, visible }) => hold.bucket === "blocked" && visible()],
   ["D5", ({ hold }) => hold.bucket === "blocked"],
+  ["D11", ({ hold }) => hold.bucket === "deferred"],
   ["D3", ({ hold }) => !hold.live],
 ];
 
