@@ -12,12 +12,13 @@
 | 工具 | 用在 | 沒有的時候 |
 | --- | --- | --- |
 | `tasks-axi` | `fm-board/test/stage-4-writes.sh` 與 `stage-2-deliver.sh` 裡對真的 hold 工具的那一個測試 | 那一個測試印 `ok - skip: tasks-axi not found` |
+| `tasks-axi` | `fm-board/test/stage-1-capacity.sh`，讀 home 的手機佔用 | 印 `skip: tasks-axi not found` 後結束 |
 | `firefox`（在 `PATH` 上） | `fm-board/test/stage-5-page.sh`，用真的瀏覽器走一遍接上 first mate 的頁面 | 印 `skip: firefox not found` 後結束 |
 
 指令（工作目錄是 checkout 的根目錄）：
 
 ```
-fm-board/test/run.sh                  # 這一側的全部：feed、deliver、tag、setup、--in-home、帶 task 的 split、彙整腳本、session start 的檢查、接上 first mate 的第三到五段、跨 fork 歷史的升級、舊的要你動手、規則、vendor 腳本、改名前的名字
+fm-board/test/run.sh                  # 這一側的全部：feed、沒有 state/ 的容量讀數、deliver、tag、setup、--in-home、帶 task 的 split、彙整腳本、session start 的檢查、接上 first mate 的第三到五段、跨 fork 歷史的升級、舊的要你動手、規則、vendor 腳本、改名前的名字
 dispatch-plan/test/run.sh             # order、queues-in、queues-push
 bash fm-board/test/stage-4-writes.sh  # 單跑一個腳本
 bin/fm-doc-audience-check.sh          # 上游的檢查；新增的檔不能違反

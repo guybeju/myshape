@@ -21,7 +21,9 @@
 #        Every other queued item is listed under 先不派, after 停著, with why:
 #        held by anything else (a captain hold, another hold), or waiting on a
 #        blocker that is unfinished or that neither the backlog nor its Done
-#        archive knows; upstream's own gates decide those.
+#        archive knows; upstream's own gates decide those. A hold other than a
+#        captain hold is over once its hold-until date has come (this
+#        machine's local date, as tasks-axi ready decides it).
 #        An untagged item ranks under the topic its bare "topic: <id>" body
 #        line names; a tag wins.
 #        Where the queues come from:
@@ -340,6 +342,7 @@ cmd_order() {
   fi
   verdict=$(order_verdict) && [ -n "$verdict" ] || verdict='{"machine":"unknown","reasons":["讀不到這台機器的訊號"]}'
   printf '%s' "$snapshot" | jq -r --arg note "$ORDER_NOTE" --arg tags "$tags" --arg own "$OWN_HOLD_PREFIX" \
+    --arg today "$(date +%Y-%m-%d)" \
     --slurpfile live "$ORDER_TOPICS" --slurpfile gone "$ORDER_ARCHIVE" --slurpfile todos "$todos" \
     --slurpfile hashtags "$hashtags" --arg hashtag "$ORDER_HASHTAG" --argjson filtered "$filtered" \
     --argjson verdict "$verdict" --argjson tsv "$ORDER_TSV" "$(tb_hashtag_fold_jq)
@@ -394,6 +397,10 @@ ORDER_JQ='
                // {queue: "none"} )
         end;
       def queue_name: {high: "高", normal: "一般", later: "暫緩", archived: "已封存", none: "-"}[.];
+      # The rule of tasks-axi ready: a hold is over on its date, compared as text. A
+      # captain hold still needs its answer; any other value counts as undated.
+      def hold_ended: .hold_kind != "captain"
+        and ((.hold_until // "") | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$") and . <= $today);
       def needs_of($lines): [ $lines[] | strings | select(startswith("needs:")) | needs_line ];
       [ .backlog.records | to_entries[]
         | select(.value.structured == true and .value.state == "queued")
@@ -406,7 +413,8 @@ ORDER_JQ='
            name: ($p.name // "（未分類）"), repo: ($r.repo // ""),
            decision: ($r.kind == "captain"), needs: needs_of($r.body_lines // []),
            own_hold: (($r.hold_reason // "") | startswith($own)),
-           other_hold: ($r.hold_reason != null and ((($r.hold_reason // "") | startswith($own)) | not)),
+           other_hold: ($r.hold_reason != null and ((($r.hold_reason // "") | startswith($own)) | not)
+                        and ($r | hold_ended | not)),
            captain_hold: ($r.hold_kind == "captain"),
            waits: ($r.unresolved_blocker_ids // []),
            blocked: (($r.unresolved_blocker_ids // []) | length > 0),
