@@ -426,12 +426,7 @@ main() {
         holds: [ $snap.backlog.records[]
                  | select(.structured == true and .hold_kind == "captain"
                           and .hold_reason != null and .state != "done")
-                 | {id, title, question: .hold_reason,
-                    # Snapshot value deferred (captain deferred it, no date) is not a
-                    # board bucket; dated with no date is the board reading for that
-                    # (myshape spec contracts C2, lifecycle D3).
-                    hold_bucket: (if .hold_bucket == "deferred" then "dated" else .hold_bucket end),
-                    hold_until,
+                 | {id, title, question: .hold_reason, hold_bucket, hold_until,
                     unresolved_blocker_ids: (.unresolved_blocker_ids // []),
                     hold_age_days, hold_set: (.hold_set // null),
                     origin: ([ (.body_lines // [])[]

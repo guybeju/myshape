@@ -199,6 +199,24 @@ describe("parseReport", () => {
     );
   });
 
+  it("reads a deferred decision with no date as readable, and takes no date from it", () => {
+    const holds = ok({
+      ...FULL,
+      holds: [
+        { id: "bare", hold_bucket: "deferred" },
+        { id: "null", hold_bucket: "deferred", hold_until: null },
+        { id: "stray", hold_bucket: "deferred", hold_until: "2026-12-05" },
+      ],
+    }).holds;
+    expect(
+      holds.map((hold) => [hold.id, hold.hold_bucket, hold.hold_until, hold.unreadable]),
+    ).toEqual([
+      ["bare", "deferred", null, undefined],
+      ["null", "deferred", null, undefined],
+      ["stray", "deferred", null, undefined],
+    ]);
+  });
+
   it("takes a task as unstarted only when the report says so", () => {
     const tasks = ok({
       ...FULL,

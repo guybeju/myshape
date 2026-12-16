@@ -48,7 +48,7 @@ export interface ReportQueued {
 export type OnAnswer = "close" | "release";
 const ON_ANSWER: readonly OnAnswer[] = ["close", "release"];
 
-export const HOLD_BUCKETS = ["live", "aged", "dated", "blocked"] as const;
+export const HOLD_BUCKETS = ["live", "aged", "dated", "deferred", "blocked"] as const;
 /** A bucket the board knows, or "unknown" for any other word: that decision is unreadable (D9), not dropped. */
 export type HoldBucket = (typeof HOLD_BUCKETS)[number] | "unknown";
 
@@ -240,6 +240,8 @@ function holdTimeOf(
       hold_until: stringField(raw, "hold_until"),
       unreadable: shownValue(raw["hold_bucket"]),
     };
+  // Deferred with no date set: a date sent along with it means nothing.
+  if (bucket === "deferred") return { hold_until: null };
   if (bucket !== "dated") return { hold_until: stringField(raw, "hold_until") };
   const until = untilOf(raw["hold_until"]);
   if ("unreadable" in until) return { hold_until: null, unreadable: until.unreadable };
