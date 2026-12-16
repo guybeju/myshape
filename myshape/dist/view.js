@@ -96,6 +96,8 @@ function deferredReason(hold) {
             return "已放超過 14 天";
         case "dated":
             return datedReason(hold);
+        case "deferred":
+            return "沒有定日期";
         case "blocked":
             return `等 ${hold.unresolved_blocker_ids.join("、")} 完成`;
         case "unknown":

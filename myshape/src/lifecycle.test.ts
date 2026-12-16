@@ -889,6 +889,7 @@ describe("an agent whose task has a decision not live yet", () => {
     ["blocked on visible work", { hold_bucket: "blocked", unresolved_blocker_ids: ["other"] }],
     ["blocked on unseen work", { hold_bucket: "blocked", unresolved_blocker_ids: ["ghost"] }],
     ["unreadable bucket", { hold_bucket: "unknown", unreadable: '"snoozed"' }],
+    ["deferred, no date", { hold_bucket: "deferred" }],
   ];
   const done = (holds: ReportHold[]): HomeSnapshot[] => [
     home("main", {
@@ -971,6 +972,17 @@ describe("an agent whose task has a decision not live yet", () => {
       expect(stateOf(evaluation.cards, "agent\tmain\td")).toBe("A10");
     },
   );
+
+  it("keeps a deferred decision with no date in D11: the captain's, never timed or reminded", () => {
+    const holds = readHolds([{ id: "d", hold_bucket: "deferred" }]);
+    const first = lookAt(done(holds), emptyLifecycle(), NOW);
+    const later = lookAt(done(holds), first.store, NOW + 400 * DAY);
+    expect(stateOf(later.evaluation.cards, "hold\tmain\td")).toBe("D11");
+    expect(LIFECYCLE.D11).toEqual({ owner: "captain", deadline: null });
+    expect(later.evaluation.memory.clocks["hold\tmain\td"]).toBeUndefined();
+    expect(later.evaluation.nudge).toBeNull();
+    expect(later.view.holds[0]?.live).toBe(false);
+  });
 
   it("keeps a decision with a real date in D3 until the date, then live, its agent A7", () => {
     const holds = readHolds([{ id: "d", hold_bucket: "dated", hold_until: "2026-11-28" }]);
