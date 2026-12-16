@@ -265,6 +265,26 @@ test_a_spawn_seeded_worker_is_unstarted() {
   pass "a worker whose harness never took its first turn is reported as unstarted"
 }
 
+# The snapshot's own "deferred" value (a captain-deferred hold with no date)
+# is not one of the board's hold buckets, so the reader hands the board the
+# bucket it knows for "waiting, no date": dated with no hold_until.
+test_a_deferred_hold_reads_as_dated_without_a_date() {
+  local home out
+  home=$(tb_make_home read-deferred)
+  write_fleet "$home"
+  awk '/^## Done/ {
+    print "- [ ] deferred-hold - Deferred call (repo: sample) (kind: captain) (hold: decide later) (hold-kind: captain)"
+    print "  Captain hold set: 2026-07-20T00:00:00Z"
+    print "  Captain action state: defer -"
+    print ""
+  } { print }' "$home/data/backlog.md" > "$home/data/backlog.new" && mv "$home/data/backlog.new" "$home/data/backlog.md"
+  out=$(read_board "$home" 0 -) || fail "read with a deferred hold failed"
+  assert_equals 'dated|null' \
+    "$(printf '%s' "$out" | jq -r '.holds[] | select(.id == "deferred-hold") | "\(.hold_bucket)|\(.hold_until)"')" \
+    "a captain-deferred hold with no date must reach the board as dated with no date"
+  pass "a deferred hold is handed to the board as a bucket it reads"
+}
+
 # bash 3.2 (the /bin/bash of macOS) reads the bytes of a non-ASCII character
 # that directly follows "$name" as part of the name, and then fails on an
 # unbound variable. Linux cannot show that failure, so the shape is checked.
@@ -282,4 +302,5 @@ fm_test_run test_first_read_reports_the_whole_home test_ledger_delta_and_continu
   test_a_very_large_ledger_can_be_read test_large_ledger_is_read_in_bounded_pieces \
   test_secondmates_and_in_home test_usage_and_failure \
   test_a_snapshot_without_the_archive_fix_is_exit_4 \
-  test_a_spawn_seeded_worker_is_unstarted test_variables_are_braced_before_wide_characters
+  test_a_spawn_seeded_worker_is_unstarted \
+  test_a_deferred_hold_reads_as_dated_without_a_date test_variables_are_braced_before_wide_characters
