@@ -721,6 +721,18 @@ aggregator 可以回報 `hold_bucket: deferred`（船長延後、沒定日期；
 - 舊看板把這個字當「讀不懂」（D9），照樣可以作答。
 - 防呆：`report.test.ts`、`view.test.ts`、`lifecycle.test.ts`、`fm-board/test/stage-1-read.sh`。
 
+### C78　沒有議題的待決事項沒有人看得出來
+
+排隊項目與 agent 沒有議題時掛「沒有議題」，待決事項沒有；它的卡也沒有地方可以歸到議題。aggregator 刻意先問船長要不要開議題時，看板也分不出來，會把它當成漏標。
+
+**做法**（[contracts](contracts.markdown) 第 4 節、[lifecycle](lifecycle.markdown) NT、[stage-5](stage-5-browser.markdown)）：
+
+- 沒有議題的待決事項也掛「沒有議題」，延後的（D11）也一樣。同一個 task 又是排隊項目或 agent、已經掛了的，待決事項不再掛一次。
+- 回報可以多給選用的 `topic_asks{}`。有議題提問的不掛「沒有議題」，頁面在議題的位置寫「問你要不要開議題：<提議的議題>」；有議題標記時以標記為準。
+- 沒有議題的待決事項卡與未分類區沒標議題的排隊項目附「歸到…」。
+- 舊看板略過 `topic_asks{}`，沒有議題關卡的 fork 不給或給空的，其他照常。
+- 防呆：`report.test.ts`、`view.test.ts`、`lifecycle.test.ts`、`page/home.test.ts`、`fm-board/test/stage-1-read.sh`、`stage-6-rules.sh`。
+
 ### C28　使用者的 ub-mode 與全域規範裡沒有做到的
 
 - 測試不是每一步都先寫：第一段與之後的修正是測試先行；第二段起多半是程式與測試一起寫，再用測試把問題找出來（找到的都記在上面）。單元測試是全部寫完之後才補的。
