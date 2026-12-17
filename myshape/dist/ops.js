@@ -1040,7 +1040,7 @@ function changeNotice(board, request, result) {
         return notice;
     if (!request.fromPage || closed === undefined)
         return null;
-    if (Object.keys(closed.occurrence.notices ?? {}).length === 0)
+    if (Object.keys({ ...closed.occurrence.notices }).length === 0)
         return null;
     return closedNotice(board.schedules, board.topics, {
         series: closed.occurrence.series,

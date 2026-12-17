@@ -157,7 +157,7 @@ export function outcomeLabel(
 /** Who asked for a cell's occurrence to run now; null for one of the rule's. */
 export function askedLabel(cell: Pick<StripCell, "asked_by">, agent: string): string | null {
   if (cell.asked_by === null) return null;
-  return `${cell.asked_by === "captain" ? "你" : agent} 要求現在跑的`;
+  return `${cell.asked_by === "captain" ? "你" : `${agent} `}要求現在跑的`;
 }
 
 /** The heading of a schedule's record strip: those run on request are counted apart. */

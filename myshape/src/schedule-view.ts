@@ -239,12 +239,13 @@ function stripCell(
   entry: Frozen<RecentEntry>,
 ): StripCell {
   const at = instantOf(entry.key);
+  const { asked_by = null } = entry;
   return {
     key: entry.key,
     local: Number.isFinite(at) ? localLabel(series.tz, at) : entry.key,
     outcome: entry.outcome,
     by: entry.by,
-    asked_by: entry.asked_by ?? null,
+    asked_by,
     advance: isAdvanceSkip(entry),
     note: entry.note ?? null,
     closed_at: msOrNull(entry.closed_at),
