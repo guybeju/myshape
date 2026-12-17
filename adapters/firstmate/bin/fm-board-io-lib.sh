@@ -407,7 +407,9 @@ FMB_MACHINES_MERGE_JQ='
          note: (if $unread == 0 then ""
                 else "另有 \($unread) 條經其他機器的路線沒讀到，不知道是哪台機器。" end),
          machines: ([$ok[],
-                     ($lost | map(select(.unread | not)) | group_by(.id) | map(.[0]) | .[]
+                     # Failed routes with one id are one machine: the card that has a reading stays.
+                     ($lost | map(select(.unread | not)) | group_by(.id)
+                      | map(sort_by(.measured_epoch == null) | .[0]) | .[]
                       | select(.id as $x | any($ok_ids[]; . == $x) | not))]
                     | sort_by(.pos) | map(card))}
     end'
