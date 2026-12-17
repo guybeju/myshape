@@ -430,6 +430,39 @@ describe("when and who", () => {
     expect(runNow(store(), env(NOW, "aggregator", captains), "sync").ok).toBe(true);
   });
 
+  describe("on a schedule the aggregator made, its first-ring minutes hold the aggregator", () => {
+    const HELD =
+      "refused: 排程「Weekly sync」是 agg 剛建的，建立後 60 分鐘內 agg 不能要求現在跑；11-30（一）14:30 起可以";
+    /** Made at 13:29:40 in Taipei, with 60 first-ring minutes unless `ahead` says otherwise. */
+    const CREATED = NOW - 30 * MINUTE - 40_000;
+    const made = (extra: Partial<Series> = {}, ahead = 60): ScheduleStore => {
+      const from = store({ by: "aggregator", seen: true, created_at: iso(CREATED), ...extra });
+      from.settings.first_bell_min_ahead = ahead;
+      return from;
+    };
+    const ask = (from: ScheduleStore, nowMs = NOW, by: "captain" | "aggregator" = "aggregator") =>
+      runNow(from, env(nowMs, by), "sync");
+
+    it("inside the time, up to its last second, and not from its end on", () => {
+      expect(refusal(ask(made()))).toBe(HELD);
+      expect(refusal(ask(made(), CREATED + HOUR - 1000))).toBe(HELD);
+      expect(ask(made(), CREATED + HOUR).ok).toBe(true);
+    });
+
+    it("also after a retime, which does not start the time again", () => {
+      const old = made({ created_at: iso(NOW - 2 * HOUR) });
+      const edit = { topic: "sync", at: { hour: 11, minute: 0 } };
+      const retimed = editSchedule(old, env(NOW, "aggregator"), edit);
+      expect(ask(storeOf(retimed)).ok).toBe(true);
+    });
+
+    it("not with the setting at 0, on one the captain made, or asked on the page", () => {
+      expect(ask(made({ created_at: iso(NOW - 20_000) }, 0)).ok).toBe(true);
+      expect(ask(made({ by: "captain" })).ok).toBe(true);
+      expect(ask(made(), NOW, "captain").ok).toBe(true);
+    });
+  });
+
   it("is not among the changes the captain sees as made or takes back", () => {
     const records = [{ rid: "r-1", ts: NOW / 1000, kind: "schedule.run", by: "aggregator" }];
     expect(scheduleView(store(), topics(), records, NOW).recent).toEqual([]);

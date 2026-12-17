@@ -23,6 +23,22 @@ function silentProblem({ store, env, series, topic }) {
             return `排程「${series.title}」還沒啟用；先請 captain 在頁面上按啟用，再現在跑一次`;
     }
 }
+/**
+ * Why the aggregator cannot yet run a schedule it made itself, or null: the
+ * captain's first-ring minutes hold it from the schedule's making, so making
+ * one and running it at once is no way around them. The captain always may.
+ */
+function firstRingProblem({ store, env, series }) {
+    if (env.actor.by === "captain" || series.by !== "aggregator")
+        return null;
+    const minutes = store.settings.first_bell_min_ahead;
+    const fromMs = Date.parse(series.created_at) + minutes * MINUTE_MS;
+    if (env.nowMs >= fromMs)
+        return null;
+    const { label } = env.actor;
+    const from = when(series, Math.ceil(fromMs / MINUTE_MS) * MINUTE_MS);
+    return `排程「${series.title}」是 ${label} 剛建的，建立後 ${minutes} 分鐘內 ${label} 不能要求現在跑；${from} 起可以`;
+}
 /** Why the schedule's open occurrence stands in the way, or null when none is in the file. */
 function openProblem({ store, env, id, series }) {
     const open = openOf(store, id);
@@ -75,6 +91,7 @@ export function runNow(store, env, raw) {
     const ask = { store, env, id, series, topic, atMs };
     const problem = gateProblem(store, env, series, {}) ??
         silentProblem(ask) ??
+        firstRingProblem(ask) ??
         openProblem(ask) ??
         roomProblem(ask) ??
         minuteProblem(ask);

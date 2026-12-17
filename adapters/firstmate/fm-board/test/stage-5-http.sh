@@ -437,6 +437,8 @@ test_every_change_leaves_a_record() {
   records_after schedule.paused "schedule pause" t schedule pause sched
   records_after schedule.resumed "schedule resume" t schedule resume sched
   records_after schedule.skipped "schedule skip" t schedule skip sched
+  # The aggregator made sched just now, so only without first-ring minutes may it run it.
+  records_after schedule.settings_changed "schedules/settings" api schedules/settings '{"first_bell_min_ahead":0}'
   records_after schedule.run "schedule run" t schedule run sched
   records_after occurrence.closed "schedule close" t schedule close "$(open_key sched)" "done"
   # The clock opens no occurrence here: write one in while the board is stopped, as the clock will.
