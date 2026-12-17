@@ -423,7 +423,8 @@ fmb_tag_topic() {
 # fmb_machines_context: set FMB_MACHINES_WORK to the work on this machine, a
 # JSON list of {name, topic} with one entry per lane of each local home (main,
 # then each local registered secondmate), and FMB_MACHINES_HOSTS to a JSON
-# object of each remote registered secondmate's ssh host by its id.
+# object of each remote registered secondmate's ssh host by its id, without
+# any user@: it only names a machine on the page, nothing connects with it.
 fmb_machines_context() {
   local reg="$DATA/secondmates.md" line home meta id lanes="" hosts=""
   local -a homes=("$STATE	$DATA")
@@ -432,7 +433,7 @@ fmb_machines_context() {
       case "$line" in '- '*) ;; *) continue ;; esac
       secondmate_registry_parse_line "$line" || continue
       if [ "$SECONDMATE_REGISTRY_REMOTE" -eq 1 ]; then
-        hosts="$hosts$SECONDMATE_REGISTRY_ID	$SECONDMATE_REGISTRY_HOST
+        hosts="$hosts$SECONDMATE_REGISTRY_ID	${SECONDMATE_REGISTRY_HOST##*@}
 "
       else
         homes+=("$SECONDMATE_REGISTRY_HOME/state	$SECONDMATE_REGISTRY_HOME/data")

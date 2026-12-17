@@ -864,6 +864,30 @@ test_a_failing_route_names_no_home() {
   pass "a registered route that fails is a card named by its ssh host, and its error text stays off the page"
 }
 
+test_a_hosts_login_name_stays_off_the_page() {
+  local home file block
+  home=$(tb_make_home loginhost)
+  write_one_task "$home" loginhost-only
+  cat > "$home/data/secondmates.md" <<'EOF'
+# Secondmates
+- rem-a - Remote helper (host: someone@host-a.example; root: /srv/fm; home: /srv/fm-home; scope: remote work; projects: beta; added 2026-11-01)
+- rem-b - Remote helper (host: host-b.example; root: /srv/fm; home: /srv/fm-home; scope: remote work; projects: beta; added 2026-11-01)
+EOF
+  refresh_machines "$FAKE" "$home"
+  file="$home/state/fm-board/machines.json"
+  block=$(MYSHAPE_HOME="$home" FM_ROOT_OVERRIDE="$FAKE" "$FAKE/bin/fm-board.sh" feed main 0 - | jq -c '.machines') ||
+    fail "feed main failed"
+  assert_equals 'host-a.example|host-a.example|連不上 host-a.example（ssh 連線失敗）。請看 host-a.example 有沒有開機、網路通不通；恢復後這裡會自己更新。' \
+    "$(jq -r '.machines[1] | "\(.id)|\(.label)|\(.note)"' <<< "$block")" \
+    "a remote never read is named by what follows the @ of its ssh host, in its id, label and reason"
+  assert_equals 'host-b.example|host-b.example|連不上 host-b.example（ssh 連線失敗）。請看 host-b.example 有沒有開機、網路通不通；恢復後這裡會自己更新。' \
+    "$(jq -r '.machines[2] | "\(.id)|\(.label)|\(.note)"' <<< "$block")" \
+    "a remote whose ssh host has no @ is named by the whole host"
+  assert_not_contains "$block$(cat "$file")" "someone" \
+    "the login name must be neither in the block nor in the saved reading"
+  pass "a remote never read is named by its ssh host without the login name"
+}
+
 test_a_fresh_reading_starts_no_refresh() {
   no_routes
   refresh_machines
@@ -1123,6 +1147,7 @@ fm_test_run test_main_report_carries_the_backlog test_main_report_has_the_contra
   test_topics_leaves_a_remote_home_and_bad_arguments_to_the_full_read \
   test_the_reader_asks_for_board_input_when_the_snapshot_offers_it \
   test_the_main_report_carries_the_saved_machines_reading test_a_failing_route_names_no_home \
+  test_a_hosts_login_name_stays_off_the_page \
   test_a_fresh_reading_starts_no_refresh test_feed_starts_one_background_refresh_and_does_not_wait \
   test_a_failed_route_keeps_the_last_reading test_phones_absent_or_stale \
   test_without_the_fleet_script_the_tab_says_why test_without_flock_or_setsid_the_refresh_still_runs_once \

@@ -115,7 +115,7 @@ fork 補上的方法：把 `carry` 的這個修正移植過去，也就是 `bin/
   每台機器一筆，不帶 home：`id` 是容量文件的 `machine`（換成 id 的字元、最長 128），名稱是「本 PC」（本機路線）、`config/fleet-capacity-routes` 的路線名稱，或 `machine`。
   卡上的工作（`work.items`）是 task id：這台機器上每個本機 home（主 home 與每個同機的 secondmate，照 `fm-capacity.sh` 的算法數 `state/*.meta`）的 lane，帶它的議題標記最後一行的議題 id；其他機器是那條路線的容量文件的 `lanes.ids`，沒有議題。`work.count` 是列的件數，容量文件有 `lanes.machine`（或 auto 模式的 `budget.machine_lanes`）而且比較大時用它。手機的 `used_by` 是 In flight 備註寫著那支手機的 task id。
   `wsl` 取容量文件的 `wsl`，沒有時取 auto 模式的 `vitals.wsl`；`memory.windows` 取 auto 模式的 `vitals.host`；`threads` 與 `usable_threads` 都是容量文件的 `threads`。容量文件沒有的欄位是 `null` 或不帶。
-  一條路線讀不到時，那台機器留著上一次的數字，`state` 是 `unreachable`，`note` 寫白話的原因與要怎麼辦（逾時、ssh 連線失敗，或只寫 exit code；路線自己的錯誤文字不交出去）；從沒讀到的遠端 secondmate 用登記檔的 ssh host 當名稱。整次失敗（沒有 `fm-fleet-capacity.sh`、120 秒內沒讀完、exit 大於 1、讀不懂）時每台都是 `unreachable`，區塊的 `note` 寫原因；沒有讀數時區塊沒有機器、`note` 說明第一次讀取已經開始。
+  一條路線讀不到時，那台機器留著上一次的數字，`state` 是 `unreachable`，`note` 寫白話的原因與要怎麼辦（逾時、ssh 連線失敗，或只寫 exit code；路線自己的錯誤文字不交出去）；從沒讀到的遠端 secondmate 用登記檔的 ssh host 當名稱，去掉 `user@`（最後一個 `@` 以前的部分）；`id` 與 `note` 也用這個名稱。整次失敗（沒有 `fm-fleet-capacity.sh`、120 秒內沒讀完、exit 大於 1、讀不懂）時每台都是 `unreachable`，區塊的 `note` 寫原因；沒有讀數時區塊沒有機器、`note` 說明第一次讀取已經開始。
   每個欄位照第 10 節的上限截斷（16 台、16 個磁碟、128 筆工作、32 支手機、每支 8 件占用、名稱 80 或 128 碼位、說明 300 碼位），字串去掉控制字元與改變方向的字元，數字超出 0 到 10<sup>9</sup> 的不帶，所以看板不會因為一個欄位丟掉整台。
   手機：那台沒有手機清單檔就沒有 `phones`；清單過舊或讀不到是 `fault`，留著上一次的清單。
   另一場的全隊回報（`fm-host-fleet.sh`）做好之後，來源換成它；區塊的形狀不變。
@@ -135,7 +135,7 @@ fork 補上的方法：把 `carry` 的這個修正移植過去，也就是 `bin/
 - `secondmates[]` 只在主 home 的輸出裡有，資料取自上游的 `fm-secondmate-registry-lib.sh` 逐行解析 `data/secondmates.md`。
 - 腳本自己設 `FM_CREW_STATE_NO_FORGE=1`。
 
-測試：`fm-board/test/stage-1-feed.sh`（每個欄位、和 `myshape/test/contract/report-main.json` 一樣的欄位結構、三種 home、exit 4、`test_a_missing_capability_is_exit_4` 的三種 home 缺封存 blocker 修正、`test_closed_decisions` 的游標與封存，`test_the_main_report_carries_this_machines_claude_usage` 等四個測 `metrics`，`test_the_main_report_carries_the_saved_machines_reading` 等十三個測 `machines`：它們跑真的 `fm-fleet-capacity.sh`，遠端經假的 `ssh` 與假的 `fm-on.sh`）；彙整腳本的能力檢查不執行 snapshot、不寫 home：`stage-1-read.sh` 的 `test_a_snapshot_without_the_archive_fix_is_exit_4`。
+測試：`fm-board/test/stage-1-feed.sh`（每個欄位、和 `myshape/test/contract/report-main.json` 一樣的欄位結構、三種 home、exit 4、`test_a_missing_capability_is_exit_4` 的三種 home 缺封存 blocker 修正、`test_closed_decisions` 的游標與封存，`test_the_main_report_carries_this_machines_claude_usage` 等四個測 `metrics`，`test_the_main_report_carries_the_saved_machines_reading` 等十四個測 `machines`：它們跑真的 `fm-fleet-capacity.sh`，遠端經假的 `ssh` 與假的 `fm-on.sh`）；彙整腳本的能力檢查不執行 snapshot、不寫 home：`stage-1-read.sh` 的 `test_a_snapshot_without_the_archive_fix_is_exit_4`。
 
 ### 3.2 `deliver`
 
