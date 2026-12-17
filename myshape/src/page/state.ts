@@ -92,7 +92,7 @@ export interface Page {
   editing: Set<string>;
   /** Which small panel is open on the topic page: the menu, or one of its two questions. */
   panel: "menu" | "archive" | "merge" | null;
-  /** The last refusal from the board, shown until the next action. */
+  /** What the board refused or left unanswered since the last change was made, shown until the next one. */
   notice: string | null;
   /** Which topics the home page shows; kept in the URL fragment (filter.ts). */
   filter: Filter;
@@ -113,7 +113,10 @@ export interface Page {
    * first reply): the board sends the open topic's only (api.ts stateView).
    */
   updatesOf: string | null;
-  /** How many changes the page sent that the board has not answered yet: the header says 送出中… meanwhile. */
+  /**
+   * How many changes the board has not answered yet, with the ones that wait
+   * for their turn (changes.ts): the header says 送出中… meanwhile.
+   */
   sending: number;
 }
 

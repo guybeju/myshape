@@ -1,5 +1,7 @@
 // The page's changes to the board: each control that sends one, and how the
-// page answers the click before the board does (post).
+// page answers the click before the board does (post). Changes of which a
+// later one overwrites an earlier one go to the board one at a time, in the
+// order they were made (inTurn), so the board ends up with the last one.
 import type { CardOrder } from "#board/hashtags.js";
 import type { Queue } from "#board/topics.js";
 import { postJson } from "./api.js";
@@ -15,12 +17,62 @@ import type { View, WriteView } from "./state.js";
 
 const NOTIFY_SECONDS = 30;
 
+/**
+ * How long a change in the line waits for the board's reply once it is sent,
+ * so that a reply that never comes does not hold the ones behind it for good.
+ * The board answers every such change without waiting for anything else, and
+ * a board that misses three 5-second polls counts as down (polling.ts).
+ */
+const REPLY_LIMIT_MS = 15_000;
+
+/**
+ * The first part of every route that goes in the line: what the captain sets
+ * on the board, where a later change overwrites an earlier one. Everything
+ * else (messages, answers, claims, resent writes, a refresh) goes at once.
+ */
+const IN_LINE = new Set([
+  "topics",
+  "agents",
+  "cards",
+  "views",
+  "hashtags",
+  "schedules",
+  "lifecycle",
+]);
+
+const UNREACHED = "連不上看板服務，這次沒有送出。";
+const NO_REPLY =
+  "看板一直沒有回覆，不知道它有沒有收到剛才的變更。請看看板上現在的樣子，需要的話再做一次。";
+
+interface Change {
+  path: string;
+  body: Record<string, unknown>;
+  /** What the page draws of it until the board answers; undefined for nothing. */
+  shows: Shows | undefined;
+  /** How long to wait for the board's reply; null for as long as it takes. */
+  limitMs: number | null;
+}
+
+/** What came of sending a change: the board's reply, or why there is none. */
+type Answer = Reply | "unreached" | "no-reply";
+
+/** The data of the board's reply to a change it took, or null when it did not take it. */
+type Taken = Record<string, unknown> | null;
+
+/** A change the board answered: what the page says of it is still under way. */
+interface Answered {
+  taken: Promise<Taken>;
+}
+
 /** What the page says of a reply to a change: nothing when the board took it, else the board's reason. */
 export function refusal(reply: Reply): string | null {
   return reply.status === 200 ? null : String(reply.data["message"] ?? "看板拒絕了這個操作。");
 }
 
 export class Changes {
+  /** The last change in the line, until it is over; null when the line is empty. */
+  private last: Promise<Answered> | null = null;
+
   constructor(
     private readonly context: PageContext,
     private readonly polls: Polls,
@@ -32,24 +84,23 @@ export class Changes {
    * 送出中… show in one redraw. A reply the board sent before it took the
    * change keeps it drawn; the board's view once it took it takes its place;
    * a change the board did not take comes off the page. Returns the reply's
-   * data when the board accepted it.
+   * data when the board accepted it. The last notice goes with the click, not
+   * with the reply, which can come just after another change was refused.
    */
-  async post(
-    path: string,
-    body: Record<string, unknown>,
-    shows?: Shows,
-  ): Promise<Record<string, unknown> | null> {
+  async post(path: string, body: Record<string, unknown>, shows?: Shows): Promise<Taken> {
     const { page, screen } = this.context;
     if (page.down) {
       screen.toast("看板服務沒有回應，這次沒有送出。");
       return null;
     }
     if (shows !== undefined) this.polls.show(shows);
-    const sent = this.request(path, body);
+    page.notice = null;
+    page.sending += 1;
+    const answered = IN_LINE.has(path.replace(/\/.*/, ""))
+      ? this.inTurn({ path, body, shows, limitMs: REPLY_LIMIT_MS })
+      : this.exchange({ path, body, shows, limitMs: null });
     screen.draw();
-    const reply = await sent;
-    if (shows !== undefined) this.polls.answered(shows, reply?.status === 200);
-    return this.took(reply);
+    return (await answered).taken;
   }
 
   refresh(): void {
@@ -112,32 +163,66 @@ export class Changes {
     localStorage.setItem(ORDER_KEY, order);
   }
 
-  /** The board's reply to a change, or null when it could not be reached. */
-  private async request(path: string, body: Record<string, unknown>): Promise<Reply | null> {
-    const { page, token } = this.context;
-    page.sending += 1;
+  /** Sends `change` once the one ahead of it in the line is over; at once when there is none. */
+  private inTurn(change: Change): Promise<Answered> {
+    const turn =
+      this.last === null ? this.exchange(change) : this.last.then(() => this.exchange(change));
+    this.last = turn;
+    void turn.then(() => {
+      if (this.last === turn) this.last = null;
+    });
+    return turn;
+  }
+
+  /**
+   * Sends a change and takes the board's answer in. It is over once the page
+   * has asked the board for its state again; that reply can itself never
+   * come, so the next change in the line does not wait for it.
+   */
+  private async exchange(change: Change): Promise<Answered> {
+    const answer = await this.request(change);
+    this.context.page.sending -= 1;
+    const data = typeof answer !== "string" && answer.status === 200 ? answer.data : null;
+    if (change.shows !== undefined) this.polls.answered(change.shows, data !== null);
+    return { taken: this.told(answer).then(() => data) };
+  }
+
+  private async request({ path, body, limitMs }: Change): Promise<Answer> {
+    const limit = new AbortController();
+    const timer = limitMs === null ? undefined : setTimeout(() => limit.abort(), limitMs);
     try {
-      return await postJson(token, path, body);
+      return await postJson(this.context.token, path, body, limit.signal);
     } catch {
-      return null;
+      return limit.signal.aborted ? "no-reply" : "unreached";
     } finally {
-      page.sending -= 1;
+      clearTimeout(timer);
     }
   }
 
-  /** Says what the board did with a change, from its `reply`; returns the reply's data when it took it. */
-  private async took(reply: Reply | null): Promise<Record<string, unknown> | null> {
+  /** Says what became of a change, and asks the board for its state. */
+  private async told(answer: Answer): Promise<void> {
     const { page, screen } = this.context;
-    if (reply === null) {
-      screen.toast("連不上看板服務，這次沒有送出。");
-      if (!(await this.polls.poll())) screen.draw();
-      return null;
+    if (answer === "no-reply") {
+      this.notice(NO_REPLY);
+      // The board may not answer the poll either.
+      screen.draw();
+    } else if (answer === "unreached") {
+      // The word on another change on its way would take the toast's place.
+      if (page.sending > 0) this.notice(UNREACHED);
+      else screen.toast(UNREACHED);
+    } else {
+      page.tokenBad = answer.status === 401;
+      const refused = refusal(answer);
+      if (refused !== null) this.notice(refused);
     }
-    page.tokenBad = reply.status === 401;
-    page.notice = refusal(reply);
-    // The poll redraws when the board changed; otherwise the notice still needs a redraw.
+    // The poll redraws when the board changed; otherwise the word still needs a redraw.
     if (!(await this.polls.poll())) screen.draw();
-    return reply.status === 200 ? reply.data : null;
+  }
+
+  /** Adds `text` to what the page says already: of two changes refused in a row, both reasons stay. */
+  private notice(text: string): void {
+    const { page } = this.context;
+    page.notice = page.notice === null || page.notice === text ? text : `${page.notice} ${text}`;
   }
 
   /**
