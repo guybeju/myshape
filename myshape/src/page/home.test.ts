@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Mock } from "vitest";
 import type { CardOrder } from "#board/hashtags.js";
 import type { Child } from "./dom.js";
 import { byClass, elements, stubDocument, textOf } from "./fake-dom.test-helper.js";
@@ -958,27 +959,60 @@ describe("the 動態 tab", () => {
     expect(card(hold("h-web", "有議題的決定", "web", true))).not.toContain("歸到…");
   });
 
-  it("files a decision with no topic from the 沒人接 card in a decision's words, and an agent in its own", () => {
-    const member = (kind: string): StallMember => ({
-      key: `${kind}\tmain\tm`,
-      kind: kind as StallMember["kind"],
+  describe("the 沒人接 card", () => {
+    const member = (changes: object): StallMember => ({
+      key: "agent\tmain\tm",
+      kind: "agent",
       home: "main",
       id: "m",
       label: "main/m",
       states: ["NT"],
       since: "2026-11-01T00:00:00Z",
+      ...changes,
     });
-    const menu = (kind: string): string => {
-      const stall = { key: "", topic: null, asked_at: null, members: [member(kind)] };
+    /** The row of `shown` on its card, and the actions its controls call. */
+    function rowOf(shown: StallMember): { row: FakeElement; send: Mock } {
+      const view = { ...busy(), schedules: { series: [{ id: "s1", topic: "web" }] } };
+      const send = vi.fn();
+      const stall = { key: "", topic: null, asked_at: null, members: [shown] };
       const card = stallCard(
         page("priority"),
-        busy(),
-        {} as Actions,
+        view as unknown as View,
+        { send } as unknown as Actions,
         stall as unknown as StallView,
-      ) as unknown as FakeElement;
-      return textOf(elements(card).find((element) => element.tagName === "select")!);
-    };
-    expect(["hold", "queued", "agent"].map(menu)).toEqual(["歸到…", "歸到…", "歸併到…"]);
+      );
+      const row = elements(card).find((element) =>
+        (attr(element, "data-key") ?? "").startsWith("member:"),
+      )!;
+      return { row, send };
+    }
+    const controls = (shown: StallMember): string[] =>
+      elements(rowOf(shown).row)
+        .filter((element) => ["button", "select"].includes(element.tagName))
+        .map(textOf);
+
+    it("files a decision with no topic in a decision's words, and an agent in its own", () => {
+      const words = (kind: string): string[] => controls(member({ kind }));
+      expect(["hold", "queued", "agent"].map(words)).toEqual([["歸到…"], ["歸到…"], ["歸併到…"]]);
+    });
+
+    it.each([
+      ["S3", "恢復排程", "schedules/resume"],
+      ["S6", "暫停排程", "schedules/pause"],
+    ])("offers a schedule in %s its one button", (state, words, path) => {
+      const { row, send } = rowOf(member({ kind: "schedule", id: "s1", states: [state] }));
+      const button = elements(row).find((element) => element.tagName === "button")!;
+      expect(textOf(button)).toBe(words);
+      button.listeners.get("click")!({});
+      expect(send).toHaveBeenCalledWith(path, { topic: "web" });
+    });
+
+    it("offers nothing for a schedule the board has no more, work with a topic, or no home", () => {
+      expect(controls(member({ id: "gone", states: ["S3"] }))).toEqual([]);
+      expect(controls(member({ id: "gone", states: ["S6"] }))).toEqual([]);
+      expect(controls(member({ id: "s1", states: ["Q5"] }))).toEqual([]);
+      expect(controls(member({ home: null }))).toEqual([]);
+    });
   });
 
   it("files a deferred decision with no topic from 之後再決定, and shows its topic question", () => {
