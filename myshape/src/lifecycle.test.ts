@@ -393,6 +393,12 @@ describe("the state of every card", () => {
       expect(flagsOf(tagged.cards)).toEqual([]);
       expect(tagged.hold?.topic_ask).toBeUndefined();
     });
+
+    it("flags it when its tag names a topic the board does not have, though it asked before", () => {
+      const tagged = looks({ topics: { d: "nowhere 2026-11-26T00:00:00Z" }, topic_asks: ASK });
+      expect(flagsOf(tagged.cards)).toEqual(["hold\tmain\td\tNT"]);
+      expect(tagged.hold?.topic_ask).toBeUndefined();
+    });
   });
 
   it("flags a decision with no topic beside the same task id queued in another home", () => {
