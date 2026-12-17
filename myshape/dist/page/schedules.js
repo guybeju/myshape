@@ -106,7 +106,7 @@ export function outcomeLabel(cell) {
 export function askedLabel(cell, agent) {
     if (cell.asked_by === null)
         return null;
-    return `${cell.asked_by === "captain" ? "你" : agent} 要求現在跑的`;
+    return `${cell.asked_by === "captain" ? "你" : `${agent} `}要求現在跑的`;
 }
 /** The heading of a schedule's record strip: those run on request are counted apart. */
 export function stripHeading(card, keepRuns) {

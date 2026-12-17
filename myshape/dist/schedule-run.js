@@ -1,7 +1,7 @@
 import { silenceOf } from "./schedule-clock.js";
 import { clockNotice, noticeId } from "./schedule-notices.js";
 import { isOccurrence, isoSeconds, occurrenceKey } from "./schedule-time.js";
-import { capped, clone, effective, endedProblem, gateProblem, hasEnded, isPastEnd, openOf, refused, ruleOf, scheduleOn, suffix, topicOf, upcomingRegular, when, } from "./schedules.js";
+import { beforeNext, capped, clone, effective, endedProblem, entriesOf, gateProblem, hasEnded, isPastEnd, openOf, refused, ruleOf, scheduleOn, suffix, topicOf, upcomingRegular, when, } from "./schedules.js";
 const MINUTE_MS = 60_000;
 /** With less time than this before the next occurrence opens, running now is refused. */
 const LEAST_MS = 5 * MINUTE_MS;
@@ -61,7 +61,7 @@ function roomProblem({ store, env, id, series }) {
 /** Why this minute cannot have another occurrence, or null. */
 function minuteProblem({ store, id, series, atMs }) {
     const key = occurrenceKey(id, atMs);
-    const used = (store.recent[id] ?? []).some((entry) => entry.key === key);
+    const used = entriesOf(store, id).some((entry) => entry.key === key);
     if (!used && !isOccurrence(ruleOf(series), series.tz, atMs))
         return null;
     return `${when(series, atMs)} 這一分鐘已經有一場；過一分鐘再試一次`;
@@ -69,17 +69,25 @@ function minuteProblem({ store, id, series, atMs }) {
 /** The occurrence an ask opens: due now, until its duration or the next one's opening. */
 function askedOccurrence({ store, env, id, series, atMs }) {
     const { duration } = effective(series, store.settings);
-    const opensMs = upcomingRegular(store, id, series)?.opensMs ?? Infinity;
     return {
         series: id,
         at: isoSeconds(atMs),
         state: "due",
         opened_at: isoSeconds(env.nowMs),
-        closes_by: isoSeconds(Math.min(atMs + duration * MINUTE_MS, opensMs)),
+        closes_by: isoSeconds(beforeNext(store, id, series, atMs + duration * MINUTE_MS)),
         asked_by: env.actor.by,
         notices: { start: noticeId(id, atMs, "start") },
     };
 }
+/** What can stand in the way of an ask, in the order it is told. */
+const PROBLEMS = [
+    ({ store, env, series }) => gateProblem(store, env, series, {}),
+    silentProblem,
+    firstRingProblem,
+    openProblem,
+    roomProblem,
+    minuteProblem,
+];
 /** Opens one occurrence of the schedule on `raw` now, or says why not. */
 export function runNow(store, env, raw) {
     const schedule = scheduleOn(store, env, raw);
@@ -89,13 +97,12 @@ export function runNow(store, env, raw) {
     const topic = topicOf(env, series);
     const atMs = Math.floor(env.nowMs / MINUTE_MS) * MINUTE_MS;
     const ask = { store, env, id, series, topic, atMs };
-    const problem = gateProblem(store, env, series, {}) ??
-        silentProblem(ask) ??
-        firstRingProblem(ask) ??
-        openProblem(ask) ??
-        roomProblem(ask) ??
-        minuteProblem(ask);
-    return problem === null ? capped(store, env, opened(ask)) : refused(problem);
+    for (const problemOf of PROBLEMS) {
+        const problem = problemOf(ask);
+        if (problem !== null)
+            return refused(problem);
+    }
+    return capped(store, env, opened(ask));
 }
 /** The change that opens it, with its record and the due notice to hand over once saved. */
 function opened(ask) {

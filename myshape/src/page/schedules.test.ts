@@ -176,7 +176,7 @@ describe("the words", () => {
   });
 
   it("says who asked for one to run now, and nothing for one of the rule's", () => {
-    expect(askedLabel({ asked_by: "captain" }, "plain")).toBe("你 要求現在跑的");
+    expect(askedLabel({ asked_by: "captain" }, "plain")).toBe("你要求現在跑的");
     expect(askedLabel({ asked_by: "aggregator" }, "plain")).toBe("plain 要求現在跑的");
     expect(askedLabel({ asked_by: null }, "plain")).toBeNull();
   });

@@ -375,9 +375,14 @@ export function instantOf(key) {
 export function isRunNow(entry) {
     return entry.asked_by !== undefined;
 }
+/** The entries kept of schedule `id`, oldest first. */
+export function entriesOf(store, id) {
+    const { [id]: entries = [] } = store.recent;
+    return entries;
+}
 /** The instants of the rule's occurrences of schedule `id` already handled. */
 function handledInstants(store, id) {
-    return (store.recent[id] ?? [])
+    return entriesOf(store, id)
         .filter((entry) => !isRunNow(entry))
         .map((entry) => instantOf(entry.key));
 }
@@ -387,7 +392,8 @@ function handledInstants(store, id) {
  * occurrence already handled, so a clock that went back reopens nothing.
  */
 export function scanBase(store, id, series) {
-    const checked = Date.parse(series.checked_through ?? series.created_at);
+    const { checked_through: from = series.created_at } = series;
+    const checked = Date.parse(from);
     return Math.max(...[checked, ...handledInstants(store, id)].filter(Number.isFinite));
 }
 /**
@@ -537,7 +543,8 @@ function lastRuns(entries, keep) {
 }
 /** Adds an entry to a schedule's last `keep_runs`. */
 export function pushRecent(store, id, entry) {
-    store.recent[id] = lastRuns([...(store.recent[id] ?? []), entry], store.settings.keep_runs);
+    const { [id]: entries = [] } = store.recent;
+    store.recent[id] = lastRuns([...entries, entry], store.settings.keep_runs);
 }
 /** The topic id a schedule shows under now. */
 export function topicOf(env, series) {
@@ -1171,6 +1178,11 @@ export function takeOccurrence(store, env, key, rawNote) {
         { kind: "occurrence.taken", topic, text: `${text}${suffix(env)}` },
     ]);
 }
+/** `ms`, or when the next regular occurrence of schedule `id` opens if that is earlier. */
+export function beforeNext(store, id, series, ms) {
+    const next = upcomingRegular(store, id, series);
+    return next === null ? ms : Math.min(ms, next.opensMs);
+}
 /**
  * When a taken occurrence closes: at its time plus the longer of the two
  * limits. One run on request closes no later than the next regular one opens,
@@ -1181,8 +1193,8 @@ function takenClose(store, occurrence, series) {
     const longest = Date.parse(occurrence.at) + Math.max(duration, maxOpen) * MINUTE_MS;
     if (!isRunNow(occurrence))
         return longest;
-    const opensMs = upcomingRegular(store, occurrence.series, series)?.opensMs ?? Infinity;
-    return Math.max(Math.min(longest, opensMs), Date.parse(occurrence.closes_by));
+    const closesMs = beforeNext(store, occurrence.series, series, longest);
+    return Math.max(closesMs, Date.parse(occurrence.closes_by));
 }
 /** An occurrence once taken: it stays open until `closesMs` at the latest. */
 function takenOccurrence(occurrence, closesMs, note, nowMs) {

@@ -110,7 +110,7 @@ describe("a topic page's schedule", () => {
     expect(plain).not.toContain("要求現在跑的");
     expect(plain).not.toContain("另外算");
     const asked = textOf(section({ strip: [{ ...cell, asked_by: "captain" }] }));
-    expect(asked).toContain("11-30（一）14:00你 要求現在跑的做完");
+    expect(asked).toContain("11-30（一）14:00你要求現在跑的做完");
     expect(asked).toContain("最近 10 場（現在跑一次的另外算）");
   });
 

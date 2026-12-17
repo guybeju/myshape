@@ -1297,7 +1297,7 @@ function changeNotice(
   const { closed, notice } = result;
   if (notice !== undefined) return notice;
   if (!request.fromPage || closed === undefined) return null;
-  if (Object.keys(closed.occurrence.notices ?? {}).length === 0) return null;
+  if (Object.keys({ ...closed.occurrence.notices }).length === 0) return null;
   return closedNotice(board.schedules, board.topics, {
     series: closed.occurrence.series,
     key: closed.key,
