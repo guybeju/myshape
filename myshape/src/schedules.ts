@@ -28,6 +28,7 @@ import {
 } from "./schedule-time.js";
 import type { Rule, Weekday } from "./schedule-time.js";
 import { storedNote } from "./schedule-note.js";
+import type { ScheduleNotice } from "./schedule-notices.js";
 import { storedLink, storedParts } from "./schedule-result.js";
 import type { CloseResult, RecentPart } from "./schedule-result.js";
 import { GOAL_MAX, QUEUE_LABEL, isValidTopicId, oneLine, resolveTopicId } from "./topics.js";
@@ -96,7 +97,10 @@ export interface Series {
   note?: string;
 }
 
-/** An occurrence the clock opened and that has not ended. */
+/** Who asked for an occurrence to run now (schedule-run.ts). */
+export type AskedBy = "captain" | "aggregator";
+
+/** An occurrence that opened and has not ended. */
 export interface Occurrence {
   series: string;
   at: string;
@@ -105,6 +109,8 @@ export interface Occurrence {
   taken_at?: string;
   note?: string;
   closes_by: string;
+  /** Only on one run on request: who asked. The clock opened every other at its rule's time. */
+  asked_by?: AskedBy;
   /** The fixed ids of the notices handed over for it (PR 2). */
   notices?: Record<string, string>;
 }
@@ -113,7 +119,10 @@ export interface Occurrence {
 export interface RecentEntry {
   key: string;
   outcome: string;
+  /** Who ended it. */
   by: string;
+  /** Only on one run on request: who asked. */
+  asked_by?: AskedBy;
   note?: string;
   closed_at?: string;
   /** Whole seconds it was open for, from its take (or, never taken, its opening) to its end. */
@@ -153,6 +162,8 @@ export type ScheduleResult =
       records: readonly [Draft, ...Draft[]];
       /** An occurrence this change ended, as it was while open: the page's close tells the aggregator. */
       closed?: ClosedOccurrence;
+      /** The notice of an occurrence this change opened, to hand over once it is saved. */
+      notice?: ScheduleNotice;
     }
   | { ok: true; changed: false; store: Frozen<ScheduleStore>; line: string }
   | { ok: false; code: "refused" | "usage"; line: string };
@@ -242,6 +253,7 @@ export const WATCHED: oversight.Watched = {
   ]),
   reverted: "schedule.reverted",
   seen: "schedule.seen",
+  capped: new Set<RecordKind>(["schedule.run"]),
 };
 
 /** Whether the aggregator made `series` and the captain has not marked it seen (shown as 新). */
@@ -348,6 +360,12 @@ function noticesOf(raw: Record<string, unknown>): { notices?: Record<string, str
   return notices === undefined ? {} : { notices };
 }
 
+/** Who asked for a stored occurrence or entry to run now, when someone did. */
+function askedByOf(raw: Record<string, unknown>): { asked_by?: AskedBy } {
+  const asked = raw["asked_by"];
+  return asked === "captain" || asked === "aggregator" ? { asked_by: asked } : {};
+}
+
 /** The minutes a stored schedule leaves to the settings (null) or sets, or null when out of range. */
 function storedMinutes(
   raw: Record<string, unknown>,
@@ -396,7 +414,13 @@ function parseOccurrence(raw: unknown): Occurrence | null {
   const text = required(raw, ["series", "at", "opened_at", "closes_by"]);
   const state = OCCURRENCE_STATES.find((name) => name === raw["state"]);
   if (text === null || state === undefined) return null;
-  return { ...text, state, ...present(raw, ["taken_at", "note"]), ...noticesOf(raw) };
+  return {
+    ...text,
+    state,
+    ...present(raw, ["taken_at", "note"]),
+    ...askedByOf(raw),
+    ...noticesOf(raw),
+  };
 }
 
 function parseRecent(raw: unknown): RecentEntry | null {
@@ -407,6 +431,7 @@ function parseRecent(raw: unknown): RecentEntry | null {
   const duration = raw["duration_s"];
   return {
     ...text,
+    ...askedByOf(raw),
     ...present(raw, ["note", "closed_at", "notice", "from", "to"]),
     ...(isWholeCount(duration) ? { duration_s: duration } : {}),
     ...storedLink(raw["link"]),
@@ -533,7 +558,7 @@ export function scheduleOfTopic(
 }
 
 /** The occurrence of `id` that is in the file, open or past its closes_by, with its key. */
-function openOf(
+export function openOf(
   store: Frozen<ScheduleStore>,
   id: string,
 ): { key: string; occurrence: Frozen<Occurrence> } | null {
@@ -554,6 +579,53 @@ export function instantOf(key: string): number {
 }
 
 /**
+ * Whether an occurrence or an entry was run on request (schedule-run.ts). It
+ * is none of the rule's, so nothing that reads `recent` as the record of the
+ * rule's occurrences takes it for one.
+ */
+export function isRunNow(entry: { readonly asked_by?: AskedBy }): boolean {
+  return entry.asked_by !== undefined;
+}
+
+/** The instants of the rule's occurrences of schedule `id` already handled. */
+function handledInstants(store: Frozen<ScheduleStore>, id: string): number[] {
+  return (store.recent[id] ?? [])
+    .filter((entry) => !isRunNow(entry))
+    .map((entry) => instantOf(entry.key));
+}
+
+/**
+ * The instant after which the clock looks for occurrences of schedule `id`:
+ * how far it had checked (or when the schedule was made), and never before an
+ * occurrence already handled, so a clock that went back reopens nothing.
+ */
+export function scanBase(store: Frozen<ScheduleStore>, id: string, series: Frozen<Series>): number {
+  const checked = Date.parse(series.checked_through ?? series.created_at);
+  return Math.max(...[checked, ...handledInstants(store, id)].filter(Number.isFinite));
+}
+
+/** The rule's occurrence the clock handles next, and when it opens. */
+export interface Upcoming {
+  atMs: number;
+  opensMs: number;
+}
+
+/**
+ * The occurrence the clock will open (or record as missed) next, in the past
+ * when the clock has not come to it yet; null when none is left before the
+ * schedule's end date.
+ */
+export function upcomingRegular(
+  store: Frozen<ScheduleStore>,
+  id: string,
+  series: Frozen<Series>,
+): Upcoming | null {
+  const atMs = occurrenceAfter(ruleOf(series), series.tz, scanBase(store, id, series));
+  if (isPastEnd(series, atMs)) return null;
+  return { atMs, opensMs: atMs - effective(series, store.settings).lead * MINUTE_MS };
+}
+
+/**
  * The next occurrence of schedule `id` that has neither been handled nor is
  * open: after `nowMs`, after every occurrence already handled or open (so a
  * clock that went back never offers one again), and opening no earlier than
@@ -565,7 +637,7 @@ export function nextOccurrence(store: Frozen<ScheduleStore>, id: string, nowMs: 
   const rule = ruleOf(series);
   const { lead } = effective(series, store.settings);
   const open = openOf(store, id);
-  const handled = (store.recent[id] ?? []).map((entry) => instantOf(entry.key));
+  const handled = handledInstants(store, id);
   if (open !== null) handled.push(Date.parse(open.occurrence.at));
   let at = occurrenceAfter(rule, series.tz, Math.max(nowMs, ...handled));
   const opensAfter =
@@ -600,7 +672,7 @@ export function activeCount(store: Frozen<ScheduleStore>): number {
 
 // ---------------------------------------------------------------- results
 
-function refused(line: string): ScheduleResult {
+export function refused(line: string): ScheduleResult {
   return { ok: false, code: "refused", line };
 }
 
@@ -628,11 +700,11 @@ function changed(
   };
 }
 
-function clone(store: Frozen<ScheduleStore>): ScheduleStore {
+export function clone(store: Frozen<ScheduleStore>): ScheduleStore {
   return structuredClone(store) as ScheduleStore;
 }
 
-function suffix(env: ScheduleEnv): string {
+export function suffix(env: ScheduleEnv): string {
   return env.actor.by === "captain" ? "（你在頁面上）" : `（${env.actor.label} 用指令）`;
 }
 
@@ -644,8 +716,9 @@ interface Snapshot {
 }
 
 /** A skip made before its occurrence came: what skip-next and the first-ring rule leave. */
-function isAdvanceSkip(entry: Frozen<RecentEntry>): boolean {
+export function isAdvanceSkip(entry: Frozen<RecentEntry>): boolean {
   return (
+    !isRunNow(entry) &&
     entry.outcome === "skipped" &&
     entry.closed_at !== undefined &&
     Date.parse(entry.closed_at) < instantOf(entry.key)
@@ -711,18 +784,31 @@ export function restartCount(series: Series, nowMs: number): void {
   series.checked_through = isoSeconds(nowMs);
 }
 
+/**
+ * The entries a schedule keeps: the last `keep` of the rule's occurrences and
+ * the last `keep` run on request, in their order. Counted apart, since the
+ * rule's are the clock's memory and what S6 counts.
+ */
+function lastRuns(entries: readonly RecentEntry[], keep: number): RecentEntry[] {
+  const kept = new Set([
+    ...entries.filter((entry) => !isRunNow(entry)).slice(-keep),
+    ...entries.filter(isRunNow).slice(-keep),
+  ]);
+  return entries.filter((entry) => kept.has(entry));
+}
+
 /** Adds an entry to a schedule's last `keep_runs`. */
 export function pushRecent(store: ScheduleStore, id: string, entry: RecentEntry): void {
-  store.recent[id] = [...(store.recent[id] ?? []), entry].slice(-store.settings.keep_runs);
+  store.recent[id] = lastRuns([...(store.recent[id] ?? []), entry], store.settings.keep_runs);
 }
 
 /** The topic id a schedule shows under now. */
-function topicOf(env: ScheduleEnv, series: Frozen<Series>): string {
+export function topicOf(env: ScheduleEnv, series: Frozen<Series>): string {
   return resolveTopicId(env.topics.doc, series.topic);
 }
 
 /** A time as the replies print it: 11-30（一）10:00 in the schedule's zone. */
-function when(series: Pick<Frozen<Series>, "tz">, ms: number): string {
+export function when(series: Pick<Frozen<Series>, "tz">, ms: number): string {
   return localLabel(series.tz, ms);
 }
 
@@ -736,7 +822,7 @@ interface GateNeeds {
 }
 
 /** Why the aggregator may not make this change to `series`, or null. The captain always may. */
-function gateProblem(
+export function gateProblem(
   store: Frozen<ScheduleStore>,
   env: ScheduleEnv,
   series: Frozen<Series>,
@@ -763,7 +849,7 @@ function capProblem(store: Frozen<ScheduleStore>, env: ScheduleEnv): string | nu
 }
 
 /** A change, unless the hourly cap refuses it. */
-function capped(
+export function capped(
   before: Frozen<ScheduleStore>,
   env: ScheduleEnv,
   result: ScheduleResult,
@@ -1036,7 +1122,7 @@ function newSeries(
 }
 
 /** The schedule on `raw`, or a refusal. */
-function scheduleOn(
+export function scheduleOn(
   store: Frozen<ScheduleStore>,
   env: ScheduleEnv,
   raw: string,
@@ -1219,7 +1305,7 @@ function endedReply(
 }
 
 /** What a change that needs a ringing schedule says about an ended one. */
-function endedProblem(series: Frozen<Series>, topic: string): string {
+export function endedProblem(series: Frozen<Series>, topic: string): string {
   return `議題 ${topic} 的排程已經結束（到 ${series.until} 為止）；要再響，用 schedule edit ${topic} --until <日期> 改到之後，或 --until none 清除`;
 }
 
@@ -1447,6 +1533,11 @@ export function durationOf(occurrence: Frozen<Occurrence>, endMs: number): numbe
   return Math.max(0, Math.floor((end - start) / 1000));
 }
 
+/** The mark an occurrence run on request leaves on its entry. */
+export function askedOf(occurrence: Frozen<Occurrence>): { asked_by?: AskedBy } {
+  return occurrence.asked_by === undefined ? {} : { asked_by: occurrence.asked_by };
+}
+
 /** The entry an occurrence leaves in the last ten when it ends; its notices go with it. */
 function endedEntry(
   key: string,
@@ -1461,6 +1552,7 @@ function endedEntry(
     key,
     outcome,
     by: env.actor.by,
+    ...askedOf(occurrence),
     ...(savedNote === undefined ? {} : { note: savedNote }),
     closed_at: isoSeconds(env.nowMs),
     duration_s: durationOf(occurrence, env.nowMs),
@@ -1513,6 +1605,7 @@ export function takeOccurrence(
     return unchanged(store, `ok ${key} 本來就已接下`);
   const next = clone(store);
   const taken = takenOccurrence(occurrence, effective(series, store.settings), note, env.nowMs);
+  if (isRunNow(occurrence)) taken.closes_by = cappedClose(store, occurrence, series, taken);
   next.occurrences[key] = taken;
   const at = Date.parse(occurrence.at);
   const said = note === undefined ? "" : `：${note}`;
@@ -1521,6 +1614,21 @@ export function takeOccurrence(
   return changed(next, `ok ${key} 已接下，最晚 ${latest} 結束`, [
     { kind: "occurrence.taken", topic, text: `${text}${suffix(env)}` },
   ]);
+}
+
+/**
+ * When a taken occurrence run on request closes: as any other, but no later
+ * than the next regular one opens, and never earlier than before the take.
+ */
+function cappedClose(
+  store: Frozen<ScheduleStore>,
+  occurrence: Frozen<Occurrence>,
+  series: Frozen<Series>,
+  taken: Occurrence,
+): string {
+  const opensMs = upcomingRegular(store, occurrence.series, series)?.opensMs ?? Infinity;
+  const latest = Math.min(Date.parse(taken.closes_by), opensMs);
+  return isoSeconds(Math.max(latest, Date.parse(occurrence.closes_by)));
 }
 
 /** An occurrence once taken: it stays open up to its time plus the longer of the two limits. */
@@ -1672,7 +1780,7 @@ function applySettings(next: ScheduleStore, settings: Settings, nowMs: number): 
   const before = next.settings;
   next.settings = settings;
   for (const [id, entries] of Object.entries(next.recent))
-    next.recent[id] = entries.slice(-settings.keep_runs);
+    next.recent[id] = lastRuns(entries, settings.keep_runs);
   if (before.aggregator_needs_enable && !settings.aggregator_needs_enable)
     for (const series of Object.values(next.series)) if (isNew(series)) restartCount(series, nowMs);
 }
@@ -1895,7 +2003,7 @@ function restoreSnapshot(
   const current = store.series[id];
   const others = (next.recent[id] ?? []).filter((entry) => !isAdvanceSkip(entry));
   const recent = [...others, ...before.skips.map((entry) => structuredClone(entry) as RecentEntry)];
-  if (recent.length > 0) next.recent[id] = recent.slice(-next.settings.keep_runs);
+  if (recent.length > 0) next.recent[id] = lastRuns(recent, next.settings.keep_runs);
   else delete next.recent[id];
   forgetOldRemoved(next, env.nowMs);
   if (before.series === null) {

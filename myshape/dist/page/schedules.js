@@ -102,6 +102,17 @@ export function outcomeLabel(cell) {
         return `錯過 ${cell.count} 場`;
     return OUTCOME_LABEL[cell.outcome] ?? cell.outcome;
 }
+/** Who asked for a cell's occurrence to run now; null for one of the rule's. */
+export function askedLabel(cell, agent) {
+    if (cell.asked_by === null)
+        return null;
+    return `${cell.asked_by === "captain" ? "你" : agent} 要求現在跑的`;
+}
+/** The heading of a schedule's record strip: those run on request are counted apart. */
+export function stripHeading(card, keepRuns) {
+    const apart = card.strip.some((cell) => cell.asked_by !== null);
+    return `最近 ${keepRuns} 場${apart ? "（現在跑一次的另外算）" : ""}`;
+}
 /** The board's suggestion of how the aggregator might treat the rt; none for `none`. */
 export function rtHint(rt, agent) {
     if (rt === "hard-rt")

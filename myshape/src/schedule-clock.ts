@@ -13,17 +13,20 @@
 import type { Draft, Frozen } from "./records.js";
 import { isoSeconds, localLabel, occurrenceAfter, occurrenceKey } from "./schedule-time.js";
 import { clockNotice, endNotice, endedNotice, missedNotice, noticeId } from "./schedule-notices.js";
-import type { ScheduleNotice } from "./schedule-notices.js";
+import type { EndOutcome, EndedRun, ScheduleNotice } from "./schedule-notices.js";
 import {
+  askedOf,
   durationOf,
   effective,
   endOf,
   hasEnded,
   instantOf,
   isNew,
+  isRunNow,
   pushRecent,
   restartCount,
   ruleOf,
+  scanBase,
 } from "./schedules.js";
 import type { Occurrence, RecentEntry, ScheduleStore, Series } from "./schedules.js";
 import { resolveTopicId } from "./topics.js";
@@ -62,14 +65,23 @@ interface Work {
   counts: { opened: number; closed: number; missed: number; ended: number };
 }
 
+/** Why the clock does not ring for a schedule. */
+export type Silence = "ended" | "paused" | "all_paused" | "needs_enable";
+
 /**
- * Whether the clock rings for `series` now: it is on, not everything is
- * paused, and it does not wait for the captain's enable.
+ * Why the clock does not ring for `series` now, or null when it does: it is
+ * on, not everything is paused, and it does not wait for the captain's enable.
  */
-export function rings(store: Frozen<ScheduleStore>, series: Frozen<Series>): boolean {
+export function silenceOf(store: Frozen<ScheduleStore>, series: Frozen<Series>): Silence | null {
   const { settings } = store;
-  if (series.state !== "on" || settings.all_paused) return false;
-  return !(settings.aggregator_needs_enable && isNew(series));
+  if (series.state !== "on") return series.state;
+  if (settings.all_paused) return "all_paused";
+  return settings.aggregator_needs_enable && isNew(series) ? "needs_enable" : null;
+}
+
+/** Whether the clock rings for `series` now. */
+export function rings(store: Frozen<ScheduleStore>, series: Frozen<Series>): boolean {
+  return silenceOf(store, series) === null;
 }
 
 function topicOf(work: Work, seriesId: string): string {
@@ -107,6 +119,7 @@ function endByTime(work: Work, key: string, occurrence: Occurrence): void {
     key,
     outcome,
     by: "board",
+    ...askedOf(occurrence),
     note: taken && occurrence.note !== undefined ? occurrence.note : words,
     closed_at: isoSeconds(work.env.nowMs),
     duration_s: durationOf(occurrence, work.env.nowMs),
@@ -116,7 +129,7 @@ function endByTime(work: Work, key: string, occurrence: Occurrence): void {
   pushRecent(work.next, occurrence.series, entry);
   if (aloud)
     work.fresh.push(
-      endNotice(work.next, work.env.topics, { series: occurrence.series, key, atMs, outcome }),
+      endNotice(work.next, work.env.topics, endedRun(occurrence.series, entry, outcome)),
     );
   work.records.push({
     kind: "occurrence.closed",
@@ -126,6 +139,14 @@ function endByTime(work: Work, key: string, occurrence: Occurrence): void {
   });
   work.touched.add(occurrence.series);
   work.counts.closed += 1;
+}
+
+/** An entry the clock ended by time, as its end notice needs it. */
+function endedRun(series: string, entry: Frozen<RecentEntry>, outcome: EndOutcome): EndedRun {
+  const ended = { series, key: entry.key, atMs: instantOf(entry.key), outcome };
+  return isRunNow(entry) && entry.closed_at !== undefined
+    ? { ...ended, endedMs: Date.parse(entry.closed_at) }
+    : ended;
 }
 
 /** Makes an upcoming occurrence due at its time, with its due notice unless the schedule is silent. */
@@ -171,17 +192,6 @@ function advanceOpen(work: Work): void {
     else if (occurrence.state === "upcoming" && Date.parse(occurrence.at) <= work.env.nowMs)
       makeDue(work, key, occurrence);
   }
-}
-
-/**
- * The instant after which the clock looks for occurrences of `seriesId`: how
- * far it had checked (or when the schedule was made), and never before an
- * occurrence already handled, so a clock that went back reopens nothing.
- */
-function scanBase(store: Frozen<ScheduleStore>, seriesId: string, series: Frozen<Series>): number {
-  const marks = [Date.parse(series.checked_through ?? series.created_at)];
-  for (const entry of store.recent[seriesId] ?? []) marks.push(instantOf(entry.key));
-  return Math.max(...marks.filter(Number.isFinite));
 }
 
 /** The occurrences of a schedule whose window has come since its scan base. */
@@ -417,7 +427,7 @@ function entryNotice(
   const { outcome } = entry;
   if (outcome === "missed") return missedNotice(store, env.topics, occurrence);
   if (outcome === "untaken" || outcome === "timed_out")
-    return endNotice(store, env.topics, { ...occurrence, outcome });
+    return endNotice(store, env.topics, endedRun(seriesId, entry, outcome));
   return null;
 }
 

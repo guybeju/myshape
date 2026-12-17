@@ -105,6 +105,7 @@ const FIXTURES = {
   "schedule-pause": { args: { topic: "d" }, fromPage: false },
   "schedule-resume": { args: { topic: "g" }, fromPage: false },
   "schedule-skip": { args: { topic: "d" }, fromPage: false },
+  "schedule-run": { args: { topic: "f" }, fromPage: false },
   "schedule-rt": { args: { topic: "d", rt: "hard-rt" }, fromPage: false },
   "schedule-delete": { args: { topic: "g" }, fromPage: false },
   "schedule-note": { args: { topic: "d", text: "跑 digest.sh\n看結果" }, fromPage: false },
@@ -837,6 +838,17 @@ describe("closing an occurrence on the page", () => {
   it("sends nothing for the aggregator's own close, or before any notice went out", () => {
     expect(close(withNotices(readBoard(paths).board), false).scheduleNotices).toEqual([]);
     expect(close(readBoard(paths).board, true).scheduleNotices).toEqual([]);
+  });
+
+  it.each([true, false])("hands over the due notice of one run now (from the page: %s)", (page) => {
+    const asked = { op: "schedule-run", args: { topic: "f" }, fromPage: page };
+    const applied = applyOperation(target, readBoard(paths).board, asked, WHO);
+    expect(applied.response).toMatchObject({ ok: true });
+    expect(applied.scheduleNotices.map(({ fixed, action }) => [fixed?.id, action.event])).toEqual([
+      ["w-s-f-20261121T0000Z-start", "schedule.due"],
+    ]);
+    const saved = readBoard(paths).board.schedules.occurrences["f:20261121T0000Z"];
+    expect(saved?.asked_by).toBe(page ? "captain" : "aggregator");
   });
 
   function closeWith(extra: Record<string, unknown>) {

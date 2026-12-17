@@ -228,26 +228,45 @@ export function closedNotice(
 /** How an occurrence the clock ended by time ended: nobody took it, or the taker never closed it. */
 export type EndOutcome = "untaken" | "timed_out";
 
+/** An occurrence the clock ended by time, as its end notice needs it. */
+export interface EndedRun {
+  series: string;
+  key: string;
+  atMs: number;
+  outcome: EndOutcome;
+  /** Only for one run on request: when it ended, which its notice's expiry counts from. */
+  endedMs?: number;
+}
+
 const END_WORDS: Record<EndOutcome, string> = {
   untaken: "沒有人接，時間到就結束了",
   timed_out: "接了之後沒有回報結束，逾時結束了",
 };
 
 /**
- * The notice of an occurrence the clock ended at its closes_by. It is worth
- * sending until the next occurrence's coming-up notice, as a missed one is.
+ * When an end notice stops being worth sending: the next occurrence's
+ * coming-up notice, as for a missed one. One run on request often ends just
+ * as the next one opens, so for it that is the first such moment after its end.
  */
+function endExpiry(store: Frozen<ScheduleStore>, ended: EndedRun): number {
+  const { series, atMs, endedMs } = ended;
+  if (endedMs === undefined) return missedExpiry(store, series, atMs);
+  const { lead } = effective(seriesOf(store, series), store.settings);
+  return missedExpiry(store, series, endedMs + lead * MINUTE_MS);
+}
+
+/** The notice of an occurrence the clock ended at its closes_by. */
 export function endNotice(
   store: Frozen<ScheduleStore>,
   topics: Frozen<TopicState>,
-  occurrence: { series: string; key: string; atMs: number; outcome: EndOutcome },
+  occurrence: EndedRun,
 ): ScheduleNotice {
   const about = subject(store, topics, occurrence.series, occurrence.key, occurrence.atMs);
   const when = localLabel(about.series.tz, about.atMs);
   const text =
     `排程「${about.name}」${when} 那一場${END_WORDS[occurrence.outcome]}` +
     `${tail(about)}${RT_WORD[about.series.rt]}`;
-  const expires = missedExpiry(store, occurrence.series, occurrence.atMs);
+  const expires = endExpiry(store, occurrence);
   return {
     topic: about.topicId,
     line: text,

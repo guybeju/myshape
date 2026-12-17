@@ -7,7 +7,7 @@
 import * as oversight from "./oversight.js";
 import { rings } from "./schedule-clock.js";
 import { describeRule, localLabel, occurrenceAfter } from "./schedule-time.js";
-import { DEFAULT_SETTINGS, END_NOTICE_MODES, MISSED_MODES, RANGES, RT_VALUES, WATCHED, activeCount, effective, hasEnded, instantOf, isNew, isPastEnd, nextOccurrence, ruleOf, } from "./schedules.js";
+import { DEFAULT_SETTINGS, END_NOTICE_MODES, MISSED_MODES, RANGES, RT_VALUES, WATCHED, activeCount, effective, hasEnded, instantOf, isAdvanceSkip, isNew, isPastEnd, nextOccurrence, ruleOf, } from "./schedules.js";
 import { resolveTopicId } from "./topics.js";
 /** How many coming occurrences a schedule's card lists. */
 export const NEXT_SHOWN = 3;
@@ -72,15 +72,15 @@ function stripPart(topics, part) {
 }
 function stripCell(topics, series, entry) {
     const at = instantOf(entry.key);
-    const closedAt = msOrNull(entry.closed_at);
     return {
         key: entry.key,
         local: Number.isFinite(at) ? localLabel(series.tz, at) : entry.key,
         outcome: entry.outcome,
         by: entry.by,
-        advance: entry.outcome === "skipped" && closedAt !== null && closedAt < at,
+        asked_by: entry.asked_by ?? null,
+        advance: isAdvanceSkip(entry),
         note: entry.note ?? null,
-        closed_at: closedAt,
+        closed_at: msOrNull(entry.closed_at),
         count: entry.count ?? null,
         ...stripResult(topics, entry),
     };

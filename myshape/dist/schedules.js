@@ -78,6 +78,7 @@ export const WATCHED = {
     ]),
     reverted: "schedule.reverted",
     seen: "schedule.seen",
+    capped: new Set(["schedule.run"]),
 };
 /** Whether the aggregator made `series` and the captain has not marked it seen (shown as 新). */
 export function isNew(series) {
@@ -169,6 +170,11 @@ function noticesOf(raw) {
     const notices = stringMap(raw["notices"]);
     return notices === undefined ? {} : { notices };
 }
+/** Who asked for a stored occurrence or entry to run now, when someone did. */
+function askedByOf(raw) {
+    const asked = raw["asked_by"];
+    return asked === "captain" || asked === "aggregator" ? { asked_by: asked } : {};
+}
 /** The minutes a stored schedule leaves to the settings (null) or sets, or null when out of range. */
 function storedMinutes(raw) {
     const duration = optionalMinutes(raw["duration_min"], RANGES.duration_min);
@@ -217,7 +223,13 @@ function parseOccurrence(raw) {
     const state = OCCURRENCE_STATES.find((name) => name === raw["state"]);
     if (text === null || state === undefined)
         return null;
-    return { ...text, state, ...present(raw, ["taken_at", "note"]), ...noticesOf(raw) };
+    return {
+        ...text,
+        state,
+        ...present(raw, ["taken_at", "note"]),
+        ...askedByOf(raw),
+        ...noticesOf(raw),
+    };
 }
 function parseRecent(raw) {
     if (!isRecord(raw))
@@ -229,6 +241,7 @@ function parseRecent(raw) {
     const duration = raw["duration_s"];
     return {
         ...text,
+        ...askedByOf(raw),
         ...present(raw, ["note", "closed_at", "notice", "from", "to"]),
         ...(isWholeCount(duration) ? { duration_s: duration } : {}),
         ...storedLink(raw["link"]),
@@ -339,7 +352,7 @@ export function scheduleOfTopic(store, topics, topic) {
     return null;
 }
 /** The occurrence of `id` that is in the file, open or past its closes_by, with its key. */
-function openOf(store, id) {
+export function openOf(store, id) {
     for (const [key, occurrence] of Object.entries(store.occurrences)) {
         if (occurrence.series === id)
             return { key, occurrence };
@@ -355,6 +368,40 @@ export function instantOf(key) {
     return parseOccurrenceKey(key)?.at ?? Number.NEGATIVE_INFINITY;
 }
 /**
+ * Whether an occurrence or an entry was run on request (schedule-run.ts). It
+ * is none of the rule's, so nothing that reads `recent` as the record of the
+ * rule's occurrences takes it for one.
+ */
+export function isRunNow(entry) {
+    return entry.asked_by !== undefined;
+}
+/** The instants of the rule's occurrences of schedule `id` already handled. */
+function handledInstants(store, id) {
+    return (store.recent[id] ?? [])
+        .filter((entry) => !isRunNow(entry))
+        .map((entry) => instantOf(entry.key));
+}
+/**
+ * The instant after which the clock looks for occurrences of schedule `id`:
+ * how far it had checked (or when the schedule was made), and never before an
+ * occurrence already handled, so a clock that went back reopens nothing.
+ */
+export function scanBase(store, id, series) {
+    const checked = Date.parse(series.checked_through ?? series.created_at);
+    return Math.max(...[checked, ...handledInstants(store, id)].filter(Number.isFinite));
+}
+/**
+ * The occurrence the clock will open (or record as missed) next, in the past
+ * when the clock has not come to it yet; null when none is left before the
+ * schedule's end date.
+ */
+export function upcomingRegular(store, id, series) {
+    const atMs = occurrenceAfter(ruleOf(series), series.tz, scanBase(store, id, series));
+    if (isPastEnd(series, atMs))
+        return null;
+    return { atMs, opensMs: atMs - effective(series, store.settings).lead * MINUTE_MS };
+}
+/**
  * The next occurrence of schedule `id` that has neither been handled nor is
  * open: after `nowMs`, after every occurrence already handled or open (so a
  * clock that went back never offers one again), and opening no earlier than
@@ -367,7 +414,7 @@ export function nextOccurrence(store, id, nowMs) {
     const rule = ruleOf(series);
     const { lead } = effective(series, store.settings);
     const open = openOf(store, id);
-    const handled = (store.recent[id] ?? []).map((entry) => instantOf(entry.key));
+    const handled = handledInstants(store, id);
     if (open !== null)
         handled.push(Date.parse(open.occurrence.at));
     let at = occurrenceAfter(rule, series.tz, Math.max(nowMs, ...handled));
@@ -395,7 +442,7 @@ export function activeCount(store) {
     return Object.values(store.series).filter((series) => series.state === "on").length;
 }
 // ---------------------------------------------------------------- results
-function refused(line) {
+export function refused(line) {
     return { ok: false, code: "refused", line };
 }
 function usage(line) {
@@ -414,15 +461,16 @@ function changed(store, line, records, closed) {
         ...(closed === undefined ? {} : { closed }),
     };
 }
-function clone(store) {
+export function clone(store) {
     return structuredClone(store);
 }
-function suffix(env) {
+export function suffix(env) {
     return env.actor.by === "captain" ? "（你在頁面上）" : `（${env.actor.label} 用指令）`;
 }
 /** A skip made before its occurrence came: what skip-next and the first-ring rule leave. */
-function isAdvanceSkip(entry) {
-    return (entry.outcome === "skipped" &&
+export function isAdvanceSkip(entry) {
+    return (!isRunNow(entry) &&
+        entry.outcome === "skipped" &&
         entry.closed_at !== undefined &&
         Date.parse(entry.closed_at) < instantOf(entry.key));
 }
@@ -475,20 +523,32 @@ export function restartCount(series, nowMs) {
         return;
     series.checked_through = isoSeconds(nowMs);
 }
+/**
+ * The entries a schedule keeps: the last `keep` of the rule's occurrences and
+ * the last `keep` run on request, in their order. Counted apart, since the
+ * rule's are the clock's memory and what S6 counts.
+ */
+function lastRuns(entries, keep) {
+    const kept = new Set([
+        ...entries.filter((entry) => !isRunNow(entry)).slice(-keep),
+        ...entries.filter(isRunNow).slice(-keep),
+    ]);
+    return entries.filter((entry) => kept.has(entry));
+}
 /** Adds an entry to a schedule's last `keep_runs`. */
 export function pushRecent(store, id, entry) {
-    store.recent[id] = [...(store.recent[id] ?? []), entry].slice(-store.settings.keep_runs);
+    store.recent[id] = lastRuns([...(store.recent[id] ?? []), entry], store.settings.keep_runs);
 }
 /** The topic id a schedule shows under now. */
-function topicOf(env, series) {
+export function topicOf(env, series) {
     return resolveTopicId(env.topics.doc, series.topic);
 }
 /** A time as the replies print it: 11-30（一）10:00 in the schedule's zone. */
-function when(series, ms) {
+export function when(series, ms) {
     return localLabel(series.tz, ms);
 }
 /** Why the aggregator may not make this change to `series`, or null. The captain always may. */
-function gateProblem(store, env, series, needs) {
+export function gateProblem(store, env, series, needs) {
     if (env.actor.by === "captain")
         return null;
     if (series.locked)
@@ -511,7 +571,7 @@ function capProblem(store, env) {
     return oversight.capProblem(env.records, WATCHED, Math.floor(env.nowMs / 1000), cap);
 }
 /** A change, unless the hourly cap refuses it. */
-function capped(before, env, result) {
+export function capped(before, env, result) {
     if (!result.ok || !result.changed)
         return result;
     const problem = capProblem(before, env);
@@ -725,7 +785,7 @@ function newSeries(store, env, input, rule, topic) {
     };
 }
 /** The schedule on `raw`, or a refusal. */
-function scheduleOn(store, env, raw) {
+export function scheduleOn(store, env, raw) {
     const schedule = scheduleOfTopic(store, env.topics, raw);
     if (schedule === null)
         return refused(`議題 ${raw} 沒有排程。`);
@@ -862,7 +922,7 @@ function endedReply(store, series, topic, paused) {
     return refused(endedProblem(series, topic));
 }
 /** What a change that needs a ringing schedule says about an ended one. */
-function endedProblem(series, topic) {
+export function endedProblem(series, topic) {
     return `議題 ${topic} 的排程已經結束（到 ${series.until} 為止）；要再響，用 schedule edit ${topic} --until <日期> 改到之後，或 --until none 清除`;
 }
 /** Why the aggregator may not pause or resume `series`, or null. */
@@ -1045,6 +1105,10 @@ export function durationOf(occurrence, endMs) {
     const end = Math.min(endMs, Date.parse(occurrence.closes_by));
     return Math.max(0, Math.floor((end - start) / 1000));
 }
+/** The mark an occurrence run on request leaves on its entry. */
+export function askedOf(occurrence) {
+    return occurrence.asked_by === undefined ? {} : { asked_by: occurrence.asked_by };
+}
 /** The entry an occurrence leaves in the last ten when it ends; its notices go with it. */
 function endedEntry(key, occurrence, outcome, note, env, result = {}) {
     const savedNote = note ?? occurrence.note;
@@ -1052,6 +1116,7 @@ function endedEntry(key, occurrence, outcome, note, env, result = {}) {
         key,
         outcome,
         by: env.actor.by,
+        ...askedOf(occurrence),
         ...(savedNote === undefined ? {} : { note: savedNote }),
         closed_at: isoSeconds(env.nowMs),
         duration_s: durationOf(occurrence, env.nowMs),
@@ -1097,6 +1162,8 @@ export function takeOccurrence(store, env, key, rawNote) {
         return unchanged(store, `ok ${key} 本來就已接下`);
     const next = clone(store);
     const taken = takenOccurrence(occurrence, effective(series, store.settings), note, env.nowMs);
+    if (isRunNow(occurrence))
+        taken.closes_by = cappedClose(store, occurrence, series, taken);
     next.occurrences[key] = taken;
     const at = Date.parse(occurrence.at);
     const said = note === undefined ? "" : `：${note}`;
@@ -1105,6 +1172,15 @@ export function takeOccurrence(store, env, key, rawNote) {
     return changed(next, `ok ${key} 已接下，最晚 ${latest} 結束`, [
         { kind: "occurrence.taken", topic, text: `${text}${suffix(env)}` },
     ]);
+}
+/**
+ * When a taken occurrence run on request closes: as any other, but no later
+ * than the next regular one opens, and never earlier than before the take.
+ */
+function cappedClose(store, occurrence, series, taken) {
+    const opensMs = upcomingRegular(store, occurrence.series, series)?.opensMs ?? Infinity;
+    const latest = Math.min(Date.parse(taken.closes_by), opensMs);
+    return isoSeconds(Math.max(latest, Date.parse(occurrence.closes_by)));
 }
 /** An occurrence once taken: it stays open up to its time plus the longer of the two limits. */
 function takenOccurrence(occurrence, minutes, note, nowMs) {
@@ -1220,7 +1296,7 @@ function applySettings(next, settings, nowMs) {
     const before = next.settings;
     next.settings = settings;
     for (const [id, entries] of Object.entries(next.recent))
-        next.recent[id] = entries.slice(-settings.keep_runs);
+        next.recent[id] = lastRuns(entries, settings.keep_runs);
     if (before.aggregator_needs_enable && !settings.aggregator_needs_enable)
         for (const series of Object.values(next.series))
             if (isNew(series))
@@ -1400,7 +1476,7 @@ function restoreSnapshot(next, before, store, env) {
     const others = (next.recent[id] ?? []).filter((entry) => !isAdvanceSkip(entry));
     const recent = [...others, ...before.skips.map((entry) => structuredClone(entry))];
     if (recent.length > 0)
-        next.recent[id] = recent.slice(-next.settings.keep_runs);
+        next.recent[id] = lastRuns(recent, next.settings.keep_runs);
     else
         delete next.recent[id];
     forgetOldRemoved(next, env.nowMs);
