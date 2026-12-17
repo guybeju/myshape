@@ -60,6 +60,7 @@ function report(extra: Partial<HomeReport> = {}): HomeReport {
     holds: [],
     status_decisions: [],
     topics: {},
+    topic_asks: {},
     ledger: { status: "absent", to_offset: 0, to_prefix_sha256: "-", more: false, lines: [] },
     ledger_hint: null,
     aggregator: null,

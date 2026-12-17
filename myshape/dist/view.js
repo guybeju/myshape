@@ -64,7 +64,7 @@ export function parseTopicAsk(text) {
         const space = trimmed.indexOf(" ");
         if (space === -1)
             continue;
-        const name = trimmed.slice(space + 1).trim();
+        const name = trimmed.slice(space).trim();
         if (name !== "")
             found = name;
     }
@@ -145,7 +145,7 @@ class Placer {
             for (const [task, text] of Object.entries(home.report.topics)) {
                 this.tags.set(`${home.id}\n${task}`, parseTags(text));
             }
-            for (const [task, text] of Object.entries(home.report.topic_asks ?? {})) {
+            for (const [task, text] of Object.entries(home.report.topic_asks)) {
                 const ask = parseTopicAsk(text);
                 if (ask !== null)
                     this.asks.set(`${home.id}\n${task}`, ask);
