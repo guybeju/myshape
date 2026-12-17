@@ -141,7 +141,7 @@ O3 過了期限就進它議題的「沒人接」卡（決定 5 選 B）：船長
 | S4 等船長啟用 | aggregator 建的、要先啟用、還沒看過 | 船長 | — |
 | S3 A 暫停的 | 暫停中，最後一筆暫停紀錄的 `by` 是 aggregator | aggregator | S3 |
 | S2 船長暫停的 | 其他暫停中的 | 船長 | — |
-| S6 沒有人接 | 最近連續 N 場是 `untaken` 或 `timed_out`（`missed` 不算也不打斷），N 是 S6 的提醒值 | aggregator | S6（以場數算） |
+| S6 沒有人接 | 最近連續 N 場是 `untaken` 或 `timed_out`（`missed` 與現在跑一次的場次不算也不打斷），N 是 S6 的提醒值 | aggregator | S6（以場數算） |
 | S1 會響 | 其他 | 時間 | — |
 
 一場、寫入、程式確認本來就各有完整的生命週期（[contracts](contracts.markdown) 第 3.5、3.9、7 節），不改。
