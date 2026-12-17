@@ -47,8 +47,9 @@ export function mergeConfirm(page, view, actions, key) {
     return h("div", { class: "confirm" }, `併入之後不能拆開，「${from}」的 agent 與更新都會顯示在「${into}」底下。`, mergeTagNote(view, String(pending.body["from"]), String(pending.body["into"])), h("div", { class: "btns" }, h("button", { class: "danger", onclick: () => actions.confirm(key) }, `併入「${into}」`), h("button", { onclick: () => actions.cancel(key) }, "取消")));
 }
 function unsortedRow(view, actions, agent) {
+    const reason = agent.unsorted_reason === null ? null : UNSORTED_REASON[agent.unsorted_reason];
     return h("div", { class: "row", "data-key": `row:${agent.home}/${agent.task}` }, h("span", { class: "grow" }, h("b", {}, agent.task), " ", agent.topic_ask === undefined
-        ? h("span", { class: "note" }, UNSORTED_REASON[agent.unsorted_reason ?? ""] ?? "")
+        ? h("span", { class: "note" }, reason)
         : noTopicPill(agent.topic_ask)), h("span", { class: "pill" }, agent.home), fileMenu(view, actions, agent, "歸併到…"));
 }
 /** A queued item with no topic: the item, its topic question if it asks one, and the menu that files it. */

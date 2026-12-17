@@ -103,6 +103,7 @@ export function mergeConfirm(page: Page, view: View, actions: Actions, key: stri
 }
 
 function unsortedRow(view: View, actions: Actions, agent: AgentView): Child {
+  const reason = agent.unsorted_reason === null ? null : UNSORTED_REASON[agent.unsorted_reason];
   return h(
     "div",
     { class: "row", "data-key": `row:${agent.home}/${agent.task}` },
@@ -112,7 +113,7 @@ function unsortedRow(view: View, actions: Actions, agent: AgentView): Child {
       h("b", {}, agent.task),
       " ",
       agent.topic_ask === undefined
-        ? h("span", { class: "note" }, UNSORTED_REASON[agent.unsorted_reason ?? ""] ?? "")
+        ? h("span", { class: "note" }, reason)
         : noTopicPill(agent.topic_ask),
     ),
     h("span", { class: "pill" }, agent.home),
