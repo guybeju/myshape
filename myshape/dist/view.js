@@ -174,9 +174,9 @@ class Placer {
         const tags = this.tagsOf(home, item.id);
         return this.classify(tags[tags.length - 1]?.topic ?? item.topic_hint ?? undefined);
     }
-    /** The topic question of work placed under no topic: `{ topic_ask }`, or nothing. */
+    /** The topic question of work with no tag: `{ topic_ask }`, or nothing. Any tag wins over it (contracts C78). */
     askOf(home, task, placement) {
-        const ask = placement.topic === null ? this.asks.get(`${home}\n${task}`) : undefined;
+        const ask = placement.reason === "no-tag" ? this.asks.get(`${home}\n${task}`) : undefined;
         return ask === undefined ? {} : { topic_ask: ask };
     }
     /** The topic a task belongs to now. */
