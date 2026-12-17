@@ -34,13 +34,14 @@ import {
   LOADED_PLUGIN,
   maxTurns,
   plan,
+  plannerInit,
   removeScratch,
   result,
   workerOutput,
 } from "./harness.test-helper.js";
 import { PLUGIN_DIR, PluginError } from "./plugin.js";
 import { LOCK_NAME, SettingsError } from "./settings.js";
-import { FORGE_TOOLS, WORKER_TOOLS } from "./session-options.js";
+import { FORGE_TOOLS, PLANNER_TOOLS, WORKER_TOOLS } from "./session-options.js";
 import { identityEnvCommand } from "./git-identity.js";
 import { Supervisor, withForge } from "./supervisor.js";
 import { REPO, World } from "./world.test-helper.js";
@@ -53,7 +54,7 @@ const BUILD_PLAN = plan([{ title: "建起來", repo: "app", kind: "ship", prompt
 /** A world whose topic `build` gets one task from the planner, and that task's worker script. */
 function oneTask(worker: object[], queues = { normal: ["build"] }): World {
   const world = new World(queues);
-  world.query.planner.push({ messages: [init("p1", "default"), result(BUILD_PLAN, 0.01)] });
+  world.query.planner.push({ messages: [plannerInit("p1"), result(BUILD_PLAN, 0.01)] });
   world.query.worker.push({ messages: worker });
   return world;
 }
@@ -139,7 +140,7 @@ describe("one worker end to end", () => {
       cwd: world.plannerDir,
       permissionMode: "default",
       permissionPrompts: "none",
-      tools: ["Read", "Grep", "Glob"],
+      tools: ["Read", "Grep", "Glob", "StructuredOutput"],
       allowedTools: [`Read(/${REPO}/**)`],
       settingSources: [],
       verbatimPrompts: true,
@@ -200,7 +201,7 @@ describe("one worker end to end", () => {
   it("gives a worker its own git identity file, in a folder of its own outside every path it may write, removed after", async () => {
     const gate = new Gate();
     const world = new World({ normal: ["build"] });
-    world.query.planner.push({ messages: [init("p1", "default"), result(BUILD_PLAN, 0.01)] });
+    world.query.planner.push({ messages: [plannerInit("p1"), result(BUILD_PLAN, 0.01)] });
     world.query.worker.push({ messages: [init("w1"), result(workerOutput("report"))], gate });
     const supervisor = await world.start();
     supervisor.tick();
@@ -327,7 +328,7 @@ describe("how a worker can end", () => {
   it("stops a scout worker whose start lists a forge tool", async () => {
     const world = new World({ normal: ["build"] });
     const scout = plan([{ title: "看看", repo: "app", kind: "scout", prompt: "只交報告" }]);
-    world.query.planner.push({ messages: [init("p1", "default"), result(scout)] });
+    world.query.planner.push({ messages: [plannerInit("p1"), result(scout)] });
     const wide = { ...init("w1"), tools: [...WORKER_TOOLS, ...FORGE_TOOLS] };
     world.query.worker.push({ messages: [wide, result(workerOutput("report"))] });
     const supervisor = await world.start();
@@ -423,7 +424,7 @@ describe("the subscription token", () => {
     world.query.worker.push({ messages: [init("w2")], error: new Error(`died: ${CANARY}`) });
     world.query.planner[0] = {
       messages: [
-        init("p1", "default"),
+        plannerInit("p1"),
         result(
           plan([
             { title: "一", repo: "app", kind: "ship", prompt: "a" },
@@ -490,7 +491,7 @@ describe("the planner", () => {
     const world = new World({ normal: ["build"] });
     world.query.planner.push({
       messages: [
-        init("p1", "default"),
+        plannerInit("p1"),
         result(plan([{ title: "外面", repo: "elsewhere", kind: "ship", prompt: "x" }])),
       ],
     });
@@ -505,14 +506,57 @@ describe("the planner", () => {
     supervisor.close();
   });
 
-  it("stops a planner session that does not start in default", async () => {
+  it.each([
+    [
+      "starts in another mode",
+      init("p1", "auto"),
+      "session 開始時的權限模式是 auto，不是 default，已停下。",
+    ],
+    [
+      "names another credential source",
+      { ...plannerInit("p1"), apiKeySource: "ANTHROPIC_API_KEY" },
+      "session 的認證來源是 ANTHROPIC_API_KEY，不是設定的 none，已停下。",
+    ],
+    [
+      "lists a tool outside the planner's list",
+      { ...plannerInit("p1"), tools: [...PLANNER_TOOLS, "Bash"] },
+      "session 開始時有清單以外的工具 Bash，已停下。",
+    ],
+  ])(
+    "stops a planner that %s: logs the reason, queues nothing, and its message is handled with no word on the board",
+    async (_what, start, reason) => {
+      const world = new World({ normal: ["build"] });
+      world.query.planner.push({ messages: [start, result(BUILD_PLAN)] });
+      const supervisor = await world.start();
+      world.deliver({ kind: "message", topic: { id: "build", name: "議題 build" }, text: "快點" });
+      supervisor.tick();
+      await supervisor.idle();
+      supervisor.tick();
+      await supervisor.idle();
+      expect(world.query.calls.map((call) => call.options.cwd)).toEqual([world.plannerDir]);
+      expect(world.query.calls[0]?.prompts[0]).toContain("快點");
+      expect(world.query.aborted).toBe(1);
+      expect(world.queued()).toEqual([]);
+      expect(world.logs).toContain(
+        `planner for build gave no usable plan (refused: ${reason}); not planned again this run`,
+      );
+      expect(world.inbox()).toEqual({ waiting: [], handled: ["w-1.json"] });
+      expect(world.boardWrites()).toEqual([]);
+      expect(world.commands.summaries).toEqual([]);
+      expect(world.holds()).toEqual({});
+      supervisor.close();
+    },
+  );
+
+  it("logs another failed planner by its kind only", async () => {
     const world = new World({ normal: ["build"] });
-    world.query.planner.push({ messages: [init("p1", "auto"), result(BUILD_PLAN)] });
+    world.query.planner.push({ messages: [plannerInit("p1"), maxTurns()] });
     const supervisor = await world.start();
     supervisor.tick();
     await supervisor.idle();
-    expect(world.queued()).toEqual([]);
-    expect(world.query.aborted).toBe(1);
+    expect(world.logs).toContain(
+      "planner for build gave no usable plan (max_turns); not planned again this run",
+    );
     supervisor.close();
   });
 });
@@ -571,7 +615,7 @@ describe("the forge tools", () => {
   it("gives a scout task no forge server at all", async () => {
     const world = new World({ normal: ["build"] });
     const scout = plan([{ title: "看看", repo: "app", kind: "scout", prompt: "只交報告" }]);
-    world.query.planner.push({ messages: [init("p1", "default"), result(scout)] });
+    world.query.planner.push({ messages: [plannerInit("p1"), result(scout)] });
     world.query.worker.push({ messages: [init("w1"), PUSH, result(workerOutput("report"))] });
     const supervisor = await world.start();
     supervisor.tick();
@@ -615,7 +659,7 @@ describe("a worktree root that a shell command could not name as is", () => {
     const world = new World({ normal: ["build"] });
     // The scripted query tells the planner by its cwd under world.root; with
     // the root moved, the planner's call takes the first worker script.
-    world.query.worker.push({ messages: [init("p1", "default"), result(BUILD_PLAN, 0.01)] });
+    world.query.worker.push({ messages: [plannerInit("p1"), result(BUILD_PLAN, 0.01)] });
     const spaced = join(world.root, "agg work");
     mkdirSync(spaced);
     const supervisor = await Supervisor.start(
@@ -677,7 +721,7 @@ describe("stop", () => {
   it("aborts the running worker, leaves its task to the next start, and gives the lock back", async () => {
     const gate = new Gate();
     const world = new World({ normal: ["build"] });
-    world.query.planner.push({ messages: [init("p1", "default"), result(BUILD_PLAN, 0.01)] });
+    world.query.planner.push({ messages: [plannerInit("p1"), result(BUILD_PLAN, 0.01)] });
     world.query.worker.push({ messages: [init("w1"), result(workerOutput("report"))], gate });
     const supervisor = await world.start();
     supervisor.tick();
@@ -714,7 +758,7 @@ describe("the planner's hashtag changes", () => {
     const world = new World({ normal: ["build"] });
     writeHashtags(world, { GPU: GPU_KEY, OLD: { key: "old" } }, { build: tags }, settings);
     world.query.planner.push({
-      messages: [init("p1", "default"), result(plan([], asks), 0.01)],
+      messages: [plannerInit("p1"), result(plan([], asks), 0.01)],
     });
     return world;
   }
@@ -802,7 +846,7 @@ describe("the planner's hashtag changes", () => {
       [work],
       [1, 2, 3, 4].map((n) => ({ name: `T${n}`, change: "new" })),
     );
-    world.query.planner.push({ messages: [init("p1", "default"), result(bad, 0.01)] });
+    world.query.planner.push({ messages: [plannerInit("p1"), result(bad, 0.01)] });
     await planned(world);
     expect(world.queued()).toEqual([]);
     expect(hashtagWrites(world)).toEqual([]);
@@ -812,7 +856,7 @@ describe("the planner's hashtag changes", () => {
     const gate = new Gate();
     const world = new World({ normal: ["build"] });
     world.query.planner.push({
-      messages: [init("p1", "default"), result(plan([], [{ name: "GPU", change: "new" }]))],
+      messages: [plannerInit("p1"), result(plan([], [{ name: "GPU", change: "new" }]))],
       gate,
     });
     const supervisor = await world.start();
@@ -832,7 +876,7 @@ describe("the planner's hashtag changes", () => {
       { name: "a", change: "new" },
     ];
     for (const id of ["p1", "p2"]) {
-      world.query.planner.push({ messages: [init(id, "default"), result(plan([], asks))] });
+      world.query.planner.push({ messages: [plannerInit(id), result(plan([], asks))] });
     }
     await planned(world);
     expect(hashtagWrites(world).toSorted()).toEqual([
@@ -851,10 +895,10 @@ describe("the planner's hashtag changes", () => {
       { name: "CI", change: "listed" },
     ];
     world.query.planner.push({
-      messages: [init("p1", "default"), result(plan([], asks))],
+      messages: [plannerInit("p1"), result(plan([], asks))],
       gate,
     });
-    world.query.planner.push({ messages: [init("p2", "default"), result(plan([]))] });
+    world.query.planner.push({ messages: [plannerInit("p2"), result(plan([]))] });
     const supervisor = await world.start();
     supervisor.tick();
     await vi.waitFor(() => expect(world.query.active.size).toBe(1));
@@ -930,7 +974,7 @@ describe("the planner's hashtag changes", () => {
       { name: "URGENT", change: "remove" },
       { name: "GPU", change: "listed" },
     ];
-    world.query.planner.push({ messages: [init("p", "default"), result(plan([], asks))] });
+    world.query.planner.push({ messages: [plannerInit("p"), result(plan([], asks))] });
     await planned(world);
     expect(hashtagWrites(world)).toEqual([["hashtag", "weekly", "+GPU"]]);
     expect(world.logs).toContain(

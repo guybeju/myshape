@@ -22,7 +22,7 @@ import { removeTrees, takeHomes, writeHome } from "./fixtures.test-helper.js";
 import { checkGitIdentity } from "./git-identity.js";
 import { PLUGIN_DIR, PLUGIN_NAME, STATUS_SKILL, WORKER_SKILL } from "./plugin.js";
 import type { QueryFn, QueryOptions, UserMessage } from "./sdk.js";
-import { WORKER_TOOLS } from "./session-options.js";
+import { PLANNER_TOOLS, WORKER_TOOLS } from "./session-options.js";
 import { PLANNER_DIR } from "./supervisor.js";
 
 export const CANARY = "sk-ant-oat01-CANARY-not-a-real-token";
@@ -66,6 +66,11 @@ export function init(
     skills: ["update-config", WORKER_SKILL, STATUS_SKILL],
     tools: [...WORKER_TOOLS],
   };
+}
+
+/** A planner's start message: init's, with the planner's tools. */
+export function plannerInit(session: string) {
+  return { ...init(session), tools: [...PLANNER_TOOLS] };
 }
 
 export function result(output: unknown, cost = 0.25) {

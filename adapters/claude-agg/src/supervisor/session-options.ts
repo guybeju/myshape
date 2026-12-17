@@ -274,6 +274,13 @@ export const WORKER_TOOLS = [
 ] as const;
 
 /**
+ * The built-in tools the planner has: three that read, and StructuredOutput,
+ * which hands back its plan. The CLI adds StructuredOutput by itself for
+ * `outputFormat`, so a planner's start may list it, named here or not.
+ */
+export const PLANNER_TOOLS = ["Read", "Grep", "Glob", "StructuredOutput"] as const;
+
+/**
  * The skills a worker may use (the SDK's `skills`): the SDK adds
  * `Skill(claude-agg:claude-agg-worker)` to the allow rules, and the Skill tool
  * refuses every skill not listed.
@@ -550,7 +557,7 @@ export function plannerOptions(
     cwd,
     permissionMode: SESSION_MODE,
     permissionPrompts: "none",
-    tools: ["Read", "Grep", "Glob"],
+    tools: [...PLANNER_TOOLS],
     allowedTools: repos.map((repo) => `Read(/${repo}/**)`),
     disallowedTools: [
       ...denyRules(ctx.guard.home, ctx.guard.port, ctx.guard.defaultBranch),

@@ -12,7 +12,15 @@ import { afterAll, describe, expect, it } from "vitest";
 import type { TaskEntry } from "#agg/state-files.js";
 
 import { TEXT } from "./ending.js";
-import { Gate, init, plan, removeScratch, result, workerOutput } from "./harness.test-helper.js";
+import {
+  Gate,
+  init,
+  plan,
+  plannerInit,
+  removeScratch,
+  result,
+  workerOutput,
+} from "./harness.test-helper.js";
 import { INBOX_LOG } from "./inbox.js";
 import { NUDGE_WHY } from "./nudge.js";
 import { DETAIL, type Supervisor } from "./supervisor.js";
@@ -258,7 +266,7 @@ describe("stall.nudge on a task", () => {
   it("plans a nudged topic once even while its file cannot be moved", async () => {
     const world = new World({ normal: ["build"] });
     seedTask(world, "build-1", "build", { state: "done", detail: TEXT.reported });
-    world.query.planner.push({ messages: [init("p1"), result(plan([]), 0.01)] });
+    world.query.planner.push({ messages: [plannerInit("p1"), result(plan([]), 0.01)] });
     const supervisor = await world.start();
     nudge(world, [topicCard("build")]);
     const handled = join(world.agg, "inbox", "handled");
@@ -331,7 +339,7 @@ describe("stall.nudge on a topic", () => {
   it("hands a topic with no open work to the planner, with the board's reminder in fixed words", async () => {
     const world = new World({ normal: ["build"] });
     seedTask(world, "build-1", "build", { state: "done", detail: TEXT.reported });
-    world.query.planner.push({ messages: [init("p1"), result(plan([]), 0.01)] });
+    world.query.planner.push({ messages: [plannerInit("p1"), result(plan([]), 0.01)] });
     const supervisor = await world.start();
     await pass(supervisor);
     expect(plannerCalls(world)).toEqual([]);
@@ -374,7 +382,7 @@ describe("stall.nudge on a topic", () => {
   it("does not plan a topic whose planner runs now", async () => {
     const world = new World({ normal: ["build"] });
     const gate = new Gate();
-    world.query.planner.push({ messages: [init("p1"), result(plan([]), 0.01)], gate });
+    world.query.planner.push({ messages: [plannerInit("p1"), result(plan([]), 0.01)], gate });
     const supervisor = await world.start();
     supervisor.tick();
     await settle();
@@ -395,7 +403,7 @@ describe("stall.nudge on a topic", () => {
       { wk: { topic: "build" } },
       { "wk:20261127T0200Z": { at: "2026-11-27T02:00:00Z" } },
     );
-    world.query.planner.push({ messages: [init("p1"), result(plan([]), 0.01)] });
+    world.query.planner.push({ messages: [plannerInit("p1"), result(plan([]), 0.01)] });
     const supervisor = await world.start();
     nudge(world, [topicCard("build")]);
     await pass(supervisor);
@@ -494,7 +502,7 @@ describe("summary.missing", () => {
     const world = new World({ normal: ["build"] });
     world.query.planner.push({
       messages: [
-        init("p1"),
+        plannerInit("p1"),
         result(plan([{ title: "建", repo: "app", kind: "scout", prompt: "看" }]), 0.01),
       ],
     });

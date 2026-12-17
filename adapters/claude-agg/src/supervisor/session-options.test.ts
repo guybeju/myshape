@@ -460,7 +460,7 @@ describe("plannerOptions", () => {
       cwd: "/work/.claude-agg-planner",
       permissionMode: "default",
       permissionPrompts: "none",
-      tools: ["Read", "Grep", "Glob"],
+      tools: ["Read", "Grep", "Glob", "StructuredOutput"],
       allowedTools: ["Read(//repos/app/**)", "Read(//r/b/**)"],
       disallowedTools: [
         "Bash(*myshape.sh*)",

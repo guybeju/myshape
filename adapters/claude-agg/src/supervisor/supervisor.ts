@@ -94,6 +94,7 @@ import type { QueryFn } from "./sdk.js";
 import { followSession, PromptStream, type SessionReport } from "./session.js";
 import {
   FORGE_TOOLS,
+  PLANNER_TOOLS,
   plannerOptions,
   projectSandboxProblem,
   SESSION_MODE,
@@ -1178,6 +1179,7 @@ export class Supervisor {
     const report = await followSession(run, prompt, abort, {
       mode: SESSION_MODE,
       apiKeySource: this.apiKeySource(),
+      tools: PLANNER_TOOLS,
       onStart: () => {},
     });
     rmSync(tmpdir, { recursive: true, force: true });
@@ -1235,9 +1237,8 @@ export class Supervisor {
     }
     const output = end.kind === "output" ? parsePlannerOutput(end.output) : undefined;
     if (output === undefined) {
-      this.log(
-        `planner for ${topic} gave no usable plan (${end.kind}); not planned again this run`,
-      );
+      const why = end.kind === "refused" ? `refused: ${end.reason}` : end.kind;
+      this.log(`planner for ${topic} gave no usable plan (${why}); not planned again this run`);
       this.notePlanned(ref, "failed");
       return [];
     }
