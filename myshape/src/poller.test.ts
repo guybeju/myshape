@@ -541,6 +541,41 @@ describe("scheduling", () => {
     expect(await s.poller.readFresh("nobody")).toBe(false);
   });
 
+  describe("a full refresh while an older read runs", () => {
+    /** Starts a read of `home` that gives commit "old" once the returned function is called; every later read gives "new". */
+    function startOldRead(s: Setup, home: string): () => void {
+      let release: (result: CommandResult) => void = () => undefined;
+      s.answers.set(home, () => new Promise<CommandResult>((resolve) => (release = resolve)));
+      void s.poller.readNow(home);
+      s.answers.set(home, () => report({ code_commit: "new" }));
+      return () => release(report({ code_commit: "old" }));
+    }
+    const commitOf = (s: Setup, id: string): string | undefined =>
+      s.poller.snapshots().find((home) => home.id === id)?.report?.code_commit;
+
+    it("ends with main home data read after the call", async () => {
+      const s = setup();
+      const finishOldRead = startOldRead(s, "main");
+      const refreshed = s.poller.refreshAll();
+      finishOldRead();
+      await refreshed;
+      expect(commitOf(s, "main")).toBe("new");
+    });
+
+    it("ends with a further home's data read after the call", async () => {
+      const s = setup();
+      s.answers.set("main", () => report({ secondmates: [{ id: "sm1" }] }));
+      await s.poller.readNow("main");
+      const finishOldRead = startOldRead(s, "sm1");
+      const refreshed = s.poller.refreshAll();
+      // The refresh has read the main home and reached sm1 before the old read ends.
+      await new Promise((resolve) => setImmediate(resolve));
+      finishOldRead();
+      await refreshed;
+      expect(commitOf(s, "sm1")).toBe("new");
+    });
+  });
+
   it("polls every home on its interval while someone is viewing, then stops", async () => {
     const s = setup();
     s.answers.set("main", () => report({ secondmates: SECONDMATES }));
