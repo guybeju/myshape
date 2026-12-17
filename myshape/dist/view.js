@@ -53,6 +53,23 @@ export function parseTags(text) {
     }
     return tags;
 }
+/**
+ * The proposed topic in a topic question's text: its last line that names
+ * one, after the time it starts with; null when no line does.
+ */
+export function parseTopicAsk(text) {
+    let found = null;
+    for (const line of text.split("\n")) {
+        const trimmed = line.trim();
+        const space = trimmed.indexOf(" ");
+        if (space === -1)
+            continue;
+        const name = trimmed.slice(space).trim();
+        if (name !== "")
+            found = name;
+    }
+    return found;
+}
 /** The option buttons a hold asks for: what follows "選項：" at the end of its last line, split on " | ". */
 export function parseOptions(question) {
     const lines = question.trimEnd().split("\n");
@@ -119,6 +136,7 @@ function waitingFor(item) {
 class Placer {
     topics;
     tags = new Map();
+    asks = new Map();
     constructor(topics, homes) {
         this.topics = topics;
         for (const home of homes) {
@@ -126,6 +144,11 @@ class Placer {
                 continue;
             for (const [task, text] of Object.entries(home.report.topics)) {
                 this.tags.set(`${home.id}\n${task}`, parseTags(text));
+            }
+            for (const [task, text] of Object.entries(home.report.topic_asks)) {
+                const ask = parseTopicAsk(text);
+                if (ask !== null)
+                    this.asks.set(`${home.id}\n${task}`, ask);
             }
         }
     }
@@ -150,6 +173,11 @@ class Placer {
     queued(home, item) {
         const tags = this.tagsOf(home, item.id);
         return this.classify(tags[tags.length - 1]?.topic ?? item.topic_hint ?? undefined);
+    }
+    /** The topic question of work placed under no topic: `{ topic_ask }`, or nothing. */
+    askOf(home, task, placement) {
+        const ask = placement.topic === null ? this.asks.get(`${home}\n${task}`) : undefined;
+        return ask === undefined ? {} : { topic_ask: ask };
     }
     /** The topic a task belongs to now. */
     current(home, task) {
@@ -257,6 +285,7 @@ function agentMaker(home, stale, placer, last) {
             detail: task.detail,
             topic: placement.topic,
             unsorted_reason: placement.reason,
+            ...placer.askOf(home.id, task.id, placement),
             updated_at: lastEvent === undefined ? null : lastEvent.ts,
             stale,
             unstarted: task.unstarted,
@@ -322,6 +351,7 @@ function holdsOf(home, stale, placer, nowMs) {
                 unreadable: hold.unreadable === undefined ? null : hold.unreadable,
                 blockers: [...hold.unresolved_blocker_ids],
                 topic: placement.topic,
+                ...placer.askOf(home.id, hold.id, placement),
                 stale,
                 hold_set: hold.hold_set,
             },
@@ -691,12 +721,14 @@ function baseView(input) {
         if (home.report === null)
             return;
         for (const item of home.report.queued) {
+            const placement = placer.queued(home.id, item);
             view.queued.push({
                 home: home.id,
                 task: item.id,
                 kind: item.kind,
                 title: item.title,
-                topic: placer.queued(home.id, item).topic,
+                topic: placement.topic,
+                ...placer.askOf(home.id, item.id, placement),
                 waiting: waitingFor(item),
                 captain: item.captain,
                 held: item.hold !== null,

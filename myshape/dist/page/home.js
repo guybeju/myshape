@@ -1,6 +1,6 @@
 import { h, hold as holdChildren } from "./dom.js";
 import { linked } from "./links.js";
-import { agentRow, closedFold, closedTodoEntries, fileMenu, holdCard, queuedRow, questionRow, summaryRow, topicLink, untaggedQueued, } from "./parts.js";
+import { agentRow, closedFold, closedTodoEntries, fileMenu, noTopicPill, holdCard, queuedRow, questionRow, summaryRow, topicLink, untaggedQueued, } from "./parts.js";
 import { topicName } from "./fields.js";
 import { QUEUES, QUEUE_LABEL } from "./state.js";
 import { TABS, isShown, resolveFilter, shownTopics } from "./filter.js";
@@ -47,7 +47,14 @@ export function mergeConfirm(page, view, actions, key) {
     return h("div", { class: "confirm" }, `併入之後不能拆開，「${from}」的 agent 與更新都會顯示在「${into}」底下。`, mergeTagNote(view, String(pending.body["from"]), String(pending.body["into"])), h("div", { class: "btns" }, h("button", { class: "danger", onclick: () => actions.confirm(key) }, `併入「${into}」`), h("button", { onclick: () => actions.cancel(key) }, "取消")));
 }
 function unsortedRow(view, actions, agent) {
-    return h("div", { class: "row", "data-key": `row:${agent.home}/${agent.task}` }, h("span", { class: "grow" }, h("b", {}, agent.task), " ", h("span", { class: "note" }, UNSORTED_REASON[agent.unsorted_reason ?? ""] ?? "")), h("span", { class: "pill" }, agent.home), fileMenu(view, actions, agent, "歸併到…"));
+    const reason = agent.unsorted_reason === null ? null : UNSORTED_REASON[agent.unsorted_reason];
+    return h("div", { class: "row", "data-key": `row:${agent.home}/${agent.task}` }, h("span", { class: "grow" }, h("b", {}, agent.task), " ", agent.topic_ask === undefined
+        ? h("span", { class: "note" }, reason)
+        : noTopicPill(agent.topic_ask)), h("span", { class: "pill" }, agent.home), fileMenu(view, actions, agent, "歸併到…"));
+}
+/** A queued item with no topic: the item, its topic question if it asks one, and the menu that files it. */
+function untaggedQueuedRow(view, actions, item) {
+    return h("div", { class: "row", "data-key": `queued:${item.home}/${item.task}` }, h("span", { class: "grow" }, queuedRow(item)), item.topic_ask === undefined ? null : noTopicPill(item.topic_ask), fileMenu(view, actions, item, "歸到…"));
 }
 /** The agents with no valid topic, split into running and finished. */
 function untaggedAgents(view) {
@@ -71,7 +78,7 @@ function unsorted(page, view, actions) {
     const { open, finished } = untaggedAgents(view);
     return section("未分類", open.map((agent) => unsortedRow(view, actions, agent)), summariesOf(view, open).map((summary) => summaryRow(page, view, actions, summary, false)), view.questions
         .filter((question) => question.topic === null)
-        .map((question) => questionRow(view, actions, question, false)), untaggedList(view), finishedList(page, view, actions, finished));
+        .map((question) => questionRow(view, actions, question, false)), untaggedList(view, actions), finishedList(page, view, actions, finished));
 }
 /** Finished work with no topic, folded: kept so its history can still be filed under a topic. */
 function finishedList(page, view, actions, agents) {
@@ -80,11 +87,11 @@ function finishedList(page, view, actions, agents) {
     return h("details", { "data-key": "finished:untagged" }, h("summary", {}, `已結束、沒標議題 ${agents.length}`), agents.map((agent) => unsortedRow(view, actions, agent)), summariesOf(view, agents).map((summary) => summaryRow(page, view, actions, summary, false)));
 }
 /** Queued work nobody gave a topic, folded: it is there to be noticed, not to crowd the page. */
-function untaggedList(view) {
+function untaggedList(view, actions) {
     const items = untaggedQueued(view);
     if (items.length === 0)
         return null;
-    return h("details", { "data-key": "queued:untagged" }, h("summary", {}, `沒標議題的排隊項目 ${items.length}`), items.map(queuedRow));
+    return h("details", { "data-key": "queued:untagged" }, h("summary", {}, `沒標議題的排隊項目 ${items.length}`), items.map((item) => untaggedQueuedRow(view, actions, item)));
 }
 /** Closed hands-on items that have no topic, folded as on a topic page; shown only when there is one. */
 function noTopic(view) {

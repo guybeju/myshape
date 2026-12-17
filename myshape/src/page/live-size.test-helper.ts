@@ -117,6 +117,7 @@ function report(home: number): HomeReport {
     holds: Array.from({ length: LIVE.holdsPerHome }, (_, index) => hold(home, index)),
     status_decisions: [],
     topics,
+    topic_asks: {},
     ledger: { status: "absent", to_offset: 0, to_prefix_sha256: "-", more: false, lines: [] },
     ledger_hint: null,
     aggregator: null,
