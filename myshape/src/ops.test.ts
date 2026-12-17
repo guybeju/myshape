@@ -105,7 +105,7 @@ const FIXTURES = {
   "schedule-pause": { args: { topic: "d" }, fromPage: false },
   "schedule-resume": { args: { topic: "g" }, fromPage: false },
   "schedule-skip": { args: { topic: "d" }, fromPage: false },
-  "schedule-run": { args: { topic: "f" }, fromPage: false },
+  "schedule-run": { args: { topic: "h" }, fromPage: false },
   "schedule-rt": { args: { topic: "d", rt: "hard-rt" }, fromPage: false },
   "schedule-delete": { args: { topic: "g" }, fromPage: false },
   "schedule-note": { args: { topic: "d", text: "跑 digest.sh\n看結果" }, fromPage: false },
@@ -152,8 +152,9 @@ function topicsFixture(): TopicState {
     e: topic("E"),
     f: topic("F"),
     g: topic("G"),
+    h: topic("H"),
   };
-  state.doc.queues = { high: ["a"], normal: ["b"], later: ["c", "d", "e", "f", "g"] };
+  state.doc.queues = { high: ["a"], normal: ["b"], later: ["c", "d", "e", "f", "g", "h"] };
   state.archive.topics = { z: { ...topic("Z"), archived_at: "T" } };
   return state;
 }
@@ -213,8 +214,9 @@ function series(topic: string, extra: Partial<Series> = {}): Series {
 
 /**
  * d is the aggregator's open schedule with an occurrence coming up, f was on
- * until the aggregator paused it (the record that schedule-revert undoes), and
- * g is the aggregator's paused schedule the captain has not seen.
+ * until the aggregator paused it (the record that schedule-revert undoes),
+ * g is the aggregator's paused schedule the captain has not seen, and h is on
+ * with nothing open and nothing the clock has yet to handle.
  */
 function schedulesFixture(topics: TopicState): ScheduleStore {
   const store = emptySchedules();
@@ -222,6 +224,7 @@ function schedulesFixture(topics: TopicState): ScheduleStore {
     d: series("d"),
     f: series("f"),
     g: series("g", { state: "paused", seen: false }),
+    h: series("h", { checked_through: NOW }),
   };
   store.occurrences = {
     "d:20261121T0010Z": {
@@ -841,13 +844,13 @@ describe("closing an occurrence on the page", () => {
   });
 
   it.each([true, false])("hands over the due notice of one run now (from the page: %s)", (page) => {
-    const asked = { op: "schedule-run", args: { topic: "f" }, fromPage: page };
+    const asked = { op: "schedule-run", args: { topic: "h" }, fromPage: page };
     const applied = applyOperation(target, readBoard(paths).board, asked, WHO);
     expect(applied.response).toMatchObject({ ok: true });
     expect(applied.scheduleNotices.map(({ fixed, action }) => [fixed?.id, action.event])).toEqual([
-      ["w-s-f-20261121T0000Z-start", "schedule.due"],
+      ["w-s-h-20261121T0000Z-start", "schedule.due"],
     ]);
-    const saved = readBoard(paths).board.schedules.occurrences["f:20261121T0000Z"];
+    const saved = readBoard(paths).board.schedules.occurrences["h:20261121T0000Z"];
     expect(saved?.asked_by).toBe(page ? "captain" : "aggregator");
   });
 

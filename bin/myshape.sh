@@ -213,7 +213,8 @@
 # and in a minute that already has one, and it ends at the latest when the
 # next one opens. A schedule that rings nothing refuses it and says what to do
 # first. The aggregator's counts as a schedule change against the hourly
-# limit, and is refused on a locked schedule.
+# limit, and is refused on a locked schedule and on one the aggregator made
+# less than the captain's first-ring minutes ago.
 #
 # While a topic has a schedule it stays in 暫緩: move refuses taking it out,
 # reopen puts it back there, a merge of two scheduled topics is refused, and
