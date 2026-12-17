@@ -221,10 +221,13 @@ export class Poller {
                 resume();
         };
     }
-    /** Reads every home now, the main home first so new secondmates are included. */
+    /**
+     * Reads every home with a read that starts after this call, waiting out any
+     * read already in flight; the main home first so new secondmates are included.
+     */
     async refreshAll() {
-        await this.readNow(MAIN_HOME);
-        await Promise.all([...this.homes.keys()].filter((id) => id !== MAIN_HOME).map((id) => this.readNow(id)));
+        await this.readFresh(MAIN_HOME);
+        await Promise.all([...this.homes.keys()].filter((id) => id !== MAIN_HOME).map((id) => this.readFresh(id)));
     }
     tick() {
         const { active } = this;

@@ -96,6 +96,8 @@ build 2 已經有的：
 - 排隊中的項目沒有議題標記時，用它內文裡單獨一行的 `topic: <議題 id>`（first mate 轉交時寫的那一行），和看板認那一行的規則相同；有標記時標記優先。
 - 合併過的 id 跟著 `merged` 走到現在的議題，封存的議題列為該 hold，副本也帶著這兩樣。
 - 不在「可派」「該 hold」「該解除」「停著」任何一段的排隊中項目，照 backlog 的順序列在「停著」後面的「先不派」，每行附原因：被看板以外的 hold 擋著、等使用者決定（captain hold），或它等的項目還沒完成、找不到它等的 id。
+  captain hold 以外的 hold 到了它的日期（`hold-until`，當天就算）就結束，項目照沒有 hold 的排；日期照這台機器的本地日期比，和 `tasks-axi ready` 一樣。沒有日期、日期還沒到或讀不懂的照舊擋著。
+  captain hold 過了日期仍然要使用者回答，所以留在「先不派」，寫等使用者決定；`tasks-axi ready` 會列出它，`order` 不列為可派。看板自己的 hold 不看日期，照議題所在的佇列列在「該解除」或「停著」。
   這一段只是讓每個排隊中的項目都看得到為什麼沒派，不要 first mate 做什麼；前四段的意思與順序不變。
   一個項目等的 id 算完成，照 `bin/fm-fleet-snapshot.sh` 的判斷：backlog 裡那一筆是 Done，或 backlog 裡沒有那個 id、但 Done 的保留把它搬進封存檔時是完成的（封存檔的位置照 tasks-axi 自己的設定，`bin/fm-backlog-archive-lib.sh`）。
   backlog 裡還開著的同一個 id 優先於封存檔裡舊的那一筆；兩邊都找不到的 id 不算完成，所以打錯的 id 不會被當成做完了。
@@ -332,7 +334,7 @@ watcher 每 5 分鐘（`CHECK_INTERVAL`）跑一次，最多 30 秒，丟掉 exi
 
 | 檔 | 測什麼 |
 | --- | --- |
-| `stage-1-order.sh` | 主 home 的各段與「先不派」的原因、`--tsv` 第九欄的 `needs:`（每一種、原因的長度與去掉的格式字元、看不懂的）、封存檔裡已完成的依賴、`topic:` 那一行、壞掉時放行、`--hashtag` 只列那幾行而 second mate 的 home 拒絕、機器先等時的「等機器」（`load1`、`load5` 剛好 0.85 × cores、記憶體、磁碟）與決定留在「可派」、不知道時放行（讀不到記憶體、code root 沒有探測程式）、`--tsv` |
+| `stage-1-order.sh` | 主 home 的各段與「先不派」的原因、hold 的日期（過去、當天、未來、沒有、讀不懂，兩個時區；captain hold 與看板的 hold 不看日期）、`--tsv` 第九欄的 `needs:`（每一種、原因的長度與去掉的格式字元、看不懂的）、封存檔裡已完成的依賴、`topic:` 那一行、壞掉時放行、`--hashtag` 只列那幾行而 second mate 的 home 拒絕、機器先等時的「等機器」（`load1`、`load5` 剛好 0.85 × cores、記憶體、磁碟）與決定留在「可派」、不知道時放行（讀不到記憶體、code root 沒有探測程式）、`--tsv` |
 | `stage-2-sources.sh` | 同機與遠端的 second mate 的來源、第一行、一小時的提醒、等你驗證不出現 |
 | `stage-3-queues-in.sh` | 收下、略過較舊的、拒收壞的與太大的、只在 second mate 的 home 跑 |
 | `stage-4-queues-push.sh` | 第一次送時 stderr 沒有 shell 的錯誤、每台只送一次、沒變不送、30 分鐘再送、失敗下一輪再試、拒收的每小時一次、18 秒、通知只一則、`--to` 只送一台、交給遠端之前先送 |

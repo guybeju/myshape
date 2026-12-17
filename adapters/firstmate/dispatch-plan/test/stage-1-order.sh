@@ -500,7 +500,53 @@ EOF
   pass "order --tsv carries each item's needs lines as labels"
 }
 
-fm_test_run test_sections test_lists_hands_on_items_waiting_for_a_check test_lists_only_a_hashtag_when_asked \
+# A hold that is not a captain hold ends on its hold-until date, by this
+# machine's local date as tasks-axi ready decides it; a captain hold does not.
+# At any moment one of the two zones has another date than UTC: ahead of UTC,
+# item today tells the local date from the UTC one; behind it, item utc does.
+test_a_hold_ends_on_its_date() {
+  local home out zone today utc ready held
+  home=$(tb_make_home order-until)
+  tb_write_topics "$home"
+  mkdir -p "$home/data/later" "$home/data/board"
+  printf 'parked 2026-07-01T00:00:00Z\n' | tee "$home/data/later/topic" > "$home/data/board/topic"
+  for zone in UTC+12 UTC-14; do
+    today=$(TZ=$zone date +%Y-%m-%d)
+    utc=$(date -u +%Y-%m-%d)
+    ready="past today utc" held="future"
+    [[ ! "$utc" > "$today" ]] || ready="past today" held="utc future"
+    cat > "$home/data/backlog.md" <<EOF
+## In flight
+
+## Queued
+- [ ] past - Past (repo: sample) (kind: ship) (hold: vendor) (hold-kind: external) (hold-until: 2020-01-01)
+- [ ] today - Today (repo: sample) (kind: ship) (hold: vendor) (hold-until: $today)
+- [ ] utc - The UTC date (repo: sample) (kind: ship) (hold: vendor) (hold-until: $utc)
+- [ ] future - Future (repo: sample) (kind: ship) (hold: vendor) (hold-until: 2999-01-01)
+- [ ] undated - Undated (repo: sample) (kind: ship) (hold: vendor)
+- [ ] odd - Unreadable (repo: sample) (kind: ship) (hold: vendor) (hold-until: 1 soon)
+- [ ] call - Captain (repo: sample) (kind: captain) (hold: choose) (hold-kind: captain) (hold-until: 2020-01-01)
+- [ ] later - Parked topic (repo: sample) (kind: ship) (hold: vendor) (hold-until: 2020-01-01)
+- [ ] board - Board hold (repo: sample) (kind: ship) (hold: 看板佇列：議題 parked 在暫緩) (hold-until: 2020-01-01)
+
+## Done
+EOF
+    out=$(TZ=$zone tb_run "$home" "$PLAN" order) || fail "order failed on dated holds"
+    assert_equals "$ready " "$(section "$out" "可派：")" "a hold whose date has come must not hold ($zone)"
+    assert_equals "$held undated odd call " "$(section "$out" "先不派：")" "every other hold must still hold ($zone)"
+    assert_equals "later " "$(section "$out" "該 hold：")" "an ended hold on a parked topic must be listed to hold"
+    assert_equals "board " "$(section "$out" "停著：")" "the board's own hold must not end on a date"
+    assert_contains "$out" "$(printf 'call\t（未分類）\t-\t← 等使用者決定（captain hold）')" \
+      "a captain hold past its date must still wait on the captain"
+    out=$(TZ=$zone tb_run "$home" "$PLAN" order --tsv)
+    # shellcheck disable=SC2086 # each id in the two lists is one word.
+    assert_equals "$(printf 'dispatch:%s ' $ready)hold:later parked:board $(printf 'not-yet:%s ' $held)not-yet:undated not-yet:odd not-yet:call " \
+      "$(printf '%s\n' "$out" | awk -F'\t' '{ printf "%s:%s ", $1, $2 }')" "--tsv must place them the same way ($zone)"
+  done
+  pass "order ends a dated hold on its local date, and never a captain hold"
+}
+
+fm_test_run test_sections test_a_hold_ends_on_its_date test_lists_hands_on_items_waiting_for_a_check test_lists_only_a_hashtag_when_asked \
   test_falls_open_without_a_usable_topic_file test_ranks_an_untagged_item_by_its_topic_line \
   test_resolves_archived_blockers_and_lists_every_item \
   test_falls_open_when_the_snapshot_fails test_asks_for_board_input_when_the_snapshot_offers_it \
