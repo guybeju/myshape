@@ -1161,9 +1161,7 @@ export function takeOccurrence(store, env, key, rawNote) {
     if (occurrence.state === "taken" && (note === undefined || occurrence.note === note))
         return unchanged(store, `ok ${key} 本來就已接下`);
     const next = clone(store);
-    const taken = takenOccurrence(occurrence, effective(series, store.settings), note, env.nowMs);
-    if (isRunNow(occurrence))
-        taken.closes_by = cappedClose(store, occurrence, series, taken);
+    const taken = takenOccurrence(occurrence, takenClose(store, occurrence, series), note, env.nowMs);
     next.occurrences[key] = taken;
     const at = Date.parse(occurrence.at);
     const said = note === undefined ? "" : `：${note}`;
@@ -1174,23 +1172,26 @@ export function takeOccurrence(store, env, key, rawNote) {
     ]);
 }
 /**
- * When a taken occurrence run on request closes: as any other, but no later
- * than the next regular one opens, and never earlier than before the take.
+ * When a taken occurrence closes: at its time plus the longer of the two
+ * limits. One run on request closes no later than the next regular one opens,
+ * and never earlier than before the take.
  */
-function cappedClose(store, occurrence, series, taken) {
+function takenClose(store, occurrence, series) {
+    const { duration, maxOpen } = effective(series, store.settings);
+    const longest = Date.parse(occurrence.at) + Math.max(duration, maxOpen) * MINUTE_MS;
+    if (!isRunNow(occurrence))
+        return longest;
     const opensMs = upcomingRegular(store, occurrence.series, series)?.opensMs ?? Infinity;
-    const latest = Math.min(Date.parse(taken.closes_by), opensMs);
-    return isoSeconds(Math.max(latest, Date.parse(occurrence.closes_by)));
+    return Math.max(Math.min(longest, opensMs), Date.parse(occurrence.closes_by));
 }
-/** An occurrence once taken: it stays open up to its time plus the longer of the two limits. */
-function takenOccurrence(occurrence, minutes, note, nowMs) {
-    const at = Date.parse(occurrence.at);
+/** An occurrence once taken: it stays open until `closesMs` at the latest. */
+function takenOccurrence(occurrence, closesMs, note, nowMs) {
     return {
         ...structuredClone(occurrence),
         state: "taken",
         taken_at: occurrence.taken_at ?? isoSeconds(nowMs),
         ...(note === undefined ? {} : { note }),
-        closes_by: isoSeconds(at + Math.max(minutes.duration, minutes.maxOpen) * MINUTE_MS),
+        closes_by: isoSeconds(closesMs),
     };
 }
 /**
