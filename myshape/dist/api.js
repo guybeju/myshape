@@ -210,6 +210,7 @@ export const ROUTES = {
     "POST schedules/pause": topicRoute("schedule-pause"),
     "POST schedules/resume": topicRoute("schedule-resume"),
     "POST schedules/skip": topicRoute("schedule-skip"),
+    "POST schedules/run": topicRoute("schedule-run"),
     "POST schedules/rt": topicRoute("schedule-rt"),
     "POST schedules/delete": scheduleDelete,
     "POST schedules/close": topicRoute("schedule-close"),

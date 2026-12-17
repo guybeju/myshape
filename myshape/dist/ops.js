@@ -1038,7 +1038,9 @@ function applyScheduleOp(target, board, request, actor, result) {
     }
     const change = { file: "schedules", next: result.store, records: result.records };
     const applied = commit(target, board, change, actor, result.line);
-    const closed = result.closed;
+    const { closed, notice: opened } = result;
+    if (applied.committed !== null && opened !== undefined)
+        return { ...applied, scheduleNotices: [opened] };
     // Only the captain's close is news to the aggregator, and only once it was told of the occurrence.
     if (applied.committed === null || !request.fromPage || closed === undefined)
         return applied;

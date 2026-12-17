@@ -35,6 +35,8 @@ export interface Watched {
   reverted: string;
   /** The captain's mark that every change before it was seen. */
   seen: string;
+  /** What the aggregator does that the cap counts too, but that leaves nothing to take back. */
+  capped?: ReadonlySet<string>;
 }
 
 export const HOUR_SECONDS = 3600;
@@ -43,14 +45,19 @@ function isChange(watched: Watched, record: WatchedRecord): boolean {
   return record.by === "aggregator" && watched.changes.has(record.kind);
 }
 
-/** How many of the aggregator's changes were saved in the hour up to `nowSeconds`. */
+function isCapped(watched: Watched, record: WatchedRecord): boolean {
+  const alsoCapped = record.by === "aggregator" && watched.capped?.has(record.kind) === true;
+  return alsoCapped || isChange(watched, record);
+}
+
+/** How many of what the cap counts was saved by the aggregator in the hour up to `nowSeconds`. */
 export function changesInLastHour(
   records: readonly WatchedRecord[],
   watched: Watched,
   nowSeconds: number,
 ): number {
   return records.filter(
-    (record) => isChange(watched, record) && record.ts > nowSeconds - HOUR_SECONDS,
+    (record) => isCapped(watched, record) && record.ts > nowSeconds - HOUR_SECONDS,
   ).length;
 }
 

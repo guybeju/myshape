@@ -13,8 +13,8 @@ import {
 import type { LifecycleSettings, TimedState } from "./lifecycle-settings.js";
 import type { Draft, Frozen } from "./records.js";
 import { MAIN_HOME } from "./journal.js";
-import { isNew } from "./schedules.js";
-import type { ScheduleStore } from "./schedules.js";
+import { isNew, isRunNow } from "./schedules.js";
+import type { RecentEntry, ScheduleStore } from "./schedules.js";
 import {
   NO_TOPIC,
   cardName,
@@ -1054,11 +1054,14 @@ export interface PauseRecord {
   by?: string;
 }
 
-/** Occurrences in a row, from the newest, that nobody took or that timed out; a missed one does not break the run. */
-function unansweredRun(entries: readonly { outcome: string }[]): number {
+/**
+ * The rule's occurrences in a row, from the newest, that nobody took or that
+ * timed out; a missed one, or one run on request, neither counts nor breaks the run.
+ */
+function unansweredRun(entries: readonly Frozen<RecentEntry>[]): number {
   let count = 0;
   for (const entry of entries.toReversed()) {
-    if (entry.outcome === "missed") continue;
+    if (entry.outcome === "missed" || isRunNow(entry)) continue;
     if (entry.outcome !== "untaken" && entry.outcome !== "timed_out") break;
     count += 1;
   }

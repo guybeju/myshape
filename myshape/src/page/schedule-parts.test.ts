@@ -84,12 +84,43 @@ describe("a topic page's schedule", () => {
     expect(send).toHaveBeenCalledWith("schedules/edit", { topic: id, until: null });
   });
 
+  it("runs now at one press, with no step to confirm", () => {
+    const send = vi.fn();
+    elements(section({}, send))
+      .find((element) => element.tagName === "button" && textOf(element) === "現在跑一次")
+      ?.click();
+    expect(send.mock.calls).toEqual([["schedules/run", { topic: id }]]);
+  });
+
+  it("marks one run on request in the recent occurrences, which are counted apart", () => {
+    const cell = {
+      key: "k",
+      local: "11-30（一）14:00",
+      outcome: "done",
+      by: "aggregator",
+      advance: false,
+      note: null,
+      closed_at: null,
+      count: null,
+      link: null,
+      duration_s: null,
+      parts: [],
+    };
+    const plain = textOf(section({ strip: [{ ...cell, asked_by: null }] }));
+    expect(plain).not.toContain("要求現在跑的");
+    expect(plain).not.toContain("另外算");
+    const asked = textOf(section({ strip: [{ ...cell, asked_by: "captain" }] }));
+    expect(asked).toContain("11-30（一）14:00你 要求現在跑的做完");
+    expect(asked).toContain("最近 10 場（現在跑一次的另外算）");
+  });
+
   it("says an ended one rings no more, without pause, resume or skip", () => {
     const shown = section({ state: "ended", until: "2026-11-29", next: [], rings: false });
     expect(textOf(shown)).toContain("已結束（到 2026-11-29 為止）");
     expect(textOf(shown)).toContain("接下來：沒有了（到 2026-11-29 為止）");
     const pressed = buttons(shown);
-    for (const gone of ["暫停", "恢復", "跳過下一場"]) expect(pressed).not.toContain(gone);
+    for (const gone of ["暫停", "恢復", "跳過下一場", "現在跑一次"])
+      expect(pressed).not.toContain(gone);
     expect(pressed).toContain("改時間或結束日期…");
   });
 

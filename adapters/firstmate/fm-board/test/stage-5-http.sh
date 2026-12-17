@@ -386,6 +386,12 @@ note_sched() {
   printf 'run digest.sh\ncheck the result\n' | t schedule note sched -
 }
 
+# open_key <schedule id>: the key of the schedule's open occurrence.
+open_key() {
+  jq -r --arg id "$1" '.occurrences | to_entries[] | select(.value.series == $id) | .key' \
+    "$MAIN/data/myshape/schedules.json"
+}
+
 # Guard 3.5: every socket operation and every page route, sent once, saves
 # the records it should, and only those; a new operation or route without a
 # case here fails.
@@ -395,10 +401,10 @@ test_every_change_leaves_a_record() {
   routes=$(node --input-type=module -e "import('$ROOT/myshape/dist/api.js').then((m) => console.log(Object.keys(m.ROUTES).sort().join('|')))")
   covered_ops="archive close-propose create goal hashtag-add hashtag-remove merge move recurring"
   covered_ops="$covered_ops rename reopen schedule-add schedule-close schedule-delete schedule-edit"
-  covered_ops="$covered_ops schedule-note schedule-pause schedule-resume schedule-rt schedule-skip schedule-take split"
+  covered_ops="$covered_ops schedule-note schedule-pause schedule-resume schedule-rt schedule-run schedule-skip schedule-take split"
   covered_ops="$covered_ops todo-add todo-done todo-failed todo-obsolete"
   covered_routes="GET state|POST agents/tag|POST cards/snooze|POST direct|POST hashtags/add|POST hashtags/color|POST hashtags/delete|POST hashtags/lock|POST hashtags/merge|POST hashtags/remove|POST hashtags/rename|POST hashtags/revert|POST hashtags/seen|POST hashtags/settings|POST holds/answer|POST lifecycle/answer|POST lifecycle/settings|POST messages|POST programs/confirm|POST refresh"
-  covered_routes="$covered_routes|POST schedules/add|POST schedules/close|POST schedules/delete|POST schedules/edit|POST schedules/lock|POST schedules/pause|POST schedules/pause-all|POST schedules/resume|POST schedules/revert|POST schedules/rt|POST schedules/seen|POST schedules/settings|POST schedules/skip"
+  covered_routes="$covered_routes|POST schedules/add|POST schedules/close|POST schedules/delete|POST schedules/edit|POST schedules/lock|POST schedules/pause|POST schedules/pause-all|POST schedules/resume|POST schedules/revert|POST schedules/rt|POST schedules/run|POST schedules/seen|POST schedules/settings|POST schedules/skip"
   covered_routes="$covered_routes|POST todos/claim|POST todos/drop|POST todos/takedown|POST topics/archive|POST topics/goal|POST topics/keep|POST topics/merge|POST topics/move|POST topics/rename|POST topics/reopen|POST views/delete|POST views/save|POST writes/ignore|POST writes/resend"
   assert_equals "$covered_ops" "$ops" "every socket operation needs a case here"
   assert_equals "$covered_routes" "$routes" "every page route needs a case here"
@@ -431,7 +437,9 @@ test_every_change_leaves_a_record() {
   records_after schedule.paused "schedule pause" t schedule pause sched
   records_after schedule.resumed "schedule resume" t schedule resume sched
   records_after schedule.skipped "schedule skip" t schedule skip sched
-  # Nothing opens an occurrence yet: write one in while the board is stopped, as the clock will.
+  records_after schedule.run "schedule run" t schedule run sched
+  records_after occurrence.closed "schedule close" t schedule close "$(open_key sched)" "done"
+  # The clock opens no occurrence here: write one in while the board is stopped, as the clock will.
   t stop >/dev/null
   jq '.occurrences["sched:20991130T0300Z"] = {series: "sched", at: "2099-11-30T03:00:00Z", state: "due",
       opened_at: "2099-11-30T02:45:00Z", closes_by: "2099-11-30T04:00:00Z"}' \
@@ -466,6 +474,8 @@ test_every_change_leaves_a_record() {
   # The captain's schedule rings on time: pick a weekday three days off, so the clock stays quiet.
   day=$(printf 'sun\nmon\ntue\nwed\nthu\nfri\nsat\n' | sed -n "$((($(date -u +%w) + 3) % 7 + 1))p")
   records_after schedule.created "schedules/add" api schedules/add "{\"topic\":\"sched2\",\"weekly\":\"$day\",\"at\":\"12:00\",\"tz\":\"UTC\"}"
+  records_after schedule.run "schedules/run" api schedules/run '{"topic":"sched2"}'
+  records_after occurrence.closed "schedules/close" api schedules/close "{\"key\":\"$(open_key sched2)\",\"outcome\":\"done\"}"
   records_after schedule.deleted "schedules/delete" two_step schedules/delete '{"topic":"sched2"}'
   assert_equals "" "$(jq -r '.series | keys[] | select(. == "sched2")' "$MAIN/data/myshape/schedules.json")" \
     "the second step of schedules/delete must delete the schedule"

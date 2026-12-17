@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { NowEntry, ScheduleCard } from "#board/schedule-view.js";
 import { DEFAULT_SETTINGS } from "#board/schedules.js";
 import {
+  askedLabel,
   awaitingEnableCount,
   enableLabel,
   enableOwed,
@@ -174,6 +175,12 @@ describe("the words", () => {
     expect(outcomeLabel({ ...cell, outcome: "later" })).toBe("later");
   });
 
+  it("says who asked for one to run now, and nothing for one of the rule's", () => {
+    expect(askedLabel({ asked_by: "captain" }, "plain")).toBe("你 要求現在跑的");
+    expect(askedLabel({ asked_by: "aggregator" }, "plain")).toBe("plain 要求現在跑的");
+    expect(askedLabel({ asked_by: null }, "plain")).toBeNull();
+  });
+
   it("suggests a use for each rt but none", () => {
     expect(rtHint("hard-rt", "plain")).toBe("建議 plain：這一場的時限不能錯過");
     expect(rtHint("soft-rt", "plain")).toBe("建議 plain：盡量在合理時間內處理，晚一點可以");
@@ -208,6 +215,7 @@ describe("the words", () => {
       key: "k",
       local: "",
       by: "board",
+      asked_by: null,
       advance: false,
       note: null,
       closed_at: null,

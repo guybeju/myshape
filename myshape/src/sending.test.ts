@@ -1129,6 +1129,7 @@ describe("api", () => {
       "schedule-pause",
       "schedule-resume",
       "schedule-skip",
+      "schedule-run",
       "schedule-rt",
       "schedule-close",
       "schedule-settings",
@@ -1146,7 +1147,7 @@ describe("api", () => {
     // Taking an occurrence is the aggregator's report, and the clock is the service's own.
     expect((await call("POST schedules/take", { key: "sync:20261130T0200Z" })).status).toBe(404);
     expect((await call("POST schedules/tick")).status).toBe(404);
-    expect(seen).toHaveLength(12);
+    expect(seen).toHaveLength(13);
   });
 
   it("answers a schedule operation's refusal as 409 and a malformed request as 400", async () => {

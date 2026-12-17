@@ -384,6 +384,19 @@ test_schedules() {
   assert_contains "$(t schedule note wsync --clear)" "ok wsync 排程的備註已清掉" "--clear must remove the note"
   assert_equals "false" "$(sched '.series.wsync | has("note")')" "a cleared note must leave the file"
 
+  expect_code 2 "$(code schedule run)" "schedule run without a topic"
+  expect_code 1 "$(code schedule run loose)" "running a topic without a schedule"
+  out=$(t schedule run wsync)
+  assert_contains "$out" "ok wsync 現在跑一次：wsync:" "schedule run must open an occurrence now"
+  key=$(t list --json | jq -r '.[] | select(.id == "wsync") | .occurrence.key')
+  assert_equals "due|aggregator|w-s-${key/:/-}-start" \
+    "$(jq -r --arg k "$key" '.occurrences[$k] | "\(.state)|\(.asked_by)|\(.notices.start)"' \
+      "$HOME_DIR/data/myshape/schedules.json")" "the occurrence must be due and say who asked"
+  assert_contains "$(t schedule run wsync 2>&1)" "已經有一場開著" "a second one must be refused while it is open"
+  assert_contains "$(t schedule close "$key" skipped)" "ok $key 已跳過" "it must close like any other"
+  assert_equals "skipped|aggregator" "$(sched '.recent.wsync[-1] | "\(.outcome)|\(.asked_by)"')" \
+    "the ended occurrence must keep who asked"
+
   t stop >/dev/null
   key="wsync:20991130T0300Z"
   jq --arg key "$key" '.occurrences[$key] = {series: "wsync", at: "2099-11-30T03:00:00Z", state: "due",

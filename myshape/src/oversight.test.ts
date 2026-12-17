@@ -32,6 +32,15 @@ describe("the hourly cap", () => {
     expect(changesInLastHour(records, WATCHED, NOW)).toBe(2);
   });
 
+  it("counts what only the cap watches, which is no change to see or take back", () => {
+    const watched: Watched = { ...WATCHED, capped: new Set(["thing.run"]) };
+    const run = change("r1", NOW, "aggregator", "thing.run");
+    const records = [run, change("r2", NOW, "captain", "thing.run"), change("r3", NOW)];
+    expect(changesInLastHour(records, watched, NOW)).toBe(2);
+    expect(unseenChanges(records, watched).map((record) => record.rid)).toEqual(["r3"]);
+    expect(revertable(records, watched, "r1")).toHaveProperty("problem");
+  });
+
   it("refuses the change that would go over the cap and says the captain can raise it", () => {
     const records = [change("r1", NOW - 5), change("r2", NOW - 4)];
     expect(capProblem(records, WATCHED, NOW, 3)).toBeNull();
