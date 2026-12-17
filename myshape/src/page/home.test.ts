@@ -21,6 +21,8 @@ import type { Actions, Page, View } from "./state.js";
 import { owedLine } from "./tags.js";
 import { holdCard } from "./parts.js";
 import type { HoldView } from "#board/view.js";
+import type { StallMember, StallView } from "#board/lifecycle.js";
+import { stallCard } from "./cards.js";
 
 /** A board with nothing waiting on the captain, and the saved view `w`. */
 function board(): View {
@@ -954,6 +956,29 @@ describe("the 動態 tab", () => {
     expect(asked).toContain("歸到…");
     expect(asked).not.toContain("未分類");
     expect(card(hold("h-web", "有議題的決定", "web", true))).not.toContain("歸到…");
+  });
+
+  it("files a decision with no topic from the 沒人接 card in a decision's words, and an agent in its own", () => {
+    const member = (kind: string): StallMember => ({
+      key: `${kind}\tmain\tm`,
+      kind: kind as StallMember["kind"],
+      home: "main",
+      id: "m",
+      label: "main/m",
+      states: ["NT"],
+      since: "2026-11-01T00:00:00Z",
+    });
+    const menu = (kind: string): string => {
+      const stall = { key: "", topic: null, asked_at: null, members: [member(kind)] };
+      const card = stallCard(
+        page("priority"),
+        busy(),
+        {} as Actions,
+        stall as unknown as StallView,
+      ) as unknown as FakeElement;
+      return textOf(elements(card).find((element) => element.tagName === "select")!);
+    };
+    expect(["hold", "queued", "agent"].map(menu)).toEqual(["歸到…", "歸到…", "歸併到…"]);
   });
 
   it("files a deferred decision with no topic from 之後再決定, and shows its topic question", () => {
