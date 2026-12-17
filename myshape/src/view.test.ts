@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { JournalEvent, Summary } from "./journal.js";
-import type { HomeReport, ReportHold, ReportQueued } from "./report.js";
+import type { HomeReport, ReportHold, ReportQueued, ReportTask } from "./report.js";
 import { emptyState } from "./topics.js";
 import type { TopicState } from "./topics.js";
 import { emptyTodos } from "./todos.js";
@@ -1159,6 +1159,32 @@ describe("topic questions", () => {
     expect(asks).toEqual({ asked: "Payroll", tagged: undefined, bare: undefined });
     expect(view.queued[0]?.topic_ask).toBe("Payroll");
     expect(view.agents[0]?.topic_ask).toBe("Payroll");
+  });
+
+  it("gives work tagged with a topic the board does not have that reason, not its old question", () => {
+    const worker: ReportTask = {
+      id: "w",
+      kind: "ship",
+      state: "working",
+      source: "pane",
+      detail: "",
+      unstarted: false,
+    };
+    const view = buildView(
+      input({
+        homes: [
+          home("main", {
+            report: report({
+              tasks: [worker],
+              topics: { w: tag("nowhere") },
+              topic_asks: { w: "2026-07-01T00:00:00Z Payroll" },
+            }),
+          }),
+        ],
+      }),
+    );
+    expect(view.agents[0]?.unsorted_reason).toBe("unknown-topic");
+    expect(view.agents[0]?.topic_ask).toBeUndefined();
   });
 });
 

@@ -3,10 +3,12 @@
 // answers, the URL, and the controls that change only the page.
 // The board is a fake that answers each request only when the test says so.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Queue } from "#board/topics.js";
 import { createController } from "./controller.js";
 import type { Controller } from "./controller.js";
 import { NO_FILTER, filterHash } from "./filter.js";
 import type { Filter } from "./filter.js";
+import { withMove } from "./optimistic.js";
 import { ORDER_KEY } from "./sort.js";
 import type { View, WriteView } from "./state.js";
 
@@ -93,6 +95,10 @@ function stubBrowser(hash: string): void {
             },
           };
           open.push(request);
+          init.signal?.addEventListener("abort", () => {
+            open = open.filter((entry) => entry !== request);
+            reject(new DOMException("aborted", "AbortError"));
+          });
         }),
     ),
   );
@@ -115,8 +121,9 @@ function start(view: View | null = board(), hash = ""): Controller {
 }
 
 /** Lets every reply the board gave run its course through the page. */
-function settle(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 0));
+async function settle(): Promise<void> {
+  if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(0);
+  else await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 /** The oldest unanswered request to `path`; fails the test when there is none. */
@@ -836,6 +843,198 @@ function withDefault(defaultView: string | null, version = "2"): View {
   const hashtags = { views: [SAVED], settings: { default_view: defaultView }, topics: {} };
   return board({ version, hashtags: { ...hashtags, hashtags: [] } });
 }
+
+/** The board's `view` once it took the move `request` asks for. */
+function afterMove(view: View, request: Request): View {
+  const { id, queue, before } = request.body as { id: string; queue: Queue; before?: string };
+  return withMove(view, id, queue, before === undefined ? { last: true } : { before });
+}
+
+describe("changes made one after the other", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("leave the board with the last drag of a card, even when the board is slow with the first", async () => {
+    const control = start();
+    control.actions.move("a", "normal", { last: true });
+    control.actions.move("a", "normal", { before: "b" });
+    // Of the moves on their way, the board takes the one sent last first.
+    let kept = board({ version: "2" });
+    for (let taken = 0; taken < 2; taken += 1) {
+      const move = open.findLast((entry) => entry.path === "topics/move");
+      if (move === undefined) throw new Error(`no move waits; sent: ${sent.join(" | ")}`);
+      kept = afterMove(kept, move);
+      move.answer(200, { ok: true });
+      await settle();
+    }
+    expect(kept.queues).toEqual({ high: [], normal: ["a", "b"], later: [] });
+    for (const poll of open.filter((entry) => entry.path === "state"))
+      poll.answer(200, { changed: true, ...kept });
+    await settle();
+    expect(control.page.view?.queues).toEqual(kept.queues);
+  });
+
+  /** The changes the page sent, without its reads of the board's state. */
+  function changesSent(): string[] {
+    return sent.filter((line) => line.startsWith("POST ")).map((line) => line.split(" ")[1] ?? "");
+  }
+
+  it("send the second only once the board answered the first, with both shown and 送出中", async () => {
+    const control = start();
+    control.actions.move("a", "later", { last: true });
+    control.actions.move("b", "later", { last: true });
+    expect(control.page.view?.queues.later).toEqual(["a", "b"]);
+    expect(control.page.sending).toBe(2);
+    expect(changesSent()).toEqual(["topics/move"]);
+    await reply("topics/move", 200, { ok: true });
+    expect(control.page.sending).toBe(1);
+    expect(changesSent()).toEqual(["topics/move", "topics/move"]);
+    // A third waits for the second, though the first is over.
+    control.actions.topic("archive", { id: "a" });
+    expect(changesSent()).toEqual(["topics/move", "topics/move"]);
+    await reply("topics/move", 200, { ok: true });
+    expect(changesSent().at(-1)).toBe("topics/archive");
+    await reply("topics/archive", 200, { ok: true });
+    // With the line empty again, a change goes with the click.
+    control.actions.topic("reopen", { id: "a" });
+    expect(changesSent().at(-1)).toBe("topics/reopen");
+  });
+
+  it("send the next when the board refuses one, and keep its reason when the next is taken", async () => {
+    const control = start();
+    control.actions.move("a", "later", { last: true });
+    control.actions.move("b", "later", { last: true });
+    await reply("topics/move", 409, { message: "不行。" });
+    expect(control.page.view?.queues).toEqual({ high: ["a"], normal: [], later: ["b"] });
+    await reply("topics/move", 200, { ok: true });
+    expect(control.page.notice).toBe("不行。");
+    control.actions.move("a", "normal", { last: true });
+    expect(control.page.notice).toBeNull();
+  });
+
+  it("keep the reason of each refused one, and say the same reason once", async () => {
+    const control = start();
+    for (const id of ["a", "b", "c"]) control.actions.topic("archive", { id });
+    await reply("topics/archive", 409, { message: "不行。" });
+    await reply("topics/archive", 409, { message: "不行。" });
+    expect(control.page.notice).toBe("不行。");
+    await reply("topics/archive", 409, { message: "也不行。" });
+    expect(control.page.notice).toBe("不行。 也不行。");
+  });
+
+  it("send the next when the board cannot be reached for one, and keep saying so", async () => {
+    const control = start();
+    control.actions.move("a", "later", { last: true });
+    control.actions.move("b", "later", { last: true });
+    waiting("topics/move").fail();
+    await settle();
+    expect(control.page.view?.queues).toEqual({ high: ["a"], normal: [], later: ["b"] });
+    await reply("topics/move", 200, { ok: true });
+    await state(null);
+    await state(null);
+    expect(control.page.notice).toBe("連不上看板服務，這次沒有送出。");
+    expect(toasts).toEqual([expect.stringMatching(/^已移到「暫緩」/)]);
+  });
+
+  describe("when the board never answers", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("give one up 15 seconds after it was sent, read the board, then send the next", async () => {
+      vi.useFakeTimers();
+      const control = start();
+      control.actions.move("a", "later", { last: true });
+      control.actions.move("b", "later", { last: true });
+      await vi.advanceTimersByTimeAsync(14_999);
+      expect(changesSent()).toEqual(["topics/move"]);
+      expect(control.page.view?.queues.later).toEqual(["a", "b"]);
+      const drawn = draws;
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sent.map((line) => line.split(" ")[1])).toEqual([
+        "topics/move",
+        "state",
+        "topics/move",
+      ]);
+      expect(control.page.view?.queues).toEqual({ high: ["a"], normal: [], later: ["b"] });
+      expect(control.page.notice).toMatch(/不知道它有沒有收到/);
+      expect(draws).toBe(drawn + 1);
+      expect(toasts).toEqual([]);
+      // The second has its own 15 seconds, which its wait did not use up.
+      await vi.advanceTimersByTimeAsync(14_999);
+      expect(control.page.view?.queues.later).toEqual(["b"]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(control.page.view?.queues).toEqual(board().queues);
+      expect(control.page.sending).toBe(0);
+    });
+
+    it("leave no timer behind once the board answered", async () => {
+      vi.useFakeTimers();
+      const control = start();
+      control.actions.claim("t9");
+      expect(vi.getTimerCount()).toBe(0);
+      control.actions.move("a", "later", { last: true });
+      expect(vi.getTimerCount()).toBe(1);
+      await reply("topics/move", 200, { ok: true });
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("send a message, a claim and a refresh at once, and wait for them as long as it takes", async () => {
+      vi.useFakeTimers();
+      const control = start();
+      control.actions.move("a", "later", { last: true });
+      control.page.drafts.set("msg:a", "請先做 A");
+      control.actions.message("a", "msg:a");
+      control.actions.claim("t9");
+      control.actions.refresh();
+      const all = ["topics/move", "messages", "todos/claim", "refresh"];
+      expect(changesSent()).toEqual(all);
+      // Nor does any of them hold back a change made after it.
+      await reply("topics/move", 200, { ok: true });
+      control.actions.move("b", "later", { last: true });
+      expect(changesSent()).toEqual([...all, "topics/move"]);
+      await reply("topics/move", 200, { ok: true });
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(open.filter((entry) => entry.method === "POST").map((entry) => entry.path)).toEqual(
+        all.slice(1),
+      );
+      expect(control.page.drafts.has("msg:a")).toBe(false);
+    });
+  });
+
+  it.each([
+    "topics/rename",
+    "agents/tag",
+    "cards/snooze",
+    "views/save",
+    "hashtags/add",
+    "schedules/pause",
+    "lifecycle/settings",
+  ])("wait their turn for %s, which a later change can overwrite", async (path) => {
+    const control = start();
+    control.actions.move("a", "later", { last: true });
+    control.actions.send(path, {});
+    expect(changesSent()).toEqual(["topics/move"]);
+    await reply("topics/move", 200, { ok: true });
+    expect(changesSent()).toEqual(["topics/move", path]);
+  });
+
+  it.each([
+    "messages",
+    "direct",
+    "holds/answer",
+    "todos/claim",
+    "writes/ignore",
+    "programs/confirm",
+    "refresh",
+  ])("go at once for %s", (path) => {
+    const control = start();
+    control.actions.move("a", "later", { last: true });
+    control.actions.send(path, {});
+    expect(changesSent()).toEqual(["topics/move", path]);
+  });
+});
 
 describe("where the page is", () => {
   afterEach(() => {

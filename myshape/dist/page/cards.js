@@ -74,7 +74,7 @@ const STATE_WORDS = {
 /**
  * The one button the board already has for a member, when it has one: a
  * schedule's resume or pause, and filing work with no topic under one (a tag
- * write: 歸到… for a queued item, 歸併到… for an agent).
+ * write: 歸併到… for an agent, 歸到… for a decision or a queued item).
  */
 function memberAction(view, actions, member) {
     const topic = view.schedules.series.find((series) => series.id === member.id)?.topic;
@@ -85,7 +85,7 @@ function memberAction(view, actions, member) {
     if (!member.states.includes("NT") || member.home === null)
         return null;
     const target = { home: member.home, task: member.id };
-    return fileMenu(view, actions, target, member.kind === "queued" ? "歸到…" : "歸併到…");
+    return fileMenu(view, actions, target, member.kind === "agent" ? "歸併到…" : "歸到…");
 }
 function memberRow(view, actions, member) {
     const reasons = member.states.map((state) => STATE_WORDS[state] ?? state).join("、");
