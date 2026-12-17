@@ -173,8 +173,9 @@ order new work is handed out in (`dispatch-order.ts`), and then:
 - **plans** each dispatchable topic that has no task with one read-only
   planner session (`Read`, `Grep`, `Glob`, and `StructuredOutput` to hand back
   its plan; no prompts) in an empty directory of its own, allowed to read only
-  the listed repositories' main checkouts, keeping only tasks for those repositories; the same plan may put hashtags
-  on the topic or take them off (see below);
+  the listed repositories' main checkouts, keeping only tasks for those
+  repositories; the same plan may put hashtags on the topic or take them off
+  (see below);
 - **dispatches** at most 2 sessions in all and 1 per topic (`scheduler.ts`);
   the rest wait in `queued.json` with the reason as `hold`. Nothing new starts
   for a topic in 暫緩 or archived, and a running worker is never stopped;
@@ -856,7 +857,10 @@ only in the listed main checkout) with `-t "planner tools"`, and the cases
 for a worker's commit author and its identity file (the author it gives, at
 the start and after a resume, and that neither sandboxed commands nor the
 file tools can change or replace it, its folders or the session's env file)
-with `-t "git identity"`.
+with `-t "git identity"`. After the Agent SDK version in `package.json`
+changes, run the `planner tools` and `explicit tools` cases again before
+merging it: a tool the new version adds by itself would make the supervisor
+stop every planner or every worker at its start.
 
 The `Claude aggregator` job in `.github/workflows/tests.yml` runs the same
 checks, plus the guards on the top-level `bin/`, the vendor lists and imports.
