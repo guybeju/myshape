@@ -31,6 +31,7 @@ import {
   errorResult,
   Gate,
   init,
+  jam,
   LOADED_PLUGIN,
   maxTurns,
   plan,
@@ -241,6 +242,34 @@ describe("one worker end to end", () => {
       expect(call.env).not.toHaveProperty("GIT_CONFIG_GLOBAL");
     supervisor.close();
   });
+
+  it.each([
+    ["temporary", (env: Record<string, string | undefined>) => env["TMPDIR"]],
+    [
+      "git identity",
+      (env: Record<string, string | undefined>) => dirname(env["GIT_CONFIG_GLOBAL"] ?? ""),
+    ],
+  ])(
+    "ends a worker's task as its report says when its %s folder cannot be removed, and removes the other",
+    async (_, stuckOf) => {
+      const world = oneTask([init("w1"), result(workerOutput("ready", { pr_url: PR }), 0.42)]);
+      const supervisor = await world.startWith(2, ({ cwd, env }) => {
+        if (cwd !== world.plannerDir) jam(stuckOf(env) ?? "");
+      });
+      supervisor.tick();
+      await supervisor.idle();
+      expect(world.query.calls).toHaveLength(2);
+      expect(world.tasks()["build-1"]).toMatchObject({ state: "done", pr_url: PR });
+      const env = world.query.calls[1]?.options.env ?? {};
+      const stuck = stuckOf(env) ?? "";
+      const folders = [env["TMPDIR"] ?? "", dirname(env["GIT_CONFIG_GLOBAL"] ?? "")];
+      expect(folders.filter((folder) => existsSync(folder))).toEqual([stuck]);
+      expect(world.logs.filter((line) => line.startsWith("could not remove"))).toEqual([
+        `could not remove the session folder ${stuck} (EACCES); it stays`,
+      ]);
+      supervisor.close();
+    },
+  );
 
   it("passes the user's model setting to every session unchanged", async () => {
     const world = oneTask([

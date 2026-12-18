@@ -35,10 +35,12 @@ async function call(token, path, init) {
 export function getJson(token, path) {
     return call(token, path, { method: "GET" });
 }
-export function postJson(token, path, body) {
+/** Sends one change; rejects when the board cannot be reached, or once `signal` aborts the request. */
+export function postJson(token, path, body, signal = null) {
     return call(token, path, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
+        signal,
     });
 }

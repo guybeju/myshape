@@ -332,6 +332,10 @@ hook 點很少改；改的時候 guybeju/myshape 會有新的 patch，照第 1.2
 
 然後是 captain 的步驟（FORK-SETUP 第 6 步）：每個 home 都是 `相同` 之後，由 captain 跑或明講之後跑 `bin/fm-board.sh install-rules`，輸出有 `captain.md：新增（v21）` 與 `captain-shared.md：新增（v7）`，`bin/fm-board.sh rules` 印 `規則：captain.md 和範本相同（v21）；captain-shared.md 和範本相同（v7）`；裝完重開主 first mate 的 session，規則從下一個 session 生效。
 fork 沒有議題關卡（寫 `data/<task-id>/topic-ask` 的 `bin/fm-topic-ask.sh`，不在 patch 裡，vendor 也不帶來）時，沒有議題提問：回報的 `topic_asks{}`（看板 `myshape/spec/contracts.markdown` 的 C78）一直是空的，頁面上不會有「問你要不要開議題」，其他都照常，沒有議題的待決事項照樣掛「沒有議題」、附「歸到…」；共用規則也只在 home 有那支指令時才叫 first mate 跑它。
+fork 自己寫那支 `bin/fm-topic-ask.sh` 時，它要做到：
+- 把一行 `<ISO 時間> <提議的議題名稱>` 寫進 `data/<task-id>/topic-ask`。
+- 提議的名稱裡有 tab 或換行就拒絕，不寫檔：feed 把 tab 開頭的一行讀成下一個 task 的 id，換行之後的字會變成另一行，可能被當成別的 task 的提問。
+- captain 回答不開議題之後，移除 `data/<task-id>/topic-ask`。檔案還在而這件工作沒有標記，看板就當它還在問，不會再掛「沒有議題」。
 有 second mate 時，順序與多出來的步驟照 FORK-SETUP 第 8 節，但其中把 code root 指向 `carry` 的部分不做：每台遠端的 code root 照它自己的更新方式跟到同一個 fork commit。
 
 ## 6. 測試

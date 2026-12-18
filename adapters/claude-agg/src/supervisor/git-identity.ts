@@ -142,7 +142,8 @@ export const IDENTITY_ROOT = ".claude-agg-identity";
 /**
  * A new folder for one worker session's identity file, mode 0700, in
  * IDENTITY_ROOT of `worktreeRoot` (made 0700 when missing). The supervisor
- * removes it when the session ends.
+ * removes it when the session ends (removeSessionDir: one it cannot remove
+ * stays).
  */
 export function makeIdentityDir(worktreeRoot: string): string {
   const parent = join(worktreeRoot, IDENTITY_ROOT);

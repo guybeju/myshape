@@ -45,14 +45,17 @@ export function getJson(token: string, path: string): Promise<Reply> {
   return call(token, path, { method: "GET" });
 }
 
+/** Sends one change; rejects when the board cannot be reached, or once `signal` aborts the request. */
 export function postJson(
   token: string,
   path: string,
   body: Record<string, unknown>,
+  signal: AbortSignal | null = null,
 ): Promise<Reply> {
   return call(token, path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
+    signal,
   });
 }
