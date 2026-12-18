@@ -724,6 +724,8 @@ fmb_answer_verdict() {
     line=$(printf '%s' "$line" | sed -E 's/^[[:space:]]+|[[:space:]]+$//g')
     [ "$line" != "closed: $task" ] || { printf 'closed\n'; return; }
     [ "$line" != "recorded: $task" ] || { printf 'closed\n'; return; }
+    # A deferral whose call was revisited or answered again since: the newer answer stands.
+    [ "$line" != "skipped: $task (changed since this answer)" ] || { fmb_outcome handled_elsewhere; return; }
     case "$line" in "skipped: $task "* | "refused: $task "*) [ -n "$verdict" ] || verdict=$line ;; esac
   done <<< "$FMB_OUT"
   case "$verdict" in
@@ -741,7 +743,7 @@ fmb_answer_verdict() {
 }
 
 fmb_deliver_answer() {
-  local home task answer label mode until name remote=0 line verdict
+  local home task answer label mode until id name remote=0 line verdict
   home=$(fmb_field "$1" .home)
   task=$(fmb_field "$1" .task)
   answer=$(fmb_field "$1" .answer)
@@ -750,16 +752,20 @@ fmb_deliver_answer() {
   until=$(fmb_field "$1" .until)
   tb_valid_id "$task" && [ -n "$answer" ] || { fmb_outcome failed "作答紀錄不完整"; return; }
   case "$mode" in done | release | defer) ;; *) fmb_outcome failed "mode 只能是 done、release 或 defer"; return ;; esac
-  # A deferral comes back on a day (fm-captain-hold.sh answers, fifth field); only a deferral has one.
+  # Only a deferral carries two more fields of fm-captain-hold.sh answers: the
+  # day it comes back, and the write id, the same over every try of one press
+  # and new for each press, which tells a resend from a new answer.
   if [ "$mode" = defer ]; then
+    id=$(fmb_field "$1" .id)
     [[ "$until" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { fmb_outcome failed "defer 要帶 until 日期（YYYY-MM-DD）"; return; }
+    [[ "$id" =~ ^w-[a-z0-9-]+$ ]] || { fmb_outcome failed "defer 要帶看板的寫入 id（w-…）"; return; }
   elif [ -n "$until" ]; then
     fmb_outcome failed "只有 defer 可以帶 until"
     return
   fi
   case "$answer$label" in *$'\t'* | *$'\n'*) fmb_outcome failed "答案與選項只能有一行，不能有 tab"; return ;; esac
   line="$task"$'\t'"$answer"$'\t'"$label"$'\t'"$mode"
-  [ -z "$until" ] || line+=$'\t'"$until"
+  [ "$mode" != defer ] || line+=$'\t'"$until"$'\t'"$id"
   line+=$'\n'
   if [ "$home" = main ]; then
     fmb_run "$line" "$SCRIPT_DIR/fm-captain-hold.sh" answers --source myshape

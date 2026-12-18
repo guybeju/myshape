@@ -239,6 +239,44 @@ test_answers() {
   pass "an answer is recorded on the hold first, then firstmate is told once"
 }
 
+# An option the hold records as "later", through the running board: every try of
+# one press carries the same write id, a new press a new one, and the decision
+# stays open. A hold tool that does not know the sixth field refuses the line
+# (here as the one at FIRSTMATE_COMMIT says it): the write ends failed with that
+# reason on the page, and is not tried again.
+test_answers_that_put_off() {
+  local id again reason='skipped: call-far (unknown close mode defer)' tries
+  hold_backlog "$REMOTE_SM" call-far release
+  sed -i.bak 's/^  Captain hold on answer: .*/&\
+  Captain hold option results: [{"option":"合併","result":"release"},{"option":"先不要","result":"later:14d"}]/' \
+    "$REMOTE_SM/data/backlog.md"
+  assert_equals '合併=release 先不要=later' \
+    "$(view '.holds[] | select(.task == "call-far") | .option_results | map("\(.option)=\(.result.kind)") | join(" ")')" \
+    "the page must get what each option does"
+  play fm-on.sh.fm-captain-hold.sh '255' '0\trecorded: call-far'
+  id=$(write answer home far1 task call-far answer "先不要" label "先不要")
+  settle "$id" delivered
+  assert_equals 1 "$(stand_in_calls fm-on.sh.fm-captain-hold.sh | tail -n 2 | cut -f4- | sort -u | wc -l | tr -d ' ')" \
+    "a retry must send the very line of the first try"
+  [[ "$(last_call fm-on.sh.fm-captain-hold.sh)" =~ stdin=call-far$'\t'先不要$'\t'先不要$'\t'defer$'\t'[0-9]{4}-[0-9]{2}-[0-9]{2}$'\t'"$id"$ ]] ||
+    fail "a deferral must end in its day and write id: $(last_call fm-on.sh.fm-captain-hold.sh)"
+  grep -q '"kind":"hold.deferred"' "$MAIN/data/myshape/events.jsonl" || fail "a delivered deferral must leave its own record"
+  assert_equals 0 "$(view '[.closed_decisions[] | select(.task == "call-far" and (.text | contains("先不要")))] | length')" \
+    "a decision put off must not be listed as closed"
+
+  play fm-on.sh.fm-captain-hold.sh "1\t$reason"
+  again=$(write answer home far1 task call-far answer "先不要" label "先不要")
+  [ "$again" != "$id" ] || fail "a new press must have its own write id"
+  settle "$again" failed
+  assert_equals "$reason" "$(view ".writes[] | select(.id == \"$again\") | .error")" "the page must show why it was refused"
+  tries=$(calls fm-on.sh.fm-captain-hold.sh)
+  sleep 1
+  assert_equals "$tries" "$(calls fm-on.sh.fm-captain-hold.sh)" "a refused deferral must not be tried again"
+  hold_backlog "$REMOTE_SM" call-far
+  view >/dev/null
+  pass "a deferral keeps its write id over retries, leaves the decision open, and a refusal is shown"
+}
+
 test_tagging() {
   local id
   mkdir -p "$MAIN/projects/loose"
@@ -713,7 +751,8 @@ test_audit_log() {
 }
 
 setup_fleet
-fm_test_run test_message_to_firstmate test_direct_message test_retries_run_out test_answers test_tagging \
+fm_test_run test_message_to_firstmate test_direct_message test_retries_run_out test_answers \
+  test_answers_that_put_off test_tagging \
   test_same_home_writes_do_not_overlap test_restart_resumes_or_settles test_answer_notice_survives_a_restart \
   test_dispatchable_notice test_decisions_made_on_the_page_reach_firstmate test_hands_on_items \
   test_hands_on_commands test_hands_on_steps test_todo_add_moves_a_running_board_to_new_code \
