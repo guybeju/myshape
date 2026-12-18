@@ -11,7 +11,7 @@ import {
   todoState,
   todoTransitionProblem,
   visibleWait,
-  writeLine,
+  writeLines,
 } from "./lifecycle.js";
 import type {
   Card,
@@ -1828,6 +1828,15 @@ describe("what the lifecycle reads of a write and of the questions", () => {
     createdAt: NOW,
     ...extra,
   });
+  /** The lines of `records`, of which only "w-1" has settled. */
+  const lines = (...records: WriteRecord[]) =>
+    writeLines(
+      {
+        records: new Map(records.map((write) => [write.id, write])),
+        settledAt: (id) => (id === "w-1" ? NOW : null),
+      },
+      merged,
+    );
   const merged = (id: string): string => (id === "old" ? "kept" : id);
 
   it("takes an answer's question and mode, and its topic as it is now", () => {
@@ -1842,33 +1851,43 @@ describe("what the lifecycle reads of a write and of the questions", () => {
       mode: "defer",
       until: "2026-12-30",
     });
-    expect(writeLine(answer, merged, NOW)).toEqual({
-      kind: "answer",
-      home: "main",
-      task: "x",
-      topic: "kept",
-      state: "delivered",
-      question_sha256: "sha",
-      mode: "defer",
-      settledAt: NOW,
-    });
+    expect(lines(answer)).toEqual([
+      {
+        kind: "answer",
+        home: "main",
+        task: "x",
+        topic: "kept",
+        state: "delivered",
+        question_sha256: "sha",
+        mode: "defer",
+        settledAt: NOW,
+      },
+    ]);
   });
 
   it("has no question or mode for another write, and keeps a missing topic missing", () => {
     const direct = record(
       { kind: "direct", home: "far", task: "y", text: "t" },
-      { home: "far", task: "y", topic: null, state: "failed" },
+      { id: "w-2", home: "far", task: "y", topic: null, state: "failed" },
     );
-    expect(writeLine(direct, merged, null)).toEqual({
-      kind: "direct",
-      home: "far",
-      task: "y",
-      topic: null,
-      state: "failed",
-      question_sha256: null,
-      mode: null,
-      settledAt: null,
-    });
+    expect(lines(direct)).toEqual([
+      {
+        kind: "direct",
+        home: "far",
+        task: "y",
+        topic: null,
+        state: "failed",
+        question_sha256: null,
+        mode: null,
+        settledAt: null,
+      },
+    ]);
+  });
+
+  it("keeps the writes in the order they were made", () => {
+    const direct = { kind: "direct", home: "main", task: "y", text: "t" } as const;
+    const made = [record(direct, { id: "w-9" }), record(direct)];
+    expect(lines(...made).map((line) => line.settledAt)).toEqual([null, NOW]);
   });
 
   it("hashes every open question by home and task, and skips a home never read", () => {

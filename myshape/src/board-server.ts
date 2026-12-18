@@ -69,7 +69,7 @@ import type { SummaryGap, SummaryRefusal } from "./summary-gaps.js";
 import { buildView, evaluateBoard, isFresh, placeTask } from "./view.js";
 import type { AskMessage } from "./stalls.js";
 import type { ViewInput } from "./view.js";
-import { questionHashes, scheduleLines, writeLine } from "./lifecycle.js";
+import { questionHashes, scheduleLines, writeLines } from "./lifecycle.js";
 import { ASK_LABEL, DEFAULT_DEADLINES, STATE_LABEL, TIMED_STATES } from "./lifecycle-settings.js";
 import type { LifecycleContext } from "./lifecycle.js";
 import { findLines } from "./lineage.js";
@@ -685,14 +685,11 @@ function lifecycleContext(service: Service): LifecycleContext {
   const homes = service.poller.snapshots();
   const fresh = homes.filter((home) => isFresh(home, nowMs, service.timings.staleMs));
   const resolve = (id: string): string => topics.resolveTopicId(service.board.topics.doc, id);
-  const writes = [...service.writes.records.values()].map((write) =>
-    writeLine(write, resolve, service.writes.settledAt(write.id)),
-  );
   return {
     store: service.board.lifecycle,
     schedules: scheduleLines(service.board.schedules, resolve, boardRecords(service)),
     allPaused: service.board.schedules.settings.all_paused,
-    writes,
+    writes: writeLines(service.writes, resolve),
     fresh: new Set(fresh.map((home) => home.id)),
     present: new Set(homes.map((home) => home.id)),
     questions: questionHashes(homes),

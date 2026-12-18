@@ -206,6 +206,15 @@ describe("the route that answers a decision", () => {
     expect(actions).toMatchObject([{ mode: "defer", until: "2026-12-30" }]);
   });
 
+  it("works the day out itself at the first step, whatever day the request names", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-16T10:00:00Z"));
+    const { bindings, post } = answering();
+    for (const until of ["2099-01-01", "2026-12-17\tw-x", 14])
+      expect((await post("先不要", { until })).body).toMatchObject({ until: "2026-12-30" });
+    expect(new Set(bindings).size).toBe(1);
+  });
+
   it("sends nothing for another day than the code's, or none", async () => {
     const { actions, post } = answering();
     for (const until of [{ until: "2099-01-01" }, { until: 14 }, {}]) {

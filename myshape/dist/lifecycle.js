@@ -125,8 +125,11 @@ function answerOf(context, hold) {
         write.question_sha256 === sha);
     return own.at(-1);
 }
-/** What the lifecycle reads of `write`, with its topic as `resolve` finds it now. */
-export function writeLine(write, resolve, settledAt) {
+/** What the lifecycle reads of every write, oldest first, with topics as `resolve` finds them now. */
+export function writeLines(writes, resolve) {
+    return [...writes.records.values()].map((write) => writeLine(write, resolve, writes.settledAt(write.id)));
+}
+function writeLine(write, resolve, settledAt) {
     const { action } = write;
     const answer = action.kind === "answer" ? action : null;
     return {

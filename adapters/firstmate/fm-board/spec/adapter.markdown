@@ -158,7 +158,7 @@ fork 補上的方法：把 `carry` 的這個修正移植過去，也就是 `bin/
 | `tag` | `main`／同機／遠端 | `fm-board.sh tag`／`fm-board.sh --in-home <id> tag`／`fm-on.sh <id> fm-board.sh tag`，參數 `<task> <議題 id>`；遠端的先跑 `fm-dispatch-plan.sh queues-push --to <id>`，不看它的結果 | 0 已送達；遠端 255 重試；其他失敗 |
 
 - 作答逐行讀 stdout：`closed: <task>` 之後接著送通知 `fm-inbox.sh note --request-id tb-<id>-note -`，內容「［議題：<名稱>］已在看板回答 <home>/<task>：<答案>」（沒有議題是「未分類」），結果照 `message`；`skipped: <task> (already closed)`、`(… records a different captain decision …)`、`(not held for the captain)` 是已由別處處理；其他的 `skipped:`、`refused:` 是失敗。同樣的答案重放一次，`answers` 回 `closed:`、什麼都不改，所以作答到一半重來是安全的。
-- `defer` 的作答：`recorded: <task>`（待決事項留著，已延到那天）和 `closed:` 一樣接著送通知；`skipped: <task> (changed since this answer)`（這個答覆記過，之後待決事項又被改過或重新回答）是已由別處處理；其他的 `skipped:`、`refused:` 是失敗，原因原樣寫在頁面上，不重試。第六欄是看板的寫入 id（`w-…`）：同一次按下的每次重試與手動重送都相同，再按一次就是新的，`answers` 靠它分辨重送與新的答覆。寫入 id 不是 `w-` 加小寫英數與 `-` 時不送，是失敗。
+- `defer` 的作答照上一條，另外多兩種：`recorded: <task>`（待決事項留著，已延到那天）和 `closed:` 一樣接著送通知；`skipped: <task> (changed since this answer)`（這個答覆記過，之後待決事項又被改過或重新回答）是已由別處處理。兩條都沒列的 `skipped:`、`refused:` 是失敗，原因原樣寫在頁面上，不重試。第六欄是看板的寫入 id（`w-…`）：同一次按下的每次重試與手動重送都相同，再按一次就是新的，`answers` 靠它分辨重送與新的答覆。寫入 id 不是 `w-` 加小寫英數與 `-` 時不送，是失敗。
 - `home` 不是 `main` 也不是登記的 secondmate、紀錄不是合法的 JSON、`kind` 不認得、欄位不完整：結果都是失敗。
 - 給 worker 的文字以 `/`、`$`、`!` 或 `-` 開頭也是失敗；看板本來就擋，這裡再擋一次，因為 `fm-send.sh` 不收 `--` 終止符。
 

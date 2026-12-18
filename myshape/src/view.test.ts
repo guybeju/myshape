@@ -152,6 +152,29 @@ describe("parseTags and parseOptions", () => {
     expect(optionResultFor(results, "文字作答")).toBeNull();
     expect(optionResultFor(null, "派")).toBeNull();
   });
+
+  it("keeps the option results of a decision put off with no date that still asks about a topic", () => {
+    const option_results = [
+      { option: "派", result: { kind: "release" as const } },
+      { option: "先不要", result: { kind: "later" as const, days: 14 } },
+    ];
+    const asking = hold("h", {
+      question: "派嗎？\n選項：派 | 先不要",
+      hold_bucket: "deferred",
+      option_results,
+    });
+    const homes = [
+      home("main", {
+        report: report({
+          holds: [asking],
+          topic_asks: { h: "2026-07-01T00:00:00Z Payroll" },
+        }),
+      }),
+    ];
+    expect(buildView(input({ homes })).holds).toMatchObject([
+      { bucket: "deferred", live: false, topic: null, topic_ask: "Payroll", option_results },
+    ]);
+  });
 });
 
 describe("placement", () => {

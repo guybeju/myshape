@@ -268,7 +268,7 @@ fork 要改的都在 `bin/fm-captain-hold.sh`，不在第 2.2 節的 patch 裡�
 2. 再 vendor 有 C79 的看板（第 3 節）。只有 `--option` 與 `defer`、不認得第六欄的 `answers`，會把日期和 id 讀成一個壞掉的日期，每一次「延後」都拒絕。這時什麼都沒記錯，頁面上那筆作答是失敗並寫出原因，但使用者延後不了。
 3. 每個 home 都跑那一半之後，**最後**才裝寫了 `--option` 的共用規則（`captain-shared.md` 從 v8 起）。舊的 `hold` 不認得 `--option` 就整個拒絕（exit 2），first mate 照新規則做會連問題都開不起來；共用規則會送到每個 home，所以少一個都不行。
 
-確認一個 home 有這一半：`<home>/bin/fm-captain-hold.sh --help` 的用法裡要有 `--option`，而且寫到 `defer` 行的第六欄。
+確認一個 home 有這一半：它的 commit 要含 fork 上放進這一半的那個 commit。`<home>/bin/fm-captain-hold.sh --help` 的用法裡有 `--option` 只證明前一半，看不出認不認得第六欄。
 
 ## 3. 第一次 vendor：board-sync 的 PR
 
@@ -382,6 +382,7 @@ fork 自己寫那支 `bin/fm-topic-ask.sh` 時，它要做到：
 
 - 這個 fork 的真正 base、它的三個舊看板修改的內容，以及第 1.3 節在那台實際找到什麼：從這裡讀不到那個 fork。
 - 那個 fork 的 CI 會不會接受 vendor 進來的檔與 patch：演練只在上游 2f000eb4 的本機 clone 上做，沒有跑上游的 CI 或 lint。
+- 第 2.5 節 fork 的那一半：這裡只跑過兩支不認得第六欄的 `answers`（都拒絕、什麼都沒記），沒有跑過有這一半的。
 - 舊版的 `fm-topic.sh` 有沒有 `stop`，以及舊版寫的 `data/topics.json` 能不能被現在的看板讀懂。
 
 ## 9. captain 在那台機器上要做的

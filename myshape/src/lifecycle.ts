@@ -35,7 +35,7 @@ import type {
   TodoView,
   TopicView,
 } from "./view.js";
-import type { WriteRecord } from "./writes.js";
+import type { WriteEngine, WriteRecord } from "./writes.js";
 
 /** Who makes a state's next move (spec/lifecycle.markdown section 1). */
 export type Owner = "captain" | "aggregator" | "board" | "time" | "none";
@@ -295,8 +295,17 @@ function answerOf(context: LifecycleContext, hold: HoldView): WriteLine | undefi
   return own.at(-1);
 }
 
-/** What the lifecycle reads of `write`, with its topic as `resolve` finds it now. */
-export function writeLine(
+/** What the lifecycle reads of every write, oldest first, with topics as `resolve` finds them now. */
+export function writeLines(
+  writes: Pick<WriteEngine, "records" | "settledAt">,
+  resolve: (topic: string) => string,
+): WriteLine[] {
+  return [...writes.records.values()].map((write) =>
+    writeLine(write, resolve, writes.settledAt(write.id)),
+  );
+}
+
+function writeLine(
   write: WriteRecord,
   resolve: (topic: string) => string,
   settledAt: number | null,
