@@ -83,17 +83,29 @@ function dropOnCard(name, ontoName) {
   })()`;
 }
 
-/** Keeps the body of every move the page asks the board for, in window.__moves. */
+/** Keeps the body of every move the page asks the board for, once the board took it, in window.__moves. */
 const RECORD_MOVES = `(() => {
   window.__moves = [];
   const send = window.fetch;
-  window.fetch = (url, init) => {
-    if (String(url).endsWith("/topics/move")) window.__moves.push(init.body);
-    return send(url, init);
+  window.fetch = async (url, init) => {
+    const reply = await send(url, init);
+    if (String(url).endsWith("/topics/move") && reply.ok) window.__moves.push(init.body);
+    return reply;
   };
   return true;
 })()`;
-const LAST_MOVE = "window.__moves.at(-1) ?? null";
+/**
+ * What the page asked the board for with its move number `count` since
+ * RECORD_MOVES, once the board took it: the page draws a move at once, but
+ * sends it only when the board has replied to the one before.
+ */
+async function takenMove(page, count, what) {
+  for (let tries = 0; tries < 100 && (await page.evaluate("window.__moves.length")) < count; tries += 1) await sleep(150);
+  const moves = JSON.parse(await page.evaluate("JSON.stringify(window.__moves)"));
+  if (moves.length !== count)
+    throw new Error(`${what} must be move ${count} that the page sent and the board took, got ${moves.length}: ${moves.join(" ")}`);
+  return moves[count - 1];
+}
 /** A queue's cards on the page, by topic id. */
 const order = (queue) =>
   `[...document.querySelectorAll('.queue[data-queue="${queue}"] .topic')].map((card) => card.dataset.topic).join(",")`;
@@ -122,24 +134,24 @@ async function fingerDrags(page) {
   await page.waitFor("一 and 二 in 一般", `${order("normal")} === "one,two"`);
   await page.evaluate(dropOnCard("二", "一"));
   await page.waitFor("the mouse's reorder", `${order("normal")} === "two,one"`, 15000);
-  const mouseReorder = await page.evaluate(LAST_MOVE);
+  const mouseReorder = await takenMove(page, 1, "the mouse's reorder");
   topic("move", "one", "normal", "--first");
   await page.waitFor("一 back first in 一般", `${order("normal")} === "one,two"`, 15000);
   const one = await spot(page, '.topic[data-topic="one"]');
   await fingerDrag(page, "two", { x: one.x, y: one.top + 8 });
   await page.waitFor("the finger's reorder", `${order("normal")} === "two,one"`, 15000);
-  const fingerReorder = await page.evaluate(LAST_MOVE);
+  const fingerReorder = await takenMove(page, 2, "the finger's reorder");
   if (fingerReorder !== mouseReorder || mouseReorder !== JSON.stringify({ id: "two", queue: "normal", before: "one" }))
     throw new Error(`a finger's reorder must ask what the mouse's does: finger ${fingerReorder}, mouse ${mouseReorder}`);
 
   await page.evaluate(dropOnQueue("一", "later"));
   await page.waitFor("一 in 暫緩 by the mouse", `${order("later")} === "one"`, 15000);
-  const mouseToLater = await page.evaluate(LAST_MOVE);
+  const mouseToLater = await takenMove(page, 3, "the mouse's drag to 暫緩");
   topic("move", "one", "normal");
   await page.waitFor("一 back in 一般", `${order("normal")} === "two,one"`, 15000);
   await fingerDrag(page, "one", await spot(page, '.segs button[data-segment="later"]'));
   await page.waitFor("一 in 暫緩 by the finger", `${order("later")} === "one"`, 15000);
-  const fingerToLater = await page.evaluate(LAST_MOVE);
+  const fingerToLater = await takenMove(page, 4, "the finger's drop on 暫緩");
   if (fingerToLater !== mouseToLater || mouseToLater !== JSON.stringify({ id: "one", queue: "later" }))
     throw new Error(`a finger's drop on 暫緩 must ask what the mouse's drag to its end does: finger ${fingerToLater}, mouse ${mouseToLater}`);
   const listed = JSON.parse(topic("list", "--json")).find((entry) => entry.id === "one");
