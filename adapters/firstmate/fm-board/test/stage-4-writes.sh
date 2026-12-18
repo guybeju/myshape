@@ -245,7 +245,7 @@ test_answers() {
 # (here as the one at FIRSTMATE_COMMIT says it): the write ends failed with that
 # reason on the page, and is not tried again.
 test_answers_that_put_off() {
-  local id again reason='skipped: call-far (unknown close mode defer)' tries
+  local id line again reason='skipped: call-far (unknown close mode defer)' tries
   hold_backlog "$REMOTE_SM" call-far release
   sed -i.bak 's/^  Captain hold on answer: .*/&\
   Captain hold option results: [{"option":"合併","result":"release"},{"option":"先不要","result":"later:14d"}]/' \
@@ -258,8 +258,11 @@ test_answers_that_put_off() {
   settle "$id" delivered
   assert_equals 1 "$(stand_in_calls fm-on.sh.fm-captain-hold.sh | tail -n 2 | cut -f4- | sort -u | wc -l | tr -d ' ')" \
     "a retry must send the very line of the first try"
-  [[ "$(last_call fm-on.sh.fm-captain-hold.sh)" =~ stdin=call-far$'\t'先不要$'\t'先不要$'\t'defer$'\t'[0-9]{4}-[0-9]{2}-[0-9]{2}$'\t'"$id"$ ]] ||
-    fail "a deferral must end in its day and write id: $(last_call fm-on.sh.fm-captain-hold.sh)"
+  line=$(last_call fm-on.sh.fm-captain-hold.sh)
+  line=${line##*stdin=}
+  assert_equals "call-far|先不要|先不要|defer|$id" "$(cut -f1-4,6- <<< "$line" | tr '\t' '|')" \
+    "a deferral must end in its write id"
+  [[ "$(cut -f5 <<< "$line")" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || fail "a deferral must carry its day: $line"
   grep -q '"kind":"hold.deferred"' "$MAIN/data/myshape/events.jsonl" || fail "a delivered deferral must leave its own record"
   assert_equals 0 "$(view '[.closed_decisions[] | select(.task == "call-far" and (.text | contains("先不要")))] | length')" \
     "a decision put off must not be listed as closed"
