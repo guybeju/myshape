@@ -171,10 +171,11 @@ It reads a board home's `data/topics.json`, `data/topics-archive.json`,
 order new work is handed out in (`dispatch-order.ts`), and then:
 
 - **plans** each dispatchable topic that has no task with one read-only
-  planner session (`Read`, `Grep`, `Glob`, no prompts) in an empty directory of
-  its own, allowed to read only the listed repositories' main checkouts,
-  keeping only tasks for those repositories; the same plan may put hashtags
-  on the topic or take them off (see below);
+  planner session (`Read`, `Grep`, `Glob`, and `StructuredOutput` to hand back
+  its plan; no prompts) in an empty directory of its own, allowed to read only
+  the listed repositories' main checkouts, keeping only tasks for those
+  repositories; the same plan may put hashtags on the topic or take them off
+  (see below);
 - **dispatches** at most 2 sessions in all and 1 per topic (`scheduler.ts`);
   the rest wait in `queued.json` with the reason as `hold`. Nothing new starts
   for a topic in 暫緩 or archived, and a running worker is never stopped;
@@ -210,10 +211,12 @@ order new work is handed out in (`dispatch-order.ts`), and then:
   credential source than the settings select, and a worker session whose
   start message does not list that plugin at that path and its worker skill,
   or lists a load error of it, logging what was missing. It also stops a
-  worker session whose start message lists a tool its options do not give
-  it (one outside the built-in tools above, plus the two forge tools for a
-  ship worker), naming those tools, or lists no tools at all; fewer tools
-  pass. The planner's tools are not checked;
+  session whose start message lists a tool its options do not give it,
+  naming those tools, has no tools list, or has one that cannot be read
+  (an entry that is not a name); fewer tools pass. What may be listed is, for
+  a worker, the built-in tools above, plus the two forge tools for a ship
+  worker; for the planner, `Read`, `Grep`, `Glob` and `StructuredOutput`. A
+  stopped planner plans nothing, and the log gives the reason;
 - **sandboxes** each worker: its Bash commands run in the SDK's sandbox
   (bubblewrap and socat on Linux; on macOS the system's own sandbox), which
   must start or the session does not (`failIfUnavailable`), with no
@@ -856,10 +859,15 @@ runs only when `AGG_REAL_CLAUDE=1` is set and skips otherwise; see that file
 for what it needs. Its plugin cases alone run with `-t "plugin skill"`, and
 the cases for a worker's tools and skills (exactly the listed tools, the
 forge tools called directly, the status skill refused) with
-`-t "explicit tools"`, and the cases for a worker's commit author and its
-identity file (the author it gives, at the start and after a resume, and
-that neither sandboxed commands nor the file tools can change or replace it,
-its folders or the session's env file) with `-t "git identity"`.
+`-t "explicit tools"`, the planner's case (exactly its listed tools, reads
+only in the listed main checkout) with `-t "planner tools"`, and the cases
+for a worker's commit author and its identity file (the author it gives, at
+the start and after a resume, and that neither sandboxed commands nor the
+file tools can change or replace it, its folders or the session's env file)
+with `-t "git identity"`. After the Agent SDK version in `package.json`
+changes, run the `planner tools` and `explicit tools` cases again before
+merging it: a tool the new version adds by itself would make the supervisor
+stop every planner or every worker at its start.
 
 The `Claude aggregator` job in `.github/workflows/tests.yml` runs the same
 checks, plus the guards on the top-level `bin/`, the vendor lists and imports.

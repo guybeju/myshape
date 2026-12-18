@@ -12,7 +12,15 @@ import { afterAll, describe, expect, it } from "vitest";
 import { runProgram } from "#agg/test-home.js";
 
 import { TEXT } from "./ending.js";
-import { Gate, init, plan, removeScratch, result, workerOutput } from "./harness.test-helper.js";
+import {
+  Gate,
+  init,
+  plan,
+  plannerInit,
+  removeScratch,
+  result,
+  workerOutput,
+} from "./harness.test-helper.js";
 import { REASONS } from "./guard.js";
 import { INBOX_LOG } from "./inbox.js";
 import { MAX_RUNNING, WAIT } from "./scheduler.js";
@@ -36,7 +44,7 @@ function buildPlan(title = "建起來") {
 /** A world whose topic `build` gets one task, `build-1`, whose first session runs `worker`. */
 function oneTask(worker: object[], gate?: Gate): World {
   const world = new World({ normal: ["build"] });
-  world.query.planner.push({ messages: [init("p1", "default"), result(buildPlan(), 0.01)] });
+  world.query.planner.push({ messages: [plannerInit("p1"), result(buildPlan(), 0.01)] });
   world.query.worker.push(gate === undefined ? { messages: worker } : { messages: worker, gate });
   return world;
 }
@@ -320,7 +328,7 @@ describe("message", () => {
 
   it("goes to the planner with the topic's tasks when no worker runs, and becomes a new task", async () => {
     const world = oneTask([init("w1"), result(workerOutput("report"))]);
-    world.query.planner.push({ messages: [init("p2", "default"), result(buildPlan("改 README"))] });
+    world.query.planner.push({ messages: [plannerInit("p2"), result(buildPlan("改 README"))] });
     world.query.worker.push({ messages: [init("w2"), result(workerOutput("report"))] });
     const supervisor = await run(world);
     world.deliver({
@@ -343,7 +351,7 @@ describe("message", () => {
     const doc = { v: 1, hashtags: { 文件: { key: "文件" } }, topics: {} };
     writeFileSync(join(world.home, "data", "myshape", "hashtags.json"), JSON.stringify(doc));
     const retag = plan([], [{ name: "文件", change: "listed" }]);
-    world.query.planner.push({ messages: [init("p2", "default"), result(retag)] });
+    world.query.planner.push({ messages: [plannerInit("p2"), result(retag)] });
     const supervisor = await run(world);
     expect(world.boardWrites().filter((args) => args[0] === "hashtag")).toEqual([]);
     world.deliver({
@@ -360,7 +368,7 @@ describe("message", () => {
 
   it("is given to a planner once even when its file cannot be moved, so nothing loops", async () => {
     const world = oneTask([init("w1"), result(workerOutput("report"))]);
-    world.query.planner.push({ messages: [init("p2", "default"), result(plan([]))] });
+    world.query.planner.push({ messages: [plannerInit("p2"), result(plan([]))] });
     const supervisor = await run(world);
     world.deliver({
       kind: "message",

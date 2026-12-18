@@ -6,6 +6,7 @@ import {
   init,
   LOADED_PLUGIN,
   maxTurns,
+  plannerInit,
   promptText,
   rejected,
   result,
@@ -13,7 +14,7 @@ import {
 } from "./harness.test-helper.js";
 import { STATUS_SKILL, WORKER_SKILL } from "./plugin.js";
 import type { InitMessage, QueryRun } from "./sdk.js";
-import { FORGE_TOOLS, WORKER_TOOLS } from "./session-options.js";
+import { FORGE_TOOLS, PLANNER_TOOLS, WORKER_TOOLS } from "./session-options.js";
 import { endOf, followSession, PromptStream, quotaSignal, refuseStart } from "./session.js";
 
 async function* messages(list: object[], error?: Error): QueryRun {
@@ -25,6 +26,7 @@ async function follow(
   list: object[],
   mode: InitMessage["permissionMode"] = "default",
   error?: Error,
+  tools: readonly string[] = WORKER_TOOLS,
 ) {
   const abort = new AbortController();
   const starts: InitMessage[] = [];
@@ -32,10 +34,17 @@ async function follow(
   const report = await followSession(messages(list, error), prompt, abort, {
     mode,
     apiKeySource: "none",
+    tools,
     onStart: (start) => starts.push(start),
   });
   return { report, aborted: abort.signal.aborted, starts };
 }
+
+/** The refusal of a start whose tools list holds an entry that is not a name. */
+const UNREADABLE = {
+  kind: "refused",
+  reason: "session 開始時列出的工具清單讀不懂，無法檢查，已停下。",
+};
 
 describe("followSession", () => {
   it("returns the structured output, session, model and cost", async () => {
@@ -170,8 +179,8 @@ describe("a session that hands back no output in the schema", () => {
 });
 
 describe("refuseStart", () => {
-  const subscription = { mode: "default", apiKeySource: "none" } as const;
-  const apiKey = { mode: "default", apiKeySource: "ANTHROPIC_API_KEY" } as const;
+  const subscription = { mode: "default", apiKeySource: "none", tools: WORKER_TOOLS } as const;
+  const apiKey = { ...subscription, apiKeySource: "ANTHROPIC_API_KEY" } as const;
 
   it("lets the subscription token's start (no API key) go on", () => {
     expect(refuseStart(init("s") as InitMessage, subscription)).toBeUndefined();
@@ -211,6 +220,7 @@ describe("a worker's start message and its plugin", () => {
         mode: "default",
         apiKeySource: "none",
         plugin: LOADED_PLUGIN.path,
+        tools: WORKER_TOOLS,
         onStart: (each) => starts.push(each),
       },
     );
@@ -360,25 +370,75 @@ describe("a worker's start message and its tools", () => {
     expect((await start({ ...init("w"), tools: "Bash" })).report.end).toEqual(missing);
   });
 
-  it("reads the start's tools as outside data, keeping only the names", async () => {
-    const odd = { ...init("w"), tools: [7, null, ...WORKER_TOOLS, { name: "WebFetch" }] };
-    expect((await start(odd)).report.end).toEqual(goesOn);
+  it.each([
+    ["an object", { name: "WebFetch" }],
+    ["a number", 7],
+    ["null", null],
+    ["a list", ["WebFetch"]],
+  ])("stops a start whose tools list holds %s, without printing it", async (_what, odd) => {
+    const { report, starts, aborted } = await start({ ...init("w"), tools: ["Read", odd] });
+    expect(report.end).toEqual(UNREADABLE);
+    expect(starts).toEqual([]);
+    expect(aborted).toBe(true);
   });
 
-  it("checks the plugin before the tools", async () => {
+  it("stops a start whose tools are all objects, though their names are on the list", async () => {
+    const tools = WORKER_TOOLS.map((name) => ({ name }));
+    expect((await start({ ...init("w"), tools })).report.end).toEqual(UNREADABLE);
+  });
+
+  it("says the list cannot be read before it names a tool outside it", async () => {
+    const message = { ...init("w"), tools: ["WebFetch", 7] };
+    expect((await start(message)).report.end).toEqual(UNREADABLE);
+  });
+
+  it.each([
+    ["a tool outside the list", [...WORKER_TOOLS, "WebFetch"]],
+    ["an unreadable list", [{ name: "Read" }]],
+  ])("checks the plugin before the tools: %s", async (_what, tools) => {
     const { plugins: _plugins, ...noPlugin } = init("w");
-    const message = { ...noPlugin, tools: [...WORKER_TOOLS, "WebFetch"] };
-    expect((await start(message)).report.end).toEqual({
+    expect((await start({ ...noPlugin, tools })).report.end).toEqual({
       kind: "refused",
       reason: `session 開始時沒有載入 plugin claude-agg（${LOADED_PLUGIN.path}），已停下。`,
     });
   });
+});
 
-  it("asks nothing of a planner's tools", async () => {
-    const { tools: _tools, ...bare } = init("p");
-    expect((await follow([bare, result({ ok: 1 })])).report.end.kind).toBe("output");
-    const wide = { ...init("p"), tools: [...WORKER_TOOLS, "WebFetch"] };
-    expect((await follow([wide, result({ ok: 1 })])).report.end.kind).toBe("output");
+describe("a planner's start message and its tools", () => {
+  const goesOn = { kind: "output", output: { ok: 1 } };
+  const refused = (reason: string) => ({ kind: "refused", reason });
+
+  function start(message: object) {
+    return follow([message, result({ ok: 1 })], "default", undefined, PLANNER_TOOLS);
+  }
+
+  it("goes on when the start lists exactly the planner's tools, or fewer", async () => {
+    const exact = await start(plannerInit("p"));
+    expect(exact.report.end).toEqual(goesOn);
+    expect(exact.starts[0]?.tools).toEqual(["Read", "Grep", "Glob", "StructuredOutput"]);
+    expect(exact.aborted).toBe(false);
+    for (const tools of [["Read", "Grep", "Glob"], ["Read"], []])
+      expect((await start({ ...plannerInit("p"), tools })).report.end).toEqual(goesOn);
+  });
+
+  it.each(["Bash", "Write", "WebFetch", FORGE_TOOLS[0], "mcp__other__fetch"])(
+    "stops and aborts a start that also lists %s, naming it",
+    async (tool) => {
+      const message = { ...plannerInit("p"), tools: [...PLANNER_TOOLS, tool] };
+      const { report, starts, aborted } = await start(message);
+      expect(report.end).toEqual(refused(`session 開始時有清單以外的工具 ${tool}，已停下。`));
+      expect(starts).toEqual([]);
+      expect(aborted).toBe(true);
+    },
+  );
+
+  it("stops a start with no tools list, or one that cannot be read", async () => {
+    const { tools: _tools, ...bare } = plannerInit("p");
+    expect((await start(bare)).report.end).toEqual(
+      refused("session 開始時沒有列出它的工具，無法檢查，已停下。"),
+    );
+    const objects = { ...plannerInit("p"), tools: PLANNER_TOOLS.map((name) => ({ name })) };
+    expect((await start(objects)).report.end).toEqual(UNREADABLE);
   });
 });
 

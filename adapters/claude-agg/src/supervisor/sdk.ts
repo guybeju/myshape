@@ -46,9 +46,10 @@ export interface InitMessage {
   pluginErrors: { plugin: string; type: string; path?: string }[];
   /**
    * The SDK's `tools`: every tool the session has, built-in and MCP; absent
-   * when the start message has no such list.
+   * when the start message has no such list, "unreadable" when an entry of
+   * the list is not a name.
    */
-  tools?: string[];
+  tools?: string[] | "unreadable";
 }
 
 /** The result fields the supervisor reads, as the SDK's `SDKResultMessage` names them. */
