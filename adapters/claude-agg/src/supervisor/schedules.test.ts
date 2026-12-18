@@ -23,7 +23,7 @@ import {
 import { NOTE } from "./occurrences.js";
 import { SCHEDULE_LOG } from "./schedule-step.js";
 import { WAIT } from "./scheduler.js";
-import type { Supervisor } from "./supervisor.js";
+import { Supervisor } from "./supervisor.js";
 import { World } from "./world.test-helper.js";
 
 afterAll(removeScratch);
@@ -580,6 +580,7 @@ describe("when something goes wrong", () => {
 });
 
 describe("a planner that fails outside its session", () => {
+  const MISSED = "weekly:20261126T0215Z";
   /** How many times the double fails: a supervisor that plans again at once stops there. */
   const CAP = 4;
 
@@ -608,5 +609,63 @@ describe("a planner that fails outside its session", () => {
       NOTE.nothing,
     ]);
     supervisor.close();
+  });
+
+  it("tries an occurrence once when no temporary folder can be made, and again after a restart", async () => {
+    const world = scheduled();
+    world.nowMs = Date.parse(AT);
+    let tries = 0;
+    const supervisor = await Supervisor.start(world.settings(), {
+      ...world.deps(),
+      get tmpRoot() {
+        tries += 1;
+        return tries <= CAP ? join(world.root, "missing") : world.root;
+      },
+    });
+    await passes(supervisor);
+    expect(tries).toBe(1);
+    expect(world.query.calls).toEqual([]);
+    expect(world.logs.filter((line) => line.includes("ENOENT"))).toEqual([
+      expect.stringMatching(
+        `^planner for weekly failed: occurrence ${KEY} is not planned again this run: "ENOENT`,
+      ),
+    ]);
+    expect(world.schedulesDoc().occurrences[KEY]?.["state"]).toBe("taken");
+    supervisor.close();
+
+    planNothing(world);
+    const again = await world.start();
+    await passes(again);
+    expect(plannerCalls(world)).toHaveLength(1);
+    expect(world.schedulesDoc().occurrences[KEY]).toBeUndefined();
+    again.close();
+  });
+
+  it("tries a make-up once, keeps its notice, makes up another, and tries again after a restart", async () => {
+    const world = scheduled("soft-rt");
+    world.endOccurrence(KEY);
+    let tries = 0;
+    const supervisor = await world.startWith(CAP, () => {
+      tries += 1;
+      throw new Error("no session");
+    });
+    world.notice("schedule.missed", MISSED, "weekly", { rt: "soft-rt" });
+    await passes(supervisor);
+    expect(tries).toBe(1);
+    expect(world.logs).toContain(
+      `planner for weekly failed: the make-up of ${MISSED} is not planned again this run: "no session"`,
+    );
+    expect(world.inbox().waiting).toHaveLength(1);
+    world.notice("schedule.missed", "weekly:20261125T0215Z", "weekly", { rt: "soft-rt" });
+    await passes(supervisor);
+    expect(tries).toBe(2);
+    supervisor.close();
+
+    for (let i = 0; i < 2; i += 1) planNothing(world);
+    const again = await world.start();
+    await passes(again);
+    expect(plannerCalls(world)).toHaveLength(2);
+    expect(world.inbox().waiting).toEqual([]);
+    again.close();
   });
 });

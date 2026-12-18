@@ -308,6 +308,8 @@ export class Supervisor {
   private readonly step: ScheduleStep;
   /** Occurrences whose planner planned nothing, or gave no usable plan, this run. */
   private readonly plannedFor = new Map<string, "nothing" | "failed">();
+  /** Missed occurrences whose make-up's planner failed outside its session, this run. */
+  private readonly failedMakeUps = new Set<string>();
   /** Missed soft-rt occurrences waiting for their planner this pass, by topic. */
   private makeUps: ReadonlyMap<string, MakeUp> = new Map();
   /** The board's nudges waiting in the inbox, and what this pass does about them. */
@@ -525,7 +527,7 @@ export class Supervisor {
     this.boardNow = board;
     this.schedules = board.schedules;
     this.takeInbox();
-    this.makeUps = this.step.takeNotices(this.sorted.schedule, board.schedules);
+    this.makeUps = this.step.takeNotices(this.openNotices(), board.schedules);
     const work = this.scheduleWork();
     this.step.close(work.close);
     this.dropQueued(work.drop);
@@ -543,6 +545,11 @@ export class Supervisor {
     for (const candidate of decision.start)
       this.launch(candidate, this.withEntries(board, entries));
     this.writeWaiting(decision.waiting);
+  }
+
+  /** The schedule notices to act on: none of a make-up that failed this run, whose file waits. */
+  private openNotices(): Sorted["schedule"] {
+    return this.sorted.schedule.filter((item) => !this.failedMakeUps.has(item.schedule.key));
   }
 
   private slots(): Slot[] {
@@ -1092,7 +1099,21 @@ export class Supervisor {
     } else if (!purpose.ref.makeUp)
       this.step.takeIfOpen(purpose.ref.key, this.schedules, NOTE.takeDue);
     const messages = this.sorted.messages.get(candidate.topic) ?? [];
-    return this.plan(entry, messages, { purpose, nudged });
+    const done = this.plan(entry, messages, { purpose, nudged });
+    if (purpose === undefined) return done;
+    return done.catch((error: unknown) => this.planThrew(candidate.topic, purpose.ref, error));
+  }
+
+  /**
+   * Notes that the planner for `ref` failed outside its session, so that it is
+   * not planned again this run: the pass that follows would do so at once.
+   */
+  private planThrew(topic: string, ref: WorkRef, error: unknown): void {
+    if (ref.makeUp) this.failedMakeUps.add(ref.key);
+    else this.notePlanned(ref, "failed");
+    const what = ref.makeUp ? `the make-up of ${ref.key}` : `occurrence ${ref.key}`;
+    const why = quoted((error as Error).message);
+    this.log(`planner for ${topic} failed: ${what} is not planned again this run: ${why}`);
   }
 
   /** What a plan candidate plans for: its occurrence, the topic's make-up, or undefined. */

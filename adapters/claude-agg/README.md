@@ -331,6 +331,11 @@ order new work is handed out in (`dispatch-order.ts`), and then:
   - `schedule.untaken`, `schedule.timed_out` (the board ended an occurrence at
     its closing time) and `schedule.ended` (a schedule passed its end date)
     are logged and retired: nothing is made up or started for them;
+  - an occurrence or a make-up whose planner fails outside its session (say,
+    no temporary folder can be made for it) is logged and not planned again
+    until the supervisor is started again. The occurrence stays taken and
+    open, and the make-up's notice stays in `agg/inbox/`; after a restart each
+    is planned again, unless the occurrence has closed or the notice expired;
   - an occurrence's tasks are named after it (`<schedule>-at-<UTC>-<n>`, a
     make-up `<schedule>-at-<UTC>-makeup-<n>`, the missed report's carrier
     `<schedule>-at-<UTC>-missed`, at most 64 characters, with a long schedule
