@@ -3,6 +3,7 @@
 // state of every card the board knows, derived from what it shows, and the
 // clocks that time the states the aggregator owns. Pure: board-server.ts
 // commits what evaluate returns.
+import crypto from "node:crypto";
 import { DATE_GRACE_MINUTES, REMIND_AGAIN_MINUTES, TIMED_STATES, defaultSettings, durationWords, } from "./lifecycle-settings.js";
 import { MAIN_HOME } from "./journal.js";
 import { isNew } from "./schedules.js";
@@ -123,6 +124,30 @@ function answerOf(context, hold) {
         write.task === hold.task &&
         write.question_sha256 === sha);
     return own.at(-1);
+}
+/** What the lifecycle reads of `write`, with its topic as `resolve` finds it now. */
+export function writeLine(write, resolve, settledAt) {
+    const { action } = write;
+    const answer = action.kind === "answer" ? action : null;
+    return {
+        kind: action.kind,
+        home: write.home,
+        task: write.task,
+        topic: write.topic === null ? null : resolve(write.topic),
+        state: write.state,
+        question_sha256: answer === null ? null : answer.question_sha256,
+        mode: answer === null ? null : answer.mode,
+        settledAt,
+    };
+}
+/** The SHA-256 of every open decision's question, by "<home>\t<task>", as an answer names it. */
+export function questionHashes(homes) {
+    return new Map(homes.flatMap(({ id, report }) => report === null
+        ? []
+        : report.holds.map((hold) => [
+            `${id}\t${hold.id}`,
+            crypto.createHash("sha256").update(hold.question).digest("hex"),
+        ])));
 }
 /**
  * Whether a good read of the answer's home began after the answer reached

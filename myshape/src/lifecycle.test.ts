@@ -6,10 +6,12 @@ import {
   emptyLifecycle,
   isTimed,
   nextClocks,
+  questionHashes,
   scheduleLines,
   todoState,
   todoTransitionProblem,
   visibleWait,
+  writeLine,
 } from "./lifecycle.js";
 import type {
   Card,
@@ -39,6 +41,7 @@ import { emptyTodos } from "./todos.js";
 import type { TodoItem, TodoStore } from "./todos.js";
 import { evaluateBoard } from "./view.js";
 import type { HomeSnapshot, ViewInput } from "./view.js";
+import type { WriteRecord } from "./writes.js";
 import { NO_MACHINES } from "./machines.js";
 import { NO_METRICS } from "./metrics.js";
 
@@ -1803,5 +1806,78 @@ describe("the edges of each rule", () => {
     expect(scheduleLines(store, (id) => id, [])[0]?.waitsEnable).toBe(false);
     store.settings.aggregator_needs_enable = true;
     expect(scheduleLines(store, (id) => id, [])[0]?.waitsEnable).toBe(true);
+  });
+});
+
+describe("what the lifecycle reads of a write and of the questions", () => {
+  const record = (
+    action: WriteRecord["action"],
+    extra: Partial<WriteRecord> = {},
+  ): WriteRecord => ({
+    id: "w-1",
+    channel: "browser",
+    home: "main",
+    task: "x",
+    topic: "old",
+    text: "t",
+    action,
+    state: "delivered",
+    attempt: 1,
+    error: null,
+    nextAt: null,
+    createdAt: NOW,
+    ...extra,
+  });
+  const merged = (id: string): string => (id === "old" ? "kept" : id);
+
+  it("takes an answer's question and mode, and its topic as it is now", () => {
+    const answer = record({
+      kind: "answer",
+      home: "main",
+      task: "x",
+      answer: "a",
+      label: "A",
+      question_sha256: "sha",
+      topic: null,
+      mode: "defer",
+      until: "2026-12-30",
+    });
+    expect(writeLine(answer, merged, NOW)).toEqual({
+      kind: "answer",
+      home: "main",
+      task: "x",
+      topic: "kept",
+      state: "delivered",
+      question_sha256: "sha",
+      mode: "defer",
+      settledAt: NOW,
+    });
+  });
+
+  it("has no question or mode for another write, and keeps a missing topic missing", () => {
+    const direct = record(
+      { kind: "direct", home: "far", task: "y", text: "t" },
+      { home: "far", task: "y", topic: null, state: "failed" },
+    );
+    expect(writeLine(direct, merged, null)).toEqual({
+      kind: "direct",
+      home: "far",
+      task: "y",
+      topic: null,
+      state: "failed",
+      question_sha256: null,
+      mode: null,
+      settledAt: null,
+    });
+  });
+
+  it("hashes every open question by home and task, and skips a home never read", () => {
+    const homes = [
+      home("main", { report: report({ holds: [hold("a", { question: "派嗎？" })] }) }),
+      home("far", { report: null }),
+    ];
+    expect([...questionHashes(homes)]).toEqual([
+      ["main\ta", "a5f66868680aa5b76ac656a6a9ac60e98e2a7c9c2c9aa3d14ffba83b5b83f825"],
+    ]);
   });
 });
