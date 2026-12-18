@@ -733,6 +733,20 @@ aggregator 可以回報 `hold_bucket: deferred`（船長延後、沒定日期；
 - 舊看板略過 `topic_asks{}`，沒有議題關卡的 fork 不給或給空的，其他照常。
 - 防呆：`report.test.ts`、`view.test.ts`、`lifecycle.test.ts`、`page/home.test.ts`、`fm-board/test/stage-1-read.sh`、`stage-6-rules.sh`。
 
+### C79　按「先不要」也會放行工作
+
+作答之後怎麼處理只有整張卡一個設定（`on_answer`，C19）。開來放行工作的卡（`release`），按「先不要」和按「派」一樣把工作放行。
+
+**做法**（[contracts](contracts.markdown) C79、第 7.1、8 節，[lifecycle](lifecycle.markdown) D8）：
+
+- 回報可以替每個選項給結果（`holds[].option_results`）：`close`、`release` 或 `later:<天數>d`。按哪個選項就送哪個結果；沒有這個紀錄、對不上選項或用文字作答的，照 `on_answer`。
+- `later` 送 `mode: defer` 與回來的日期 `until`。日期由服務在發確認碼時算一次，確認碼綁著它，頁面顯示的就是送出的；綁定的格式、兩步確認都不變，「答了之後的處理方式」那一欄多了天數與日期。
+- 延後的作答送達後寫 `hold.deferred`，不是 `hold.answered`：待決事項還開著，不能列進「已關」。送達後讀到日期就是 D3，到期是 D1，不是 D8；沒定日期的（D11，C77）作答延後後照讀到的走。
+- Firstmate adapter 在 `defer` 那一行多送看板的寫入 id（第六欄），並把 `skipped: … (changed since this answer)` 當成別處已處理。fork 的 `fm-captain-hold.sh` 要先有對應的那一半（[port-to-a-fork](../../fm-board/spec/port-to-a-fork.markdown) 第 2.5 節）；沒有時延後被拒絕，頁面寫出原因。
+- claude-agg 不記每個選項的結果，一律回報 `null`。
+- 不改的：指令表、程式的環境變數、引數的形狀。
+- 防呆：`report.test.ts`、`view.test.ts`、`lifecycle.test.ts`、`api.test.ts`（跨過 UTC 午夜、別的日期、天數改了）、`sending.test.ts`、`page/parts.test.ts`、`page/controller.test.ts`、`fm-board/test/stage-1-read.sh`、`stage-1-feed.sh`、`stage-2-deliver.sh`、`stage-4-writes.sh`。
+
 ### C28　使用者的 ub-mode 與全域規範裡沒有做到的
 
 - 測試不是每一步都先寫：第一段與之後的修正是測試先行；第二段起多半是程式與測試一起寫，再用測試把問題找出來（找到的都記在上面）。單元測試是全部寫完之後才補的。

@@ -250,6 +250,26 @@ patch 只有這個呼叫；`carry` 另外在檔頭加了三行說明，只是註
 hook 點不需要那兩個測試也能用，所以沒有放進 patch；fork 要它們時，從 #48 與 #67 自己拿。
 patch 以外 `carry` 改過的上游檔還有兩個：`bin/fm-on.sh`（[#22](https://github.com/guybeju/firstmate/commit/636b90b66a0f7529b8330674ca542056e438a1d3)，遠端傳輸的修正，看板不需要）與 `bin/fm-backlog-handoff.sh`（#60，第 2.3 節）。
 
+### 2.5 每個選項的結果：`hold --option` 與 `answers` 的 `defer`
+
+看板從 C79（[contracts](../../myshape/spec/contracts.markdown) 第 4、8 節）起，待決事項的每個選項可以有自己的結果：關掉、放行，或延後 N 天再問。
+fork 要改的都在 `bin/fm-captain-hold.sh`，不在第 2.2 節的 patch 裡（patch 停在 `010e1a06`），vendor 也不帶來。它要做到：
+
+| 指令 | 要做到的 |
+| --- | --- |
+| `hold … --option '<選項>=close\|release\|later:<天>d'`，可以重複 | 天數是 1 到 90。選項的字與順序要和 reason 的 `選項：` 那一行完全一樣，不一樣就拒絕：看板對不上時不用這份紀錄，也不會說。在 hold 內文寫一行 `Captain hold option results: <JSON 陣列>`，每筆是 `{"option":"<選項>","result":"close\|release\|later:<天>d"}`。保留與拿掉的規則同 `--on-answer`：同一個 hold 重複開而不帶旗標時保留，新的一輪不帶時拿掉 |
+| `answers` 的 `defer` 行：`<task>\t<answer>\t<label>\tdefer\t<YYYY-MM-DD>\t<寫入 id>` | 記下使用者的話，待決事項留著，延到那一天（UTC）。不能寫成 `Resolution recorded by fm-captain-hold.` 那種紀錄：看板把那種紀錄讀成已關的待決事項（`closed_holds[]`） |
+| 第六欄，看板的寫入 id（`w-…`） | 同一次按下的每次重試與手動重送都相同，再按一次就是新的。見過的 id 是重送，不再做一次；沒見過的是新的答覆，字和日期都一樣也照做 |
+| 回的那一行 | `recorded: <task>`：做完之後待決事項真的延到那天；`skipped: <task> (changed since this answer)`：這個 id 記過，之後待決事項又被改過或重新回答，看板當成別處已處理；其他的 `skipped: <task> (<原因>)`、`refused: <task> (<原因>)` 是失敗，看板把原因寫在頁面上 |
+
+順序不能反：
+
+1. **先**把 fork 的這一半放進每個 home，遠端的 second mate 也算。
+2. 再 vendor 有 C79 的看板（第 3 節）。只有 `--option` 與 `defer`、不認得第六欄的 `answers`，會把日期和 id 讀成一個壞掉的日期，每一次「延後」都拒絕。這時什麼都沒記錯，頁面上那筆作答是失敗並寫出原因，但使用者延後不了。
+3. 每個 home 都跑那一半之後，**最後**才裝寫了 `--option` 的共用規則（`captain-shared.md` 從 v8 起）。舊的 `hold` 不認得 `--option` 就整個拒絕（exit 2），first mate 照新規則做會連問題都開不起來；共用規則會送到每個 home，所以少一個都不行。
+
+確認一個 home 有這一半：`<home>/bin/fm-captain-hold.sh --help` 的用法裡要有 `--option`，而且寫到 `defer` 行的第六欄。
+
 ## 3. 第一次 vendor：board-sync 的 PR
 
 fork 還沒有 `myshape.lock`，所以照 `carry` 第一次 vendor 的做法（guybeju/firstmate [#76](https://github.com/guybeju/firstmate/commit/31c0cb3d168e3d9e7ef7e24a604547290fd1ec32)）：先單獨提交 vendor 腳本，再在乾淨的工作目錄上跑它。
@@ -328,9 +348,11 @@ hook 點很少改；改的時候 guybeju/myshape 會有新的 patch，照第 1.2
    每一行的預期輸出與不對時的處理寫在那一步。
    要看到的：`aggregator：已接上（first mate）`，每個 `home <id>：` 都是 `相同`，沒有 `無法回報`；頁面上沒有「這個 home 的 first mate 缺少封存 blocker 的修正」的橫幅。
 5. `--on-answer` 與事件紀錄：之後第一個經 `bin/fm-captain-hold.sh hold … --on-answer close|release` 開的待決事項，內文有 `Captain hold on answer: <值>` 那一行，`tail -1 <home>/state/captain-hold-events.jsonl` 是那個 task 的 `"event":"held"`；回答之後多一行 `"event":"resolved"`。
-6. session start 的那一行：看板第一次成功啟動之後，下一次開 session 的啟動摘要在 fleet state 那一段的最後有一行 `看板服務：在跑`（或 FORK-SETUP 第 5 步列的其他四種之一）。
+6. 每個選項的結果（vendor 的 commit 有 C79 時，第 2.5 節）：之後第一個帶 `--option` 開的待決事項，內文有 `Captain hold option results: [` 開頭的那一行；在頁面按 `later` 的選項，確認步驟寫出回來的日期，送出後那個待決事項列在「之後再決定」，日期相同。
+7. session start 的那一行：看板第一次成功啟動之後，下一次開 session 的啟動摘要在 fleet state 那一段的最後有一行 `看板服務：在跑`（或 FORK-SETUP 第 5 步列的其他四種之一）。
 
 然後是 captain 的步驟（FORK-SETUP 第 6 步）：每個 home 都是 `相同` 之後，由 captain 跑或明講之後跑 `bin/fm-board.sh install-rules`，輸出有 `captain.md：新增（v21）` 與 `captain-shared.md：新增（v7）`，`bin/fm-board.sh rules` 印 `規則：captain.md 和範本相同（v21）；captain-shared.md 和範本相同（v7）`；裝完重開主 first mate 的 session，規則從下一個 session 生效。
+共用規則是 v8 以後的版本時，先確認每個 home（second mate 也算）都有第 2.5 節的那一半，再裝。
 fork 沒有議題關卡（寫 `data/<task-id>/topic-ask` 的 `bin/fm-topic-ask.sh`，不在 patch 裡，vendor 也不帶來）時，沒有議題提問：回報的 `topic_asks{}`（看板 `myshape/spec/contracts.markdown` 的 C78）一直是空的，頁面上不會有「問你要不要開議題」，其他都照常，沒有議題的待決事項照樣掛「沒有議題」、附「歸到…」；共用規則也只在 home 有那支指令時才叫 first mate 跑它。
 fork 自己寫那支 `bin/fm-topic-ask.sh` 時，它要做到：
 - 把一行 `<ISO 時間> <提議的議題名稱>` 寫進 `data/<task-id>/topic-ask`。
