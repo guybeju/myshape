@@ -4,7 +4,9 @@
 
 import {
   appendFileSync,
+  chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -591,4 +593,12 @@ export function takeScratch(): string[] {
 /** Removes every scratch home and worktree root; for `afterAll`. */
 export function removeScratch(): void {
   removeTrees(takeScratch());
+}
+
+/** Makes the folder `dir` one that cannot be removed: it gets a read-only folder with a file in it. */
+export function jam(dir: string): void {
+  const locked = join(dir, "locked");
+  mkdirSync(locked);
+  writeFileSync(join(locked, "file"), "");
+  chmodSync(locked, 0o500);
 }

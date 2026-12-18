@@ -16,7 +16,7 @@
 // write the board.
 
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 
 import type { HoldEntry, TaskEntry } from "#agg/state-files.js";
@@ -91,6 +91,7 @@ import { ScheduleStep, type MakeUp } from "./schedule-step.js";
 import { WAIT, schedule, type Candidate, type Slot, type TopicStatus } from "./scheduler.js";
 import { checkPlugin, checkPluginPlace } from "./plugin.js";
 import type { QueryFn } from "./sdk.js";
+import { removeSessionDir } from "./session-dir.js";
 import { followSession, PromptStream, type SessionReport } from "./session.js";
 import {
   FORGE_TOOLS,
@@ -307,6 +308,8 @@ export class Supervisor {
   private readonly step: ScheduleStep;
   /** Occurrences whose planner planned nothing, or gave no usable plan, this run. */
   private readonly plannedFor = new Map<string, "nothing" | "failed">();
+  /** Missed occurrences whose make-up's planner failed outside its session, this run. */
+  private readonly failedMakeUps = new Set<string>();
   /** Missed soft-rt occurrences waiting for their planner this pass, by topic. */
   private makeUps: ReadonlyMap<string, MakeUp> = new Map();
   /** The board's nudges waiting in the inbox, and what this pass does about them. */
@@ -524,7 +527,7 @@ export class Supervisor {
     this.boardNow = board;
     this.schedules = board.schedules;
     this.takeInbox();
-    this.makeUps = this.step.takeNotices(this.sorted.schedule, board.schedules);
+    this.makeUps = this.step.takeNotices(this.openNotices(), board.schedules);
     const work = this.scheduleWork();
     this.step.close(work.close);
     this.dropQueued(work.drop);
@@ -542,6 +545,11 @@ export class Supervisor {
     for (const candidate of decision.start)
       this.launch(candidate, this.withEntries(board, entries));
     this.writeWaiting(decision.waiting);
+  }
+
+  /** The schedule notices to act on: none of a make-up that failed this run, whose file waits. */
+  private openNotices(): Sorted["schedule"] {
+    return this.sorted.schedule.filter((item) => !this.failedMakeUps.has(item.schedule.key));
   }
 
   private slots(): Slot[] {
@@ -1091,7 +1099,21 @@ export class Supervisor {
     } else if (!purpose.ref.makeUp)
       this.step.takeIfOpen(purpose.ref.key, this.schedules, NOTE.takeDue);
     const messages = this.sorted.messages.get(candidate.topic) ?? [];
-    return this.plan(entry, messages, { purpose, nudged });
+    const done = this.plan(entry, messages, { purpose, nudged });
+    if (purpose === undefined) return done;
+    return done.catch((error: unknown) => this.planThrew(candidate.topic, purpose.ref, error));
+  }
+
+  /**
+   * Notes that the planner for `ref` failed outside its session, so that it is
+   * not planned again this run: the pass that follows would do so at once.
+   */
+  private planThrew(topic: string, ref: WorkRef, error: unknown): void {
+    if (ref.makeUp) this.failedMakeUps.add(ref.key);
+    else this.notePlanned(ref, "failed");
+    const what = ref.makeUp ? `the make-up of ${ref.key}` : `occurrence ${ref.key}`;
+    const why = quoted((error as Error).message);
+    this.log(`planner for ${topic} failed: ${what} is not planned again this run: ${why}`);
   }
 
   /** What a plan candidate plans for: its occurrence, the topic's make-up, or undefined. */
@@ -1138,6 +1160,11 @@ export class Supervisor {
     };
   }
 
+  /** Removes a folder of a session that has ended; one that stays is logged. */
+  private removeDir(dir: string): void {
+    removeSessionDir(dir, (line) => this.log(line));
+  }
+
   /** The topic's tasks and queued tasks, as the planner sees them. */
   private topicTasks(
     topic: string,
@@ -1180,7 +1207,7 @@ export class Supervisor {
       apiKeySource: this.apiKeySource(),
       onStart: () => {},
     });
-    rmSync(tmpdir, { recursive: true, force: true });
+    this.removeDir(tmpdir);
     this.aborts.delete(abort);
     if (this.stopping) {
       for (const item of messages) this.offered.delete(item.file);
@@ -1504,8 +1531,8 @@ export class Supervisor {
         this.setState(id, "working", DETAIL.started(init.model ?? "沒寫", why));
       },
     });
-    rmSync(tmpdir, { recursive: true, force: true });
-    rmSync(identityDir, { recursive: true, force: true });
+    this.removeDir(tmpdir);
+    this.removeDir(identityDir);
     this.aborts.delete(abort);
     this.streams.delete(id);
     this.releasePushed(id);
@@ -1769,7 +1796,7 @@ function readIfThere(path: string): string | undefined {
 /**
  * A new temporary directory for one session alone (mode 0700, a fresh name
  * under `root`, SESSION_TMP_ROOT in production, with its links resolved), removed when the session
- * ends. Its sandboxed commands may read and write there and nowhere else
+ * ends (removeSessionDir). Its sandboxed commands may read and write there and nowhere else
  * temporary.
  */
 export function sessionTmpdir(root: string): string {

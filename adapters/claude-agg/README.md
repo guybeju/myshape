@@ -230,7 +230,8 @@ order new work is handed out in (`dispatch-order.ts`), and then:
   checkout's shared `.git` (not its `hooks/` or `config`: the sandbox allows
   that for a linked worktree) and the session's own temporary directory,
   which the supervisor makes for each session alone (`/tmp/cagg-…`, its
-  `TMPDIR` and `CLAUDE_CODE_TMPDIR`) and removes when the session ends. A
+  `TMPDIR` and `CLAUDE_CODE_TMPDIR`) and removes when the session ends (a
+  folder it cannot remove is logged with the error code, and stays). A
   worker's commands may also read the folder of its git identity file
   (`gitIdentity`, below), which lies outside every path they may write; the
   file is named in `denyWrite` too, and its file tools have deny rules for
@@ -330,6 +331,11 @@ order new work is handed out in (`dispatch-order.ts`), and then:
   - `schedule.untaken`, `schedule.timed_out` (the board ended an occurrence at
     its closing time) and `schedule.ended` (a schedule passed its end date)
     are logged and retired: nothing is made up or started for them;
+  - an occurrence or a make-up whose planner fails outside its session (say,
+    no temporary folder can be made for it) is logged and not planned again
+    until the supervisor is started again. The occurrence stays taken and
+    open, and the make-up's notice stays in `agg/inbox/`; after a restart each
+    is planned again, unless the occurrence has closed or the notice expired;
   - an occurrence's tasks are named after it (`<schedule>-at-<UTC>-<n>`, a
     make-up `<schedule>-at-<UTC>-makeup-<n>`, the missed report's carrier
     `<schedule>-at-<UTC>-missed`, at most 64 characters, with a long schedule
@@ -565,7 +571,8 @@ as a repository cannot run it. Clone this repository once more for that.
      (with `GIT_CONFIG_NOSYSTEM=1`), in a folder of its own, mode 0700, under
      `.claude-agg-identity` in `worktreeRoot`, beside the worktrees and
      outside every path a worker may write. The folder is removed when the
-     session ends. The worker cannot change, remove or replace it. Claude
+     session ends; one that cannot be removed is logged and stays, and nothing
+     removes it later. The worker cannot change, remove or replace it. Claude
      Code leaves `GIT_CONFIG_GLOBAL` out of the environment of a worker's
      commands, so the worker's settings also hold a SessionStart hook that
      writes the two `export` lines to the file Claude Code runs ahead of
