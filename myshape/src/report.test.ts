@@ -33,6 +33,7 @@ const FULL = {
   ],
   status_decisions: [{ id: "t1", key: "default", summary: "which?" }, { key: "no id" }],
   topics: { t1: "billing 2026-07-01T00:00:00Z", bad: 3 },
+  topic_asks: { t2: "2026-07-01T00:00:00Z Payroll", bad: 3 },
   ledger: {
     status: "delta",
     to_offset: 10,
@@ -204,6 +205,24 @@ describe("parseReport", () => {
     );
   });
 
+  it("reads a deferred decision with no date as readable, and takes no date from it", () => {
+    const holds = ok({
+      ...FULL,
+      holds: [
+        { id: "bare", hold_bucket: "deferred" },
+        { id: "null", hold_bucket: "deferred", hold_until: null },
+        { id: "stray", hold_bucket: "deferred", hold_until: "2026-12-05" },
+      ],
+    }).holds;
+    expect(
+      holds.map((hold) => [hold.id, hold.hold_bucket, hold.hold_until, hold.unreadable]),
+    ).toEqual([
+      ["bare", "deferred", null, undefined],
+      ["null", "deferred", null, undefined],
+      ["stray", "deferred", null, undefined],
+    ]);
+  });
+
   it("takes a task as unstarted only when the report says so", () => {
     const tasks = ok({
       ...FULL,
@@ -268,6 +287,7 @@ describe("parseReport", () => {
       ],
       status_decisions: [{ id: "t1", key: "default", summary: "which?" }],
       topics: { t1: "billing 2026-07-01T00:00:00Z" },
+      topic_asks: { t2: "2026-07-01T00:00:00Z Payroll" },
       ledger: {
         status: "delta",
         to_offset: 10,
@@ -442,6 +462,7 @@ describe("parseReport", () => {
       ],
       status_decisions: [{ id: "q", key: "", summary: "" }],
       topics: {},
+      topic_asks: {},
       ledger: { status: "absent", to_offset: 0, to_prefix_sha256: "-", more: false, lines: [] },
       ledger_hint: null,
       aggregator: null,

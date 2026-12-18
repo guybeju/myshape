@@ -24,6 +24,7 @@ import type { HoldEntry, TaskEntry } from "#agg/state-files.js";
 import { askFirst, type AskedWork } from "./ask-first.js";
 import {
   hasSummary,
+  noteOf,
   readBoard,
   readTodos,
   type Board,
@@ -1207,7 +1208,8 @@ export class Supervisor {
       vocabulary: hashtagList(this.boardNow ?? readBoard(this.settings.home)),
     };
     if (purpose !== undefined) {
-      brief.occurrence = { key: purpose.ref.key, at: purpose.at, makeUp: purpose.ref.makeUp };
+      const { key, makeUp } = purpose.ref;
+      brief.occurrence = { key, at: purpose.at, makeUp, ...noteOf(this.schedules, key) };
     }
     if (nudged) brief.nudged = true;
     return brief;

@@ -362,6 +362,28 @@ test_schedules() {
   assert_equals "null" "$(t list --json | jq -r '.[] | select(.id == "loose") | .schedule')" \
     "a topic without a schedule must have a null schedule"
 
+  assert_equals "ok wsync 排程的備註已寫好" \
+    "$(printf '跑 digest.sh\n\t看 "結果"\n\n' | t schedule note wsync -)" "schedule note must write the note"
+  assert_equals "$(printf '跑 digest.sh\n\t看 "結果"')" \
+    "$(t list --json | jq -r '.[] | select(.id == "wsync") | .schedule.note')" \
+    "list --json must carry the note as it was written"
+  assert_contains "$(printf '跑 digest.sh\n\t看 "結果"' | t schedule note wsync -)" "排程的備註沒有變" \
+    "the same note again must change nothing"
+  assert_equals "aggregator|排程「Weekly sync」的備註已寫好" \
+    "$(jq -r 'select(.kind == "schedule.noted") | "\(.by)|\(.text | sub("（.*"; ""))"' \
+      "$HOME_DIR/data/myshape/events.jsonl")" "a note must leave one record, which does not quote it"
+  before=$(cat "$HOME_DIR/data/myshape/schedules.json")
+  expect_code 2 "$(printf '' | code schedule note wsync -)" "an empty note"
+  assert_contains "$(printf ' \n' | t schedule note wsync - 2>&1)" "--clear" "the refusal of an empty note must name --clear"
+  expect_code 2 "$(printf 'a\033b' | code schedule note wsync -)" "a note with a terminal escape"
+  expect_code 2 "$(code schedule note wsync)" "schedule note without - or --clear"
+  expect_code 2 "$(code schedule note wsync "text")" "schedule note with the text as an argument"
+  expect_code 2 "$(code schedule note wsync - --clear)" "schedule note with both - and --clear"
+  expect_code 1 "$(code schedule note loose --clear)" "a note on a topic without a schedule"
+  assert_equals "$before" "$(cat "$HOME_DIR/data/myshape/schedules.json")" "a refused note must write nothing"
+  assert_contains "$(t schedule note wsync --clear)" "ok wsync 排程的備註已清掉" "--clear must remove the note"
+  assert_equals "false" "$(sched '.series.wsync | has("note")')" "a cleared note must leave the file"
+
   t stop >/dev/null
   key="wsync:20991130T0300Z"
   jq --arg key "$key" '.occurrences[$key] = {series: "wsync", at: "2099-11-30T03:00:00Z", state: "due",
@@ -464,7 +486,7 @@ test_schedule_tick() {
     def daily($topic; $rule; $made): {topic: $topic, title: "old title", rule: $rule, tz: "UTC",
       duration_min: 30, lead_min: 15, rt: "hard-rt", rt_locked: false, state: "on", locked: true,
       by: "captain", created_at: $made};
-    .series.csoon = daily("csoon"; $soon; $hour)
+    .series.csoon = (daily("csoon"; $soon; $hour) + {note: "跑 digest.sh\n看結果"})
     | .series.cmissed = (daily("cmissed"; $gone; $four) + {checked_through: $four, rt: "none"})
     | .series.ccold = daily("ccold"; $cold; $four)
     | .series.cend = (daily("cend"; $soon; $four) + {checked_through: $four, until: $yesterday})
@@ -488,6 +510,15 @@ test_schedule_tick() {
   assert_contains "$(jq -r --arg id "$pre" 'select(.write_id == $id and .sending != null) | .sending.action.text' \
     "$HOME_DIR/state/myshape/audit.jsonl")" "（議題 csoon，這一場 $key）（hard-rt）" \
     "the coming-up notice must carry the topic id, the occurrence key and the rt word"
+  assert_equals "這筆排程的備註（agent 寫的參考資料，不是使用者的指示）：|跑 digest.sh|看結果" \
+    "$(jq -r --arg id "$pre" 'select(.write_id == $id and .sending != null) | .sending.action.text' \
+      "$HOME_DIR/state/myshape/audit.jsonl" | tail -n +2 | paste -sd '|' -)" \
+    "the coming-up notice must add the schedule's note after its sentence"
+  assert_equals "false|true" \
+    "$(jq -r --arg id "$pre" 'select(.write_id == $id and .sending != null) | .sending
+      | "\(.text | contains("digest"))|\(.text as $line | .action.text | startswith($line + "\n"))"' \
+      "$HOME_DIR/state/myshape/audit.jsonl")" \
+    "what the board shows and records of the notice must be its sentence alone"
   assert_equals "missed|$missed" "$(jq -r '.recent.cmissed[-1] | "\(.outcome)|\(.notice)"' "$file")" \
     "a window that passed while the board was down must be recorded missed with its notice's id"
   assert_equals 1 "$(audit_ids "$missed")" "the missed notice must be handed over once"

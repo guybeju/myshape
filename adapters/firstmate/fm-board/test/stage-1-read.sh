@@ -44,6 +44,9 @@ EOF
     "project=sample" "harness=claude" "kind=ship" "mode=ship" "yolo=off"
   printf 'needs-decision: choose an API shape\n' > "$home/state/run-a.status"
   printf 'billing 2026-07-01T00:00:00Z\nt2 2026-07-02T00:00:00Z\n' > "$home/data/run-a/topic"
+  # A topic question (contracts C78): the item asks whether to open a topic.
+  mkdir -p "$home/data/live-hold"
+  printf '2026-07-03T00:00:00Z Route choices\n' > "$home/data/live-hold/topic-ask"
 }
 
 read_board() {  # <home> <args...>
@@ -90,6 +93,8 @@ test_first_read_reports_the_whole_home() {
     "a worker needs-decision must be listed"
   assert_equals "$(cat "$home/data/run-a/topic")" "$(printf '%s' "$out" | jq -r '.topics["run-a"]')" \
     "topics must carry each tag file verbatim"
+  assert_equals '{"live-hold":"2026-07-03T00:00:00Z Route choices"}' "$(printf '%s' "$out" | jq -c '.topic_asks')" \
+    "topic_asks must carry each topic question verbatim, and only those"
   assert_equals '[]' "$(printf '%s' "$out" | jq -c '.secondmates')" "a main home with no registry has no secondmates"
   pass "the first read reports tasks, captain holds, worker questions, tags, and versions"
 }
@@ -270,6 +275,30 @@ test_a_spawn_seeded_worker_is_unstarted() {
   pass "a worker whose harness never took its first turn is reported as unstarted"
 }
 
+# A captain-deferred hold with no date is the board's "deferred" bucket, not a
+# dated hold missing its date, which the board cannot read. Only newer snapshots
+# say "deferred", so a stand-in marks one hold that way in this one's output.
+test_a_deferred_hold_reaches_the_board_as_deferred() {
+  local home root out
+  home=$(tb_make_home read-deferred)
+  write_fleet "$home"
+  root="$TMP_ROOT/read-deferred-root"
+  read_root "$root"
+  # The stand-in has the archived-blocker fix's marker, so the reader runs it.
+  {
+    printf '#!/usr/bin/env bash\n# fm_backlog_archived_done_ids\nset -o pipefail\n'
+    printf '%q "$@" | jq %q\n' "$ROOT/bin/fm-fleet-snapshot.sh" \
+      'walk(if type == "object" and .id? == "live-hold" and has("hold_bucket") then .hold_bucket = "deferred" else . end)'
+  } > "$root/bin/fm-fleet-snapshot.sh"
+  chmod +x "$root/bin/fm-fleet-snapshot.sh"
+  out=$(FM_ROOT_OVERRIDE="$root" BOARD_READ="$root/bin/fm-topic-board-read.sh" read_board "$home" 0 -) ||
+    fail "read with a deferred hold failed"
+  assert_equals 'deferred|null' \
+    "$(printf '%s' "$out" | jq -r '.holds[] | select(.id == "live-hold") | "\(.hold_bucket)|\(.hold_until)"')" \
+    "a captain-deferred hold with no date must reach the board as deferred"
+  pass "a deferred hold reaches the board as deferred"
+}
+
 # bash 3.2 (the /bin/bash of macOS) reads the bytes of a non-ASCII character
 # that directly follows "$name" as part of the name, and then fails on an
 # unbound variable. Linux cannot show that failure, so the shape is checked.
@@ -287,4 +316,5 @@ fm_test_run test_first_read_reports_the_whole_home test_ledger_delta_and_continu
   test_a_very_large_ledger_can_be_read test_large_ledger_is_read_in_bounded_pieces \
   test_secondmates_and_in_home test_usage_and_failure \
   test_a_snapshot_without_the_archive_fix_is_exit_4 \
-  test_a_spawn_seeded_worker_is_unstarted test_variables_are_braced_before_wide_characters
+  test_a_spawn_seeded_worker_is_unstarted \
+  test_a_deferred_hold_reaches_the_board_as_deferred test_variables_are_braced_before_wide_characters

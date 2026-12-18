@@ -27,6 +27,7 @@ import {
   parseRule,
 } from "./schedule-time.js";
 import type { Rule, Weekday } from "./schedule-time.js";
+import { storedNote } from "./schedule-note.js";
 import { storedLink, storedParts } from "./schedule-result.js";
 import type { CloseResult, RecentPart } from "./schedule-result.js";
 import { GOAL_MAX, QUEUE_LABEL, isValidTopicId, oneLine, resolveTopicId } from "./topics.js";
@@ -91,6 +92,8 @@ export interface Series {
   until?: string;
   /** The fixed id of the schedule.ended notice the clock handed over when it ended it. */
   ended_notice?: string;
+  /** What the next agent should know about this job (schedule-note.ts), in several lines. */
+  note?: string;
 }
 
 /** An occurrence the clock opened and that has not ended. */
@@ -379,6 +382,7 @@ function parseSeries(raw: unknown): Series | null {
     created_at: text.created_at,
     ...present(raw, ["checked_through", "ended_notice"]),
     ...untilOf(raw["until"]),
+    ...storedNote(raw["note"]),
   };
 }
 
@@ -658,7 +662,8 @@ function snapshot(store: Frozen<ScheduleStore>, id: string): string {
 /**
  * A schedule without what the clock and the captain's look change behind a
  * change's back, its fields always in the same order so two can be compared
- * as text.
+ * as text. The note is left out too: no record quotes it, and writing one does
+ * not stand in the way of undoing an earlier change.
  */
 function comparable(series: Frozen<Series>): Frozen<Series> {
   return {
@@ -1330,6 +1335,33 @@ export function setRt(
   );
 }
 
+/**
+ * Writes the schedule's note for the next agent, or clears it with null.
+ * Allowed on a locked schedule and free of the hourly cap: it is what the
+ * aggregator knows about the job, not a change to the schedule.
+ */
+export function setNote(
+  store: Frozen<ScheduleStore>,
+  env: ScheduleEnv,
+  raw: string,
+  note: string | null,
+): ScheduleResult {
+  const schedule = scheduleOn(store, env, raw);
+  if ("ok" in schedule) return schedule;
+  const { id, series } = schedule;
+  const topic = topicOf(env, series);
+  if (note === (series.note || null))
+    return unchanged(store, `ok ${topic} 排程${note === null ? "本來就沒有備註" : "的備註沒有變"}`);
+  const next = clone(store);
+  const noted = next.series[id] as Series;
+  if (note === null) delete noted.note;
+  else noted.note = note;
+  const done = `的備註已${note === null ? "清掉" : "寫好"}`;
+  return changed(next, `ok ${topic} 排程${done}`, [
+    { kind: "schedule.noted", topic, text: `排程「${series.title}」${done}${suffix(env)}` },
+  ]);
+}
+
 /** Ends the open occurrence of schedule `id` as skipped, for a reason; nothing when none is open. */
 function closeOpen(next: ScheduleStore, id: string, env: ScheduleEnv, why: string): Draft[] {
   const open = openOf(next, id);
@@ -1795,7 +1827,7 @@ export function revertChange(
   const { before, after } = undo;
   const { id } = before;
   const next = clone(store);
-  restoreSnapshot(next, before, store.series[id], env);
+  restoreSnapshot(next, before, store, env);
   const name = (before.series ?? after.series)?.title ?? id;
   const topic = before.series ?? after.series;
   const text = `排程「${name}」撤回了 ${env.actor.label} 的改動（${rid}）`;
@@ -1846,14 +1878,21 @@ function changedSince(
   return null;
 }
 
-/** Puts schedule `before.id` back as `before` says, with its advance skips. */
+/** The note schedule `id` has now, live or deleted: the one an undo keeps. */
+function noteNow(store: Frozen<ScheduleStore>, id: string): { note?: string } {
+  const series = store.series[id] || store.removed[id];
+  return series ? storedNote(series.note) : {};
+}
+
+/** Puts schedule `before.id` of `store` back in `next` as `before` says, with its advance skips. */
 function restoreSnapshot(
   next: ScheduleStore,
   before: Snapshot,
-  current: Frozen<Series> | undefined,
+  store: Frozen<ScheduleStore>,
   env: ScheduleEnv,
 ): void {
   const { id } = before;
+  const current = store.series[id];
   const others = (next.recent[id] ?? []).filter((entry) => !isAdvanceSkip(entry));
   const recent = [...others, ...before.skips.map((entry) => structuredClone(entry) as RecentEntry)];
   if (recent.length > 0) next.recent[id] = recent.slice(-next.settings.keep_runs);
@@ -1870,7 +1909,11 @@ function restoreSnapshot(
     return;
   }
   const kept = current === undefined || current.seen === undefined ? {} : { seen: current.seen };
-  const restored: Series = { ...(structuredClone(before.series) as Series), ...kept };
+  const restored: Series = {
+    ...(structuredClone(before.series) as Series),
+    ...kept,
+    ...noteNow(store, id),
+  };
   if (current?.checked_through !== undefined) restored.checked_through = current.checked_through;
   restartCount(restored, env.nowMs);
   next.series[id] = restored;

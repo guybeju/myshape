@@ -710,6 +710,29 @@ guybeju/myshape#80（使用者 2026-12-11）：一個議題由另一個週期工
 - 不改的：指令表、程式的環境變數、引數的形狀、確認與 SHA-256 的綁定。
 - 防呆：`topics.test.ts`（設定、移進暫緩、同樣的標記不改、頻率的上限、清掉回到佇列與可派、封存與重開、合併的三種情況）、`ops.test.ts`（議題先於排程、照 `merged` 走、不存在、已封存、自己、用法錯誤、頁面不能送、`move` 拒絕、清掉時有排程留在暫緩、重開、合併後由自己跑的拒絕、刪掉的排程）、`storage.test.ts`（存讀、讀不懂的略過）、`view.test.ts`、`lifecycle.test.ts`（有沒有工作都是 T7、不在暫緩時照舊、清掉後 T2 從那一刻起算）、`page/queues.test.ts`、`page/schedules.test.ts`、`page/schedule-parts.test.ts`、`page/card-menu.test.ts`、`myshape/test/stage-2-topics.sh`（指令與 `list --json`）、claude-agg 的 `board-files.test.ts` 與 `intervention.test.ts`。
 
+### C77　沒定日期的延後在卡上是「讀不懂」
+
+aggregator 可以回報 `hold_bucket: deferred`（船長延後、沒定日期；Firstmate 的 snapshot 就用這個字），看板不認得，卡一直是「讀不懂的分類」（D9），一天後提醒並交給船長。
+
+**做法**（[contracts](contracts.markdown) C2、[lifecycle](lifecycle.markdown) D11）：
+
+- 看板認得 `deferred`：卡寫「暫緩：沒有定日期」，列在「之後再決定」，照常可以作答，不算在等船長，不計時。
+- 它帶的 `hold_until` 不看。`dated` 沒有日期或日期讀不懂的照舊是「讀不懂」。
+- 舊看板把這個字當「讀不懂」（D9），照樣可以作答。
+- 防呆：`report.test.ts`、`view.test.ts`、`lifecycle.test.ts`、`fm-board/test/stage-1-read.sh`。
+
+### C78　沒有議題的待決事項沒有人看得出來
+
+排隊項目與 agent 沒有議題時掛「沒有議題」，待決事項沒有；它的卡也沒有地方可以歸到議題。aggregator 刻意先問船長要不要開議題時，看板也分不出來，會把它當成漏標。
+
+**做法**（[contracts](contracts.markdown) 第 4 節、[lifecycle](lifecycle.markdown) NT、[stage-5](stage-5-browser.markdown)）：
+
+- 沒有議題的待決事項也掛「沒有議題」，延後的（D11）也一樣。同一個 task 又是排隊項目或 agent、已經掛了的，待決事項不再掛一次。
+- 回報可以多給選用的 `topic_asks{}`。有議題提問的不掛「沒有議題」，頁面在議題的位置寫「問你要不要開議題：<提議的議題>」；有議題標記時以標記為準。
+- 沒有議題的待決事項卡與未分類區沒標議題的排隊項目附「歸到…」。
+- 舊看板略過 `topic_asks{}`，沒有議題關卡的 fork 不給或給空的，其他照常。
+- 防呆：`report.test.ts`、`view.test.ts`、`lifecycle.test.ts`、`page/home.test.ts`、`fm-board/test/stage-1-read.sh`、`stage-6-rules.sh`。
+
 ### C28　使用者的 ub-mode 與全域規範裡沒有做到的
 
 - 測試不是每一步都先寫：第一段與之後的修正是測試先行；第二段起多半是程式與測試一起寫，再用測試把問題找出來（找到的都記在上面）。單元測試是全部寫完之後才補的。

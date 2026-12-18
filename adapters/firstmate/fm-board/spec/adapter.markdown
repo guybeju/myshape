@@ -20,7 +20,7 @@
 | `bin/fm-backlog-archive-lib.sh` | tasks-axi 的 Done 保留把完成的項目搬去的封存檔在哪裡、裡面有哪些完成的 id；上游的 `fm-fleet-snapshot.sh` source 它（見下面）。它是 fork 自己的檔，不在這個 repo、不在 `fm-board/vendor-files`，vendor 不會帶來 |
 | `fm-board/rules/` | 三個規則範本，副檔名 `.md.tmpl`（fork 不能新增追蹤的 `.md`） |
 | `fm-board/vendor-files` | fork 要 vendor 的這一側的檔，一行一個 fork 裡的路徑，來源是 myshape 的 `adapters/firstmate/<那一行>`；看板的檔列在 `myshape/vendor-files` |
-| `fm-board/test/` | `run.sh` 與這一側的測試：`feed`（`stage-1-feed.sh`），`deliver`（`stage-2-deliver.sh`），`tag`、`setup`、`bind`、`--in-home`（`stage-1-tag.sh`），帶 task 的 `split`（`stage-3-split.sh`），看板存項目之前的要你動手，與舊版搬上來的項目換到新程式之後（`stage-3-handson-holds.sh`，第 3.3 節），設定檔、session start 與群組能寫的 checkout（`stage-4-binding.sh`），規則（`stage-6-rules.sh`），vendor 腳本（`stage-8-vendor.sh`）；彙整腳本（`stage-1-read.sh`），session start 的檢查（`stage-2-startup.sh`），看板改過的議題接上 `tag`（`stage-2-topics-tag.sh`），看板接上真的 `fm-board.sh` 的第三到五段（`stage-3-data.sh`、`stage-4-writes.sh`、`stage-5-http.sh`、`stage-5-page.sh`），跨 fork 歷史的升級（`stage-7-upgrade.sh`）；建 first mate 的 home 與替身的 `helpers.sh`，它先載入看板的測試套件 `myshape/test/kit/helpers.sh` |
+| `fm-board/test/` | `run.sh` 與這一側的測試：`feed`（`stage-1-feed.sh`），沒有 `state/` 的 home 的容量讀數（`stage-1-capacity.sh`），`deliver`（`stage-2-deliver.sh`），`tag`、`setup`、`bind`、`--in-home`（`stage-1-tag.sh`），帶 task 的 `split`（`stage-3-split.sh`），看板存項目之前的要你動手，與舊版搬上來的項目換到新程式之後（`stage-3-handson-holds.sh`，第 3.3 節），設定檔、session start 與群組能寫的 checkout（`stage-4-binding.sh`），規則（`stage-6-rules.sh`），vendor 腳本（`stage-8-vendor.sh`）；彙整腳本（`stage-1-read.sh`），session start 的檢查（`stage-2-startup.sh`），看板改過的議題接上 `tag`（`stage-2-topics-tag.sh`），看板接上真的 `fm-board.sh` 的第三到五段（`stage-3-data.sh`、`stage-4-writes.sh`、`stage-5-http.sh`、`stage-5-page.sh`），跨 fork 歷史的升級（`stage-7-upgrade.sh`）；建 first mate 的 home 與替身的 `helpers.sh`，它先載入看板的測試套件 `myshape/test/kit/helpers.sh` |
 | `dispatch-plan/test/` | `run.sh` 與 `fm-dispatch-plan.sh` 的測試（`stage-1` 到 `stage-4`） |
 | `dispatch-plan/spec/` | `fm-dispatch-plan.sh` 的說明 |
 | `fm-board/spec/` | 這一頁、[rollout](rollout.markdown)（上線）、[handover](handover.markdown)（這一側的測試與交接之後的分工） |
@@ -113,10 +113,11 @@ fork 補上的方法：把 `carry` 的這個修正移植過去，也就是 `bin/
 - 主 home 的回報加 `machines`（[contracts](../../myshape/spec/contracts.markdown) 第 4.2 節）：每台機器的資源與這一側放在那台上的工作，`bin/fm-board-io-lib.sh` 的 `fmb_machines_block`；做法、時間與限制在該檔 `FMB_MACHINES_*` 那一段的註解。
   來源是存在主 home `state/fm-board/machines.json`（這一側自己的目錄，`0700`；檔案 `0600`）的上一次讀數；feed 從不等它，看板自己的 `state/myshape/` 不碰。
   讀數超過 60 秒、又沒有正在跑的一次時，feed 用 `nice -n 19 fm-board.sh machines-refresh` 在背景讀一次 `fm-fleet-capacity.sh --json --timeout 20`（輸出接 `/dev/null`，整次最多 120 秒）。一次只跑一個：鎖是用 `mkdir` 建的目錄 `state/fm-board/machines.lock`，所以不需要 `setsid` 或 `flock`；超過 150 秒的鎖是死掉的那一次留下的，下一次接手。每一次都寫一份讀數，讀取或合併失敗也寫，所以失敗不會讓每次 feed 都再起一個。`stale_after_s` 是 240：讀數最舊是 60 + 10 + 120 秒時下一份存好，頁面再晚 10 + 5 秒看到，205 秒還不到 240。這是有頁面開著時；沒有人看時看板每 900 秒才讀一次主 home，所以頁面剛打開時交出的讀數可能比 240 秒舊，卡片顯示不是最新，等這次 feed 起的那一次讀完（路線都通時幾秒，最多 120 秒）。
+  `bin/myshape.sh stop` 不會結束正在跑的這一次：它自己讀完、存好讀數並放掉鎖，整次讀取最多 120 秒（那時還在等的一個呼叫最多再 20 秒）；看板停了之後不會再起下一次。
   每台機器一筆，不帶 home：`id` 是容量文件的 `machine`（換成 id 的字元、最長 128），名稱是「本 PC」（本機路線）、`config/fleet-capacity-routes` 的路線名稱，或 `machine`。
   卡上的工作（`work.items`）是 task id：這台機器上每個本機 home（主 home 與每個同機的 secondmate，照 `fm-capacity.sh` 的算法數 `state/*.meta`）的 lane，帶它的議題標記最後一行的議題 id；其他機器是那條路線的容量文件的 `lanes.ids`，沒有議題。`work.count` 是列的件數，容量文件有 `lanes.machine`（或 auto 模式的 `budget.machine_lanes`）而且比較大時用它。手機的 `used_by` 是 In flight 備註寫著那支手機的 task id。
   `wsl` 取容量文件的 `wsl`，沒有時取 auto 模式的 `vitals.wsl`；`memory.windows` 取 auto 模式的 `vitals.host`；`threads` 與 `usable_threads` 都是容量文件的 `threads`。容量文件沒有的欄位是 `null` 或不帶。
-  一條路線讀不到時，那台機器留著上一次的數字，`state` 是 `unreachable`，`note` 寫白話的原因與要怎麼辦（逾時、ssh 連線失敗，或只寫 exit code；路線自己的錯誤文字不交出去）；從沒讀到的遠端 secondmate 用登記檔的 ssh host 當名稱。整次失敗（沒有 `fm-fleet-capacity.sh`、120 秒內沒讀完、exit 大於 1、讀不懂）時每台都是 `unreachable`，區塊的 `note` 寫原因；沒有讀數時區塊沒有機器、`note` 說明第一次讀取已經開始。
+  一條路線讀不到時，那台機器留著上一次的數字，`state` 是 `unreachable`，`note` 寫白話的原因與要怎麼辦（逾時、ssh 連線失敗，或只寫 exit code；路線自己的錯誤文字不交出去）；從沒讀到的遠端 secondmate 用登記檔的 ssh host 當名稱，去掉 `user@`（最後一個 `@` 以前的部分）；`id` 與 `note` 也用這個名稱，所以同一個 host 的兩個登入名是同一台、一張卡，有讀數的那一張優先。整次失敗（沒有 `fm-fleet-capacity.sh`、120 秒內沒讀完、exit 大於 1、讀不懂）時每台都是 `unreachable`，區塊的 `note` 寫原因；沒有讀數時區塊沒有機器、`note` 說明第一次讀取已經開始。
   每個欄位照第 10 節的上限截斷（16 台、16 個磁碟、128 筆工作、32 支手機、每支 8 件占用、名稱 80 或 128 碼位、說明 300 碼位），字串去掉控制字元與改變方向的字元，數字超出 0 到 10<sup>9</sup> 的不帶，所以看板不會因為一個欄位丟掉整台。
   手機：那台沒有手機清單檔就沒有 `phones`；清單過舊或讀不到是 `fault`，留著上一次的清單。
   另一場的全隊回報（`fm-host-fleet.sh`）做好之後，來源換成它；區塊的形狀不變。
@@ -136,7 +137,7 @@ fork 補上的方法：把 `carry` 的這個修正移植過去，也就是 `bin/
 - `secondmates[]` 只在主 home 的輸出裡有，資料取自上游的 `fm-secondmate-registry-lib.sh` 逐行解析 `data/secondmates.md`。
 - 腳本自己設 `FM_CREW_STATE_NO_FORGE=1`。
 
-測試：`fm-board/test/stage-1-feed.sh`（每個欄位、和 `myshape/test/contract/report-main.json` 一樣的欄位結構、三種 home、exit 4、`test_a_missing_capability_is_exit_4` 的三種 home 缺封存 blocker 修正、`test_closed_decisions` 的游標與封存，`test_the_main_report_carries_this_machines_claude_usage` 等四個測 `metrics`，`test_the_main_report_carries_the_saved_machines_reading` 等十三個測 `machines`：它們跑真的 `fm-fleet-capacity.sh`，遠端經假的 `ssh` 與假的 `fm-on.sh`）；彙整腳本的能力檢查不執行 snapshot、不寫 home：`stage-1-read.sh` 的 `test_a_snapshot_without_the_archive_fix_is_exit_4`。
+測試：`fm-board/test/stage-1-feed.sh`（每個欄位、和 `myshape/test/contract/report-main.json` 一樣的欄位結構、三種 home、exit 4、`test_a_missing_capability_is_exit_4` 的三種 home 缺封存 blocker 修正、`test_closed_decisions` 的游標與封存，`test_the_main_report_carries_this_machines_claude_usage` 等四個測 `metrics`，`test_the_main_report_carries_the_saved_machines_reading` 等十五個測 `machines`：它們跑真的 `fm-fleet-capacity.sh`，遠端經假的 `ssh` 與假的 `fm-on.sh`）；彙整腳本的能力檢查不執行 snapshot、不寫 home：`stage-1-read.sh` 的 `test_a_snapshot_without_the_archive_fix_is_exit_4`。
 
 ### 3.2 `deliver`
 
@@ -163,6 +164,7 @@ fork 補上的方法：把 `carry` 的這個修正移植過去，也就是 `bin/
 舊版看板留在寫入紀錄裡、還沒送完的 `decision.front`（contracts 第 7.1 節）照不認得的 `event` 送：一則筆記，內容是 `text`。
 `stall.nudge` 是看板的提醒：有卡過了提醒期限還沒有人接手（lifecycle 第 1 節）；使用者在「沒人接」卡上按的〔請 first mate 處理〕是一則 `message`，request id 是 `tb-w-a-<16 位十六進位>`。兩者這一側都不另外處理，是一則筆記；first mate 怎麼處置寫在規則範本（第 6 節）。
 排程時鐘的 `schedule.untaken`、`schedule.timed_out`（一場到時間被看板結束：沒有人接，或接了沒有回報結束）與 `schedule.ended`（排程過了結束日期，不再響）這一側也不另外處理，照不認得的 `event` 是一則筆記，內容是 `text`，request id 是 `tb-<固定 id>`（`stage-2-deliver.sh` 驗）；規則範本沒有改。
+`schedule.upcoming`、`schedule.due` 與 `schedule.missed` 的排程有備註時，`text` 在固定的句子後面另有幾行備註（contracts 第 7.1 節）；這一側照樣把整個 `text` 放進同一則筆記，不另外處理。主 home 的規則範本從 v21 起寫備註由 first mate 自己維護，也寫 first mate 可以自己加排程（議題要先在暫緩），事後告訴使用者一行。
 `summary.missing` 是看板等了 15 分鐘還沒有收到一個 task 的 `ready` 或 `landed` 摘要（contracts 第 7.1 節「缺摘要」），這一側也只是一則筆記，內容逐位元組是 `text`；句子自己說明這不是要使用者決定的事。規則範本從 v17 起把它列為寫摘要的時機之一（照它填 `summary` 的參數，不是使用者的決定）；還沒裝 v17 的 home 會把看不懂的看板通知當成「其他」處理，所以句子不依賴規則也看得懂。
 claude-agg 把 `summary.missing` 和其他它不認得的通知一樣放進 inbox 後直接收掉，記一行 `notice summary.missing is not handled in this version`（`adapters/claude-agg/src/supervisor/inbox.ts`）；它寫 `task.pr_ready`、`task.merged` 之後通常緊接著寫對應的摘要，所以缺口多半只在那則摘要寫失敗時出現，頁面上的標記照樣出現。
 這些通知的內容和改版前一樣（contracts 第 7 節改版前是看板自己跑這些指令）；差別只有「議題變成可派」的通知改成說發生了什麼（「議題「X」離開「暫緩」，排在「一般」第 3，現在可派」，規則第 5 行「看板通知議題可派時也重新評估」照樣適用），不再寫「請跑 order 重新評估」，和每一個頁面上的決定各送一則。

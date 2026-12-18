@@ -382,6 +382,10 @@ two_step() {
   api "$1" "${2%\}},\"confirm\":\"$code\"}" | jq -e '.ok == true' >/dev/null
 }
 
+note_sched() {
+  printf 'run digest.sh\ncheck the result\n' | t schedule note sched -
+}
+
 # Guard 3.5: every socket operation and every page route, sent once, saves
 # the records it should, and only those; a new operation or route without a
 # case here fails.
@@ -391,7 +395,7 @@ test_every_change_leaves_a_record() {
   routes=$(node --input-type=module -e "import('$ROOT/myshape/dist/api.js').then((m) => console.log(Object.keys(m.ROUTES).sort().join('|')))")
   covered_ops="archive close-propose create goal hashtag-add hashtag-remove merge move recurring"
   covered_ops="$covered_ops rename reopen schedule-add schedule-close schedule-delete schedule-edit"
-  covered_ops="$covered_ops schedule-pause schedule-resume schedule-rt schedule-skip schedule-take split"
+  covered_ops="$covered_ops schedule-note schedule-pause schedule-resume schedule-rt schedule-skip schedule-take split"
   covered_ops="$covered_ops todo-add todo-done todo-failed todo-obsolete"
   covered_routes="GET state|POST agents/tag|POST cards/snooze|POST direct|POST hashtags/add|POST hashtags/color|POST hashtags/delete|POST hashtags/lock|POST hashtags/merge|POST hashtags/remove|POST hashtags/rename|POST hashtags/revert|POST hashtags/seen|POST hashtags/settings|POST holds/answer|POST lifecycle/answer|POST lifecycle/settings|POST messages|POST programs/confirm|POST refresh"
   covered_routes="$covered_routes|POST schedules/add|POST schedules/close|POST schedules/delete|POST schedules/edit|POST schedules/lock|POST schedules/pause|POST schedules/pause-all|POST schedules/resume|POST schedules/revert|POST schedules/rt|POST schedules/seen|POST schedules/settings|POST schedules/skip"
@@ -422,6 +426,8 @@ test_every_change_leaves_a_record() {
   records_after schedule.created "schedule add" t schedule add sched --weekly mon --at 10:00
   records_after schedule.edited "schedule edit" t schedule edit sched --at 11:00
   records_after schedule.rt_changed "schedule rt" t schedule rt sched hard-rt
+  records_after schedule.noted "schedule note" note_sched
+  records_after schedule.noted "schedule note --clear" t schedule note sched --clear
   records_after schedule.paused "schedule pause" t schedule pause sched
   records_after schedule.resumed "schedule resume" t schedule resume sched
   records_after schedule.skipped "schedule skip" t schedule skip sched
@@ -567,15 +573,16 @@ test_decisions_open_and_close_once() {
     return
   fi
   api refresh '{}' >/dev/null
+  # Tagged first, as first mate does: a fork may refuse to hold a card with no topic.
+  mkdir -p "$MAIN/data/dec-page" "$MAIN/data/dec-chat" "$MAIN/data/dec-hand"
+  printf 'billing %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" |
+    tee "$MAIN/data/dec-page/topic" "$MAIN/data/dec-hand/topic" > "$MAIN/data/dec-chat/topic"
   captain_hold hold dec-page --title "NAS 兩步驗證" --reason "NAS 要不要開兩步驗證？ 選項：要 | 不要" --on-answer close \
     >/dev/null || fail "holding dec-page failed"
   captain_hold hold dec-chat --title "備份加密" --reason "備份要不要加密？ 選項：要 | 不要" --on-answer close \
     >/dev/null || fail "holding dec-chat failed"
   captain_hold hold dec-hand --title "換路由器" --reason "要換路由器嗎？ 選項：好 | 不要" --on-answer close \
     >/dev/null || fail "holding dec-hand failed"
-  mkdir -p "$MAIN/data/dec-page" "$MAIN/data/dec-chat" "$MAIN/data/dec-hand"
-  printf 'billing %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" |
-    tee "$MAIN/data/dec-page/topic" "$MAIN/data/dec-hand/topic" > "$MAIN/data/dec-chat/topic"
   records_after "hold.opened hold.opened hold.opened" "three decisions opened outside the page" api refresh '{}'
   records_after - "a read that finds them again" api refresh '{}'
   records_after hold.answered "the page's answer" two_step holds/answer \

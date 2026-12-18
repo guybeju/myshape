@@ -143,7 +143,7 @@ const STATE_WORDS: Record<string, string> = {
 /**
  * The one button the board already has for a member, when it has one: a
  * schedule's resume or pause, and filing work with no topic under one (a tag
- * write: 歸到… for a queued item, 歸併到… for an agent).
+ * write: 歸併到… for an agent, 歸到… for a decision or a queued item).
  */
 function memberAction(view: View, actions: Actions, member: StallMember): Child {
   const topic = view.schedules.series.find((series) => series.id === member.id)?.topic;
@@ -153,7 +153,7 @@ function memberAction(view: View, actions: Actions, member: StallMember): Child 
     return h("button", { onclick: () => actions.send("schedules/pause", { topic }) }, "暫停排程");
   if (!member.states.includes("NT") || member.home === null) return null;
   const target = { home: member.home, task: member.id };
-  return fileMenu(view, actions, target, member.kind === "queued" ? "歸到…" : "歸併到…");
+  return fileMenu(view, actions, target, member.kind === "agent" ? "歸併到…" : "歸到…");
 }
 
 function memberRow(view: View, actions: Actions, member: StallMember): Child {

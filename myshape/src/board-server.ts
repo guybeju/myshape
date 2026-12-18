@@ -955,22 +955,24 @@ function notifyDelay(): number {
 
 /**
  * Hands the aggregator one notice about something that happened on the
- * board; under a fixed id, handing it in again does nothing.
+ * board; under a fixed id, handing it in again does nothing. `line` is what
+ * the board itself shows and records of it.
  */
 function submitNotice(
   service: Service,
   notice: Extract<Action, { kind: "notice" }>,
   topic: string | null,
   fixed?: FixedId,
+  line = notice.text,
 ): void {
   service.writes.submit(
-    { channel: "auto", home: MAIN_HOME, task: null, topic, text: notice.text, action: notice },
+    { channel: "auto", home: MAIN_HOME, task: null, topic, text: line, action: notice },
     fixed,
   );
 }
 
 function submitScheduleNotice(service: Service, notice: ScheduleNotice): void {
-  submitNotice(service, notice.action, notice.topic, notice.fixed);
+  submitNotice(service, notice.action, notice.topic, notice.fixed, notice.line);
 }
 
 /** Gives up on the not yet handed over notices of occurrences that have ended. */

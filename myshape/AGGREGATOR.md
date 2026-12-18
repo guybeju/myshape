@@ -61,7 +61,7 @@ claude-agg.
   concrete thing each. Tag the work to it, so your feed reports it in
   `topics{}`.
 - Choose a queue (`create --queue`, `myshape.sh move`) only when the user
-  names one.
+  names one, or to put a topic in 暫緩 for a schedule you add.
 - You may put hashtags on and take them off
   (`myshape.sh hashtag <topic> +<name>`, `--remove <name>`) and tell the user
   afterwards. Add `--new` only for a name that means something the board's
@@ -125,8 +125,19 @@ claude-agg.
   row the board puts the schedule in front of the user itself.
 - On `schedule.ended` (the schedule passed its end date and rings no more),
   do nothing; the user ends or extends it.
-- Run `schedule take` and `schedule close` yourself; add, edit, pause, resume,
-  skip, change the rt of or delete a schedule only when the user asks.
+- Run `schedule take` and `schedule close` yourself. You may also add a schedule
+  for a job that comes back, and tell the user in one line afterwards; the topic
+  must be in 暫緩 first (`create --queue later`, or `move <topic> later`). Edit,
+  pause, resume, skip, change the rt of or delete a schedule only when the user
+  asks. The note is the exception: write it without being asked.
+- The board is memory that outlives you. When you start fresh, read the
+  recurring jobs and their notes (`myshape.sh list --json`, `schedule.note`),
+  and keep the notes current (`myshape.sh schedule note <topic> -`, text on
+  stdin). Put no passwords or tokens in a note: the page shows it, and
+  `audit.jsonl` keeps it after `--clear`. What you put in front of the user is
+  yours to decide.
+- For a job a script runs, a notice means: check that the script still runs and
+  that its result is right.
 
 ## Keep the board moving
 

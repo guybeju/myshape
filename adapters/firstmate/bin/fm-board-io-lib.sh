@@ -407,7 +407,9 @@ FMB_MACHINES_MERGE_JQ='
          note: (if $unread == 0 then ""
                 else "另有 \($unread) 條經其他機器的路線沒讀到，不知道是哪台機器。" end),
          machines: ([$ok[],
-                     ($lost | map(select(.unread | not)) | group_by(.id) | map(.[0]) | .[]
+                     # Failed routes with one id are one machine: the card that has a reading stays.
+                     ($lost | map(select(.unread | not)) | group_by(.id)
+                      | map(sort_by(.measured_epoch == null) | .[0]) | .[]
                       | select(.id as $x | any($ok_ids[]; . == $x) | not))]
                     | sort_by(.pos) | map(card))}
     end'
@@ -423,7 +425,8 @@ fmb_tag_topic() {
 # fmb_machines_context: set FMB_MACHINES_WORK to the work on this machine, a
 # JSON list of {name, topic} with one entry per lane of each local home (main,
 # then each local registered secondmate), and FMB_MACHINES_HOSTS to a JSON
-# object of each remote registered secondmate's ssh host by its id.
+# object of each remote registered secondmate's ssh host by its id, without
+# any user@: it only names a machine on the page, nothing connects with it.
 fmb_machines_context() {
   local reg="$DATA/secondmates.md" line home meta id lanes="" hosts=""
   local -a homes=("$STATE	$DATA")
@@ -432,7 +435,7 @@ fmb_machines_context() {
       case "$line" in '- '*) ;; *) continue ;; esac
       secondmate_registry_parse_line "$line" || continue
       if [ "$SECONDMATE_REGISTRY_REMOTE" -eq 1 ]; then
-        hosts="$hosts$SECONDMATE_REGISTRY_ID	$SECONDMATE_REGISTRY_HOST
+        hosts="$hosts$SECONDMATE_REGISTRY_ID	${SECONDMATE_REGISTRY_HOST##*@}
 "
       else
         homes+=("$SECONDMATE_REGISTRY_HOME/state	$SECONDMATE_REGISTRY_HOME/data")

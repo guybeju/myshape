@@ -40,7 +40,7 @@ test_list() {
 # topic id, an open occurrence comes first ordered by rt, then its time, and
 # one past its closes_by has ended.
 test_list_schedules() {
-  local home out
+  local home out bad
   home=$(tb_make_home list-schedules)
   tb_board_has_run "$home"
   tb_write_topics "$home"
@@ -50,6 +50,7 @@ test_list_schedules() {
   "series": {
     "bill": { "topic": "old-billing", "title": "帳務", "rule": "weekly mon 10:00", "tz": "Asia/Taipei",
               "duration_min": null, "lead_min": null, "rt": "soft-rt", "rt_locked": false,
+              "note": "跑 digest.sh\n\t看 \"結果\"",
               "state": "on", "locked": true, "by": "captain", "created_at": "2026-11-01T00:00:00Z" },
     "park": { "topic": "parked", "title": "停著", "rule": "daily 06:00", "tz": "UTC",
               "duration_min": 30, "lead_min": 5, "rt": "hard-rt", "rt_locked": false,
@@ -82,6 +83,21 @@ JSON
     "an occurrence past its closes_by must not be listed as open"
   assert_equals "null|null" "$(printf '%s' "$out" | jq -r '.[] | select(.id == "idea") | "\(.schedule)|\(.occurrence)"')" \
     "a topic without a schedule must have null schedule and occurrence"
+  assert_equals "$(printf '跑 digest.sh\n\t看 "結果"')" \
+    "$(printf '%s' "$out" | jq -r '.[] | select(.id == "billing") | .schedule.note')" \
+    "list --json must carry the schedule's note as it was written"
+  assert_equals "true" "$(printf '%s' "$out" | jq -r '.[] | select(.id == "t2") | .schedule | has("note") and .note == null')" \
+    "a schedule without a note must have a null note"
+  for bad in '7' '" \n"' '"a\u0000b"' '"a\u001bb"' '"a\u0085b"' '"a\u202eb"' '"a\u2066b"' '("a" * 2001)'; do
+    jq ".series.bill.note = $bad" "$home/data/myshape/schedules.json" > "$home/damaged.json"
+    cp "$home/damaged.json" "$home/data/myshape/schedules.json"
+    assert_equals "bill|null" "$(tb_run "$home" "$TOPIC" list --json |
+      jq -r '.[] | select(.id == "billing") | "\(.schedule.id)|\(.schedule.note)"')" \
+      "a damaged note ($bad) must read as none and leave the schedule"
+  done
+  jq '.series.bill.note = ("字" * 2000)' "$home/damaged.json" > "$home/data/myshape/schedules.json"
+  assert_equals 2000 "$(tb_run "$home" "$TOPIC" list --json |
+    jq -r '.[] | select(.id == "billing") | .schedule.note | length')" "a note at the cap must be listed whole"
   printf 'not json' > "$home/data/myshape/schedules.json"
   expect_code 1 "$(tb_code "$home" "$TOPIC" list)" "list with an unreadable schedules.json"
   pass "list shows the open occurrences first and puts schedules on their topics' rows"
@@ -214,6 +230,7 @@ SH
       'schedule add') case_args='schedule add parked --daily --at 06:00' ;;
       'schedule edit') case_args='schedule edit parked --at 07:00' ;;
       'schedule pause' | 'schedule resume' | 'schedule skip' | 'schedule delete') case_args="$sub parked" ;;
+      'schedule note') case_args='schedule note parked --clear' ;;
       'schedule rt') case_args='schedule rt parked hard-rt' ;;
       'schedule take') case_args='schedule take parked:20991130T0200Z' ;;
       'schedule close') case_args='schedule close parked:20991130T0200Z done' ;;

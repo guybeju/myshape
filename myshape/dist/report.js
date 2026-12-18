@@ -8,7 +8,7 @@ export const REPORT_SCHEMA = 1;
 const ON_ANSWER = ["close", "release"];
 /** The longest "later" an option may carry, in days. */
 export const LATER_MAX_DAYS = 90;
-export const HOLD_BUCKETS = ["live", "aged", "dated", "blocked"];
+export const HOLD_BUCKETS = ["live", "aged", "dated", "deferred", "blocked"];
 /** How often a further home may be read, and how long one read may take, in seconds. */
 export const READ_EVERY_S = { min: 1, max: 3600 };
 export const READ_TIMEOUT_S = { min: 1, max: 3600 };
@@ -89,6 +89,9 @@ function holdTimeOf(raw, bucket) {
             hold_until: stringField(raw, "hold_until"),
             unreadable: shownValue(raw["hold_bucket"]),
         };
+    // Deferred with no date set: a date sent along with it means nothing.
+    if (bucket === "deferred")
+        return { hold_until: null };
     if (bucket !== "dated")
         return { hold_until: stringField(raw, "hold_until") };
     const until = untilOf(raw["hold_until"]);
@@ -279,6 +282,7 @@ export function parseReport(stdout) {
             holds: records(raw["holds"]).map(parseHold).filter(present),
             status_decisions: records(raw["status_decisions"]).map(parseQuestion).filter(present),
             topics: stringRecord(raw["topics"]),
+            topic_asks: stringRecord(raw["topic_asks"]),
             ledger,
             ledger_hint: stringField(raw, "ledger_hint"),
             aggregator: parseAggregator(raw["aggregator"]),

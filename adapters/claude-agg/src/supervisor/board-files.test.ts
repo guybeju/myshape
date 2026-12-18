@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
-import { BoardFileError, HASHTAG_DEFAULTS, readBoard, readTodos } from "./board-files.js";
+import { BoardFileError, HASHTAG_DEFAULTS, noteOf, readBoard, readTodos } from "./board-files.js";
 import { boardPath, removeHomes, writeHome } from "./fixtures.test-helper.js";
 import type { HomeFiles } from "./fixtures.test-helper.js";
 
@@ -155,6 +155,25 @@ describe("readBoard", () => {
         },
       ],
     ]);
+  });
+});
+
+describe("a schedule's note", () => {
+  const schedules = (note: unknown) =>
+    readBoard(writeHome({ schedules: { series: { s: { topic: "t", note } } } })).schedules;
+
+  it("is read with its line breaks and tabs, up to the board's cap", () => {
+    for (const note of ["一\n\t二", "😀".repeat(2000)])
+      expect(noteOf(schedules(note), "s:20261207T0200Z")).toEqual({ note });
+  });
+
+  it("is left out when there is none, it is over the cap, or no text the board takes", () => {
+    const bad = [undefined, 7, "", " \n", "a".repeat(2001), "a\u0000b", "a\rb", "a\u202Eb"];
+    for (const note of bad) {
+      expect(noteOf(schedules(note), "s:20261207T0200Z")).toEqual({});
+      expect([...schedules(note).series]).toEqual([["s", { topic: "t", rt: "none", rings: true }]]);
+    }
+    expect(noteOf(schedules("一"), "gone:20261207T0200Z")).toEqual({});
   });
 });
 

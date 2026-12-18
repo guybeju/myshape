@@ -645,9 +645,11 @@ test_hands_on_hold_with_the_real_hold_tool() {
   printf '%s' '{"v":1,"next_seq":1,"queues":{"high":["t"],"normal":[],"later":[]},"topics":{"t":{"name":"T","goal":"g","status":"confirmed","created_at":""}},"merged":{}}' \
     > "$home/data/topics.json"
   tb_run "$home" "$TOPIC" open >/dev/null || fail "the board did not start"
+  # Tagged first, as first mate does: a fork may refuse to hold a card with no topic.
+  tb_run "$home" "$BOARD" tag real-1 t >/dev/null
+  tb_run "$home" "$BOARD" tag real-merge t >/dev/null
   tb_run "$home" "$HOLD_TOOL" hold real-1 --title "Restart x" --reason "$(printf '動手：重啟 x（卡住）\n指令：sudo x --now')" \
     --on-answer close >/dev/null || fail "the real hold tool refused a hands-on hold"
-  tb_run "$home" "$BOARD" tag real-1 t >/dev/null
   tb_op "$home" dump '{"refresh":true}' >/dev/null
   assert_equals '["real-1"]|[]' "$(tb_op "$home" dump '{"refresh":true}' | jq -r '"\([.holds[].task] | tojson)|\([.todos[].task] | tojson)"')" \
     "a hands-on hold the real tool made must show as a decision, not as an item"

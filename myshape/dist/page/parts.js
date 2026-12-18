@@ -113,8 +113,23 @@ function answerConfirm(page, actions, key, hold) {
     const holds = Number.isFinite(pending.expiresAt) ? `這次確認還有 ${seconds} 秒有效。` : "";
     return h("div", { class: "confirm" }, h("div", {}, `你的答覆：「${String(pending.body["answer"])}」`), h("div", { class: "note" }, `會記成你的答覆並通知 ${agentName()}。看板自己不會合併或捨棄。${holds}`), h("div", { class: "note outcome" }, answerOutcomeText(hold, String(pending.body["label"] ?? ""), Date.now())), h("div", { class: "btns" }, h("button", { class: "danger", onclick: () => actions.confirm(key) }, "送出"), h("button", { onclick: () => actions.cancel(key) }, "取消")));
 }
+/**
+ * What a card with no topic shows in its topic's place: 未分類, or, for work the
+ * aggregator asks the captain to open as a topic, that question as its own kind.
+ */
+export function noTopicPill(topicAsk) {
+    if (topicAsk === undefined)
+        return h("span", { class: "pill" }, "未分類");
+    return h("span", { class: "pill ask" }, `問你要不要開議題：${topicAsk}`);
+}
+/** A decision's topic, or for one with none, what it is and the menu that files it under a topic. */
+function holdTopic(view, actions, hold) {
+    if (hold.topic !== null)
+        return topicLink(view, hold.topic, actions);
+    return [noTopicPill(hold.topic_ask), fileMenu(view, actions, hold, "歸到…")];
+}
 function holdMeta(view, actions, hold, showTopic) {
-    return h("div", { class: "meta" }, showTopic ? topicLink(view, hold.topic, actions) : null, h("span", { class: "pill" }, hold.home), cardTimes(hold.hold_set, null), hold.live
+    return h("div", { class: "meta" }, showTopic ? holdTopic(view, actions, hold) : null, h("span", { class: "pill" }, hold.home), cardTimes(hold.hold_set, null), hold.live
         ? null
         : h("span", { class: "pill warn" }, linked(`暫緩：${hold.deferred_reason ?? ""}`)), hold.stale ? h("span", { class: "pill warn" }, "可能已過時") : null);
 }

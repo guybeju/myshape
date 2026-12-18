@@ -84,14 +84,15 @@ tb_snapshot_mode() {
   fi
 }
 
-# tb_tag_files_json <topic-file>...: print {"<task-id>": "<tag file content>"}
-# for each named data/<task-id>/topic that is a file, its content without the
-# trailing newlines; a path that is not a file is left out.
+# tb_tag_files_json <file>...: print {"<task-id>": "<file content>"} for each
+# named data/<task-id>/<name> that is a file (a topic tag or a topic-ask
+# question), its content without the trailing newlines; a path that is not a
+# file is left out.
 tb_tag_files_json() {
   local file task
   for file in "$@"; do
     [ -f "$file" ] || continue
-    task=${file%/topic}
+    task=${file%/*}
     task=${task##*/}
     # A tab can never start a tag line, so it marks where the next task begins.
     printf '\t%s\n%s\n' "$task" "$(< "$file")"

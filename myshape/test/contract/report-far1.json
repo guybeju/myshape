@@ -16,6 +16,7 @@
   "queued": [],
   "holds": [],
   "status_decisions": [],
+  "topic_asks": {},
   "topics": {
     "far-work": "solo 2026-11-19T00:00:00Z"
   },

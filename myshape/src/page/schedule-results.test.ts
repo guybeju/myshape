@@ -72,6 +72,7 @@ describe("an ended occurrence's result on its topic page", () => {
       locked: true,
       state: "on",
       until: null,
+      note: null,
       by: "captain",
       new: false,
       awaiting_enable: false,

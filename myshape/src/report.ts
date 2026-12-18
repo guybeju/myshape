@@ -63,7 +63,7 @@ export interface OptionOutcome {
   result: OptionResult;
 }
 
-export const HOLD_BUCKETS = ["live", "aged", "dated", "blocked"] as const;
+export const HOLD_BUCKETS = ["live", "aged", "dated", "deferred", "blocked"] as const;
 /** A bucket the board knows, or "unknown" for any other word: that decision is unreadable (D9), not dropped. */
 export type HoldBucket = (typeof HOLD_BUCKETS)[number] | "unknown";
 
@@ -176,6 +176,12 @@ export interface HomeReport {
   status_decisions: ReportQuestion[];
   /** Task id to the raw text of its tag file. */
   topics: Record<string, string>;
+  /**
+   * Task id to the raw text of its topic question: the aggregator asks the
+   * captain whether the work should become a topic, so the item has none yet
+   * on purpose (C78). Empty for a home whose code does not report them.
+   */
+  topic_asks: Record<string, string>;
   ledger: ReportLedger;
   /** Why the ledger is off and what to do, from the aggregator; null when it gave none. */
   ledger_hint: string | null;
@@ -285,6 +291,8 @@ function holdTimeOf(
       hold_until: stringField(raw, "hold_until"),
       unreadable: shownValue(raw["hold_bucket"]),
     };
+  // Deferred with no date set: a date sent along with it means nothing.
+  if (bucket === "deferred") return { hold_until: null };
   if (bucket !== "dated") return { hold_until: stringField(raw, "hold_until") };
   const until = untilOf(raw["hold_until"]);
   if ("unreadable" in until) return { hold_until: null, unreadable: until.unreadable };
@@ -476,6 +484,7 @@ export function parseReport(stdout: string): ParsedReport {
       holds: records(raw["holds"]).map(parseHold).filter(present),
       status_decisions: records(raw["status_decisions"]).map(parseQuestion).filter(present),
       topics: stringRecord(raw["topics"]),
+      topic_asks: stringRecord(raw["topic_asks"]),
       ledger,
       ledger_hint: stringField(raw, "ledger_hint"),
       aggregator: parseAggregator(raw["aggregator"]),

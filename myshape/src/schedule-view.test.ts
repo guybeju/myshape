@@ -183,6 +183,14 @@ describe("a schedule's card", () => {
     expect(scheduleView(store, topics(), [], T + 1).series[0]?.until).toBeNull();
   });
 
+  it("carries the note with its line breaks, or null without one", () => {
+    const store = emptySchedules();
+    store.series["sync"] = series("sync", { note: "一\n\t二" });
+    store.series["mail"] = series("mail");
+    const notes = scheduleView(store, topics(), [], T).series.map((card) => [card.id, card.note]);
+    expect(Object.fromEntries(notes)).toEqual({ sync: "一\n\t二", mail: null });
+  });
+
   it("marks the aggregator's unseen schedule 新, and as waiting for 啟用 when the setting says so", () => {
     const store = emptySchedules();
     store.series["mail"] = series("mail", { by: "aggregator", seen: false, locked: false });

@@ -187,11 +187,26 @@ function answerConfirm(page: Page, actions: Actions, key: string, hold: HoldView
   );
 }
 
+/**
+ * What a card with no topic shows in its topic's place: 未分類, or, for work the
+ * aggregator asks the captain to open as a topic, that question as its own kind.
+ */
+export function noTopicPill(topicAsk: string | undefined): Child {
+  if (topicAsk === undefined) return h("span", { class: "pill" }, "未分類");
+  return h("span", { class: "pill ask" }, `問你要不要開議題：${topicAsk}`);
+}
+
+/** A decision's topic, or for one with none, what it is and the menu that files it under a topic. */
+function holdTopic(view: View, actions: Actions, hold: HoldView): Child {
+  if (hold.topic !== null) return topicLink(view, hold.topic, actions);
+  return [noTopicPill(hold.topic_ask), fileMenu(view, actions, hold, "歸到…")];
+}
+
 function holdMeta(view: View, actions: Actions, hold: HoldView, showTopic: boolean): Child {
   return h(
     "div",
     { class: "meta" },
-    showTopic ? topicLink(view, hold.topic, actions) : null,
+    showTopic ? holdTopic(view, actions, hold) : null,
     h("span", { class: "pill" }, hold.home),
     cardTimes(hold.hold_set, null),
     hold.live

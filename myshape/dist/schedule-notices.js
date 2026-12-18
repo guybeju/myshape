@@ -1,3 +1,4 @@
+import { noteLines } from "./schedule-note.js";
 import { compactUtc, isoSeconds, localIso, localLabel, occurrenceAfter } from "./schedule-time.js";
 import { effective, endOf, ruleOf } from "./schedules.js";
 import { resolveTopicId } from "./topics.js";
@@ -46,6 +47,10 @@ function ref(about, phase) {
 function tail(about) {
     return `（議題 ${about.topicId}，這一場 ${about.key}）`;
 }
+/** The text of a notice that tells an agent to look at the job: the sentence, then the note. */
+function withNote(about, sentence) {
+    return `${sentence}${noteLines(about.series.note)}`;
+}
 function notice(about, event, text, occurrence) {
     return {
         kind: "notice",
@@ -82,14 +87,16 @@ export function clockNotice(store, topics, occurrence, timing) {
         const text = `排程「${about.name}」${when} 開始，還有 ${left} 分鐘${tail(about)}${lateSaid}${rt}`;
         return {
             topic: about.topicId,
-            action: notice(about, "schedule.upcoming", text, occurrenceRef),
+            line: text,
+            action: notice(about, "schedule.upcoming", withNote(about, text), occurrenceRef),
             fixed: { id },
         };
     }
     const text = `排程「${about.name}」${when} 時間到了${tail(about)}${lateSaid}${rt}`;
     return {
         topic: about.topicId,
-        action: notice(about, "schedule.due", text, occurrenceRef),
+        line: text,
+        action: notice(about, "schedule.due", withNote(about, text), occurrenceRef),
         fixed: { id, supersedes: [noticeId(occurrence.series, occurrence.atMs, "pre")] },
     };
 }
@@ -111,7 +118,8 @@ export function missedNotice(store, topics, occurrence) {
     const expires = missedExpiry(store, occurrence.series, occurrence.atMs);
     return {
         topic: about.topicId,
-        action: notice(about, "schedule.missed", text, {
+        line: text,
+        action: notice(about, "schedule.missed", withNote(about, text), {
             ...ref(about, "missed"),
             expires_at: isoSeconds(expires),
         }),
@@ -127,6 +135,7 @@ export function closedNotice(store, topics, occurrence) {
         `${tail(about)}${RT_WORD[about.series.rt]}`;
     return {
         topic: about.topicId,
+        line: text,
         action: notice(about, "schedule.closed", text, ref(about, "closed")),
     };
 }
@@ -146,6 +155,7 @@ export function endNotice(store, topics, occurrence) {
     const expires = missedExpiry(store, occurrence.series, occurrence.atMs);
     return {
         topic: about.topicId,
+        line: text,
         action: notice(about, `schedule.${occurrence.outcome}`, text, {
             ...ref(about, "end"),
             expires_at: isoSeconds(expires),
@@ -165,6 +175,7 @@ export function endedNotice(store, topics, seriesId) {
         `（議題 ${topicId}，排程 ${seriesId}）`;
     return {
         topic: topicId,
+        line: text,
         action: { kind: "notice", event: "schedule.ended", text, topic: { id: topicId, name } },
         fixed: { id: noticeId(seriesId, endMs, "ended") },
     };

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Mock } from "vitest";
 import type { CardOrder } from "#board/hashtags.js";
 import type { Child } from "./dom.js";
 import { byClass, elements, stubDocument, textOf } from "./fake-dom.test-helper.js";
@@ -19,6 +20,10 @@ import type { Tab } from "./filter.js";
 import { FakeElement as Root } from "./fake-dom.test-helper.js";
 import type { Actions, Page, View } from "./state.js";
 import { owedLine } from "./tags.js";
+import { holdCard } from "./parts.js";
+import type { HoldView } from "#board/view.js";
+import type { StallMember, StallView } from "#board/lifecycle.js";
+import { stallCard } from "./cards.js";
 
 /** A board with nothing waiting on the captain, and the saved view `w`. */
 function board(): View {
@@ -927,6 +932,157 @@ describe("the 動態 tab", () => {
     expect(textOf(folded)).toContain("標記的議題不存在");
     expect(textOf(folded)).toContain("結束的摘要");
     expect(byClass(unsorted, "pill").filter((pill) => textOf(pill) === "未分類")).toEqual([]);
+  });
+
+  it("files a decision with no topic from its card, and shows one that asks whether to open a topic as such", () => {
+    const view = busy();
+    const card = (entry: unknown): string =>
+      textOf(
+        holdCard(
+          page("priority"),
+          view,
+          {} as Actions,
+          entry as HoldView,
+          true,
+        ) as unknown as FakeElement,
+      );
+    const bare = card(hold("h-bare", "沒有議題的決定", null, true));
+    expect(bare).toContain("未分類");
+    expect(bare).toContain("歸到…");
+    const asked = card({
+      ...(hold("h-ask", "要開成議題嗎", null, true) as object),
+      topic_ask: "Payroll",
+    });
+    expect(asked).toContain("問你要不要開議題：Payroll");
+    expect(asked).toContain("歸到…");
+    expect(asked).not.toContain("未分類");
+    expect(card(hold("h-web", "有議題的決定", "web", true))).not.toContain("歸到…");
+  });
+
+  describe("the 沒人接 card", () => {
+    const member = (changes: object): StallMember => ({
+      key: "agent\tmain\tm",
+      kind: "agent",
+      home: "main",
+      id: "m",
+      label: "main/m",
+      states: ["NT"],
+      since: "2026-11-01T00:00:00Z",
+      ...changes,
+    });
+    /** The row of `shown` on its card, and the actions its controls call. */
+    function rowOf(shown: StallMember): { row: FakeElement; send: Mock } {
+      const view = { ...busy(), schedules: { series: [{ id: "s1", topic: "web" }] } };
+      const send = vi.fn();
+      const stall = { key: "", topic: null, asked_at: null, members: [shown] };
+      const card = stallCard(
+        page("priority"),
+        view as unknown as View,
+        { send } as unknown as Actions,
+        stall as unknown as StallView,
+      );
+      const row = elements(card).find((element) =>
+        (attr(element, "data-key") ?? "").startsWith("member:"),
+      )!;
+      return { row, send };
+    }
+    const controls = (shown: StallMember): string[] =>
+      elements(rowOf(shown).row)
+        .filter((element) => ["button", "select"].includes(element.tagName))
+        .map(textOf);
+
+    it("files a decision with no topic in a decision's words, and an agent in its own", () => {
+      const words = (kind: string): string[] => controls(member({ kind }));
+      expect(["hold", "queued", "agent"].map(words)).toEqual([["歸到…"], ["歸到…"], ["歸併到…"]]);
+    });
+
+    it.each([
+      ["S3", "恢復排程", "schedules/resume"],
+      ["S6", "暫停排程", "schedules/pause"],
+    ])("offers a schedule in %s its one button", (state, words, path) => {
+      const { row, send } = rowOf(member({ kind: "schedule", id: "s1", states: [state] }));
+      const button = elements(row).find((element) => element.tagName === "button")!;
+      expect(textOf(button)).toBe(words);
+      button.listeners.get("click")!({});
+      expect(send).toHaveBeenCalledWith(path, { topic: "web" });
+    });
+
+    it("offers nothing for a schedule the board has no more, work with a topic, or no home", () => {
+      expect(controls(member({ id: "gone", states: ["S3"] }))).toEqual([]);
+      expect(controls(member({ id: "gone", states: ["S6"] }))).toEqual([]);
+      expect(controls(member({ id: "s1", states: ["Q5"] }))).toEqual([]);
+      expect(controls(member({ home: null }))).toEqual([]);
+    });
+  });
+
+  it("files a deferred decision with no topic from 之後再決定, and shows its topic question", () => {
+    const deferred = (task: string, extra: object = {}): object => ({
+      ...(hold(task, task, null, false) as object),
+      bucket: "deferred",
+      deferred_reason: "沒有定日期",
+      ...extra,
+    });
+    const tag = vi.fn();
+    const card = (entry: object): FakeElement =>
+      holdCard(
+        page("priority"),
+        busy(),
+        { tag } as unknown as Actions,
+        entry as HoldView,
+        true,
+      ) as unknown as FakeElement;
+    const bare = card(deferred("h-bare"));
+    expect(textOf(bare)).toContain("暫緩：沒有定日期");
+    expect(textOf(bare)).toContain("未分類");
+    const asked = card(deferred("h-ask", { topic_ask: "Payroll" }));
+    expect(textOf(asked)).toContain("暫緩：沒有定日期");
+    expect(textOf(asked)).toContain("問你要不要開議題：Payroll");
+    for (const [shown, task] of [
+      [bare, "h-bare"],
+      [asked, "h-ask"],
+    ] as const) {
+      const menu = elements(shown).find((element) => element.tagName === "select")!;
+      expect(textOf(menu)).toContain("歸到…");
+      menu.listeners.get("change")!({ target: { value: "web" } });
+      expect(tag).toHaveBeenLastCalledWith("main", task, "web");
+    }
+  });
+
+  it("files queued work with no topic from 未分類, and shows its topic question", () => {
+    const view = busy() as unknown as Record<string, unknown>;
+    const item = (task: string, extra: object = {}): unknown => ({
+      home: "main",
+      task,
+      kind: "ship",
+      title: `${task} 的標題`,
+      topic: null,
+      waiting: null,
+      captain: false,
+      held: false,
+      blockers: [],
+      hold_until: null,
+      turn: false,
+      unreadable: null,
+      ...extra,
+    });
+    view["queued"] = [item("q-bare"), item("q-ask", { topic_ask: "Payroll" })];
+    const part = activityPart(page("priority"), view as unknown as View, {} as Actions, null);
+    const unsorted = elements(part)
+      .filter((element) => element.tagName === "section")
+      .at(-1)!;
+    const list = elements(unsorted).find(
+      (element) => attr(element, "data-key") === "queued:untagged",
+    )!;
+    const rows = elements(list).filter((element) =>
+      (attr(element, "data-key") ?? "").startsWith("queued:main/"),
+    );
+    expect(rows.map((row) => attr(row, "data-key"))).toEqual([
+      "queued:main/q-bare",
+      "queued:main/q-ask",
+    ]);
+    expect(rows.map((row) => textOf(row).includes("歸到…"))).toEqual([true, true]);
+    expect(textOf(rows[1]!)).toContain("問你要不要開議題：Payroll");
+    expect(textOf(rows[0]!)).not.toContain("問你要不要開議題");
   });
 
   it("says 目前沒有 under 未分類 when nothing lacks a topic", () => {

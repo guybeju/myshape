@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { JournalEvent, Summary } from "./journal.js";
-import type { HomeReport, ReportHold, ReportQueued } from "./report.js";
+import type { HomeReport, ReportHold, ReportQueued, ReportTask } from "./report.js";
 import { emptyState } from "./topics.js";
 import type { TopicState } from "./topics.js";
 import { emptyTodos } from "./todos.js";
@@ -14,6 +14,7 @@ import {
   optionResultFor,
   parseOptions,
   parseTags,
+  parseTopicAsk,
   placeTask,
 } from "./view.js";
 import type { HomeSnapshot, ViewInput } from "./view.js";
@@ -71,6 +72,7 @@ function report(extra: Partial<HomeReport> = {}): HomeReport {
     holds: [],
     status_decisions: [],
     topics: {},
+    topic_asks: {},
     ledger: { status: "absent", to_offset: 0, to_prefix_sha256: "-", more: false, lines: [] },
     ledger_hint: null,
     aggregator: null,
@@ -826,6 +828,26 @@ describe("holds and questions", () => {
     expect(byTask["due"]).toMatchObject({ live: true, note: "延到 2026-07-09，日期到了" });
   });
 
+  it("shows a deferred decision with no date as waiting, counted in no queue", () => {
+    const view = buildView(
+      input({
+        homes: [
+          home("main", {
+            report: report({ holds: [hold("d", { hold_bucket: "deferred" })] }),
+          }),
+        ],
+      }),
+    );
+    expect(view.holds[0]).toMatchObject({
+      live: false,
+      deferred_reason: "沒有定日期",
+      hold_until: null,
+      unreadable: null,
+      note: null,
+    });
+    expect(view.turns.filter((turn) => turn.kind === "hold")).toEqual([]);
+  });
+
   describe("a dated decision", () => {
     const at = (nowMs: number, hold_until: string): { live: boolean; turns: number } => {
       const view = buildView(
@@ -1105,6 +1127,86 @@ describe("hands-on items", () => {
       input({ homes: [home("main", { report: report({ queued: [queued] }) })] }),
     );
     expect(view.queued.map((entry) => entry.waiting)).toEqual(["等你決定"]);
+  });
+});
+
+describe("topic questions", () => {
+  it("reads the proposed topic from the last line that names one", () => {
+    expect(parseTopicAsk("2026-07-01T00:00:00Z Payroll")).toBe("Payroll");
+    expect(parseTopicAsk("2026-07-01T00:00:00Z Old\n2026-07-02T00:00:00Z  New name \n\n")).toBe(
+      "New name",
+    );
+    expect(parseTopicAsk("2026-07-01T00:00:00Z\n")).toBeNull();
+    expect(parseTopicAsk("")).toBeNull();
+  });
+
+  it("carries a topic question onto untopiced work only, and never onto tagged work", () => {
+    const ask = "2026-07-01T00:00:00Z Payroll";
+    const queued: ReportQueued = {
+      id: "q",
+      kind: "ship",
+      title: "q",
+      hold: null,
+      captain: false,
+      blockers: [],
+      topic_hint: null,
+      hold_until: null,
+      turn: false,
+    };
+    const view = buildView(
+      input({
+        homes: [
+          home("main", {
+            report: report({
+              holds: [hold("asked"), hold("tagged"), hold("bare")],
+              queued: [queued],
+              tasks: [
+                {
+                  id: "w",
+                  kind: "ship",
+                  state: "working",
+                  source: "pane",
+                  detail: "",
+                  unstarted: false,
+                },
+              ],
+              topics: { tagged: tag("hi") },
+              topic_asks: { asked: ask, tagged: ask, q: ask, w: ask },
+            }),
+          }),
+        ],
+      }),
+    );
+    const asks = Object.fromEntries(view.holds.map((entry) => [entry.task, entry.topic_ask]));
+    expect(asks).toEqual({ asked: "Payroll", tagged: undefined, bare: undefined });
+    expect(view.queued[0]?.topic_ask).toBe("Payroll");
+    expect(view.agents[0]?.topic_ask).toBe("Payroll");
+  });
+
+  it("gives work tagged with a topic the board does not have that reason, not its old question", () => {
+    const worker: ReportTask = {
+      id: "w",
+      kind: "ship",
+      state: "working",
+      source: "pane",
+      detail: "",
+      unstarted: false,
+    };
+    const view = buildView(
+      input({
+        homes: [
+          home("main", {
+            report: report({
+              tasks: [worker],
+              topics: { w: tag("nowhere") },
+              topic_asks: { w: "2026-07-01T00:00:00Z Payroll" },
+            }),
+          }),
+        ],
+      }),
+    );
+    expect(view.agents[0]?.unsorted_reason).toBe("unknown-topic");
+    expect(view.agents[0]?.topic_ask).toBeUndefined();
   });
 });
 

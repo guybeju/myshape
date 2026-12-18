@@ -34,6 +34,7 @@ export const LIFECYCLE = {
     D8: timed("D8"),
     D9: timed("D9"),
     D10: board,
+    D11: captain,
     // queued items (read)
     Q1: timed("Q1"),
     Q2: captain,
@@ -102,9 +103,14 @@ function card(kind, parts, state, sig = "") {
         sig,
     };
 }
-/** The no-topic flag of a read card: the aggregator owes it a topic (NT). */
-function noTopic(found) {
-    return found.topic === null ? [{ ...found, key: `${found.key}\tNT`, state: "NT", sig: "" }] : [];
+/**
+ * The no-topic flag of a read card: the aggregator owes it a topic (NT). Work
+ * that asks the captain whether to open a topic has none on purpose: no flag.
+ */
+function noTopic(found, topicAsk) {
+    if (found.topic !== null || topicAsk !== undefined)
+        return [];
+    return [{ ...found, key: `${found.key}\tNT`, state: "NT", sig: "" }];
 }
 // ---------------------------------------------------------------- decisions
 const ANSWER_SENDING = new Set(["waiting", "sending", "retrying"]);
@@ -182,6 +188,7 @@ const HOLD_RULES = [
     ["D9", ({ hold }) => hold.unreadable !== null],
     ["D4", ({ hold, visible }) => hold.bucket === "blocked" && visible()],
     ["D5", ({ hold }) => hold.bucket === "blocked"],
+    ["D11", ({ hold }) => hold.bucket === "deferred"],
     ["D3", ({ hold }) => !hold.live],
 ];
 /** A decision's state, first match wins (spec/lifecycle.markdown, 待決事項). */
@@ -195,8 +202,17 @@ function holdState(view, context, hold) {
     const sent = answer === undefined || deferred ? null : answer.state;
     return firstState(HOLD_RULES, { hold, sent, readSince: since, visible }, "D1");
 }
-function holdCards(view, context) {
-    return view.holds.map((hold) => card("hold", { home: hold.home, id: hold.task, topic: hold.topic, label: `${hold.home}/${hold.task}` }, holdState(view, context, hold)));
+/**
+ * The decisions' cards. A decision whose task `others` (the queued items' and
+ * agents' cards) already flag as having no topic gets no second flag.
+ */
+function holdCards(view, context, others) {
+    const flagged = new Set(others.filter((other) => other.state === "NT").map((other) => other.label));
+    return view.holds.flatMap((hold) => {
+        const found = card("hold", { home: hold.home, id: hold.task, topic: hold.topic, label: `${hold.home}/${hold.task}` }, holdState(view, context, hold));
+        const flag = !hold.stale && !flagged.has(found.label);
+        return [found, ...(flag ? noTopic(found, hold.topic_ask) : [])];
+    });
 }
 /** Whether a dated wait still explains the item: until one day past its date. */
 function datedWait(item, nowMs) {
@@ -231,7 +247,7 @@ function queuedCards(view, context) {
             label: `${item.home}/${item.task}`,
         };
         const found = card("queued", parts, queuedState(view, item, stale, context.nowMs));
-        return [found, ...(stale ? [] : noTopic(found))];
+        return [found, ...(stale ? [] : noTopic(found, item.topic_ask))];
     });
 }
 // ---------------------------------------------------------------- agents
@@ -280,7 +296,7 @@ function agentCards(view) {
         };
         const found = card("agent", parts, state, sig);
         const open = state !== "A9" && state !== "A8";
-        return [found, ...(open ? noTopic(found) : [])];
+        return [found, ...(open ? noTopic(found, agent.topic_ask) : [])];
     });
 }
 function questionCards(view, context) {
@@ -381,11 +397,11 @@ function topicCards(view, context) {
 }
 /** The state of every card the board knows. */
 export function cardsOf(view, context) {
+    const others = [...queuedCards(view, context), ...agentCards(view)];
     return [
         ...topicCards(view, context),
-        ...holdCards(view, context),
-        ...queuedCards(view, context),
-        ...agentCards(view),
+        ...holdCards(view, context, others),
+        ...others,
         ...questionCards(view, context),
         ...todoCards(view),
         ...scheduleCards(view, context),

@@ -40,6 +40,7 @@ describe("a topic page's schedule", () => {
       locked: true,
       state: "on",
       until: null,
+      note: null,
       by: "captain",
       new: false,
       awaiting_enable: false,
@@ -90,6 +91,47 @@ describe("a topic page's schedule", () => {
     const pressed = buttons(shown);
     for (const gone of ["暫停", "恢復", "跳過下一場"]) expect(pressed).not.toContain(gone);
     expect(pressed).toContain("改時間或結束日期…");
+  });
+
+  describe("the note for the next agent", () => {
+    const NOTE = "跑 digest.sh\n\t<img src=x onerror=alert(1)> 看 https://example.com/run";
+
+    /** The card of the same schedule on the 排程 tab. */
+    function tabCard(extra: Partial<ScheduleCard>): FakeElement {
+      const view: View = structuredClone(base);
+      view.schedules.series = [card(extra)];
+      const page = { view, drafts: new Map(), pending: new Map(), open: new Set() };
+      const part = schedulesPart(page as unknown as Page, view, {} as Actions, null);
+      const found = elements(part).find((element) => element.getAttribute("data-schedule") === id);
+      if (found === undefined) throw new Error("no card");
+      return found;
+    }
+    const noteOf = (root: FakeElement) =>
+      elements(root).filter((element) => element.getAttribute("class") === "series-note");
+    const pages = { "topic page": section, "排程 tab": tabCard };
+
+    it.each(Object.entries(pages))("is on the %s as it was written, never as HTML", (_, draw) => {
+      const shown = draw({ note: NOTE });
+      const [note, ...more] = noteOf(shown);
+      expect(more).toEqual([]);
+      expect(textOf(note!)).toBe(NOTE);
+      expect(textOf(shown)).toContain("給接手的 agent 的備註：");
+      const inside = elements(note!).filter((element) => element !== note);
+      expect(inside.map((element) => element.tagName)).toEqual(["a"]);
+      expect(inside[0]?.getAttribute("href")).toBe("https://example.com/run");
+    });
+
+    it.each(Object.entries(pages))("comes after the schedule's own time on the %s", (_, draw) => {
+      const text = textOf(draw({ note: NOTE }));
+      expect(text.indexOf("11-30（一）10:00")).toBeGreaterThanOrEqual(0);
+      expect(text.indexOf("digest.sh")).toBeGreaterThan(text.indexOf("11-30（一）10:00"));
+    });
+
+    it.each(Object.entries(pages))("adds nothing to the %s without one", (_, draw) => {
+      const shown = draw({});
+      expect(noteOf(shown)).toEqual([]);
+      expect(textOf(shown)).not.toContain("備註");
+    });
   });
 
   it("has no clear button without an end date", () => {

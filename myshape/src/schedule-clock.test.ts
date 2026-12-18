@@ -98,13 +98,16 @@ describe("opening and the two notices", () => {
     expect(kinds(result)).toEqual(["occurrence.opened"]);
     expect(result.line).toBe("ok schedule tick：開了 1 場、新的通知 1 則");
     expect(result.notices).toHaveLength(1);
+    const line =
+      "排程「週會」11-30（一）10:00 開始，還有 15 分鐘（議題 sync，這一場 sync:20261130T0200Z）（hard-rt）";
     expect(result.notices[0]).toEqual({
       topic: "sync",
+      line,
       fixed: { id: PRE },
       action: {
         kind: "notice",
         event: "schedule.upcoming",
-        text: "排程「週會」11-30（一）10:00 開始，還有 15 分鐘（議題 sync，這一場 sync:20261130T0200Z）（hard-rt）",
+        text: line,
         topic: { id: "sync", name: "週會" },
         occurrence: {
           key: KEY,
@@ -238,14 +241,17 @@ describe("the end notice", () => {
   const ended = (from: ScheduleStore): TickResult => at(T + 60 * MINUTE, after(at(T + 1000, from)));
 
   it("tells the aggregator an occurrence nobody took ended, worth sending until the next coming-up", () => {
+    const line =
+      "排程「週會」11-30（一）10:00 那一場沒有人接，時間到就結束了（議題 sync，這一場 sync:20261130T0200Z）（hard-rt）";
     expect(ended(opened()).notices).toEqual([
       {
         topic: "sync",
+        line,
         fixed: { id: END },
         action: {
           kind: "notice",
           event: "schedule.untaken",
-          text: "排程「週會」11-30（一）10:00 那一場沒有人接，時間到就結束了（議題 sync，這一場 sync:20261130T0200Z）（hard-rt）",
+          text: line,
           topic: { id: "sync", name: "週會" },
           occurrence: {
             key: KEY,
@@ -383,13 +389,15 @@ describe("an end date", () => {
     ]);
     expect(result.line).toBe("ok schedule tick：排程結束 1 筆、新的通知 1 則");
     const notice = result.notices.find((entry) => entry.fixed?.id === ENDED);
+    const line = "排程「週會」到 2026-11-30 為止，已經結束，之後不再響（議題 sync，排程 sync）";
     expect(notice).toEqual({
       topic: "sync",
+      line,
       fixed: { id: ENDED },
       action: {
         kind: "notice",
         event: "schedule.ended",
-        text: "排程「週會」到 2026-11-30 為止，已經結束，之後不再響（議題 sync，排程 sync）",
+        text: line,
         topic: { id: "sync", name: "週會" },
       },
     });
@@ -596,13 +604,16 @@ describe("missed while the board was not running", () => {
       "排程「看信」錯過 3 場（11-25（三）06:00 到 11-27（五）06:00）：看板當時沒在跑",
     );
     expect(result.notices).toHaveLength(1);
+    const line =
+      "排程「看信」11-27（五）06:00 錯過了：看板當時沒在跑，這一場沒有通知（議題 mail-check，這一場 mail-0600:20261126T2200Z）（soft-rt）";
     expect(result.notices[0]).toEqual({
       topic: "mail-check",
+      line,
       fixed: { id: "w-s-mail-0600-20261126T2200Z-missed" },
       action: {
         kind: "notice",
         event: "schedule.missed",
-        text: "排程「看信」11-27（五）06:00 錯過了：看板當時沒在跑，這一場沒有通知（議題 mail-check，這一場 mail-0600:20261126T2200Z）（soft-rt）",
+        text: line,
         topic: { id: "mail-check", name: "看信" },
         occurrence: {
           key: LATEST,

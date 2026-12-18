@@ -3,6 +3,7 @@
 // pausing everything, undoing a change and marking the aggregator's changes
 // seen are the captain's own presses and run only from the page.
 import { stringField } from "./files.js";
+import { requestedNote } from "./schedule-note.js";
 import { closeResultOf } from "./schedule-result.js";
 import { parseClock, parseDays } from "./schedule-time.js";
 import * as schedules from "./schedules.js";
@@ -164,6 +165,16 @@ export const scheduleOperations = {
         channel: "both",
         commitFile: "schedules",
         run: onTopic((ctx, env, topic) => schedules.deleteSchedule(ctx.schedules, env, topic)),
+    },
+    "schedule-note": {
+        channel: "socket",
+        commitFile: "schedules",
+        run: (ctx, args) => {
+            const asked = requestedNote(args);
+            if ("problem" in asked)
+                return usage(asked.problem);
+            return onTopic((inner, env, topic) => schedules.setNote(inner.schedules, env, topic, asked.note))(ctx, args);
+        },
     },
     "schedule-take": {
         channel: "socket",

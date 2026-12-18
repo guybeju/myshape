@@ -45,6 +45,24 @@ function drag(name, queue, ontoName, half = "upper") {
 /** Every queue's topic names, as "high|normal|later" with each queue comma-separated. */
 const queueOrder = `["high", "normal", "later"].map((queue) => [...document.querySelectorAll(\`.queue[data-queue="\${queue}"] .topic .name\`)].map((el) => el.textContent).join(",")).join("|")`;
 
+/**
+ * The order the board saved, in queueOrder's shape; a topic's id here is its name in lower case.
+ * Without "weekly": it has a schedule, so the 佇列 tab does not show it.
+ */
+function savedOrder() {
+  const { queues } = JSON.parse(fs.readFileSync(`${process.env.TB_MAIN}/data/topics.json`, "utf8"));
+  return ["high", "normal", "later"].map((queue) => queues[queue].filter((id) => id !== "weekly").join(",")).join("|");
+}
+
+/** Waits until the page shows `expected` and the board has saved it: the page draws a move before the board takes it. */
+async function waitForOrder(page, what, expected) {
+  await page.waitFor(`${what}: ${expected}`, `${queueOrder} === ${JSON.stringify(expected)}`);
+  for (let tries = 0; tries < 100 && savedOrder() !== expected.toLowerCase(); tries += 1)
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  if (savedOrder() !== expected.toLowerCase())
+    throw new Error(`${what}: the board must save ${expected}, got ${savedOrder()}`);
+}
+
 export default async function run(page) {
   await page.waitFor("the home page", has("等你決定"));
   // The queues are a tab of their own, three lanes side by side.
@@ -301,14 +319,15 @@ export default async function run(page) {
   await page.waitFor("the dispatch notice countdown", has("秒後會通知 first mate；拖回"));
   const order = await page.evaluate(`[...document.querySelectorAll('.queue[data-queue="high"] .topic .name')].map((el) => el.textContent).join(",")`);
   if (order !== "Parked,Login") throw new Error(`dropping above a card must insert before it, got ${order}`);
+  await waitForOrder(page, "the first drag", "Parked,Login|Billing,Idea|");
   // A drag that ends without a drop puts the card back.
   await page.evaluate(`(() => { const d = ${drag("Parked", "later", null)}; d.fire(d.card, "dragend", 0); return true; })()`);
   await page.waitFor("the cancelled drag to snap back", queueHas("high", "Parked"));
 
   // A topic card has no menu: every move the page offers is a drag. Each drop below lands
-  // where the old menu's "first" or "last" of a queue did, and is checked against what the
-  // board sent back: the drag's end redraws from the board's view, so only an accepted move
-  // shows the new order. The last move restores the order the rest of the walk expects.
+  // where the old menu's "first" or "last" of a queue did. The page shows a move before the
+  // board takes it, so each is also checked against the order the board saved before the next
+  // one starts. The last move restores the order the rest of the walk expects.
   if ((await page.evaluate(`document.querySelectorAll(".topic").length`)) === 0)
     throw new Error("the 佇列 tab must show topic cards");
   if ((await page.evaluate(`document.querySelectorAll(".topic select, .topic option").length`)) !== 0)
@@ -327,7 +346,7 @@ export default async function run(page) {
   ];
   for (const [name, queue, onto, half, expected, what] of moves) {
     await page.evaluate(`(() => { const d = ${drag(name, queue, onto, half)}; d.fire(d.onto, "drop", 0); d.fire(d.card, "dragend", 0); return true; })()`);
-    await page.waitFor(`a drag ${what}: ${expected}`, `${queueOrder} === ${JSON.stringify(expected)}`);
+    await waitForOrder(page, `a drag ${what}`, expected);
   }
 
   // Listed by creation time (myshape/spec/card-sort.markdown) only the display changes: a drop
@@ -340,9 +359,9 @@ export default async function run(page) {
   await page.evaluate(dropOn("Login", "normal", "Billing", "upper"));
   await page.waitFor("the drop into another queue", queueHas("normal", "Login"));
   await page.click('.pane[data-pane="wait"] .order button', "照優先順序");
-  await page.waitFor("the priority the two drops left", `${queueOrder} === "Parked|Billing,Idea,Login|"`);
+  await waitForOrder(page, "the priority the two drops left", "Parked|Billing,Idea,Login|");
   await page.evaluate(dropOn("Login", "high", "Parked", "lower"));
-  await page.waitFor("the walk's order back", `${queueOrder} === "Parked,Login|Billing,Idea|"`);
+  await waitForOrder(page, "the walk's order back", "Parked,Login|Billing,Idea|");
 
   // The topic page: rename, message firstmate, direct message.
   // Work that is queued but not dispatched yet: counted on the card, listed on the topic page.

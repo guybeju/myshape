@@ -93,6 +93,8 @@ export interface AgentView {
   detail: string;
   topic: string | null;
   unsorted_reason: string | null;
+  /** What the aggregator asks the captain to open as a topic, on work it left without one on purpose (C78). */
+  topic_ask?: string;
   updated_at: number | null;
   stale: boolean;
   /** True for a worker whose harness has not taken its first turn since it was spawned. */
@@ -108,6 +110,8 @@ export interface QueuedView {
   kind: string;
   title: string;
   topic: string | null;
+  /** What the aggregator asks the captain to open as a topic, on work it left without one on purpose (C78). */
+  topic_ask?: string;
   /** What keeps the item from being dispatched, or null when nothing does. */
   waiting: string | null;
   /** The home's own words for it: a question for the captain, held, and the ids it waits for. */
@@ -172,6 +176,8 @@ export interface HoldView {
   /** The ids a blocked decision waits for. */
   blockers: string[];
   topic: string | null;
+  /** What the aggregator asks the captain to open as a topic, on work it left without one on purpose (C78). */
+  topic_ask?: string;
   stale: boolean;
   /** When the hold was set, as the home reported it, or null; the page lists 等你決定 by it. */
   hold_set: string | null;
@@ -365,6 +371,22 @@ export function parseTags(text: string): Tag[] {
   return tags;
 }
 
+/**
+ * The proposed topic in a topic question's text: its last line that names
+ * one, after the time it starts with; null when no line does.
+ */
+export function parseTopicAsk(text: string): string | null {
+  let found: string | null = null;
+  for (const line of text.split("\n")) {
+    const trimmed = line.trim();
+    const space = trimmed.indexOf(" ");
+    if (space === -1) continue;
+    const name = trimmed.slice(space).trim();
+    if (name !== "") found = name;
+  }
+  return found;
+}
+
 /** The option buttons a hold asks for: what follows "選項：" at the end of its last line, split on " | ". */
 export function parseOptions(question: string): string[] {
   const lines = question.trimEnd().split("\n");
@@ -410,6 +432,8 @@ function deferredReason(hold: ReportHold): string | null {
       return "已放超過 14 天";
     case "dated":
       return datedReason(hold);
+    case "deferred":
+      return "沒有定日期";
     case "blocked":
       return `等 ${hold.unresolved_blocker_ids.join("、")} 完成`;
     case "unknown":
@@ -430,6 +454,7 @@ function waitingFor(item: ReportQueued): string | null {
 /** Looks up topics for tasks across every home's tag files. */
 class Placer {
   private readonly tags = new Map<string, Tag[]>();
+  private readonly asks = new Map<string, string>();
 
   constructor(
     private readonly topics: Frozen<TopicState>,
@@ -439,6 +464,10 @@ class Placer {
       if (home.report === null) continue;
       for (const [task, text] of Object.entries(home.report.topics)) {
         this.tags.set(`${home.id}\n${task}`, parseTags(text));
+      }
+      for (const [task, text] of Object.entries(home.report.topic_asks)) {
+        const ask = parseTopicAsk(text);
+        if (ask !== null) this.asks.set(`${home.id}\n${task}`, ask);
       }
     }
   }
@@ -463,6 +492,12 @@ class Placer {
   queued(home: string, item: ReportQueued): Placement {
     const tags = this.tagsOf(home, item.id);
     return this.classify(tags[tags.length - 1]?.topic ?? item.topic_hint ?? undefined);
+  }
+
+  /** The topic question of work with no tag: `{ topic_ask }`, or nothing. Any tag wins over it (contracts C78). */
+  askOf(home: string, task: string, placement: Placement): { topic_ask?: string } {
+    const ask = placement.reason === "no-tag" ? this.asks.get(`${home}\n${task}`) : undefined;
+    return ask === undefined ? {} : { topic_ask: ask };
   }
 
   /** The topic a task belongs to now. */
@@ -601,6 +636,7 @@ function agentMaker(
       detail: task.detail,
       topic: placement.topic,
       unsorted_reason: placement.reason,
+      ...placer.askOf(home.id, task.id, placement),
       updated_at: lastEvent === undefined ? null : lastEvent.ts,
       stale,
       unstarted: task.unstarted,
@@ -685,6 +721,7 @@ function holdsOf(home: HomeSnapshot, stale: boolean, placer: Placer, nowMs: numb
         unreadable: hold.unreadable === undefined ? null : hold.unreadable,
         blockers: [...hold.unresolved_blocker_ids],
         topic: placement.topic,
+        ...placer.askOf(home.id, hold.id, placement),
         stale,
         hold_set: hold.hold_set,
       },
@@ -1090,12 +1127,14 @@ function baseView(input: ViewInput): BoardView {
     ranked.push(...holdsOf(home, stale, placer, input.nowMs));
     if (home.report === null) return;
     for (const item of home.report.queued) {
+      const placement = placer.queued(home.id, item);
       view.queued.push({
         home: home.id,
         task: item.id,
         kind: item.kind,
         title: item.title,
-        topic: placer.queued(home.id, item).topic,
+        topic: placement.topic,
+        ...placer.askOf(home.id, item.id, placement),
         waiting: waitingFor(item),
         captain: item.captain,
         held: item.hold !== null,
