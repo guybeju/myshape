@@ -1622,6 +1622,17 @@ describe("closed decisions", () => {
     ]);
   });
 
+  it("keeps a decision put off from the page open, and lists its deferral once it closes", () => {
+    const putOff = [
+      rec("x", "hold.opened", T0 + 1),
+      rec("x", "hold.deferred", T0 + 2, { by: "captain", outcome: "先不要" }),
+    ];
+    expect(closed(putOff)).toEqual([]);
+    expect(closed([...putOff, rec("x", "hold.answered", T0 + 3, { outcome: "派" })])).toEqual([
+      ["x", "hi", "x hold.answered", "hold.answered hold.deferred hold.opened"],
+    ]);
+  });
+
   it("counts a decision with two closing records once, in either order", () => {
     const elsewhere = rec("x", "hold.closed", T0 + 3, { outcome: "elsewhere" });
     const real = rec("x", "hold.closed", T0 + 2, { outcome: "answered" });

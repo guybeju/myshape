@@ -10,6 +10,7 @@ import type {
   UpdateView,
 } from "#board/view.js";
 import type { RecentChange } from "#board/oversight.js";
+import type { OptionResult } from "#board/report.js";
 import { h, reuse } from "./dom.js";
 import type { Child } from "./dom.js";
 import { linked } from "./links.js";
@@ -126,29 +127,27 @@ export function writeRows(
     .map((write) => writeRow(page, actions, write));
 }
 
-const DAY_MS = 86_400_000;
+/** What the hold records for the option labelled `label`, or undefined when it records nothing for it. */
+function optionResult(hold: HoldView, label: string): OptionResult | undefined {
+  return hold.option_results?.find((outcome) => outcome.option === label)?.result;
+}
 
 /**
  * What sending the option labelled `label` will do to the item, naming the
- * option, when the hold records a result for it (HoldView option_results);
- * null otherwise. A "later" names the UTC day the call comes back, the day
- * the board sends (actions.ts daysLater).
+ * option. A "later" names `until`, the UTC day the board bound the step's code
+ * to and will send (api.ts returnDay), or says the day is not here yet.
  */
-function optionOutcomeText(hold: HoldView, label: string, nowMs: number): string | null {
-  const result = hold.option_results?.find((outcome) => outcome.option === label)?.result;
-  if (result === undefined) return null;
+function optionOutcomeText(label: string, result: OptionResult, until: string | null): string {
   const picked = `選「${label}」：`;
   if (result.kind === "close") return `${picked}送出後這一項就結束，標成完成。`;
   if (result.kind === "release")
     return `${picked}送出後解除等待，這一項回到排隊中，由 ${agentName()} 接著做。`;
-  const day = new Date(nowMs + result.days * DAY_MS).toISOString().slice(0, 10);
+  const day = until ?? "日期等看板回覆";
   return `${picked}送出後這一項不結束，先放著；${String(result.days)} 天後（${day}）這個決定再回到你面前。`;
 }
 
-/** What sending an answer will do to the item, in the words the card shows. */
-function answerOutcomeText(hold: HoldView, label: string, nowMs: number): string {
-  const picked = optionOutcomeText(hold, label, nowMs);
-  if (picked !== null) return picked;
+/** What sending any answer will do to the item, in the words the card shows. */
+function answerOutcomeText(hold: HoldView): string {
   const outcome =
     hold.on_answer === "close"
       ? "送出後這一項就結束，標成完成。"
@@ -164,6 +163,9 @@ function answerConfirm(page: Page, actions: Actions, key: string, hold: HoldView
   // The step shows before the board's code comes (two-step.ts ask); how long it holds comes with the code.
   const seconds = Math.max(0, Math.round((pending.expiresAt - Date.now()) / 1000));
   const holds = Number.isFinite(pending.expiresAt) ? `這次確認還有 ${seconds} 秒有效。` : "";
+  const label = String(pending.body["label"] ?? "");
+  const result = optionResult(hold, label);
+  const until = typeof pending.data["until"] === "string" ? pending.data["until"] : null;
   return h(
     "div",
     { class: "confirm" },
@@ -176,12 +178,20 @@ function answerConfirm(page: Page, actions: Actions, key: string, hold: HoldView
     h(
       "div",
       { class: "note outcome" },
-      answerOutcomeText(hold, String(pending.body["label"] ?? ""), Date.now()),
+      result === undefined ? answerOutcomeText(hold) : optionOutcomeText(label, result, until),
     ),
     h(
       "div",
       { class: "btns" },
-      h("button", { class: "danger", onclick: () => actions.confirm(key) }, "送出"),
+      h(
+        "button",
+        {
+          class: "danger",
+          disabled: result?.kind === "later" && until === null,
+          onclick: () => actions.confirm(key),
+        },
+        "送出",
+      ),
       h("button", { onclick: () => actions.cancel(key) }, "取消"),
     ),
   );

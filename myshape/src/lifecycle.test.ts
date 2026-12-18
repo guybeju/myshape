@@ -307,6 +307,59 @@ describe("the state of every card", () => {
     ]);
   });
 
+  it("keeps a decision with no date that a later put off in D11 until a read shows its day, then in D3", () => {
+    const put = {
+      kind: "answer",
+      home: "main",
+      task: "h",
+      topic: null,
+      state: "delivered",
+      question_sha256: "sha",
+      mode: "defer",
+      settledAt: NOW - 5000,
+    };
+    const stateAs = (extra: Partial<ReportHold>): string | undefined => {
+      const { evaluation } = look(
+        [home("main", { report: report({ holds: [hold("h", extra)] }) })],
+        emptyLifecycle(),
+        { context: { writes: [put], questions: new Map([["main\th", "sha"]]) } },
+      );
+      return stateOf(evaluation.cards, "hold\tmain\th");
+    };
+    expect(stateAs({ hold_bucket: "deferred" })).toBe("D11");
+    expect(stateAs({ hold_bucket: "dated", hold_until: "2026-12-30" })).toBe("D3");
+  });
+
+  it("goes by the latest answer of a decision that was put off before", () => {
+    const write = (mode: string, state: string) => ({
+      kind: "answer",
+      home: "main",
+      task: "h",
+      topic: null,
+      state,
+      question_sha256: "sha",
+      mode,
+      settledAt: NOW - 5000,
+    });
+    const after = (mode: string, state: string): string | undefined => {
+      const { evaluation } = look(
+        [home("main", { report: report({ holds: [hold("h")] }) })],
+        emptyLifecycle(),
+        {
+          context: {
+            writes: [write("defer", "delivered"), write(mode, state)],
+            questions: new Map([["main\th", "sha"]]),
+          },
+        },
+      );
+      return stateOf(evaluation.cards, "hold\tmain\th");
+    };
+    expect(after("release", "failed")).toBe("D7");
+    expect(after("release", "delivered")).toBe("D8");
+    expect(after("defer", "failed")).toBe("D7");
+    expect(after("defer", "retrying")).toBe("D6");
+  });
+
   it("puts a decision whose answer is being sent, failed, or delivered but still open in D6, D7, D8", () => {
     const write = (taskId: string, state: string, settledAt: number | null = NOW - 5000) => ({
       kind: "answer",

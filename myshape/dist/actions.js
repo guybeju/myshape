@@ -116,10 +116,6 @@ export function answerPlan(hold, label) {
         return { mode: "defer", days: result.days };
     return { mode: result.kind === "close" ? "done" : "release" };
 }
-/** The plan as one word, which the answer's confirmation code is bound to: done, release or defer:<days>. */
-export function answerPlanKey(plan) {
-    return plan.mode === "defer" ? `defer:${String(plan.days)}` : plan.mode;
-}
 /** The UTC day `days` days after `nowMs`, as YYYY-MM-DD. */
 export function daysLater(nowMs, days) {
     return new Date(nowMs + days * DAY_MS).toISOString().slice(0, 10);
@@ -140,6 +136,9 @@ export function answer(context, input, channel, nowMs = Date.now()) {
         return refuse(labelProblem);
     const topic = holdTopic(context, input.home, input.task, hold.origin);
     const plan = answerPlan(hold, input.label);
+    const effect = plan.mode === "defer"
+        ? { mode: "defer", until: input.until ?? daysLater(nowMs, plan.days) }
+        : { mode: plan.mode };
     return {
         ok: true,
         write: context.writes.submit({
@@ -154,8 +153,7 @@ export function answer(context, input, channel, nowMs = Date.now()) {
                 task: input.task,
                 answer: input.answer,
                 label: input.label,
-                mode: plan.mode,
-                ...(plan.days === undefined ? {} : { until: daysLater(nowMs, plan.days) }),
+                ...effect,
                 question_sha256: crypto.createHash("sha256").update(hold.question).digest("hex"),
                 topic: topicRef(context.topics, topic),
             },

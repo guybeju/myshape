@@ -50,12 +50,15 @@ export class TwoSteps {
     const pending = page.pending.get(key);
     if (pending === undefined) return;
     const shown = boundShown(page.view, pending);
+    // The day a "later" comes back goes back as the step showed it; the code is bound to it.
+    const { until } = pending.data;
+    const body = until === undefined ? pending.body : { ...pending.body, until };
     page.pending.delete(key);
     page.panel = null;
     // The step leaves the page at once, with 送出中… until the board answers.
     page.sending += 1;
     screen.draw();
-    void this.redeem(key, pending, shown);
+    void this.redeem(key, pending, body, shown);
   }
 
   cancel(key: string): void {
@@ -104,7 +107,7 @@ export class TwoSteps {
     asked.data = reply.data;
     const shows = SHOWS_REPLY.has(asked.path);
     if (shows && this.asking.get(key) === asked) page.pending.set(key, asked);
-    if (shows || noticeBefore !== null) screen.draw();
+    if (shows || noticeBefore !== null || asked.data["until"] !== undefined) screen.draw();
     return confirm;
   }
 
@@ -136,10 +139,15 @@ export class TwoSteps {
   }
 
   /**
-   * Sends the second step of `step`, confirmed at `key` while the page showed
-   * `shown`, once its code is here and the board still shows the same.
+   * Sends `body`, the second step of `step`, confirmed at `key` while the page
+   * showed `shown`, once its code is here and the board still shows the same.
    */
-  private async redeem(key: string, step: Pending, shown: string | null): Promise<void> {
+  private async redeem(
+    key: string,
+    step: Pending,
+    body: Pending["body"],
+    shown: string | null,
+  ): Promise<void> {
     const { page, screen } = this.context;
     let confirm: string | null;
     try {
@@ -152,7 +160,7 @@ export class TwoSteps {
       screen.draw();
       return;
     }
-    const data = await this.changes.post(step.path, { ...step.body, confirm });
+    const data = await this.changes.post(step.path, { ...body, confirm });
     if (data !== null && key.startsWith("answer:"))
       page.drafts.delete(key.replace("answer:", "answer-text:"));
     screen.draw();

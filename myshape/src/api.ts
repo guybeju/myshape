@@ -120,12 +120,18 @@ const move: Route = (host, body) => {
 
 /**
  * Runs `act` only on the second of two requests. The first request, without a
- * code, gets one bound to `binding`; the second must return it for the same
- * binding.
+ * code, gets one bound to `binding`, with what the step `shows` of it; the
+ * second must return it for the same binding.
  */
-function twoStep(host: ApiHost, body: Body, binding: string, act: () => ApiReply): ApiReply {
+function twoStep(
+  host: ApiHost,
+  body: Body,
+  binding: string,
+  act: () => ApiReply,
+  shows: Record<string, unknown> = {},
+): ApiReply {
   const code = body["confirm"];
-  if (code === undefined) return ok({ ...host.confirm.issue(binding) });
+  if (code === undefined) return ok({ ...shows, ...host.confirm.issue(binding) });
   if (typeof code !== "string" || !host.confirm.redeem(code, binding)) {
     return fail(409, "confirm", "確認已失效或對象變了，請重新操作一次。");
   }
@@ -141,10 +147,19 @@ const merge: Route = (host, body) => {
 };
 
 /**
+ * The day a deferral comes back. The board works it out once, when it issues
+ * the code; the second step names the day the page showed, which the code is
+ * bound to, so the day shown is the day sent whatever the time is then.
+ */
+function returnDay(days: number, body: Body): string {
+  return body["confirm"] === undefined ? actions.daysLater(Date.now(), days) : field(body, "until");
+}
+
+/**
  * Answering closes, releases or defers the hold, as the hold recorded for the
  * option picked, and cannot be taken back, so it always takes two steps. The
- * code is bound to the question and that outcome, so a hold rewritten between
- * the steps is refused.
+ * code is bound to the question and that outcome, with the day a deferral
+ * comes back, so a hold rewritten between the steps is refused.
  */
 const answer: Route = (host, body) => {
   const context = host.actionContext();
@@ -155,10 +170,17 @@ const answer: Route = (host, body) => {
   if (hold === undefined)
     return fail(409, "refused", "這個待決事項已經不在了（可能已經有人答了）。");
   const label = field(body, "label");
-  const plan = actions.answerPlanKey(actions.answerPlan(hold, label));
-  const binding = bindingOf("answer", home, task, hold.question, text, plan);
-  return twoStep(host, body, binding, () =>
-    fromAction(actions.answer(context, { home, task, answer: text, label }, "browser")),
+  const plan = actions.answerPlan(hold, label);
+  const day = plan.mode === "defer" ? { until: returnDay(plan.days, body) } : {};
+  const does = plan.mode === "defer" ? `defer:${String(plan.days)}:${day.until}` : plan.mode;
+  const binding = bindingOf("answer", home, task, hold.question, text, does);
+  const input = { home, task, answer: text, label, ...day };
+  return twoStep(
+    host,
+    body,
+    binding,
+    () => fromAction(actions.answer(context, input, "browser")),
+    day,
   );
 };
 

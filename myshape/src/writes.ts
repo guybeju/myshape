@@ -75,26 +75,26 @@ export interface OccurrenceRef {
   expires_at?: string;
 }
 
-/** What an answer asks the aggregator to do with the decision's item. */
-export type AnswerMode = "done" | "release" | "defer";
+/**
+ * What an answer asks the aggregator to do with the decision's item: done
+ * closes it, release lets it go on, defer puts the call off until a day
+ * (YYYY-MM-DD, UTC).
+ */
+export type AnswerEffect = { mode: "done" | "release" } | { mode: "defer"; until: string };
 
 /** What a write asks the aggregator to do: the action record without its envelope (v, id, attempt). */
 export type Action =
   | { kind: "message"; topic: TopicRef; text: string }
   | { kind: "direct"; home: string; task: string; text: string }
-  | {
+  | ({
       kind: "answer";
       home: string;
       task: string;
       answer: string;
       label: string;
-      /** done closes the item, release lets it go on, defer puts the call off until `until`. */
-      mode: AnswerMode;
-      /** The day a deferred call comes back (YYYY-MM-DD, UTC); only with mode defer. */
-      until?: string;
       question_sha256: string;
       topic: TopicRef | null;
-    }
+    } & AnswerEffect)
   | { kind: "tag"; home: string; task: string; topic: string; last_tag_line: string }
   | {
       kind: "notice";
@@ -107,6 +107,8 @@ export type Action =
       words?: string;
       occurrence?: OccurrenceRef;
     };
+
+type AnswerAction = Extract<Action, { kind: "answer" }>;
 
 export interface WriteRecord {
   id: string;
@@ -201,26 +203,34 @@ export const ON_HANDLED_ELSEWHERE = {
   notice: null,
 } as const satisfies Record<Action["kind"], RecordKind | null>;
 
+/** The kind of record a write that ended in `state` leaves, or null when it leaves none. */
+function recordKind(action: Action, state: WriteState): RecordKind | null {
+  if (state !== "delivered" && state !== "handled_elsewhere") return null;
+  // A deferral leaves its decision open, and one handled elsewhere may have too.
+  if (action.kind === "answer" && action.mode === "defer") return "hold.deferred";
+  return (state === "delivered" ? ON_DELIVERED : ON_HANDLED_ELSEWHERE)[action.kind];
+}
+
+/** What the record of an answer to the decision `who` says. */
+function answerText(record: WriteRecord, action: AnswerAction, who: string): string {
+  if (record.state === "delivered")
+    return `在看板回答 ${who}：${record.text}${action.mode === "defer" ? `（延到 ${action.until}）` : ""}`;
+  return action.mode === "defer"
+    ? `待決事項 ${who} 已在別處處理過，看板上的回答「${record.text}」沒有生效`
+    : `待決事項 ${who} 已在別處結束，看板上的回答「${record.text}」沒有送出`;
+}
+
 /** The record of how a write ended, or null when it leaves none. */
 export function deliveryRecord(record: WriteRecord): Draft | null {
-  const kinds = record.state === "delivered" ? ON_DELIVERED : ON_HANDLED_ELSEWHERE;
-  const kind =
-    record.state === "delivered" || record.state === "handled_elsewhere"
-      ? kinds[record.action.kind]
-      : null;
+  const { action, state } = record;
+  const kind = recordKind(action, state);
   if (kind === null) return null;
   const where = { topic: record.topic, home: record.home, task: record.task };
   const who = `${record.home}/${record.task ?? ""}`;
-  if (record.action.kind !== "answer") return { kind, ...where, text: `${who} ${record.text}` };
-  const outcome = record.action.label === "" ? record.action.answer : record.action.label;
-  if (kind === "hold.answered")
-    return { kind, ...where, outcome, text: `在看板回答 ${who}：${record.text}` };
-  return {
-    kind,
-    ...where,
-    outcome: "elsewhere",
-    text: `待決事項 ${who} 已在別處結束，看板上的回答「${record.text}」沒有送出`,
-  };
+  if (action.kind !== "answer") return { kind, ...where, text: `${who} ${record.text}` };
+  const said = action.label === "" ? action.answer : action.label;
+  const outcome = state === "delivered" ? said : "elsewhere";
+  return { kind, ...where, outcome, text: answerText(record, action, who) };
 }
 
 const AUDIT_MODE = 0o600;

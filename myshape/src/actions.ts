@@ -9,7 +9,7 @@ import { resolveTopicId } from "./topics.js";
 import type { TopicState } from "./topics.js";
 import { answerOutcome, optionOutcomes, optionResultFor, placeTask } from "./view.js";
 import type { HomeSnapshot } from "./view.js";
-import type { AnswerMode, TopicRef, WriteEngine, WriteRecord } from "./writes.js";
+import type { AnswerEffect, TopicRef, WriteEngine, WriteRecord } from "./writes.js";
 
 export interface ActionContext {
   topics: Frozen<TopicState>;
@@ -98,6 +98,8 @@ export interface AnswerInput {
   task: string;
   answer: string;
   label: string;
+  /** The day a deferral comes back, when a confirmation already bound one (api.ts answer). */
+  until?: string;
 }
 
 function oneLineProblem(what: string, text: string): string | null {
@@ -155,11 +157,7 @@ function holdTopic(
 }
 
 /** What an answer does to its decision's item: its mode, and for a deferral how many days. */
-export interface AnswerPlan {
-  mode: AnswerMode;
-  /** Days the call is put off; only with mode defer. */
-  days?: number;
-}
+export type AnswerPlan = { mode: "done" | "release" } | { mode: "defer"; days: number };
 
 const DAY_MS = 86_400_000;
 
@@ -174,11 +172,6 @@ export function answerPlan(hold: ReportHold, label: string): AnswerPlan {
     return { mode: answerOutcome(hold).on_answer === "close" ? "done" : "release" };
   if (result.kind === "later") return { mode: "defer", days: result.days };
   return { mode: result.kind === "close" ? "done" : "release" };
-}
-
-/** The plan as one word, which the answer's confirmation code is bound to: done, release or defer:<days>. */
-export function answerPlanKey(plan: AnswerPlan): string {
-  return plan.mode === "defer" ? `defer:${String(plan.days)}` : plan.mode;
 }
 
 /** The UTC day `days` days after `nowMs`, as YYYY-MM-DD. */
@@ -204,6 +197,10 @@ export function answer(
   if (labelProblem !== null) return refuse(labelProblem);
   const topic = holdTopic(context, input.home, input.task, hold.origin);
   const plan = answerPlan(hold, input.label);
+  const effect: AnswerEffect =
+    plan.mode === "defer"
+      ? { mode: "defer", until: input.until ?? daysLater(nowMs, plan.days) }
+      : { mode: plan.mode };
   return {
     ok: true,
     write: context.writes.submit({
@@ -218,8 +215,7 @@ export function answer(
         task: input.task,
         answer: input.answer,
         label: input.label,
-        mode: plan.mode,
-        ...(plan.days === undefined ? {} : { until: daysLater(nowMs, plan.days) }),
+        ...effect,
         question_sha256: crypto.createHash("sha256").update(hold.question).digest("hex"),
         topic: topicRef(context.topics, topic),
       },

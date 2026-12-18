@@ -663,6 +663,31 @@ describe("the record a finished write leaves", () => {
     for (const state of ["failed", "undelivered", "sending"] as const)
       expect(deliveryRecord({ ...delivered, state })).toBeNull();
   });
+
+  it("says a deferral put its decision off, which closes nothing, also when it was handled elsewhere", async () => {
+    const h = harness();
+    h.next(DELIVERED, outcome("handled_elsewhere"));
+    const put = { home: "main", task: "call-dispatch", answer: "先不要", label: "先不要" };
+    const now = Date.parse("2026-12-16T10:00:00Z");
+    const deferral = (): WriteRecord => sent(actions.answer(h.context, put, "browser", now));
+    const delivered = deferral();
+    await settled(delivered, "delivered");
+    expect(deliveryRecord(delivered)).toEqual({
+      kind: "hold.deferred",
+      topic: delivered.topic,
+      home: "main",
+      task: "call-dispatch",
+      outcome: "先不要",
+      text: "在看板回答 main/call-dispatch：先不要（延到 2026-12-30）",
+    });
+    const elsewhere = deferral();
+    await settled(elsewhere, "handled_elsewhere");
+    expect(deliveryRecord(elsewhere)).toMatchObject({
+      kind: "hold.deferred",
+      outcome: "elsewhere",
+      text: "待決事項 main/call-dispatch 已在別處處理過，看板上的回答「先不要」沒有生效",
+    });
+  });
 });
 
 describe("resend and ignore", () => {

@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ROUTES, createApi, stateView } from "./api.js";
 import type { ApiHost } from "./api.js";
 import { PC_ONLY_ROUTES } from "./http.js";
-import { bindingOf } from "./confirm.js";
+import { ConfirmStore, bindingOf } from "./confirm.js";
+import { emptyState } from "./topics.js";
 
 /** A host whose every route can run to its end, recording the board operations it reaches. */
 function recordingHost(ops: string[], snoozes: Record<string, unknown>[] = []): ApiHost {
@@ -127,39 +128,108 @@ describe("the route that puts a card off", () => {
 });
 
 describe("the route that answers a decision", () => {
-  it("binds its code to the result of the option picked, so a different option needs a new code", async () => {
-    const issued: string[] = [];
-    const hold = {
-      id: "call-1",
-      question: "派這個工作嗎？\n選項：派 | 先不要",
-      on_answer: "release",
-      option_results: [
-        { option: "派", result: { kind: "release" } },
-        { option: "先不要", result: { kind: "later", days: 14 } },
-      ],
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const HOLD = {
+    id: "call-1",
+    question: "派這個工作嗎？\n選項：派 | 先不要",
+    origin: "",
+    on_answer: "release",
+    option_results: [
+      { option: "派", result: { kind: "release" } },
+      { option: "先不要", result: { kind: "later", days: 14 } },
+    ],
+  };
+
+  /** The route on a board whose home shows `hold`, the bindings it issued codes for and the actions it sent. */
+  function answering(hold: { current: unknown } = { current: HOLD }) {
+    const bindings: string[] = [];
+    const actions: Record<string, unknown>[] = [];
+    const store = new ConfirmStore();
+    const issue = store.issue.bind(store);
+    store.issue = (binding) => {
+      bindings.push(binding);
+      return issue(binding);
     };
-    const host: ApiHost = {
-      ...recordingHost([]),
-      actionContext: () => ({ homes: [{ id: "main", report: { holds: [hold] } }] }) as never,
-      confirm: {
-        issue: (binding: string) => {
-          issued.push(binding);
-          return { confirm: "c-1", expires_at: 0 };
+    const context = () => ({
+      homes: [{ id: "main", report: { holds: [hold.current], topics: {}, topic_asks: {} } }],
+      topics: emptyState(),
+      writes: {
+        submit: (write: { action: Record<string, unknown> }) => {
+          actions.push(write.action);
+          return { id: "w-1" };
         },
-        redeem: () => false,
-      } as never,
-    };
-    const ask = (label: string) =>
-      createApi(host)("POST", "holds/answer", new URLSearchParams(), {
+      },
+    });
+    const api = createApi({
+      ...recordingHost([]),
+      actionContext: () => context() as never,
+      confirm: store,
+    });
+    const post = (label: string, extra: Record<string, unknown> = {}) =>
+      api("POST", "holds/answer", new URLSearchParams(), {
         home: "main",
         task: "call-1",
         answer: label,
         label,
+        ...extra,
       });
-    await ask("派");
-    await ask("先不要");
+    return { bindings, actions, post };
+  }
+
+  /** The second step's fields, from the first step's reply. */
+  const confirming = (reply: { body: unknown }): Record<string, unknown> => {
+    const { confirm, until } = reply.body as Record<string, unknown>;
+    return until === undefined ? { confirm } : { confirm, until };
+  };
+
+  it("binds its code to the result of the option picked and the day it names", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-16T10:00:00Z"));
+    const { bindings, post } = answering();
+    expect((await post("派")).body).not.toHaveProperty("until");
+    expect((await post("先不要")).body).toMatchObject({ until: "2026-12-30" });
     const bound = (answer: string, plan: string): string =>
-      bindingOf("answer", "main", "call-1", hold.question, answer, plan);
-    expect(issued).toEqual([bound("派", "release"), bound("先不要", "defer:14")]);
+      bindingOf("answer", "main", "call-1", HOLD.question, answer, plan);
+    expect(bindings).toEqual([bound("派", "release"), bound("先不要", "defer:14:2026-12-30")]);
+  });
+
+  it("sends the day the first step named, also when midnight UTC passes before the second", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-16T23:59:30Z"));
+    const { actions, post } = answering();
+    const first = await post("先不要");
+    vi.setSystemTime(new Date("2026-12-17T00:00:30Z"));
+    expect((await post("先不要", confirming(first))).status).toBe(200);
+    expect(actions).toMatchObject([{ mode: "defer", until: "2026-12-30" }]);
+  });
+
+  it("sends nothing for another day than the code's, or none", async () => {
+    const { actions, post } = answering();
+    for (const until of [{ until: "2099-01-01" }, { until: 14 }, {}]) {
+      const { confirm } = confirming(await post("先不要"));
+      expect((await post("先不要", { confirm, ...until })).status).toBe(409);
+    }
+    expect(actions).toEqual([]);
+  });
+
+  it("sends nothing when the option's days changed between the steps", async () => {
+    const hold: { current: unknown } = { current: HOLD };
+    const { actions, post } = answering(hold);
+    const first = await post("先不要");
+    const later = { option: "先不要", result: { kind: "later", days: 15 } };
+    hold.current = { ...HOLD, option_results: [HOLD.option_results[0], later] };
+    expect((await post("先不要", confirming(first))).status).toBe(409);
+    expect(actions).toEqual([]);
+  });
+
+  it("gives an answer that is no deferral no day, whatever the request says", async () => {
+    const { actions, post } = answering();
+    const first = await post("派");
+    await post("派", { ...confirming(first), until: "2026-12-30" });
+    expect(actions).toMatchObject([{ mode: "release" }]);
+    expect(actions[0]).not.toHaveProperty("until");
   });
 });
