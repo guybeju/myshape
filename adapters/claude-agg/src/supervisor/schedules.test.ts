@@ -11,7 +11,15 @@ import { join } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
-import { Gate, init, plan, removeScratch, result, workerOutput } from "./harness.test-helper.js";
+import {
+  Gate,
+  init,
+  jam,
+  plan,
+  removeScratch,
+  result,
+  workerOutput,
+} from "./harness.test-helper.js";
 import { NOTE } from "./occurrences.js";
 import { SCHEDULE_LOG } from "./schedule-step.js";
 import { WAIT } from "./scheduler.js";
@@ -51,6 +59,18 @@ function scheduled(rt = "none", normal: string[] = []): World {
   const world = new World({ normal, later: ["weekly"] });
   world.writeSchedules({ weekly: { topic: "weekly", rt } }, { [KEY]: { at: AT } });
   return world;
+}
+
+function plannerCalls(world: World) {
+  return world.query.calls.filter((call) => call.options.cwd === world.plannerDir);
+}
+
+/** One pass, then every session it led to, then one pass more. */
+async function passes(supervisor: Supervisor): Promise<void> {
+  await pass(supervisor);
+  await supervisor.idle();
+  await pass(supervisor);
+  await supervisor.idle();
 }
 
 function takes(world: World): string[][] {
@@ -555,6 +575,38 @@ describe("when something goes wrong", () => {
     await supervisor.idle();
     expect(world.tasks()["x-at-20261127T0215Z-1"]?.state).toBe("done");
     expect(world.logs.some((line) => line.includes("taken off the queue"))).toBe(false);
+    supervisor.close();
+  });
+});
+
+describe("a planner that fails outside its session", () => {
+  /** How many times the double fails: a supervisor that plans again at once stops there. */
+  const CAP = 4;
+
+  function planNothing(world: World): void {
+    world.query.planner.push({ messages: [init("p", "default"), result(plan([]))] });
+  }
+
+  it("gives an occurrence one session when its temporary folder cannot be removed", async () => {
+    const world = scheduled();
+    world.nowMs = Date.parse(AT);
+    for (let i = 0; i <= CAP; i += 1) planNothing(world);
+    const supervisor = await world.startWith(CAP, ({ env }) => jam(env["TMPDIR"] ?? ""));
+    await passes(supervisor);
+    expect(plannerCalls(world)).toHaveLength(1);
+    const folder = plannerCalls(world)[0]?.options.env["TMPDIR"] ?? "";
+    expect(existsSync(folder)).toBe(true);
+    expect(world.logs).toContain(
+      `could not remove the session folder ${folder} (EACCES); it stays`,
+    );
+    expect(world.commands.scheduleCalls().at(-1)).toEqual([
+      "schedule",
+      "close",
+      KEY,
+      "done",
+      "--note",
+      NOTE.nothing,
+    ]);
     supervisor.close();
   });
 });

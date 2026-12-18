@@ -21,6 +21,7 @@ import {
   ScriptedQuery,
   type Topics,
 } from "./harness.test-helper.js";
+import type { QueryFn, QueryOptions } from "./sdk.js";
 import type { Settings } from "./settings.js";
 import type { PlannedTask } from "./state-store.js";
 import { PLANNER_DIR, Supervisor, type Deps } from "./supervisor.js";
@@ -102,6 +103,22 @@ export class World {
 
   start(): Promise<Supervisor> {
     return Supervisor.start(this.settings(), this.deps());
+  }
+
+  /**
+   * Starts a supervisor that calls `before` with the options of each of its
+   * first `times` sessions, as the session starts; what `before` throws, the
+   * start of that session throws. The cap ends a supervisor that starts
+   * sessions again and again.
+   */
+  startWith(times: number, before: (options: QueryOptions) => void): Promise<Supervisor> {
+    let left = times;
+    const query: QueryFn = (params) => {
+      left -= 1;
+      if (left >= 0) before(params.options);
+      return this.query.query(params);
+    };
+    return Supervisor.start(this.settings(), { ...this.deps(), query });
   }
 
   /** Writes queued.json as a supervisor that planned these tasks would have. */

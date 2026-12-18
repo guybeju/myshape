@@ -16,7 +16,7 @@
 // write the board.
 
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 
 import type { HoldEntry, TaskEntry } from "#agg/state-files.js";
@@ -91,6 +91,7 @@ import { ScheduleStep, type MakeUp } from "./schedule-step.js";
 import { WAIT, schedule, type Candidate, type Slot, type TopicStatus } from "./scheduler.js";
 import { checkPlugin, checkPluginPlace } from "./plugin.js";
 import type { QueryFn } from "./sdk.js";
+import { removeSessionDir } from "./session-dir.js";
 import { followSession, PromptStream, type SessionReport } from "./session.js";
 import {
   FORGE_TOOLS,
@@ -1138,6 +1139,11 @@ export class Supervisor {
     };
   }
 
+  /** Removes a folder of a session that has ended; one that stays is logged. */
+  private removeDir(dir: string): void {
+    removeSessionDir(dir, (line) => this.log(line));
+  }
+
   /** The topic's tasks and queued tasks, as the planner sees them. */
   private topicTasks(
     topic: string,
@@ -1180,7 +1186,7 @@ export class Supervisor {
       apiKeySource: this.apiKeySource(),
       onStart: () => {},
     });
-    rmSync(tmpdir, { recursive: true, force: true });
+    this.removeDir(tmpdir);
     this.aborts.delete(abort);
     if (this.stopping) {
       for (const item of messages) this.offered.delete(item.file);
@@ -1504,8 +1510,8 @@ export class Supervisor {
         this.setState(id, "working", DETAIL.started(init.model ?? "沒寫", why));
       },
     });
-    rmSync(tmpdir, { recursive: true, force: true });
-    rmSync(identityDir, { recursive: true, force: true });
+    this.removeDir(tmpdir);
+    this.removeDir(identityDir);
     this.aborts.delete(abort);
     this.streams.delete(id);
     this.releasePushed(id);
@@ -1769,7 +1775,7 @@ function readIfThere(path: string): string | undefined {
 /**
  * A new temporary directory for one session alone (mode 0700, a fresh name
  * under `root`, SESSION_TMP_ROOT in production, with its links resolved), removed when the session
- * ends. Its sandboxed commands may read and write there and nowhere else
+ * ends (removeSessionDir). Its sandboxed commands may read and write there and nowhere else
  * temporary.
  */
 export function sessionTmpdir(root: string): string {
