@@ -3,7 +3,15 @@ import { join } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
-import { BoardFileError, HASHTAG_DEFAULTS, noteOf, readBoard, readTodos } from "./board-files.js";
+import {
+  BoardFileError,
+  HASHTAG_DEFAULTS,
+  hasSummary,
+  noteOf,
+  readBoard,
+  readTodos,
+  summariesInEffect,
+} from "./board-files.js";
 import { boardPath, removeHomes, writeHome } from "./fixtures.test-helper.js";
 import type { HomeFiles } from "./fixtures.test-helper.js";
 
@@ -298,5 +306,56 @@ describe("what the intervention reads", () => {
       "mine false",
       "seen false",
     ]);
+  });
+});
+
+describe("the summaries of a task", () => {
+  const shown = { home: "main", task: "t-1" };
+  const retract = (kind: string) => ({ ...shown, kind: "retract", target: { kind, ts: 0 } });
+
+  function homeWith(...lines: unknown[]): string {
+    const home = writeHome({});
+    const dir = join(home, "data", "myshape");
+    mkdirSync(dir, { recursive: true });
+    const text = lines.map((line) => (typeof line === "string" ? line : JSON.stringify(line)));
+    writeFileSync(join(dir, "summaries.jsonl"), `${text.join("\n")}\n`);
+    return home;
+  }
+
+  it("are those no later retraction took off, the latest of its kind each time", () => {
+    const home = homeWith(
+      retract("failed"),
+      { ...shown, kind: "failed" },
+      { ...shown, kind: "report" },
+      { ...shown, kind: "ready" },
+      { ...shown, kind: "failed" },
+      { ...shown, kind: "landed" },
+      retract("failed"),
+      retract("ready"),
+    );
+    expect(summariesInEffect(home, "t-1")).toEqual(["failed", "report", "landed"]);
+    expect(hasSummary(home, "t-1", "ready")).toBe(true);
+  });
+
+  it("skip what is no summary of this task in this home", () => {
+    const home = homeWith(
+      "{",
+      "null",
+      { ...shown, home: "other", kind: "failed" },
+      { ...shown, task: "t-2", kind: "failed" },
+      { ...shown, kind: "note" },
+      { ...shown, kind: "report" },
+      { ...shown, kind: "note", target: { kind: "report" } },
+      { ...shown, kind: "retract" },
+    );
+    expect(summariesInEffect(home, "t-1")).toEqual(["report"]);
+    expect(hasSummary(home, "t-1", "failed")).toBe(false);
+  });
+
+  it("are none without the file, and an error when it cannot be read", () => {
+    expect(summariesInEffect(writeHome({}), "t-1")).toEqual([]);
+    const home = writeHome({});
+    mkdirSync(join(home, "data", "myshape", "summaries.jsonl"), { recursive: true });
+    expect(() => summariesInEffect(home, "t-1")).toThrow("EISDIR");
   });
 });

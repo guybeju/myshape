@@ -342,31 +342,52 @@ export function readSchedulesFile(path: string): SchedulesFile {
 }
 
 /**
- * Whether data/myshape/summaries.jsonl in the board home `home` holds a
- * summary of this kind for this task of the root home (contract section 3.4).
- * A missing file holds none; a line that is not JSON is skipped.
+ * The records of data/myshape/summaries.jsonl in the board home `home` about
+ * this task of the root home, oldest first (contract section 3.4). A missing
+ * file holds none; a line that is not JSON is skipped.
  */
-export function hasSummary(home: string, task: string, kind: string): boolean {
+function summaryRecords(home: string, task: string): Json[] {
   let raw: string;
   try {
     raw = readFileSync(join(home, "data", "myshape", "summaries.jsonl"), "utf8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw error;
   }
-  return raw.split("\n").some((line) => {
+  return raw.split("\n").flatMap((line) => {
     try {
       const entry = JSON.parse(line) as unknown;
-      return (
-        isRecord(entry) &&
-        entry["home"] === "main" &&
-        entry["task"] === task &&
-        entry["kind"] === kind
-      );
+      return isRecord(entry) && entry["home"] === "main" && entry["task"] === task ? [entry] : [];
     } catch {
-      return false;
+      return [];
     }
   });
+}
+
+/** Whether the board was ever given a summary of this kind for this task of the root home. */
+export function hasSummary(home: string, task: string, kind: string): boolean {
+  return summaryRecords(home, task).some((entry) => entry["kind"] === kind);
+}
+
+const SUMMARY_KINDS = ["ready", "report", "failed", "landed"] as const;
+type ShownKind = (typeof SUMMARY_KINDS)[number];
+
+/**
+ * The kind of each summary of this task the board shows now: every stored one
+ * that no later `retract` line took off it. A retraction takes the latest of
+ * its kind.
+ */
+export function summariesInEffect(home: string, task: string): ShownKind[] {
+  const shown: ShownKind[] = [];
+  for (const { kind: word, target } of summaryRecords(home, task)) {
+    const kind = SUMMARY_KINDS.find((each) => each === word);
+    if (kind !== undefined) shown.push(kind);
+    else if (word === "retract" && isRecord(target)) {
+      const at = shown.findLastIndex((each) => each === target["kind"]);
+      if (at !== -1) shown.splice(at, 1);
+    }
+  }
+  return shown;
 }
 
 /** The four files of the board home `home`, as the dispatch order reads them. */

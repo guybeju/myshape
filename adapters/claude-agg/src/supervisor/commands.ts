@@ -1,5 +1,5 @@
 // The commands the supervisor runs, each through one injected runner: the
-// board's command (bin/myshape.sh: summary, todo, close-propose, hashtag,
+// board's command (bin/myshape.sh: summary, retract, todo, close-propose, hashtag,
 // schedule take and close, status, open), git (worktrees) and
 // gh (a pull request's state). Each command gets an environment built here
 // from a few names; none of them ever gets the subscription token.
@@ -173,6 +173,19 @@ export class BoardCommand {
     let result = await this.call(args, clip(text));
     if (result.status === 3) result = await this.call(args, clip(text));
     return result.status === 0 ? undefined : failure("summary", result);
+  }
+
+  /**
+   * Takes the task's latest summary of `kind` off the board (`myshape.sh
+   * retract <task> <kind> -`), with `reason` on stdin. It runs once, exit 3 or
+   * not: a repeat would take the summary before it.
+   *
+   * Returns:
+   *   undefined when it is off, else the board's one-line reason.
+   */
+  async retract(task: string, kind: SummaryKind, reason: string): Promise<string | undefined> {
+    const result = await this.call(["retract", task, kind, "-"], clip(reason));
+    return result.status === 0 ? undefined : failure("retract", result);
   }
 
   /**
