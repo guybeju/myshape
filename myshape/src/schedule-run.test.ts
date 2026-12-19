@@ -524,4 +524,18 @@ describe("how it ends", () => {
     const again = at(opens + MINUTE, after(result));
     expect(again.notices.find((notice) => notice.fixed?.id === ended?.fixed?.id)).toEqual(ended);
   });
+
+  it("the end notice of a regular one still counts from its own time, however late it ended", () => {
+    const from = store({ checked_through: iso(T - HOUR) });
+    delete from.recent["sync"];
+    from.settings.max_open_min = 24 * 60;
+    const key = "sync:20261130T0200Z";
+    const taken = storeOf(takeOccurrence(after(at(T, from)), env(T, "aggregator"), key));
+    const result = at(T + 24 * HOUR, taken);
+    const ended = result.notices.find((notice) => notice.action.event === "schedule.timed_out");
+    expect(ended?.action.occurrence).toMatchObject({
+      key,
+      expires_at: iso(T + 24 * HOUR - 15 * MINUTE),
+    });
+  });
 });
