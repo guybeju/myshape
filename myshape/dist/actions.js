@@ -120,6 +120,13 @@ export function answerPlan(hold, label) {
 export function daysLater(nowMs, days) {
     return new Date(nowMs + days * DAY_MS).toISOString().slice(0, 10);
 }
+/** What `plan` asks of the aggregator: a deferral until the day given, else its days after `nowMs`. */
+function effectOf(plan, given, nowMs) {
+    if (plan.mode !== "defer")
+        return { mode: plan.mode };
+    const until = given === undefined ? daysLater(nowMs, plan.days) : given;
+    return { mode: "defer", until };
+}
 /** An answer to a waiting decision, closing, releasing or deferring it as the decision recorded (answerPlan). */
 export function answer(context, input, channel, nowMs = Date.now()) {
     const target = agentTarget(context, input.home, input.task);
@@ -135,13 +142,6 @@ export function answer(context, input, channel, nowMs = Date.now()) {
     if (labelProblem !== null)
         return refuse(labelProblem);
     const topic = holdTopic(context, input.home, input.task, hold.origin);
-    const plan = answerPlan(hold, input.label);
-    const effect = plan.mode === "defer"
-        ? {
-            mode: "defer",
-            until: input.until === undefined ? daysLater(nowMs, plan.days) : input.until,
-        }
-        : { mode: plan.mode };
     return {
         ok: true,
         write: context.writes.submit({
@@ -156,7 +156,7 @@ export function answer(context, input, channel, nowMs = Date.now()) {
                 task: input.task,
                 answer: input.answer,
                 label: input.label,
-                ...effect,
+                ...effectOf(answerPlan(hold, input.label), input.until, nowMs),
                 question_sha256: crypto.createHash("sha256").update(hold.question).digest("hex"),
                 topic: topicRef(context.topics, topic),
             },
