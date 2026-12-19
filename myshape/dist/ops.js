@@ -1029,6 +1029,26 @@ function applyLifecycleOp(target, board, actor, result) {
         return applied;
     return { ...applied, messages: [result.message] };
 }
+/**
+ * The notice a saved schedule change hands over at once: the due notice of an
+ * occurrence run on request, or word of the captain's close, which is news to
+ * the aggregator only when it was told of the occurrence. Null for any other.
+ */
+function changeNotice(board, request, result) {
+    const { closed, notice } = result;
+    if (notice !== undefined)
+        return notice;
+    if (!request.fromPage || closed === undefined)
+        return null;
+    if (Object.keys({ ...closed.occurrence.notices }).length === 0)
+        return null;
+    return closedNotice(board.schedules, board.topics, {
+        series: closed.occurrence.series,
+        key: closed.key,
+        atMs: Date.parse(closed.occurrence.at),
+        outcome: closed.outcome,
+    });
+}
 function applyScheduleOp(target, board, request, actor, result) {
     if (!result.ok)
         return answer(board, { ok: false, code: result.code, line: result.line });
@@ -1038,20 +1058,10 @@ function applyScheduleOp(target, board, request, actor, result) {
     }
     const change = { file: "schedules", next: result.store, records: result.records };
     const applied = commit(target, board, change, actor, result.line);
-    const closed = result.closed;
-    // Only the captain's close is news to the aggregator, and only once it was told of the occurrence.
-    if (applied.committed === null || !request.fromPage || closed === undefined)
-        return applied;
-    if (Object.keys(closed.occurrence.notices ?? {}).length === 0)
-        return applied;
-    const atMs = Date.parse(closed.occurrence.at);
-    const notice = closedNotice(board.schedules, board.topics, {
-        series: closed.occurrence.series,
-        key: closed.key,
-        atMs,
-        outcome: closed.outcome,
-    });
-    return { ...applied, scheduleNotices: [notice] };
+    const notice = changeNotice(board, request, result);
+    return applied.committed === null || notice === null
+        ? applied
+        : { ...applied, scheduleNotices: [notice] };
 }
 /**
  * Runs one operation and saves what it changed. The page's requests are the

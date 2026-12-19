@@ -423,6 +423,7 @@ const TOPIC_COMMANDS: Record<string, CommandShape> = {
   "schedule-pause": { positional: ["topic"] },
   "schedule-resume": { positional: ["topic"] },
   "schedule-skip": { positional: ["topic"] },
+  "schedule-run": { positional: ["topic"] },
   "schedule-rt": { positional: ["topic", "rt"] },
   "schedule-delete": { positional: ["topic"] },
   "schedule-take": { positional: ["key"], valued: ["note"] },

@@ -12,9 +12,13 @@ export const HOUR_SECONDS = 3600;
 function isChange(watched, record) {
     return record.by === "aggregator" && watched.changes.has(record.kind);
 }
-/** How many of the aggregator's changes were saved in the hour up to `nowSeconds`. */
+function isCapped(watched, record) {
+    const alsoCapped = record.by === "aggregator" && watched.capped?.has(record.kind) === true;
+    return alsoCapped || isChange(watched, record);
+}
+/** How many of what the cap counts was saved by the aggregator in the hour up to `nowSeconds`. */
 export function changesInLastHour(records, watched, nowSeconds) {
-    return records.filter((record) => isChange(watched, record) && record.ts > nowSeconds - HOUR_SECONDS).length;
+    return records.filter((record) => isCapped(watched, record) && record.ts > nowSeconds - HOUR_SECONDS).length;
 }
 /**
  * Why one more change by the aggregator is refused under an hourly cap of

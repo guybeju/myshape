@@ -29,6 +29,7 @@
 #   myshape.sh schedule pause <topic-id>
 #   myshape.sh schedule resume <topic-id>
 #   myshape.sh schedule skip <topic-id>
+#   myshape.sh schedule run <topic-id>
 #   myshape.sh schedule rt <topic-id> soft-rt|hard-rt|none
 #   myshape.sh schedule note <topic-id> -
 #   myshape.sh schedule note <topic-id> --clear
@@ -194,8 +195,8 @@
 # One that ends by time gets a notice, schedule.untaken or
 # schedule.timed_out, unless the captain set it to be only recorded. Once
 # the day of --until has passed and nothing of it is open, the schedule is
-# ended (state ended) with one schedule.ended notice; pause, resume and skip
-# refuse it, and edit --until to a later date or none switches it on again.
+# ended (state ended) with one schedule.ended notice; pause, resume, skip
+# and run refuse it, and edit --until to a later date or none switches it on again.
 # After the board was not running, an occurrence still inside its window
 # opens as usual and its notice says how late it is; for each schedule whose
 # window passed entirely, the latest missed occurrence gets one missed notice
@@ -204,6 +205,16 @@
 # captain's enable rings nothing. Each notice has a fixed id, so it is never
 # sent twice, and is not sent once it is too late to matter. A notice's text
 # names the topic, never the schedule's title, and ends with its rt.
+#
+# run opens one more occurrence now, due this minute, with the same
+# schedule.due notice, taken and closed like any other. It never moves or
+# costs a regular one: it is refused while an occurrence is open, while the
+# clock has one to handle first, within five minutes of the next one opening
+# and in a minute that already has one, and it ends at the latest when the
+# next one opens. A schedule that rings nothing refuses it and says what to do
+# first. The aggregator's counts as a schedule change against the hourly
+# limit, and is refused on a locked schedule and on one the aggregator made
+# less than the captain's first-ring minutes ago.
 #
 # While a topic has a schedule it stays in 暫緩: move refuses taking it out,
 # reopen puts it back there, a merge of two scheduled topics is refused, and
@@ -550,14 +561,14 @@ cmd_todo() {
   esac
 }
 
-SCHEDULE_SUBS="add、edit、pause、resume、skip、rt、note、delete、take、close、tick"
+SCHEDULE_SUBS="add、edit、pause、resume、skip、run、rt、note、delete、take、close、tick"
 
 cmd_schedule() {
   local sub=${1:-}
   [ "$#" -gt 0 ] || usage_error "schedule 的用法是 ${SCHEDULE_SUBS} 其中之一"
   shift
   case "$sub" in
-    add | edit | pause | resume | skip | rt | note | delete | take | close | tick) cmd_service "schedule-$sub" "$@" ;;
+    add | edit | pause | resume | skip | run | rt | note | delete | take | close | tick) cmd_service "schedule-$sub" "$@" ;;
     *) usage_error "schedule 不認得 ${sub}；可用的是 ${SCHEDULE_SUBS}" ;;
   esac
 }

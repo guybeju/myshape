@@ -43,6 +43,7 @@ describe("an ended occurrence's result on its topic page", () => {
       local: "11-30（一）10:00",
       outcome: "done",
       by: "aggregator",
+      asked_by: null,
       advance: false,
       note: null,
       closed_at: null,
