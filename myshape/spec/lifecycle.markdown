@@ -53,7 +53,7 @@ T2 過了期限，看板在船長面前放一張「沒人處理的議題」（�
 | D10 看不清 | 那個 home 過期 | 看板 | — |
 | D6 送答中 | 看板對這個問題的作答寫入是 `waiting`、`sending`、`retrying`，或已送達、但送達之後那個 home 還沒有一次好的讀取開始過 | 看板（重試有上限；送達時就重讀那個 home） | — |
 | D7 答了沒送到 | 作答寫入是 `failed`、`undelivered`、`unknown` | 船長（重送、忽略） | — |
-| D8 答了沒關 | 作答寫入已送達，送達之後才開始的一次好的讀取裡待決事項還在 | aggregator | D8 |
+| D8 答了沒關 | 作答寫入已送達，送達之後才開始的一次好的讀取裡待決事項還在；`mode` 是 `defer` 的作答不算（那是延到某天，照下面的規則是 D3，日期到了是 D1） | aggregator | D8 |
 | D9 讀不懂 | `hold_bucket` 是看板不認得的字，或是 `dated` 而 `hold_until` 沒有、是 null 或不是真的日期或時間（格式同排隊項目的 `hold_until`，[contracts](contracts.markdown) C14） | aggregator | D9 |
 | D4 等其他工作 | `blocked`，每個 blocker 都是同一個 home 裡看板看得到的開著的卡，順著等下去不繞圈 | 時間 | — |
 | D5 等看不到的工作 | `blocked`，有 blocker 看不到或繞圈 | aggregator | D5 |

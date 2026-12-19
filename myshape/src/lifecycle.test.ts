@@ -6,10 +6,12 @@ import {
   emptyLifecycle,
   isTimed,
   nextClocks,
+  questionHashes,
   scheduleLines,
   todoState,
   todoTransitionProblem,
   visibleWait,
+  writeLines,
 } from "./lifecycle.js";
 import type {
   Card,
@@ -39,6 +41,7 @@ import { emptyTodos } from "./todos.js";
 import type { TodoItem, TodoStore } from "./todos.js";
 import { evaluateBoard } from "./view.js";
 import type { HomeSnapshot, ViewInput } from "./view.js";
+import type { WriteRecord } from "./writes.js";
 import { NO_MACHINES } from "./machines.js";
 import { NO_METRICS } from "./metrics.js";
 
@@ -94,6 +97,7 @@ function hold(id: string, extra: Partial<ReportHold> = {}): ReportHold {
     hold_age_days: 1,
     origin: "",
     on_answer: null,
+    option_results: null,
     hold_set: null,
     ...extra,
   };
@@ -254,6 +258,109 @@ describe("the state of every card", () => {
       stateOf(evaluation.cards, `hold\tmain\t${id}`),
     );
     expect(states).toEqual(["D1", "D3", "D1", "D4", "D5", "D9"]);
+  });
+
+  it("puts a decision put off by a delivered answer by its date, not in D8", () => {
+    const write = (taskId: string, state: string, settledAt: number | null = NOW - 5000) => ({
+      kind: "answer",
+      home: "main",
+      task: taskId,
+      topic: null,
+      state,
+      question_sha256: "sha",
+      mode: "defer",
+      settledAt,
+    });
+    const ids = ["put-off", "due-again", "unread", "sending", "failed"];
+    const { evaluation } = look(
+      [
+        home("main", {
+          report: report({
+            holds: [
+              hold("put-off", { hold_bucket: "dated", hold_until: "2026-12-30" }),
+              hold("due-again", { hold_bucket: "dated", hold_until: "2026-11-01" }),
+              hold("unread", { hold_bucket: "dated", hold_until: "2026-12-30" }),
+              hold("sending"),
+              hold("failed"),
+            ],
+          }),
+        }),
+      ],
+      emptyLifecycle(),
+      {
+        context: {
+          writes: [
+            write("put-off", "delivered"),
+            write("due-again", "delivered"),
+            // Delivered after the last good read began: still the board's to finish.
+            write("unread", "delivered", NOW - 1000),
+            write("sending", "retrying"),
+            write("failed", "unknown"),
+          ],
+          questions: new Map(ids.map((id) => [`main\t${id}`, "sha"])),
+        },
+      },
+    );
+    expect(ids.map((id) => stateOf(evaluation.cards, `hold\tmain\t${id}`))).toEqual([
+      "D3",
+      "D1",
+      "D6",
+      "D6",
+      "D7",
+    ]);
+  });
+
+  it("keeps a decision with no date that a later put off in D11 until a read shows its day, then in D3", () => {
+    const put = {
+      kind: "answer",
+      home: "main",
+      task: "h",
+      topic: null,
+      state: "delivered",
+      question_sha256: "sha",
+      mode: "defer",
+      settledAt: NOW - 5000,
+    };
+    const stateAs = (extra: Partial<ReportHold>): string | undefined => {
+      const { evaluation } = look(
+        [home("main", { report: report({ holds: [hold("h", extra)] }) })],
+        emptyLifecycle(),
+        { context: { writes: [put], questions: new Map([["main\th", "sha"]]) } },
+      );
+      return stateOf(evaluation.cards, "hold\tmain\th");
+    };
+    expect(stateAs({ hold_bucket: "deferred" })).toBe("D11");
+    expect(stateAs({ hold_bucket: "dated", hold_until: "2026-12-30" })).toBe("D3");
+  });
+
+  it("goes by the latest answer of a decision that was put off before", () => {
+    const write = (mode: string, state: string) => ({
+      kind: "answer",
+      home: "main",
+      task: "h",
+      topic: null,
+      state,
+      question_sha256: "sha",
+      mode,
+      settledAt: NOW - 5000,
+    });
+    const after = (mode: string, state: string): string | undefined => {
+      const { evaluation } = look(
+        [home("main", { report: report({ holds: [hold("h")] }) })],
+        emptyLifecycle(),
+        {
+          context: {
+            writes: [write("defer", "delivered"), write(mode, state)],
+            questions: new Map([["main\th", "sha"]]),
+          },
+        },
+      );
+      return stateOf(evaluation.cards, "hold\tmain\th");
+    };
+    expect(after("release", "failed")).toBe("D7");
+    expect(after("release", "delivered")).toBe("D8");
+    expect(after("defer", "failed")).toBe("D7");
+    expect(after("defer", "retrying")).toBe("D6");
   });
 
   it("puts a decision whose answer is being sent, failed, or delivered but still open in D6, D7, D8", () => {
@@ -1699,5 +1806,97 @@ describe("the edges of each rule", () => {
     expect(scheduleLines(store, (id) => id, [])[0]?.waitsEnable).toBe(false);
     store.settings.aggregator_needs_enable = true;
     expect(scheduleLines(store, (id) => id, [])[0]?.waitsEnable).toBe(true);
+  });
+});
+
+describe("what the lifecycle reads of a write and of the questions", () => {
+  const record = (
+    action: WriteRecord["action"],
+    extra: Partial<WriteRecord> = {},
+  ): WriteRecord => ({
+    id: "w-1",
+    channel: "browser",
+    home: "main",
+    task: "x",
+    topic: "old",
+    text: "t",
+    action,
+    state: "delivered",
+    attempt: 1,
+    error: null,
+    nextAt: null,
+    createdAt: NOW,
+    ...extra,
+  });
+  /** The lines of `records`, of which only "w-1" has settled. */
+  const lines = (...records: WriteRecord[]) =>
+    writeLines(
+      {
+        records: new Map(records.map((write) => [write.id, write])),
+        settledAt: (id) => (id === "w-1" ? NOW : null),
+      },
+      merged,
+    );
+  const merged = (id: string): string => (id === "old" ? "kept" : id);
+
+  it("takes an answer's question and mode, and its topic as it is now", () => {
+    const answer = record({
+      kind: "answer",
+      home: "main",
+      task: "x",
+      answer: "a",
+      label: "A",
+      question_sha256: "sha",
+      topic: null,
+      mode: "defer",
+      until: "2026-12-30",
+    });
+    expect(lines(answer)).toEqual([
+      {
+        kind: "answer",
+        home: "main",
+        task: "x",
+        topic: "kept",
+        state: "delivered",
+        question_sha256: "sha",
+        mode: "defer",
+        settledAt: NOW,
+      },
+    ]);
+  });
+
+  it("has no question or mode for another write, and keeps a missing topic missing", () => {
+    const direct = record(
+      { kind: "direct", home: "far", task: "y", text: "t" },
+      { id: "w-2", home: "far", task: "y", topic: null, state: "failed" },
+    );
+    expect(lines(direct)).toEqual([
+      {
+        kind: "direct",
+        home: "far",
+        task: "y",
+        topic: null,
+        state: "failed",
+        question_sha256: null,
+        mode: null,
+        settledAt: null,
+      },
+    ]);
+  });
+
+  it("keeps the writes in the order they were made", () => {
+    const direct = { kind: "direct", home: "main", task: "y", text: "t" } as const;
+    const made = [record(direct, { id: "w-9" }), record(direct)];
+    expect(lines(...made).map((line) => line.settledAt)).toEqual([null, NOW]);
+  });
+
+  it("hashes every open question by home and task, and skips a home never read", () => {
+    const homes = [
+      home("main", { report: report({ holds: [hold("a", { question: "派嗎？" })] }) }),
+      home("far", { report: null }),
+    ];
+    expect([...questionHashes(homes)]).toEqual([
+      ["main\ta", "a5f66868680aa5b76ac656a6a9ac60e98e2a7c9c2c9aa3d14ffba83b5b83f825"],
+    ]);
   });
 });

@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { directTextProblem } from "./commands.js";
 import { MAIN_HOME } from "./journal.js";
 import { resolveTopicId } from "./topics.js";
-import { answerOutcome, placeTask } from "./view.js";
+import { answerOutcome, optionOutcomes, optionResultFor, placeTask } from "./view.js";
 const TASK_ID = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/;
 const MESSAGE_MAX = 4000;
 const ANSWER_MAX = 1000;
@@ -102,12 +102,26 @@ function holdTopic(context, home, task, origin) {
         return own;
     return placeTask(context.topics, context.homes, home, origin).topic;
 }
-/** The mode an answer carries for what answering `hold` does: close the item or let it go on. */
-export function answerMode(hold) {
-    return answerOutcome(hold).on_answer === "close" ? "done" : "release";
+const DAY_MS = 86_400_000;
+/**
+ * What answering `hold` with the option labelled `label` does: that option's
+ * recorded result when the hold records one for it, else what the hold
+ * records for any answer (answerOutcome). A typed answer's label is no option.
+ */
+export function answerPlan(hold, label) {
+    const result = optionResultFor(optionOutcomes(hold), label);
+    if (result === undefined)
+        return { mode: answerOutcome(hold).on_answer === "close" ? "done" : "release" };
+    if (result.kind === "later")
+        return { mode: "defer", days: result.days };
+    return { mode: result.kind === "close" ? "done" : "release" };
 }
-/** An answer to a waiting decision, closing or releasing it as the decision recorded. */
-export function answer(context, input, channel) {
+/** The UTC day `days` days after `nowMs`, as YYYY-MM-DD. */
+export function daysLater(nowMs, days) {
+    return new Date(nowMs + days * DAY_MS).toISOString().slice(0, 10);
+}
+/** An answer to a waiting decision, closing, releasing or deferring it as the decision recorded (answerPlan). */
+export function answer(context, input, channel, nowMs = Date.now()) {
     const target = agentTarget(context, input.home, input.task);
     if (target !== null)
         return target;
@@ -121,6 +135,13 @@ export function answer(context, input, channel) {
     if (labelProblem !== null)
         return refuse(labelProblem);
     const topic = holdTopic(context, input.home, input.task, hold.origin);
+    const plan = answerPlan(hold, input.label);
+    const effect = plan.mode === "defer"
+        ? {
+            mode: "defer",
+            until: input.until === undefined ? daysLater(nowMs, plan.days) : input.until,
+        }
+        : { mode: plan.mode };
     return {
         ok: true,
         write: context.writes.submit({
@@ -135,7 +156,7 @@ export function answer(context, input, channel) {
                 task: input.task,
                 answer: input.answer,
                 label: input.label,
-                mode: answerMode(hold),
+                ...effect,
                 question_sha256: crypto.createHash("sha256").update(hold.question).digest("hex"),
                 topic: topicRef(context.topics, topic),
             },

@@ -188,15 +188,30 @@ describe("a decision's confirmation step", () => {
     vi.unstubAllGlobals();
   });
 
-  /** The step's words while it waits until `expiresAt`. */
-  function step(expiresAt: number): string {
+  /** The step's words while it waits until `expiresAt`, for an answer `body` to a hold with `extra`. */
+  function step(
+    expiresAt: number,
+    body: Record<string, unknown> = { answer: "好" },
+    extra: Partial<HoldView> = {},
+    data: Record<string, unknown> = {},
+  ): string {
+    return textOf(drawn(expiresAt, body, extra, data));
+  }
+
+  /** The step's element, with `data` from the board's reply to the first step. */
+  function drawn(
+    expiresAt: number,
+    body: Record<string, unknown>,
+    extra: Partial<HoldView>,
+    data: Record<string, unknown>,
+  ): FakeElement {
     const key = "answer:main/t1";
     const pending = {
       path: "holds/answer",
-      body: { answer: "好" },
+      body,
       confirm: null,
       expiresAt,
-      data: {},
+      data,
     };
     const page = {
       pending: new Map([[key, pending]]),
@@ -213,15 +228,65 @@ describe("a decision's confirmation step", () => {
       live: true,
       on_answer: "release",
       on_answer_recorded: true,
+      option_results: null,
+      ...extra,
     } as unknown as HoldView;
-    const drawn = holdCard(page, VIEW, {} as Actions, hold, false);
-    return byClass(drawn, "confirm").map(textOf).join("");
+    const [confirm] = byClass(holdCard(page, VIEW, {} as Actions, hold, false), "confirm");
+    if (confirm === undefined) throw new Error("the card has no confirmation step");
+    return confirm;
   }
 
   it("says how long it holds only once the board's code is here", () => {
     expect(step(Number.POSITIVE_INFINITY)).toContain("你的答覆：「好」");
     expect(step(Number.POSITIVE_INFINITY)).not.toMatch(/Infinity|秒有效/);
     expect(step(Date.now() + 60_000)).toContain("這次確認還有 60 秒有效。");
+  });
+
+  const DISPATCH = {
+    question: "派這個工作嗎？\n選項：派 | 先不要 | 不做",
+    options: ["派", "先不要", "不做"],
+    option_results: [
+      { option: "派", result: { kind: "release" } },
+      { option: "先不要", result: { kind: "later", days: 14 } },
+      { option: "不做", result: { kind: "close" } },
+    ],
+  } as Partial<HoldView>;
+  const pick = (label: string) => ({ answer: label, label });
+
+  it("names the option picked and what it does, when the hold records a result for it", () => {
+    const picked = (label: string): string => step(Number.POSITIVE_INFINITY, pick(label), DISPATCH);
+    expect(picked("派")).toContain("選「派」：送出後解除等待，這一項回到排隊中");
+    expect(picked("不做")).toContain("選「不做」：送出後這一項就結束，標成完成。");
+    // A typed answer is no option: the step says what the hold records for any answer.
+    const typed = step(Number.POSITIVE_INFINITY, { answer: "先等等", label: "文字作答" }, DISPATCH);
+    expect(typed).toContain("送出後解除等待，這一項回到排隊中");
+    expect(typed).not.toContain("選「");
+  });
+
+  it("names the day the board bound for a later, whatever the page's own clock says", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-17T00:00:30Z"));
+      const until = { until: "2026-12-30" };
+      expect(step(Number.POSITIVE_INFINITY, pick("先不要"), DISPATCH, until)).toContain(
+        "選「先不要」：送出後這一項不結束，先放著；14 天後（2026-12-30）這個決定再回到你面前。",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cannot be sent before it shows the day of a later", () => {
+    const send = (label: string, data: Record<string, unknown>): string | null => {
+      const element = drawn(Number.POSITIVE_INFINITY, pick(label), DISPATCH, data);
+      return byClass(element, "danger")[0]?.getAttribute("disabled") ?? null;
+    };
+    expect(step(Number.POSITIVE_INFINITY, pick("先不要"), DISPATCH)).toContain(
+      "14 天後（日期等看板回覆）這個決定再回到你面前。",
+    );
+    expect(send("先不要", {})).toBe("");
+    expect(send("先不要", { until: "2026-12-30" })).toBeNull();
+    expect(send("派", {})).toBeNull();
   });
 });
 
@@ -371,6 +436,7 @@ function decision(extra: Partial<HoldView> = {}): HoldView {
     options: ["好"],
     on_answer: "release",
     on_answer_recorded: true,
+    option_results: null,
     live: true,
     deferred_reason: null,
     hold_until: null,

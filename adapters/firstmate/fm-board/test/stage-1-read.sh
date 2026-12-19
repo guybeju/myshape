@@ -26,9 +26,11 @@ write_fleet() {
   Captain hold set: 2026-07-20T00:00:00Z
   Captain hold origin: run-a
   Captain hold on answer: release
+  Captain hold option results: [{"option":"派","result":"release"},{"option":"先不要","result":"later:14d"}]
 - [ ] dated-hold - Dated call (repo: sample) (kind: captain) (hold: revisit later) (hold-kind: captain) (hold-until: 2026-12-01)
   Captain hold set: 2026-07-20T00:00:00Z
   Captain hold on answer: later
+  Captain hold option results: not a list
 - [ ] plain-hold - Not a captain hold (repo: sample) (kind: ship) (hold: waiting for a vendor)
 - [ ] queued - Plain queued (repo: sample) (kind: ship)
 - [ ] handed - Handed off (repo: sample) (kind: ship)
@@ -75,6 +77,9 @@ test_first_read_reports_the_whole_home() {
   assert_equals 'live-hold=release dated-hold=null' \
     "$(printf '%s' "$out" | jq -r '[.holds[] | "\(.id)=\(.on_answer)"] | join(" ")')" \
     "a hold must report its recorded answer outcome, and null for none or an unknown value"
+  assert_equals 'live-hold=[{"option":"派","result":"release"},{"option":"先不要","result":"later:14d"}] dated-hold=null' \
+    "$(printf '%s' "$out" | jq -r '[.holds[] | "\(.id)=\(.option_results | tojson)"] | join(" ")')" \
+    "a hold must report its recorded option results as sent, and null for none or a value that is no list"
   assert_equals 2 "$(printf '%s' "$out" | jq -r '.holds | length')" "only captain holds belong in holds[]"
   assert_equals 'live-hold|captain|Live call|choose a route|true dated-hold|captain|Dated call|revisit later|true plain-hold|ship|Not a captain hold|waiting for a vendor|false queued|ship|Plain queued||false handed|ship|Handed off||false ' \
     "$(printf '%s' "$out" | jq -r '.queued[] | "\(.id)|\(.kind)|\(.title)|\(.hold // "")|\(.captain)"' | tr '\n' ' ')" \

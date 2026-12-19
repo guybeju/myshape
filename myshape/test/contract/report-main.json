@@ -80,6 +80,10 @@
       "hold_age_days": 1,
       "origin": "t1",
       "on_answer": "close",
+      "option_results": [
+        { "option": "A", "result": "close" },
+        { "option": "B", "result": "later:14d" }
+      ],
       "hold_set": "2026-11-18T00:00:00Z"
     },
     {
@@ -92,6 +96,7 @@
       "hold_age_days": 1,
       "origin": "t1",
       "on_answer": "release",
+      "option_results": null,
       "hold_set": "2026-11-18T00:00:00Z"
     },
     {
@@ -104,6 +109,7 @@
       "hold_age_days": 1,
       "origin": "",
       "on_answer": null,
+      "option_results": null,
       "hold_set": "2026-11-18T00:00:00Z"
     }
   ],

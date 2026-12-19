@@ -336,6 +336,8 @@ function reportHolds(agg, holds, now) {
       hold_age_days: Number.isNaN(set) ? 0 : Math.max(0, Math.floor((now - set) / 86_400_000)),
       origin: hold.origin ?? "",
       on_answer: hold.on_answer,
+      // This aggregator records no result per option: every option does what on_answer says.
+      option_results: null,
       hold_set: hold.hold_set,
     };
   });

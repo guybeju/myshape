@@ -48,7 +48,7 @@
 | `POST /api/agents/tag` | `{home, task, topic}` | 歸併 agent |
 | `POST /api/messages` | `{topic, text}` | 給主 first mate |
 | `POST /api/direct` | `{home, task, text}` | 直送 |
-| `POST /api/holds/answer` | 第一步 `{home, task, answer, label}`；第二步再加 `{confirm}`。送 `done` 還是 `release` 照 hold 記下的處理方式，請求裡的 `mode` 不看 | 作答，兩步 |
+| `POST /api/holds/answer` | 第一步 `{home, task, answer, label}`；第二步再加 `{confirm}`，第一步的回覆有 `until`（延後回來的日期）時也原樣帶回。送 `done`、`release` 還是 `defer` 照 hold 記下的處理方式（按的選項有自己的結果時照那個選項的，contracts 第 8 節），請求裡的 `mode` 不看 | 作答，兩步 |
 | `POST /api/todos/claim` | `{task}` | 對要你動手的項目按「做完了」：記成 `claimed` 並通知 aggregator 去驗證；項目還在。重複按不重複通知 |
 | `POST /api/todos/drop`、`/takedown` | 第一步 `{task}`；第二步再加 `{confirm}` | 「不做了」與「好，撤下」，兩步：項目離開看板，議題的更新留一筆使用者的紀錄，並通知 aggregator（contracts 第 7.1 節） |
 | `POST /api/writes/resend` | `{write_id, confirm?}` | 重送；結果不明的要兩步 |

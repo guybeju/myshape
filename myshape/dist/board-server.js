@@ -40,7 +40,7 @@ import * as topics from "./topics.js";
 import { boardMetrics, metricFlags } from "./metrics.js";
 import { gapNotice, loadGoLive, summaryGaps, summaryRefusalLine } from "./summary-gaps.js";
 import { buildView, evaluateBoard, isFresh, placeTask } from "./view.js";
-import { scheduleLines } from "./lifecycle.js";
+import { questionHashes, scheduleLines, writeLines } from "./lifecycle.js";
 import { ASK_LABEL, DEFAULT_DEADLINES, STATE_LABEL, TIMED_STATES } from "./lifecycle-settings.js";
 import { findLines } from "./lineage.js";
 import { checkName, hashtagView, nameOfKey, topicsWith } from "./hashtags.js";
@@ -515,36 +515,20 @@ function summaryGapTick(service) {
         log(`summary gap look failed: ${error.stack ?? String(error)}`);
     }
 }
-function sha256Hex(text) {
-    return crypto.createHash("sha256").update(text).digest("hex");
-}
 /** What every card's lifecycle reads besides the view: the board's files, its writes and its reads. */
 function lifecycleContext(service) {
     const nowMs = Date.now();
     const homes = service.poller.snapshots();
     const fresh = homes.filter((home) => isFresh(home, nowMs, service.timings.staleMs));
     const resolve = (id) => topics.resolveTopicId(service.board.topics.doc, id);
-    const writes = [...service.writes.records.values()].map((write) => ({
-        kind: write.action.kind,
-        home: write.home,
-        task: write.task,
-        topic: write.topic === null ? null : resolve(write.topic),
-        state: write.state,
-        question_sha256: write.action.kind === "answer" ? write.action.question_sha256 : null,
-        settledAt: service.writes.settledAt(write.id),
-    }));
-    const questions = homes.flatMap((home) => (home.report?.holds ?? []).map((hold) => [
-        `${home.id}\t${hold.id}`,
-        sha256Hex(hold.question),
-    ]));
     return {
         store: service.board.lifecycle,
         schedules: scheduleLines(service.board.schedules, resolve, boardRecords(service)),
         allPaused: service.board.schedules.settings.all_paused,
-        writes,
+        writes: writeLines(service.writes, resolve),
         fresh: new Set(fresh.map((home) => home.id)),
         present: new Set(homes.map((home) => home.id)),
-        questions: new Map(questions),
+        questions: questionHashes(homes),
         readFrom: service.poller.goodReadsFrom(),
         label: labelOf(service),
         nowMs,

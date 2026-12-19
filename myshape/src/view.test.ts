@@ -10,6 +10,8 @@ import {
   buildView,
   isFresh,
   evaluateBoard,
+  optionOutcomes,
+  optionResultFor,
   parseOptions,
   parseTags,
   parseTopicAsk,
@@ -55,6 +57,7 @@ function hold(id: string, extra: Partial<ReportHold> = {}): ReportHold {
     hold_age_days: 1,
     origin: "",
     on_answer: null,
+    option_results: null,
     hold_set: null,
     ...extra,
   };
@@ -130,6 +133,47 @@ describe("parseTags and parseOptions", () => {
     expect(parseOptions("選項：A|B")).toEqual([]);
     expect(parseOptions("沒有選項")).toEqual([]);
     expect(parseOptions("")).toEqual([]);
+  });
+
+  it("uses a hold's option results only when they name exactly its options, in order", () => {
+    const results = [
+      { option: "派", result: { kind: "release" as const } },
+      { option: "先不要", result: { kind: "later" as const, days: 14 } },
+    ];
+    const outcomes = (question: string, option_results = results) =>
+      optionOutcomes(hold("h", { question, option_results }));
+    expect(outcomes("派嗎？\n選項：派 | 先不要")).toEqual(results);
+    expect(outcomes("派嗎？\n選項：先不要 | 派")).toBeNull();
+    expect(outcomes("派嗎？\n選項：派 | 先不要 | 改天")).toBeNull();
+    expect(outcomes("派嗎？\n選項：派 | 不要")).toBeNull();
+    expect(outcomes("派嗎？")).toBeNull();
+    expect(optionOutcomes(hold("h", { question: "選項：派 | 先不要" }))).toBeNull();
+    expect(optionResultFor(results, "先不要")).toEqual({ kind: "later", days: 14 });
+    expect(optionResultFor(results, "文字作答")).toBeUndefined();
+    expect(optionResultFor(null, "派")).toBeUndefined();
+  });
+
+  it("keeps the option results of a decision put off with no date that still asks about a topic", () => {
+    const option_results = [
+      { option: "派", result: { kind: "release" as const } },
+      { option: "先不要", result: { kind: "later" as const, days: 14 } },
+    ];
+    const asking = hold("h", {
+      question: "派嗎？\n選項：派 | 先不要",
+      hold_bucket: "deferred",
+      option_results,
+    });
+    const homes = [
+      home("main", {
+        report: report({
+          holds: [asking],
+          topic_asks: { h: "2026-07-01T00:00:00Z Payroll" },
+        }),
+      }),
+    ];
+    expect(buildView(input({ homes })).holds).toMatchObject([
+      { bucket: "deferred", live: false, topic: null, topic_ask: "Payroll", option_results },
+    ]);
   });
 });
 
@@ -745,6 +789,7 @@ describe("holds and questions", () => {
       options: [],
       on_answer: "release",
       on_answer_recorded: false,
+      option_results: null,
       live: true,
       deferred_reason: null,
       hold_until: null,
@@ -1597,6 +1642,17 @@ describe("closed decisions", () => {
     ).toEqual([
       ["chat", "n1", "chat hold.closed", "hold.closed hold.opened"],
       ["page", "hi", "page hold.answered", "hold.answered hold.opened"],
+    ]);
+  });
+
+  it("keeps a decision put off from the page open, and lists its deferral once it closes", () => {
+    const putOff = [
+      rec("x", "hold.opened", T0 + 1),
+      rec("x", "hold.deferred", T0 + 2, { by: "captain", outcome: "先不要" }),
+    ];
+    expect(closed(putOff)).toEqual([]);
+    expect(closed([...putOff, rec("x", "hold.answered", T0 + 3, { outcome: "派" })])).toEqual([
+      ["x", "hi", "x hold.answered", "hold.answered hold.deferred hold.opened"],
     ]);
   });
 

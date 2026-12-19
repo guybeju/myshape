@@ -7,6 +7,8 @@ import type {
   HoldBucket,
   HomeReport,
   OnAnswer,
+  OptionOutcome,
+  OptionResult,
   ReportHold,
   ReportQueued,
   ReportTask,
@@ -160,6 +162,8 @@ export interface HoldView {
   on_answer: OnAnswer;
   /** False when the hold recorded no outcome and on_answer is the default. */
   on_answer_recorded: boolean;
+  /** What each option button does, in `options` order; null when the hold records none for them. */
+  option_results: OptionOutcome[] | null;
   live: boolean;
   deferred_reason: string | null;
   /** When a dated decision's wait ends, as the home reported it (a date or a time), or null. */
@@ -325,6 +329,26 @@ const OPTION_MARKER = "選項：";
 export function answerOutcome(hold: ReportHold): { on_answer: OnAnswer; recorded: boolean } {
   if (hold.on_answer !== null) return { on_answer: hold.on_answer, recorded: true };
   return { on_answer: "release", recorded: false };
+}
+
+/**
+ * What each option of `hold` does when picked: the hold's record when it
+ * names exactly the question's options, in their order; else null, and every
+ * option does what answerOutcome says, as on a hold without a record.
+ */
+export function optionOutcomes(hold: ReportHold): OptionOutcome[] | null {
+  const recorded = hold.option_results;
+  if (recorded === null) return null;
+  const named = recorded.map(({ option }) => option);
+  return JSON.stringify(named) === JSON.stringify(parseOptions(hold.question)) ? recorded : null;
+}
+
+/** What answering with the option labelled `label` does, or undefined when the hold records nothing for it. */
+export function optionResultFor(
+  outcomes: readonly OptionOutcome[] | null,
+  label: string,
+): OptionResult | undefined {
+  return outcomes?.find((outcome) => outcome.option === label)?.result;
 }
 
 interface Tag {
@@ -687,6 +711,7 @@ function holdsOf(home: HomeSnapshot, stale: boolean, placer: Placer, nowMs: numb
         options: parseOptions(hold.question),
         on_answer: outcome.on_answer,
         on_answer_recorded: outcome.recorded,
+        option_results: optionOutcomes(hold),
         ...holdTiming(hold, nowMs),
         hold_until: hold.hold_until,
         bucket: hold.hold_bucket,
