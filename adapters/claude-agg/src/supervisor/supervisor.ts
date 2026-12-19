@@ -58,6 +58,7 @@ import {
   type HoldRequest,
 } from "./ending.js";
 import { parseInboxFile, sortInbox, type GapItem, type InboxItem, type Sorted } from "./inbox.js";
+import { isoTime } from "./iso-time.js";
 import { closeReason } from "./landing.js";
 import {
   NO_NUDGES,
@@ -87,6 +88,7 @@ import {
   type PlannerBrief,
   type ResumeInput,
 } from "./prompts.js";
+import { QUOTA_WAIT_MS, quotaUntil } from "./quota-wait.js";
 import { ScheduleStep, type MakeUp } from "./schedule-step.js";
 import { WAIT, schedule, type Candidate, type Slot, type TopicStatus } from "./scheduler.js";
 import { checkPlugin, checkPluginPlace } from "./plugin.js";
@@ -178,9 +180,6 @@ export const QUOTA_HOLD = {
     ].join("\n"),
 };
 
-/** How long dispatching waits when the quota signal gives no time it clears. */
-export const QUOTA_WAIT_MS = 30 * 60 * 1000;
-
 const PLAN_PREFIX = "plan:";
 
 function planId(topic: string): string {
@@ -250,10 +249,6 @@ interface Resume {
   files: InboxItem[];
   /** The write id of the answer to the task's hold, when an answer resumes it. */
   answerId: string | undefined;
-}
-
-export function isoTime(ms: number): string {
-  return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
 interface Quota {
@@ -1716,7 +1711,7 @@ export class Supervisor {
   // --- the quota stop ----------------------------------------------------------
 
   private stopForQuota(id: string | null, resetsAtMs: number | null): void {
-    const untilMs = Math.max(resetsAtMs ?? this.deps.nowMs() + QUOTA_WAIT_MS, this.deps.nowMs());
+    const untilMs = quotaUntil(resetsAtMs, this.deps.nowMs());
     const quota = this.quota ?? { untilMs, hold: null };
     quota.untilMs = Math.max(quota.untilMs, untilMs);
     this.quota = quota;
