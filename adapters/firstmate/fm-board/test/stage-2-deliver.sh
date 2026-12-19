@@ -388,17 +388,21 @@ test_answer_defers_to_a_day() {
   pass "a deferral reaches the hold tool with its day and write id, and counts as delivered when recorded"
 }
 
-# What the hold tool says of a deferral it did not record. Only the newer
-# answer's line (the call was put off and has changed since) is handled
-# elsewhere. The other two lines are what a hold tool without the sixth field
-# printed for it: the one at FIRSTMATE_COMMIT, which knows no defer, and one
-# that reads the day and the id as a single date. The person must see those.
+# What the hold tool says of a deferral it did not record. Handled elsewhere:
+# the three lines that mean so for any answer, and the newer answer's line (the
+# call was put off and has changed since). Anything else fails with its reason,
+# first the two lines a hold tool without the sixth field printed for it: the
+# one at FIRSTMATE_COMMIT, which knows no defer, and one that reads the day and
+# the id as a single date. The person must see those.
 test_answer_deferral_not_recorded() {
   local put='.mode = "defer" | .until = "2026-12-30"' text
-  fresh
-  play fm-captain-hold.sh $'1\tskipped: call-1 (changed since this answer)'
-  assert_equals "$ELSEWHERE" "$(deliver "$(record answer "$put")")" "a deferral changed since must be handled elsewhere"
-  assert_not_contains "$(cat "$TB_LOG")" fm-inbox.sh "a deferral handled elsewhere must send no note"
+  for text in 'skipped: call-1 (changed since this answer)' 'skipped: call-1 (already closed)' \
+    'refused: call-1 (task call-1 records a different captain decision)' 'skipped: call-1 (not held for the captain)'; do
+    fresh
+    play fm-captain-hold.sh "1"$'\t'"$text"
+    assert_equals "$ELSEWHERE" "$(deliver "$(record answer "$put")")" "\"$text\" to a deferral must be handled elsewhere"
+    assert_not_contains "$(cat "$TB_LOG")" fm-inbox.sh "a deferral handled elsewhere must send no note"
+  done
   for text in 'skipped: call-1 (unknown close mode defer 2026-12-30 w-mfz3k3-a1b2c3)' \
     'skipped: call-1 (invalid deferral date)' 'refused: call-1 (changed since this answer)' \
     'skipped: call-1 (no longer changed since this answer)'; do
@@ -411,7 +415,7 @@ test_answer_deferral_not_recorded() {
       "\"$text\" from far1 must fail with its reason, not be retried"
     assert_not_contains "$(cat "$TB_LOG")" fm-inbox.sh "a deferral that failed must send no note"
   done
-  pass "a deferral changed since is handled elsewhere; any other refusal fails with its reason"
+  pass "a deferral changed since, closed, decided otherwise or not held is handled elsewhere; any other refusal fails with its reason"
 }
 
 # no_copies: forget every queue copy pushed to far1 and the main home's records of it.
