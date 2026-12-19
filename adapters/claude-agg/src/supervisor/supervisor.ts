@@ -323,6 +323,8 @@ export class Supervisor {
   private readonly streams = new Map<string, PromptStream>();
   /** Inbox files pushed into a running session and not taken yet, with the task. */
   private readonly pushed = new Map<string, string>();
+  /** Handled inbox files that did not move, each logged once this run. */
+  private readonly unmoved = new Set<string>();
   /** The message files given to the planners that run now. */
   private readonly offered = new Set<string>();
   /** The board's 要你動手 items as this pass read them. */
@@ -955,7 +957,7 @@ export class Supervisor {
   }
 
   /**
-   * Moves an inbox file to inbox/handled/, logging a failure instead of throwing.
+   * Moves an inbox file to inbox/handled/, logging a failure once instead of throwing.
    *
    * Returns:
    *   Whether it moved.
@@ -965,7 +967,9 @@ export class Supervisor {
       this.store.retireInbox(file);
       return true;
     } catch (error) {
-      this.log(`inbox/${file} was handled but not moved: ${(error as Error).message}`);
+      if (!this.unmoved.has(file))
+        this.log(`inbox/${file} was handled but not moved: ${(error as Error).message}`);
+      this.unmoved.add(file);
       return false;
     }
   }

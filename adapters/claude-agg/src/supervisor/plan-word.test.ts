@@ -51,7 +51,8 @@ describe("what a failed planner leaves", () => {
   const again = { tries: 2, nextMs: NOW };
   const over = { tries: 3, nextMs: null };
   const key = "weekly:20261126T0215Z";
-  const RIDING = "一起帶著的訊息留著，議題可以派工時再規劃。";
+  const RIDING =
+    "一起帶著的訊息留著，議題可以派工時再規劃；已經試完 3 次的，要你在這個議題再寫一則訊息。";
 
   it.each<[string, PlannedFor, string, string]>([
     [

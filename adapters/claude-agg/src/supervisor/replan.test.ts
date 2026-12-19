@@ -36,7 +36,8 @@ const TEXT = "請加上總計";
 const WORK = plan([{ title: "加總計", repo: "app", kind: "ship", prompt: "加上總計" }]);
 const CRASHED = "規劃的 session 出錯結束了，細節在 supervisor 的終端機";
 const NOT_STARTED = "規劃的 session 沒有開起來，或結果存不下來，細節在 supervisor 的終端機";
-const RIDING = "一起帶著的訊息留著，議題可以派工時再規劃。";
+const RIDING =
+  "一起帶著的訊息留著，議題可以派工時再規劃；已經試完 3 次的，要你在這個議題再寫一則訊息。";
 const EMPTY =
   "規劃員看過你的訊息，沒有排出工作。要它做事，在這個議題再寫一則，寫明要做什麼、在哪個 repo。";
 
@@ -372,7 +373,7 @@ describe("a message whose planner fails", () => {
 });
 
 describe("a plan that was taken", () => {
-  it("is never planned twice when its message cannot be moved, also after a restart", async () => {
+  it("is never planned twice when its message cannot be moved, and says so once a run", async () => {
     const world = new World({ normal: ["build"] });
     world.query.planner.push(planning(WORK), planning(WORK), planning(WORK));
     for (let i = 0; i < 3; i += 1) world.query.worker.push(working());
@@ -387,6 +388,10 @@ describe("a plan that was taken", () => {
     expect(planners(world)).toHaveLength(1);
     expect(Object.keys(world.tasks())).toEqual(["build-1"]);
     expect(world.inbox().waiting).toEqual(["w-1.json"]);
+    const unmoved = world.logs.filter((line) =>
+      line.includes("w-1.json was handled but not moved"),
+    );
+    expect(unmoved).toHaveLength(2);
     chmodSync(handled, 0o700);
     await passes(next);
     expect(world.inbox()).toEqual({ waiting: [], handled: ["w-1.json"] });
@@ -633,6 +638,30 @@ describe("an occurrence whose planner fails", () => {
         "weekly",
       ),
     ]);
+    supervisor.close();
+  });
+});
+
+describe("an occurrence that fails on a topic whose messages are used up", () => {
+  it("leaves a word that still says to write a new message", async () => {
+    const { world, supervisor } = await given(4);
+    await later(world, supervisor, 10 * MINUTE);
+    await later(world, supervisor, HOUR);
+    expect(words(world)).toEqual([word(usedUp(CRASHED))]);
+
+    const key = "weekly:20261127T0415Z";
+    const at = "2026-11-27T04:15:00Z";
+    world.writeSchedules({ weekly: { topic: "build" } }, { [key]: { at } });
+    await later(world, supervisor, Date.parse(at) - world.nowMs);
+    expect(planners(world)).toHaveLength(4);
+    expect(words(world)).toEqual([
+      word(
+        `排程的這一場（${key}）沒有規劃成：${CRASHED}。在這一場結束前重開 supervisor，會再試一次。${RIDING}`,
+      ),
+    ]);
+    await later(world, supervisor, 2 * HOUR);
+    expect(planners(world)).toHaveLength(4);
+    expect(world.inbox().waiting).toEqual(["w-1.json"]);
     supervisor.close();
   });
 });

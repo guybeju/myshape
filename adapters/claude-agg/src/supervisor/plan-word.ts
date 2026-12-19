@@ -61,7 +61,7 @@ export function whyThrew(error: unknown): PlanWhyNot {
 export const NO_WORK =
   "規劃員看過你的訊息，沒有排出工作。要它做事，在這個議題再寫一則，寫明要做什麼、在哪個 repo。";
 
-const RIDING = "一起帶著的訊息留著，議題可以派工時再規劃。";
+const RIDING = `一起帶著的訊息留著，議題可以派工時再規劃；已經試完 ${TRIES_MAX} 次的，要你在這個議題再寫一則訊息。`;
 const OUTDATED = "這一則過時了：這個議題後來有了新的進展。";
 
 function messagesWord({ tries, nextMs }: Try, why: string): string {
