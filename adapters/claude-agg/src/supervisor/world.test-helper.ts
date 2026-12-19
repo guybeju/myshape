@@ -121,7 +121,7 @@ export class World {
     return Supervisor.start(this.settings(), { ...this.deps(), query });
   }
 
-  /** Writes queued.json as a supervisor that planned these tasks would have. */
+  /** Puts these tasks in queued.json as a supervisor that planned them would; the rest stays. */
   seedQueued(entries: { id: string; topic: string }[]): void {
     const queued: PlannedTask[] = entries.map(({ id, topic }) => ({
       id,
@@ -135,7 +135,9 @@ export class World {
       prompt: `prompt ${id}`,
     }));
     mkdirSync(this.agg, { recursive: true, mode: 0o700 });
-    writeFileSync(join(this.agg, "queued.json"), JSON.stringify({ v: 1, queued }));
+    const path = join(this.agg, "queued.json");
+    const kept = existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as object) : { v: 1 };
+    writeFileSync(path, JSON.stringify({ ...kept, queued }));
   }
 
   /** Rewrites data/topics.json with these queues. */

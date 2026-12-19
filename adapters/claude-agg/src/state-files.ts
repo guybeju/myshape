@@ -78,7 +78,16 @@ export interface QueuedEntry {
 export interface QueuedFile {
   v: 1;
   queued: QueuedEntry[];
+  /** By inbox file name: the files a planner was given that are still in inbox/. */
+  unplanned?: Record<string, UnplannedEntry>;
 }
+
+/**
+ * An inbox file a planner was given: how many sessions it started and when the
+ * next may start (UTC ISO time, null for none), or that its plan is in the
+ * queue and the file only has to be moved.
+ */
+export type UnplannedEntry = { tries: number; next: string | null } | { planned: true };
 
 /** The events the board knows, one per line of `ledger.jsonl`. */
 export type LedgerEvent =

@@ -552,7 +552,7 @@ describe("the planner", () => {
       "session 開始時有清單以外的工具 Bash，已停下。",
     ],
   ])(
-    "stops a planner that %s: logs the reason, queues nothing, and its message is handled with no word on the board",
+    "stops a planner that %s: logs the reason, queues nothing, keeps its message and says so on the board",
     async (_what, start, reason) => {
       const world = new World({ normal: ["build"] });
       world.query.planner.push({ messages: [start, result(BUILD_PLAN)] });
@@ -567,11 +567,17 @@ describe("the planner", () => {
       expect(world.query.aborted).toBe(1);
       expect(world.queued()).toEqual([]);
       expect(world.logs).toContain(
-        `planner for build gave no usable plan (refused: ${reason}); not planned again this run`,
+        `planner for build gave no usable plan (refused: ${reason}); its messages are planned again after 2026-11-27T02:10:00Z`,
       );
-      expect(world.inbox()).toEqual({ waiting: [], handled: ["w-1.json"] });
+      expect(world.inbox()).toEqual({ waiting: ["w-1.json"], handled: [] });
       expect(world.boardWrites()).toEqual([]);
-      expect(world.commands.summaries).toEqual([]);
+      expect(world.commands.summaries).toEqual([
+        {
+          task: "build-unplanned",
+          kind: "failed",
+          text: expect.stringContaining(`：${reason}訊息留著`),
+        },
+      ]);
       expect(world.holds()).toEqual({});
       supervisor.close();
     },
