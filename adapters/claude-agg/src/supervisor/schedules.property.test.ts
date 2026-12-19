@@ -17,6 +17,7 @@ import {
   Gate,
   init,
   plan,
+  plannerInit,
   removeScratch,
   result,
   workerOutput,
@@ -177,7 +178,7 @@ describe("the supervisor with schedules over random runs", () => {
         });
         const tasks =
           random() < 0.8 ? [{ title: "做", repo: "app", kind: "scout", prompt: "p" }] : [];
-        world.query.planner.push({ messages: [init("p", "default"), result(plan(tasks))] });
+        world.query.planner.push({ messages: [plannerInit("p"), result(plan(tasks))] });
       }
       const run: Run = {
         world,

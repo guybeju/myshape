@@ -1,7 +1,7 @@
 // Following one `query()` session to its end: the streaming prompt, the
 // start-message checks (permission mode, credential source, a worker's
-// plugin, skills and tools), the quota and rate-limit signals, and what the
-// session's result means.
+// plugin and skills, the session's tools), the quota and rate-limit signals,
+// and what the session's result means.
 
 import { missingFromInit } from "./plugin.js";
 import type { InitMessage, QueryRun, ResultMessage, UserMessage } from "./sdk.js";
@@ -91,11 +91,10 @@ export interface Expectation {
    */
   plugin?: string;
   /**
-   * The tools a worker may have, as its session options give them, which its
-   * start message's `tools` must stay within; undefined for the planner,
-   * whose tools are not checked.
+   * The tools the session may have, as its session options give them, which
+   * its start message's `tools` must stay within.
    */
-  tools?: readonly string[];
+  tools: readonly string[];
   /** Called once with the start message, after it passed the checks. */
   onStart: (init: InitMessage) => void;
 }
@@ -113,6 +112,12 @@ function text(value: unknown): string {
 /** The string entries of a list field. */
 function strings(value: unknown[]): string[] {
   return value.filter((entry) => typeof entry === "string");
+}
+
+/** The names a tools list holds, or "unreadable" when any entry is not a string. */
+function toolNames(value: unknown[]): string[] | "unreadable" {
+  const names = strings(value);
+  return names.length === value.length ? names : "unreadable";
 }
 
 /** The records of a list field, each with the named fields as strings ("" when not one). */
@@ -140,7 +145,7 @@ function parseInit(message: Json): InitMessage | undefined {
     pluginErrors: rows(message["plugin_errors"], ["plugin", "type", "path"]),
   };
   if (typeof model === "string") init.model = model;
-  if (Array.isArray(tools)) init.tools = strings(tools);
+  if (Array.isArray(tools)) init.tools = toolNames(tools);
   return init;
 }
 
@@ -166,10 +171,12 @@ function refusePlugin(init: InitMessage, plugin: string | undefined): string | u
   return undefined;
 }
 
-/** Why a worker's start is refused for a tool outside `allowed`, or undefined. */
-function refuseTools(init: InitMessage, allowed: readonly string[] | undefined) {
-  if (allowed === undefined) return undefined;
+/** Why a start is refused for its tools list or a tool outside `allowed`, or undefined. */
+function refuseTools(init: InitMessage, allowed: readonly string[]): string | undefined {
   if (init.tools === undefined) return "session 開始時沒有列出它的工具，無法檢查，已停下。";
+  if (init.tools === "unreadable") {
+    return "session 開始時列出的工具清單讀不懂，無法檢查，已停下。";
+  }
   const extra = init.tools.filter((tool) => !allowed.includes(tool));
   if (extra.length > 0) return `session 開始時有清單以外的工具 ${extra.join("、")}，已停下。`;
   return undefined;

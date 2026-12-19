@@ -10,7 +10,15 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { ASK_PROMPT, askFirst } from "./ask-first.js";
 import { generator } from "./fixtures.test-helper.js";
-import { Gate, init, plan, removeScratch, result, workerOutput } from "./harness.test-helper.js";
+import {
+  Gate,
+  init,
+  plan,
+  plannerInit,
+  removeScratch,
+  result,
+  workerOutput,
+} from "./harness.test-helper.js";
 import type { Question } from "./outputs.js";
 import { ASK_RULE, plannerPrompt, workerPrompt, type WorkerBrief } from "./prompts.js";
 import { WAIT } from "./scheduler.js";
@@ -182,7 +190,7 @@ describe("the worker prompt of a task that asks first", () => {
 describe("a planner that asks anyway", () => {
   it("plans one task that asks first: it opens the ordinary hold, then goes on", async () => {
     const world = new World({ normal: ["build"] });
-    world.query.planner.push({ messages: [init("p1"), result(asking(), 0.01)] });
+    world.query.planner.push({ messages: [plannerInit("p1"), result(asking(), 0.01)] });
     const handBack = workerOutput("report", { question: QUESTION });
     world.query.worker.push({ messages: [init("w1"), result(handBack)] });
     world.query.worker.push({ messages: [init("w1"), result(workerOutput("report"))] });
@@ -220,7 +228,7 @@ describe("a planner that asks anyway", () => {
   it("keeps the question in queued.json, and a restart still asks it first", async () => {
     const world = new World({ normal: ["build"] });
     const gate = new Gate();
-    world.query.planner.push({ messages: [init("p1"), result(asking(), 0.01)], gate });
+    world.query.planner.push({ messages: [plannerInit("p1"), result(asking(), 0.01)], gate });
     const first = await world.start();
     first.tick();
     world.moveTopics({ later: ["build"] });
@@ -245,8 +253,8 @@ describe("a planner that asks anyway", () => {
 
   it("adds no second task that asks when the topic is planned again in the same run", async () => {
     const world = new World({ normal: ["build"] });
-    world.query.planner.push({ messages: [init("p1"), result(asking(), 0.01)] });
-    world.query.planner.push({ messages: [init("p2"), result(asking(), 0.01)] });
+    world.query.planner.push({ messages: [plannerInit("p1"), result(asking(), 0.01)] });
+    world.query.planner.push({ messages: [plannerInit("p2"), result(asking(), 0.01)] });
     const handBack = workerOutput("report", { question: QUESTION });
     world.query.worker.push({ messages: [init("w1"), result(handBack)] });
     const supervisor = await world.start();
@@ -275,7 +283,7 @@ describe("a planner that asks anyway", () => {
     };
     (doc.topics["build"] as { goal: string }).goal = "在 app 裡換快取";
     writeFileSync(path, JSON.stringify(doc));
-    world.query.planner.push({ messages: [init("p1"), result(asking(), 0.01)] });
+    world.query.planner.push({ messages: [plannerInit("p1"), result(asking(), 0.01)] });
     world.query.worker.push({
       messages: [init("w1"), result(workerOutput("report", { question: QUESTION }))],
     });
@@ -289,7 +297,7 @@ describe("a planner that asks anyway", () => {
   it("plans the planner's tasks as before when it does not ask", async () => {
     const world = new World({ normal: ["build"] });
     const work = { title: "建起來", repo: "app", kind: "ship", prompt: "照目標做" };
-    world.query.planner.push({ messages: [init("p1"), result(plan([work]), 0.01)] });
+    world.query.planner.push({ messages: [plannerInit("p1"), result(plan([work]), 0.01)] });
     world.query.worker.push({ messages: [init("w1"), result(workerOutput("report"))] });
     const supervisor = await world.start();
     await pass(supervisor);

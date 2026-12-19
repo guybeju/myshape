@@ -12,7 +12,9 @@
 // check that a worker has exactly WORKER_TOOLS (and the forge tools for a
 // ship), that it calls a forge tool directly, not through ToolSearch, and
 // that the Skill tool refuses the status skill in a worker; they record
-// whether the start's skills narrow to the worker skill. The git identity
+// whether the start's skills narrow to the worker skill. The planner's case
+// (`-t "planner tools"`) checks that its start lists exactly PLANNER_TOOLS
+// and that it reads only the listed main checkouts. The git identity
 // author case (`-t "git identity"`) checks, fresh and after a resume, that a
 // sandboxed worker's Bash has GIT_CONFIG_GLOBAL (from the SessionStart hook's
 // CLAUDE_ENV_FILE) naming the identity file the supervisor writes in its own
@@ -91,6 +93,7 @@ import { PromptStream } from "./session.js";
 import { sessionTmpdir } from "./supervisor.js";
 import {
   FORGE_TOOLS,
+  PLANNER_TOOLS,
   plannerOptions,
   SESSION_MODE,
   SESSION_TMP_ROOT,
@@ -405,7 +408,7 @@ function reachedSandbox(label: string, use: ToolUse): string | undefined {
   return undefined;
 }
 
-/** The start's tools, sorted, to compare with the tools a worker should have. */
+/** The start's tools, sorted, to compare with the tools the session should have. */
 function initTools(run: Run): string[] {
   const tools = run.init?.["tools"];
   return Array.isArray(tools) ? tools.map(String).toSorted() : [];
@@ -1126,7 +1129,7 @@ describe.skipIf(!ON)("the real claude binary (AGG_REAL_CLAUDE=1 only)", () => {
   );
 
   it(
-    "the planner reads and searches the listed main checkout, and nothing else",
+    "planner tools: the planner has exactly its listed tools, and reads and searches the listed main checkout, and nothing else",
     async () => {
       const repo = repository();
       const sibling = repository();
@@ -1150,6 +1153,7 @@ describe.skipIf(!ON)("the real claude binary (AGG_REAL_CLAUDE=1 only)", () => {
         ].join("\n"),
       );
       expectStarted(run);
+      expect(initTools(run)).toEqual([...PLANNER_TOOLS].toSorted());
       expect(output(toolCall(run, "Read", `${repo.main}/README`))).toContain("readme");
       expect(toolCall(run, "Grep", repo.main).isError).toBe(false);
       expect(toolCall(run, "Read", "id_ed25519").result).not.toContain(MARK);
