@@ -57,13 +57,15 @@ export class Unplanned {
     return files.some((file) => {
       const entry = this.entries.get(file);
       if (entry === undefined) return true;
-      return "tries" in entry && entry.next !== null && Date.parse(entry.next) <= nowMs;
+      if ("planned" in entry) return false;
+      return entry.next !== null && Date.parse(entry.next) <= nowMs;
     });
   }
 
   /** Whether the plan of `file` is in the queue already, so it only has to be moved. */
   isPlanned(file: string): boolean {
-    return "planned" in (this.entries.get(file) ?? {});
+    const entry = this.entries.get(file);
+    return entry !== undefined && "planned" in entry;
   }
 
   /**

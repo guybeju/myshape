@@ -1278,7 +1278,7 @@ export class Supervisor {
    */
   private async planEnd(job: PlanJob): Promise<PlanEnd> {
     try {
-      if (job.own.length > 0) this.saveQueued();
+      this.saveQueued();
       const report = await this.runPlanner(job);
       return this.stopping ? { kind: "cutOff" } : this.takePlan(job, report);
     } catch (error) {

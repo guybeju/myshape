@@ -352,6 +352,12 @@ describe("the summaries of a task", () => {
     expect(hasSummary(home, "t-1", "failed")).toBe(false);
   });
 
+  it("stay when a retraction finds none of its kind, and can all be taken off", () => {
+    const report = { ...shown, kind: "report" };
+    expect(summariesInEffect(homeWith(report, retract("ready")), "t-1")).toEqual(["report"]);
+    expect(summariesInEffect(homeWith(report, retract("report")), "t-1")).toEqual([]);
+  });
+
   it("are none without the file, and an error when it cannot be read", () => {
     expect(summariesInEffect(writeHome({}), "t-1")).toEqual([]);
     const home = writeHome({});

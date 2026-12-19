@@ -168,8 +168,10 @@ describe("StateStore", () => {
     expect(() => store.readHolds()).toThrow("is not a v 1 object");
     writeFileSync(join(agg, "queued.json"), '{"v":1,"queued":{}}');
     expect(() => store.readQueued()).toThrow("bad queued");
-    writeFileSync(join(agg, "queued.json"), '{"v":1,"queued":[],"unplanned":[]}');
-    expect(() => store.readUnplanned()).toThrow("bad unplanned");
+    for (const bad of ["[]", "0"]) {
+      writeFileSync(join(agg, "queued.json"), `{"v":1,"queued":[],"unplanned":${bad}}`);
+      expect(() => store.readUnplanned()).toThrow("bad unplanned");
+    }
   });
 
   it("keeps the inbox files a planner was given in queued.json, and reads a file without them", () => {

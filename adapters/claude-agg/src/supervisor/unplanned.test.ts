@@ -59,6 +59,7 @@ describe("the tries of an inbox file", () => {
 
   it("are none when there is no file", () => {
     expect(empty().due([], NOW)).toBe(false);
+    expect(empty().begin([], NOW)).toBe(1);
   });
 });
 

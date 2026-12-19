@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -153,9 +153,8 @@ describe("the topic's word on the board", () => {
       ["summary", "build-unplanned", "failed", "-", "a [redacted]"],
       ["summary", "build-unplanned", "report", "-", "b"],
     ]);
-    const tags = join(home, "agg", "tags");
-    expect(readdirSync(tags)).toHaveLength(1);
-    expect(store.readTags()).toEqual(new Map([["build-unplanned", "build"]]));
+    const tag = join(home, "agg", "tags", "build-unplanned");
+    expect(readFileSync(tag, "utf8")).toBe("build 2026-11-27T02:00:00Z\n");
     expect(logs).toEqual([]);
   });
 
