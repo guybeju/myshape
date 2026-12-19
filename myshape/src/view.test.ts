@@ -149,8 +149,8 @@ describe("parseTags and parseOptions", () => {
     expect(outcomes("派嗎？")).toBeNull();
     expect(optionOutcomes(hold("h", { question: "選項：派 | 先不要" }))).toBeNull();
     expect(optionResultFor(results, "先不要")).toEqual({ kind: "later", days: 14 });
-    expect(optionResultFor(results, "文字作答")).toBeNull();
-    expect(optionResultFor(null, "派")).toBeNull();
+    expect(optionResultFor(results, "文字作答")).toBeUndefined();
+    expect(optionResultFor(null, "派")).toBeUndefined();
   });
 
   it("keeps the option results of a decision put off with no date that still asks about a topic", () => {

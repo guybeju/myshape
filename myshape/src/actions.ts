@@ -168,7 +168,7 @@ const DAY_MS = 86_400_000;
  */
 export function answerPlan(hold: ReportHold, label: string): AnswerPlan {
   const result = optionResultFor(optionOutcomes(hold), label);
-  if (result === null)
+  if (result === undefined)
     return { mode: answerOutcome(hold).on_answer === "close" ? "done" : "release" };
   if (result.kind === "later") return { mode: "defer", days: result.days };
   return { mode: result.kind === "close" ? "done" : "release" };
@@ -199,7 +199,10 @@ export function answer(
   const plan = answerPlan(hold, input.label);
   const effect: AnswerEffect =
     plan.mode === "defer"
-      ? { mode: "defer", until: input.until ?? daysLater(nowMs, plan.days) }
+      ? {
+          mode: "defer",
+          until: input.until === undefined ? daysLater(nowMs, plan.days) : input.until,
+        }
       : { mode: plan.mode };
   return {
     ok: true,

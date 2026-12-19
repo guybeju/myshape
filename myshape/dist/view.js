@@ -50,14 +50,12 @@ export function optionOutcomes(hold) {
     const recorded = hold.option_results;
     if (recorded === null)
         return null;
-    const options = parseOptions(hold.question);
-    const same = options.length === recorded.length &&
-        options.every((option, at) => recorded[at]?.option === option);
-    return same ? recorded : null;
+    const named = recorded.map(({ option }) => option);
+    return JSON.stringify(named) === JSON.stringify(parseOptions(hold.question)) ? recorded : null;
 }
-/** What answering with the option labelled `label` does, or null when the hold records nothing for it. */
+/** What answering with the option labelled `label` does, or undefined when the hold records nothing for it. */
 export function optionResultFor(outcomes, label) {
-    return outcomes?.find((outcome) => outcome.option === label)?.result ?? null;
+    return outcomes?.find((outcome) => outcome.option === label)?.result;
 }
 /** Parses a tag file: one "<topic-id> <UTC time>" per line, oldest first. */
 export function parseTags(text) {
