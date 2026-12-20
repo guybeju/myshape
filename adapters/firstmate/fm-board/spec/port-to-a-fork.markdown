@@ -258,7 +258,7 @@ fork 要改的都在 `bin/fm-captain-hold.sh`，不在第 2.2 節的 patch 裡�
 | 指令 | 要做到的 |
 | --- | --- |
 | `hold … --option '<選項>=close\|release\|later:<天>d'`，可以重複 | 天數是 1 到 90。選項的字與順序要和 reason 的 `選項：` 那一行完全一樣，不一樣就拒絕：看板對不上時不用這份紀錄，也不會說。在 hold 內文寫一行 `Captain hold option results: <JSON 陣列>`，每筆是 `{"option":"<選項>","result":"close\|release\|later:<天>d"}`。保留與拿掉的規則同 `--on-answer`：同一個 hold 重複開而不帶旗標時保留，新的一輪不帶時拿掉 |
-| `answers` 的 `defer` 行：`<task>\t<answer>\t<label>\tdefer\t<YYYY-MM-DD>\t<寫入 id>` | 記下使用者的話，待決事項留著，延到那一天（UTC）。不能寫成 `Resolution recorded by fm-captain-hold.` 那種紀錄：看板把那種紀錄讀成已關的待決事項（`closed_holds[]`） |
+| `answers` 的 `defer` 行：`<task>\t<answer>\t<label>\tdefer\t<YYYY-MM-DD>\t<寫入 id>`，再加第 2.6 節的第七欄 | 記下使用者的話，待決事項留著，延到那一天（UTC）。不能寫成 `Resolution recorded by fm-captain-hold.` 那種紀錄：看板把那種紀錄讀成已關的待決事項（`closed_holds[]`） |
 | 第六欄，看板的寫入 id（`w-…`） | 同一次按下的每次重試與手動重送都相同，再按一次就是新的。見過的 id 是重送，不再做一次；沒見過的是新的答覆，字和日期都一樣也照做 |
 | 回的那一行 | `recorded: <task>`：做完之後待決事項真的延到那天；`skipped: <task> (changed since this answer)`：這個 id 記過，之後待決事項又被改過或重新回答，看板當成別處已處理；其他的 `skipped: <task> (<原因>)`、`refused: <task> (<原因>)` 是失敗，看板把原因寫在頁面上 |
 
@@ -269,6 +269,25 @@ fork 要改的都在 `bin/fm-captain-hold.sh`，不在第 2.2 節的 patch 裡�
 3. 每個 home 都跑那一半之後，**最後**才裝寫了 `--option` 的共用規則（`captain-shared.md` 從 v8 起）。舊的 `hold` 不認得 `--option` 就整個拒絕（exit 2），first mate 照新規則做會連問題都開不起來；共用規則會送到每個 home，所以少一個都不行。
 
 確認一個 home 有這一半：它的 commit 要含 fork 上放進這一半的那個 commit。`<home>/bin/fm-captain-hold.sh --help` 的用法裡有 `--option` 只證明前一半，看不出認不認得第六欄。
+
+### 2.6 問題改過之後才到的答案：`answers` 的第七欄
+
+看板送的每一行作答都帶第七欄，使用者按下時看到的問題的 SHA-256：`<task>\t<answer>\t<label>\t<mode>\t<until>\t<寫入 id>\t<問題的 SHA-256>`；`done`、`release` 的第五、六欄留空。
+fork 要改的也在 `bin/fm-captain-hold.sh`，不在 patch 裡，vendor 也不帶來；`carry` 從 guybeju/firstmate [#141](https://github.com/guybeju/firstmate/pull/141) 起有。它要做到：
+
+| 情況 | 要做到的 |
+| --- | --- |
+| 第七欄 | 問題解碼之後的全文（`bin/fm-fleet-snapshot.sh` 回報的那樣，結尾的換行也算）的 SHA-256，64 個小寫十六進位字元；其他的形式回 `refused: <task> (…)`。沒有這一欄的行不比，照舊 |
+| 和現在的問題不同 | 拿著那個 task 的鎖比，不套用、什麼都不寫，回 `skipped: <task> (the question changed since this answer)`。看板把它記成失敗，頁面寫「問題在你回答之後改過，這個答案沒有用在新的問題上。請看卡上現在的問題再回答。」，不送通知，卡照樣等回答 |
+| 已經套用過的作答重送 | 先認出是重送（`defer` 靠寫入 id，`done`、`release` 靠記下的答案），照舊回 `closed:`；見過的延後只在問題沒換時回 `recorded:`，換了回 `skipped: <task> (changed since this answer)` |
+
+順序不能反：
+
+1. **先**把 fork 的這一半放進每個 home，遠端的 second mate 也算。
+2. 再 vendor 送第七欄的看板。不認得第七欄的 `answers` 會拒絕看板送去的**每一個**作答，`done`、`release` 也是：`unknown close mode …`、`invalid deferral date`、`answer id must be…` 之類，看 fork 的版本。這時什麼都沒寫錯，頁面上那筆作答是失敗並寫出原因，但使用者答不了任何待決事項。
+3. fork 要退回沒有這一半的版本時，先退看板。
+
+確認一個 home 有這一半：它的 commit 要含 #141 的合併 commit `464a7e08`；`--help` 裡有 `--question-sha256` 也算。
 
 ## 3. 第一次 vendor：board-sync 的 PR
 
@@ -383,6 +402,7 @@ fork 自己寫那支 `bin/fm-topic-ask.sh` 時，它要做到：
 - 這個 fork 的真正 base、它的三個舊看板修改的內容，以及第 1.3 節在那台實際找到什麼：從這裡讀不到那個 fork。
 - 那個 fork 的 CI 會不會接受 vendor 進來的檔與 patch：演練只在上游 2f000eb4 的本機 clone 上做，沒有跑上游的 CI 或 lint。
 - 第 2.5 節 fork 的那一半：這裡只跑過兩支不認得第六欄的 `answers`（都拒絕、什麼都沒記），沒有跑過有這一半的。
+- 第 2.6 節：看板的測試接的是 `carry` 的 `464a7e08`（本機與 CI）；遠端 second mate 的整條路只用替身的 `fm-on.sh` 跑過。
 - 舊版的 `fm-topic.sh` 有沒有 `stop`，以及舊版寫的 `data/topics.json` 能不能被現在的看板讀懂。
 
 ## 9. captain 在那台機器上要做的

@@ -80,6 +80,7 @@
   退回視圖沒有 `order`（[卡片排列](../../myshape/spec/card-sort.markdown)）之前的版本時不用另外做什麼：舊版下一次存 `hashtags.json` 會丟掉每個視圖的排列，回到新版時那些視圖是照優先順序；頁面自己記在 `localStorage` 的不受影響。
   退回 hashtag 設定沒有 `aggregator_must_mark_new`（開新的要明說）之前的版本時不用另外做什麼：舊版下一次存 `hashtags.json` 會丟掉這個設定，也不要求 `--new`；回到新版時它是預設的打開，使用者關掉過的要在頁面上再關一次。舊版不認得 `--new` 與 `--new-hashtag`。
   退回 C52 之前的版本時，檔案照樣讀得懂（`status` 一律是 `confirmed`），議題都還在佇列裡；那一版又會有 `propose` 與提議中的狀態，規則也要跟著退回 v6。
+- **作答帶問題的 SHA-256 的那一次**（`answers` 的第七欄，[port-to-a-fork](port-to-a-fork.markdown) 第 2.6 節）：每一個 home，遠端的 second mate 也算，都要先跑有 guybeju/firstmate#141 的 fork，再 vendor 送第七欄的看板；不認得第七欄的 `answers` 拒絕看板送去的每一個作答，記成失敗、什麼都沒寫。fork 要退回沒有 #141 的版本時，先退看板。退回不送第七欄的看板時不用另外做什麼：作答照舊套用，只是問題在回答之後改過時又會套用在新的問題上。
 - **規則範本有變**：更新後 `bin/fm-board.sh rules` 會顯示「和範本不同」，由使用者再跑一次 `bin/fm-board.sh install-rules`。
 - **之後新增的 secondmate**：遠端的 code root 是使用者在那台機器上手動 clone 的。clone 完就做第 2 步，再照上游的流程佈建 home。不把 `origin` 改指向 fork。
 
