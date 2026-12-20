@@ -389,8 +389,8 @@ export default async function run(page) {
   await page.waitFor("the closed decision's line", `${decisionRow}.querySelector("summary").innerText.includes("main/call-1 在看板回答 main/call-1：合併")`);
   await page.click('details[data-key="closed-decisions:billing"] details.closed > summary', "在看板回答");
   await page.waitFor("the closed decision's records, newest first", `${decisionRow}.querySelectorAll(".upd").length === 2 && ${decisionRow}.querySelector(".upd").innerText.includes("在看板回答") && ${decisionRow}.querySelectorAll(".upd")[1].innerText.includes("待決事項「A call」已開")`);
-  if (!(await page.evaluate(`[...document.querySelectorAll("section")].find((box) => box.querySelector("h2")?.textContent === "更新").innerText.includes("在看板回答 main/call-1：合併")`)))
-    throw new Error("a closed decision's lines stay in 更新");
+  // 更新 fills by a read of its own, started when the topic page opened, so its line can come last.
+  await page.waitFor("a closed decision's lines to stay in 更新", `[...document.querySelectorAll("section")].find((box) => box.querySelector("h2")?.textContent === "更新")?.innerText.includes("在看板回答 main/call-1：合併")`, 15000);
   await page.click('button[aria-label="編輯名稱"]');
   await page.type('[data-key="name:billing"]', "Billing X");
   await page.click("button", "儲存");
