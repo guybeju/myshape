@@ -2,7 +2,7 @@ import { h } from "./dom.js";
 import { cardTools } from "./card-menu.js";
 import { draftInput } from "./fields.js";
 import { recentCard, settingsTable, topicLink } from "./parts.js";
-import { FORM_DAYS, STATE_LABEL, awaitingEnableCount, enableLabel, flipDay, formBody, formDays, formHints, lastMissed, lockLabel, listedMarked, listedSeries, liveNow, nextLine, untilLine, outcomeLabel, rtHint, runnerLine, scheduleOn, settingWords, silentReason, } from "./schedules.js";
+import { FORM_DAYS, STATE_LABEL, askedLabel, awaitingEnableCount, enableLabel, flipDay, formBody, formDays, formHints, lastMissed, lockLabel, listedMarked, listedSeries, liveNow, nextLine, untilLine, outcomeLabel, rtHint, runnerLine, scheduleOn, settingWords, silentReason, stripHeading, } from "./schedules.js";
 import { linked } from "./links.js";
 import { hasResult, resultLines, standsOut } from "./schedule-results.js";
 import { agentName } from "./state.js";
@@ -287,7 +287,7 @@ function deleteControl(page, actions, card) {
         }, "刪掉排程…");
     return h("div", { class: "confirm" }, "刪掉之後，你在頁面上不能撤回；開著的那一場會結束。議題變回一般的議題，留在「暫緩」，之後可以照常移動。", h("div", { class: "btns" }, h("button", { class: "danger", onclick: () => actions.confirm(key) }, "刪掉"), h("button", { onclick: () => actions.cancel(key) }, "取消")));
 }
-/** Pause or resume, and skip the next one; an ended schedule has neither, its end date is what changes. */
+/** Pause or resume, skip the next one, and run now; an ended schedule has none, its end date is what changes. */
 function ringingControls(actions, card) {
     if (card.state === "ended")
         return null;
@@ -296,6 +296,7 @@ function ringingControls(actions, card) {
     return [
         h("button", { onclick: () => actions.send(paused ? "schedules/resume" : "schedules/pause", { topic }) }, paused ? "恢復" : "暫停"),
         h("button", { onclick: () => actions.send("schedules/skip", { topic }) }, "跳過下一場"),
+        h("button", { onclick: () => actions.send("schedules/run", { topic }) }, "現在跑一次"),
     ];
 }
 function controls(page, view, actions, card) {
@@ -319,8 +320,9 @@ function minutesLine(card) {
 /** One ended occurrence: when, how it ended (marked when it ended by time), its note and result. */
 function stripCell(view, actions, cell) {
     const flag = standsOut(cell);
+    const asked = askedLabel(cell, agentName());
     const classes = ["cell", cell.outcome, flag ? "alert" : "", hasResult(cell) ? "has-result" : ""];
-    return h("div", { class: classes.filter((name) => name !== "").join(" "), title: cell.key }, h("div", { class: "t" }, cell.local), h("div", {}, `${flag ? "⚠ " : ""}${outcomeLabel(cell)}`), cell.note === null ? null : h("div", { class: "note" }, cell.note), resultLines(view, actions, cell));
+    return h("div", { class: classes.filter((name) => name !== "").join(" "), title: cell.key }, h("div", { class: "t" }, cell.local), asked === null ? null : h("div", { class: "note" }, asked), h("div", {}, `${flag ? "⚠ " : ""}${outcomeLabel(cell)}`), cell.note === null ? null : h("div", { class: "note" }, cell.note), resultLines(view, actions, cell));
 }
 /** The last `keep_runs`, one cell each, newest first. */
 function recordStrip(view, actions, card) {
@@ -341,7 +343,7 @@ function scheduleDetails(page, view, actions, card) {
         page.open.has(`schedule-form:${card.topic}`)
             ? scheduleForm(page, view, actions, card.topic)
             : null,
-        h("h3", {}, `最近 ${view.schedules.settings.keep_runs} 場`),
+        h("h3", {}, stripHeading(card, view.schedules.settings.keep_runs)),
         recordStrip(view, actions, card),
     ];
 }

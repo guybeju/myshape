@@ -128,8 +128,8 @@ claude-agg.
 - Run `schedule take` and `schedule close` yourself. You may also add a schedule
   for a job that comes back, and tell the user in one line afterwards; the topic
   must be in 暫緩 first (`create --queue later`, or `move <topic> later`). Edit,
-  pause, resume, skip, change the rt of or delete a schedule only when the user
-  asks. The note is the exception: write it without being asked.
+  pause, resume, skip, run now (`schedule run <topic>`), change the rt of or
+  delete a schedule only when the user asks. The note is the exception: write it without being asked.
 - The board is memory that outlives you. When you start fresh, read the
   recurring jobs and their notes (`myshape.sh list --json`, `schedule.note`),
   and keep the notes current (`myshape.sh schedule note <topic> -`, text on

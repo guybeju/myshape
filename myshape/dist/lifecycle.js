@@ -5,7 +5,7 @@
 // commits what evaluate returns.
 import { DATE_GRACE_MINUTES, REMIND_AGAIN_MINUTES, TIMED_STATES, defaultSettings, durationWords, } from "./lifecycle-settings.js";
 import { MAIN_HOME } from "./journal.js";
-import { isNew } from "./schedules.js";
+import { isNew, isRunNow } from "./schedules.js";
 import { NO_TOPIC, cardName, idleStep, nudgeOf, stallKeyOf, stallState, stallStep, } from "./stalls.js";
 const captain = { owner: "captain", deadline: null };
 const board = { owner: "board", deadline: null };
@@ -670,11 +670,14 @@ function escalates(found, clocks, context, already) {
         return false;
     return found.home === null || context.fresh.has(found.home) || already.has(found.key);
 }
-/** Occurrences in a row, from the newest, that nobody took or that timed out; a missed one does not break the run. */
+/**
+ * The rule's occurrences in a row, from the newest, that nobody took or that
+ * timed out; a missed one, or one run on request, neither counts nor breaks the run.
+ */
 function unansweredRun(entries) {
     let count = 0;
     for (const entry of entries.toReversed()) {
-        if (entry.outcome === "missed")
+        if (entry.outcome === "missed" || isRunNow(entry))
             continue;
         if (entry.outcome !== "untaken" && entry.outcome !== "timed_out")
             break;

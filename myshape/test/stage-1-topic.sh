@@ -229,7 +229,7 @@ SH
       'todo obsolete') case_args='todo obsolete item-1 --reason r' ;;
       'schedule add') case_args='schedule add parked --daily --at 06:00' ;;
       'schedule edit') case_args='schedule edit parked --at 07:00' ;;
-      'schedule pause' | 'schedule resume' | 'schedule skip' | 'schedule delete') case_args="$sub parked" ;;
+      'schedule pause' | 'schedule resume' | 'schedule skip' | 'schedule run' | 'schedule delete') case_args="$sub parked" ;;
       'schedule note') case_args='schedule note parked --clear' ;;
       'schedule rt') case_args='schedule rt parked hard-rt' ;;
       'schedule take') case_args='schedule take parked:20991130T0200Z' ;;

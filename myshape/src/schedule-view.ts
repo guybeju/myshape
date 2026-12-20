@@ -21,12 +21,14 @@ import {
   effective,
   hasEnded,
   instantOf,
+  isAdvanceSkip,
   isNew,
   isPastEnd,
   nextOccurrence,
   ruleOf,
 } from "./schedules.js";
 import type {
+  AskedBy,
   EndNoticeMode,
   MissedMode,
   OccurrenceState,
@@ -67,6 +69,8 @@ export interface StripCell {
   local: string;
   outcome: string;
   by: string;
+  /** Who asked for it to run now; null for one of the rule's. */
+  asked_by: AskedBy | null;
   /** A skip saved before the occurrence's time: asked for, or the board holding back a too-early first ring. */
   advance: boolean;
   note: string | null;
@@ -235,15 +239,16 @@ function stripCell(
   entry: Frozen<RecentEntry>,
 ): StripCell {
   const at = instantOf(entry.key);
-  const closedAt = msOrNull(entry.closed_at);
+  const { asked_by = null } = entry;
   return {
     key: entry.key,
     local: Number.isFinite(at) ? localLabel(series.tz, at) : entry.key,
     outcome: entry.outcome,
     by: entry.by,
-    advance: entry.outcome === "skipped" && closedAt !== null && closedAt < at,
+    asked_by,
+    advance: isAdvanceSkip(entry),
     note: entry.note ?? null,
-    closed_at: closedAt,
+    closed_at: msOrNull(entry.closed_at),
     count: entry.count ?? null,
     ...stripResult(topics, entry),
   };

@@ -6,6 +6,7 @@ import { stringField } from "./files.js";
 import type { OpContext, ScheduleOperation } from "./ops.js";
 import { requestedNote } from "./schedule-note.js";
 import { closeResultOf } from "./schedule-result.js";
+import { runNow } from "./schedule-run.js";
 import { parseClock, parseDays } from "./schedule-time.js";
 import * as schedules from "./schedules.js";
 import type { CloseOutcome, Rt, ScheduleEnv, ScheduleInput, ScheduleResult } from "./schedules.js";
@@ -167,6 +168,11 @@ export const scheduleOperations = {
     channel: "both",
     commitFile: "schedules",
     run: onTopic((ctx, env, topic) => schedules.skipNext(ctx.schedules, env, topic)),
+  },
+  "schedule-run": {
+    channel: "both",
+    commitFile: "schedules",
+    run: onTopic((ctx, env, topic) => runNow(ctx.schedules, env, topic)),
   },
   "schedule-rt": {
     channel: "both",

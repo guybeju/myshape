@@ -1,19 +1,25 @@
 import { isoSeconds, localLabel, occurrenceAfter, occurrenceKey } from "./schedule-time.js";
 import { clockNotice, endNotice, endedNotice, missedNotice, noticeId } from "./schedule-notices.js";
-import { durationOf, effective, endOf, hasEnded, instantOf, isNew, pushRecent, restartCount, ruleOf, } from "./schedules.js";
+import { askedOf, durationOf, effective, endOf, hasEnded, instantOf, isNew, isRunNow, pushRecent, restartCount, ruleOf, scanBase, } from "./schedules.js";
 import { resolveTopicId } from "./topics.js";
 /** How often the service runs the clock. */
 export const TICK_MS = 30_000;
 const MINUTE_MS = 60_000;
 /**
- * Whether the clock rings for `series` now: it is on, not everything is
- * paused, and it does not wait for the captain's enable.
+ * Why the clock does not ring for `series` now, or null when it does: it is
+ * on, not everything is paused, and it does not wait for the captain's enable.
  */
-export function rings(store, series) {
+export function silenceOf(store, series) {
     const { settings } = store;
-    if (series.state !== "on" || settings.all_paused)
-        return false;
-    return !(settings.aggregator_needs_enable && isNew(series));
+    if (series.state !== "on")
+        return series.state;
+    if (settings.all_paused)
+        return "all_paused";
+    return settings.aggregator_needs_enable && isNew(series) ? "needs_enable" : null;
+}
+/** Whether the clock rings for `series` now. */
+export function rings(store, series) {
+    return silenceOf(store, series) === null;
 }
 function topicOf(work, seriesId) {
     const series = work.next.series[seriesId] ?? work.next.removed[seriesId];
@@ -46,6 +52,7 @@ function endByTime(work, key, occurrence) {
         key,
         outcome,
         by: "board",
+        ...askedOf(occurrence),
         note: taken && occurrence.note !== undefined ? occurrence.note : words,
         closed_at: isoSeconds(work.env.nowMs),
         duration_s: durationOf(occurrence, work.env.nowMs),
@@ -54,7 +61,7 @@ function endByTime(work, key, occurrence) {
     };
     pushRecent(work.next, occurrence.series, entry);
     if (aloud)
-        work.fresh.push(endNotice(work.next, work.env.topics, { series: occurrence.series, key, atMs, outcome }));
+        work.fresh.push(endNotice(work.next, work.env.topics, endedRun(occurrence.series, entry, outcome)));
     work.records.push({
         kind: "occurrence.closed",
         topic: topicOf(work, occurrence.series),
@@ -63,6 +70,13 @@ function endByTime(work, key, occurrence) {
     });
     work.touched.add(occurrence.series);
     work.counts.closed += 1;
+}
+/** An entry the clock ended by time, as its end notice needs it. */
+function endedRun(series, entry, outcome) {
+    const ended = { series, key: entry.key, atMs: instantOf(entry.key), outcome };
+    return isRunNow(entry) && entry.closed_at !== undefined
+        ? { ...ended, endedMs: Date.parse(entry.closed_at) }
+        : ended;
 }
 /** Makes an upcoming occurrence due at its time, with its due notice unless the schedule is silent. */
 function makeDue(work, key, occurrence) {
@@ -96,17 +110,6 @@ function advanceOpen(work) {
         else if (occurrence.state === "upcoming" && Date.parse(occurrence.at) <= work.env.nowMs)
             makeDue(work, key, occurrence);
     }
-}
-/**
- * The instant after which the clock looks for occurrences of `seriesId`: how
- * far it had checked (or when the schedule was made), and never before an
- * occurrence already handled, so a clock that went back reopens nothing.
- */
-function scanBase(store, seriesId, series) {
-    const marks = [Date.parse(series.checked_through ?? series.created_at)];
-    for (const entry of store.recent[seriesId] ?? [])
-        marks.push(instantOf(entry.key));
-    return Math.max(...marks.filter(Number.isFinite));
 }
 /** Whether occurrence `at` comes before a schedule's end, `endMs`, or the schedule has none. */
 function beforeEnd(endMs, at) {
@@ -301,7 +304,7 @@ function entryNotice(store, env, seriesId, entry) {
     if (outcome === "missed")
         return missedNotice(store, env.topics, occurrence);
     if (outcome === "untaken" || outcome === "timed_out")
-        return endNotice(store, env.topics, { ...occurrence, outcome });
+        return endNotice(store, env.topics, endedRun(seriesId, entry, outcome));
     return null;
 }
 function recordedEntries(store, env) {
