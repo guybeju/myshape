@@ -567,7 +567,9 @@ captain_hold() {
 # the page never sent; and first mate records an answer the captain gave in
 # chat; then the board reads the home.
 answer_both() {
-  printf 'dec-page\t要\t要\tdone\n' | captain_hold answers --source myshape >/dev/null || return 1
+  local shown
+  shown=$(printf '%s' "NAS 要不要開兩步驗證？ 選項：要 | 不要" | sha256sum | cut -c1-64)
+  printf 'dec-page\t要\t要\tdone\t\t\t%s\n' "$shown" | captain_hold answers --source myshape >/dev/null || return 1
   printf 'dec-hand\t好\t\tdone\n' | captain_hold answers --source myshape >/dev/null || return 1
   printf '不要，先不加密\n' > "$TMP_ROOT/chat-decision"
   captain_hold answer dec-chat --decision-file "$TMP_ROOT/chat-decision" >/dev/null || return 1

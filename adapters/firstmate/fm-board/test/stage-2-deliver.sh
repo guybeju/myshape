@@ -274,8 +274,14 @@ test_direct_outcomes() {
   pass "fm-send.sh results map to delivered, retry only for a remote relay, and failed"
 }
 
+# The SHA-256 of the question in the contract's answer record.
+SHOWN=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+CHANGED='問題在你回答之後改過，這個答案沒有用在新的問題上。請看卡上現在的問題再回答。'
+
+# Every answer line ends in the SHA-256 of the question the person was shown,
+# the seventh field; a close or a release leaves the fifth and sixth empty.
 test_answer_runs_the_hold_tool_then_a_note() {
-  local answer_line=$'call-1\t合併\tA\tdone' note='note|--request-id|tb-w-mfz3k3-a1b2c3-note|-|'
+  local answer_line=$'call-1\t合併\tA\tdone\t\t\t'"$SHOWN" note='note|--request-id|tb-w-mfz3k3-a1b2c3-note|-|'
   fresh
   assert_equals "$DELIVERED" "$(deliver "$(record answer)")" "an answer in main must be delivered"
   assert_equals "$(line fm-captain-hold.sh 'answers|--source|myshape|' "$MAIN" "$answer_line")"$'\n'"$(line fm-inbox.sh \
@@ -294,10 +300,10 @@ test_answer_runs_the_hold_tool_then_a_note() {
   assert_equals "$DELIVERED" "$(deliver "$(record answer '.home = "far1" | .mode = "release"')")" \
     "an answer in far1 must be delivered"
   assert_equals "$(front_line fm-on.sh '--stdin|far1|fm-captain-hold.sh|answers|--source|myshape|' "$MAIN")"$'\n'"$(line \
-    fm-on.sh.fm-captain-hold.sh 'far1|answers|--source|myshape|' "$MAIN" $'call-1\t合併\tA\trelease')"$'\n'"$(line \
+    fm-on.sh.fm-captain-hold.sh 'far1|answers|--source|myshape|' "$MAIN" $'call-1\t合併\tA\trelease\t\t\t'"$SHOWN")"$'\n'"$(line \
     fm-inbox.sh "$note" "$MAIN" '［議題：帳務重構］已在看板回答 far1/call-1：合併')" "$(cat "$TB_LOG")" \
     "an answer in far1 must run fm-on.sh --stdin far1 fm-captain-hold.sh answers --source myshape"
-  raw_is fm-on.sh $'call-1\t合併\tA\trelease\n' "the remote answer must be one line ending in a newline"
+  raw_is fm-on.sh $'call-1\t合併\tA\trelease\t\t\t'"$SHOWN"$'\n' "the remote answer must be one line ending in a newline"
   fresh
   deliver "$(record answer '.topic = null')" >/dev/null
   assert_contains "$(cat "$TB_LOG")" "$(line fm-inbox.sh "$note" "$MAIN" '［議題：未分類］已在看板回答 main/call-1：合併')" \
@@ -349,18 +355,18 @@ test_answer_outcomes() {
 
 # An option the hold records as "later" is sent as a deferral: its day is the
 # fifth field and the board's write id the sixth, so the hold tool tells a
-# resend from a new answer. Its recorded: line (the call stays open, put off to
+# resend from a new answer, and the question's SHA-256 the seventh. Its recorded: line (the call stays open, put off to
 # that day) is a delivered answer with its note.
 test_answer_defers_to_a_day() {
   local put='.answer = "先不要" | .label = "先不要" | .mode = "defer" | .until = "2026-12-30"' id
-  local deferred=$'call-1\t先不要\t先不要\tdefer\t2026-12-30\tw-mfz3k3-a1b2c3'
+  local deferred=$'call-1\t先不要\t先不要\tdefer\t2026-12-30\tw-mfz3k3-a1b2c3\t'"$SHOWN"
   fresh
   play fm-captain-hold.sh $'0\trecorded: call-1'
   assert_equals "$DELIVERED" "$(deliver "$(record answer "$put")")" "a deferral the hold tool recorded must be delivered"
   assert_equals "$(line fm-captain-hold.sh 'answers|--source|myshape|' "$MAIN" "$deferred")"$'\n'"$(line fm-inbox.sh \
     'note|--request-id|tb-w-mfz3k3-a1b2c3-note|-|' "$MAIN" '［議題：帳務重構］已在看板回答 main/call-1：先不要')" \
     "$(cat "$TB_LOG")" "a deferral must run the hold tool with its day and write id, then the note"
-  raw_is fm-captain-hold.sh "$deferred"$'\n' "the deferral must be one line with the day and the write id last"
+  raw_is fm-captain-hold.sh "$deferred"$'\n' "the deferral must be one line with the day, the write id and the question"
   fresh
   play fm-captain-hold.sh $'0\trecorded: call-1'
   assert_equals "$DELIVERED" "$(deliver "$(record answer "$put | .home = \"sm1\"")")" "a deferral in sm1 must be delivered"
@@ -392,7 +398,7 @@ test_answer_defers_to_a_day() {
 # the three lines that mean so for any answer, and the newer answer's line (the
 # call was put off and has changed since). Anything else fails with its reason,
 # first the two lines a hold tool without the sixth field printed for it: the
-# one at FIRSTMATE_COMMIT, which knows no defer, and one that reads the day and
+# one at guybeju/firstmate@31c0cb3, which knows no defer, and one that reads the day and
 # the id as a single date. The person must see those.
 test_answer_deferral_not_recorded() {
   local put='.mode = "defer" | .until = "2026-12-30"' text
@@ -416,6 +422,58 @@ test_answer_deferral_not_recorded() {
     assert_not_contains "$(cat "$TB_LOG")" fm-inbox.sh "a deferral that failed must send no note"
   done
   pass "a deferral changed since, closed, decided otherwise or not held is handled elsewhere; any other refusal fails with its reason"
+}
+
+# The hold tool applies no answer to a question that changed since the person
+# saw it. That fails with a sentence that sends them back to the card, which
+# still waits for an answer: no note, and not handled elsewhere, which would
+# list a question still open among the closed ones. Any other line keeps its
+# meaning: a refusal in those words, the same line about another task, and a
+# hold tool that does not know the seventh field fail with their own text.
+test_answer_to_a_changed_question() {
+  local changed='skipped: call-1 (the question changed since this answer)' put text
+  for put in '.mode = "done"' '.mode = "release"' '.mode = "defer" | .until = "2026-12-30"'; do
+    fresh
+    play fm-captain-hold.sh "1"$'\t'"$changed"
+    assert_equals "$(failed "$CHANGED")" "$(deliver "$(record answer "$put")")" \
+      "an answer ($put) to a question that changed must fail with the sentence"
+    play fm-captain-hold.sh "1"$'\t'"$changed"
+    assert_equals "$(failed "$CHANGED")" "$(deliver "$(record answer "$put | .home = \"sm1\"")")" \
+      "an answer ($put) in sm1 to a question that changed must fail with the sentence"
+    play fm-on.sh.fm-captain-hold.sh "1"$'\t'"$changed"
+    assert_equals "$(failed "$CHANGED")" "$(deliver "$(record answer "$put | .home = \"far1\"")")" \
+      "an answer ($put) in far1 to a question that changed must fail, not be retried"
+    assert_not_contains "$(cat "$TB_LOG")" fm-inbox.sh "an answer to a question that changed must send no note"
+  done
+  for text in 'refused: call-1 (the question changed since this answer)' \
+    'skipped: other (the question changed since this answer)' \
+    'refused: call-1 (question sha256 must be 64 lowercase hexadecimal characters)' \
+    "skipped: call-1 (unknown close mode done   $SHOWN)" 'refused: call-1 (answer id must be 1 to 128 characters from A-Z a-z 0-9 . _ -)'; do
+    fresh
+    play fm-captain-hold.sh "1"$'\t'"$text"
+    assert_equals "$(failed "$text")" "$(deliver "$(record answer)")" "\"$text\" must fail with its own text"
+  done
+  pass "a question that changed since the answer fails with a sentence and no note; other lines keep their meaning"
+}
+
+# The board puts the SHA-256 of the question on every answer. A record without
+# one, or with one of another form, is not sent.
+test_answer_without_its_question_is_not_sent() {
+  local sha
+  fresh
+  for sha in 'del(.question_sha256)' '.question_sha256 = null' '.question_sha256 = ""' \
+    '.question_sha256 = 1' '.question_sha256 = ("a" * 63)' '.question_sha256 = ("a" * 65)' \
+    '.question_sha256 = ("A" * 64)' '.question_sha256 = ("a" * 63 + "g")' \
+    '.question_sha256 = ("a" * 63 + "\n")' '.question_sha256 = ("a" * 64 + "\n")' \
+    '.question_sha256 = ("a" * 32 + "\t" + "a" * 31)' '.question_sha256 = ("a" * 63 + "é")'; do
+    assert_equals "$(failed '作答紀錄沒有問題的 SHA-256（64 個小寫十六進位字元）')" \
+      "$(deliver "$(record answer "$sha")")" "an answer whose record has $sha must fail"
+    assert_equals "$(failed '作答紀錄沒有問題的 SHA-256（64 個小寫十六進位字元）')" \
+      "$(deliver "$(record answer "$sha | .home = \"far1\" | .mode = \"defer\" | .until = \"2026-12-30\"")")" \
+      "a remote deferral whose record has $sha must fail"
+  done
+  assert_equals '' "$(cat "$TB_LOG")" "an answer without its question must run nothing"
+  pass "an answer whose record has no well-formed question SHA-256 is not sent and fails"
 }
 
 # no_copies: forget every queue copy pushed to far1 and the main home's records of it.
@@ -532,7 +590,7 @@ test_malformed_records_fail() {
 }
 
 test_answer_with_the_real_hold_tool() {
-  local root home out
+  local root home out shown
   command -v tasks-axi >/dev/null 2>&1 || { pass "skip: tasks-axi not found"; return 0; }
   root="$TMP_ROOT/real-root"
   tb_make_fake_root "$root"
@@ -549,15 +607,26 @@ test_answer_with_the_real_hold_tool() {
   assert_equals 'call-1|close' \
     "$(FM_HOME="$home" FM_ROOT_OVERRIDE="$root" "$root/bin/fm-topic-board-read.sh" 0 - | jq -r '.holds[] | "\(.id)|\(.on_answer)"')" \
     "call-1 must be held for the captain before it is answered"
+  # The question as the reader reports it, every byte: the board hashes that.
+  shown=$(FM_HOME="$home" FM_ROOT_OVERRIDE="$root" "$root/bin/fm-topic-board-read.sh" 0 - |
+    jq -j '.holds[] | select(.id == "call-1") | .question' | sha256sum | cut -c1-64)
   fresh
-  out=$(deliver_with "$root" "$(record answer)"$'\n')
+  assert_equals "$(failed "$CHANGED")" "$(deliver_with "$root" "$(record answer)"$'\n')" \
+    "an answer to another question must fail through the real hold tool"
+  assert_equals '' "$(cat "$TB_LOG")" "an answer to another question must send no note"
+  assert_equals 1 "$(FM_HOME="$home" FM_ROOT_OVERRIDE="$root" "$root/bin/fm-topic-board-read.sh" 0 - | jq '.holds | length')" \
+    "an answer to another question must leave the hold open"
+  fresh
+  out=$(deliver_with "$root" "$(record answer ".question_sha256 = \"$shown\"")"$'\n')
   assert_equals "$DELIVERED" "$out" "an answer must be delivered through the real hold tool"
   assert_equals "$(line fm-inbox.sh 'note|--request-id|tb-w-mfz3k3-a1b2c3-note|-|' "$home" \
     '［議題：帳務重構］已在看板回答 main/call-1：合併')" "$(cat "$TB_LOG")" "the real hold tool's closed: must lead to the note"
   assert_equals 0 "$(FM_HOME="$home" FM_ROOT_OVERRIDE="$root" "$root/bin/fm-topic-board-read.sh" 0 - | jq '.holds | length')" \
     "the answer must close the hold"
-  assert_equals "$DELIVERED" "$(deliver_with "$root" "$(record answer)"$'\n')" "repeating the same answer must be delivered again"
-  assert_equals "$ELSEWHERE" "$(deliver_with "$root" "$(record answer '.answer = "不要"')"$'\n')" \
+  assert_equals "$DELIVERED" "$(deliver_with "$root" "$(record answer ".question_sha256 = \"$shown\"")"$'\n')" \
+    "repeating the same answer must be delivered again"
+  assert_equals "$ELSEWHERE" \
+    "$(deliver_with "$root" "$(record answer ".answer = \"不要\" | .question_sha256 = \"$shown\"")"$'\n')" \
     "a different answer to a closed hold must be handled elsewhere"
   pass "an answer is delivered against the real fm-captain-hold.sh"
 }
@@ -740,7 +809,7 @@ test_schedule_notice_with_the_real_inbox() {
 
 fm_test_run test_message_and_notice_become_notes test_note_outcomes test_direct_runs_fm_send \
   test_direct_outcomes test_answer_runs_the_hold_tool_then_a_note test_answer_outcomes test_answer_defers_to_a_day \
-  test_answer_deferral_not_recorded \
+  test_answer_deferral_not_recorded test_answer_to_a_changed_question test_answer_without_its_question_is_not_sent \
   test_tag_runs_fm_board_tag test_tag_outcomes test_remote_tag_sends_the_copy_first test_malformed_records_fail \
   test_answer_with_the_real_hold_tool test_closed_item_is_only_a_note \
   test_unknown_notice_event_is_a_note test_lifecycle_notices_are_notes \

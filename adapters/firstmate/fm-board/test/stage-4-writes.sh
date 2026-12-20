@@ -197,16 +197,27 @@ test_retries_run_out() {
   pass "after five retries a write is undelivered, and can be ignored"
 }
 
+# shown <task>: the SHA-256 of the question the page shows for that hold, every byte.
+shown() {
+  t open >/dev/null || fail "the board did not start"
+  tb_op "$MAIN" dump '{"refresh":true}' | jq -j --arg task "$1" '.holds[] | select(.task == $task) | .question' |
+    sha256sum | cut -c1-64
+}
+
 test_answers() {
-  local id notes
+  local id notes main sm far
   notes=$(calls fm-inbox.sh)
   assert_equals "call-far=release call-main=release call-sm=close" \
     "$(view '[.holds[] | select(.task | startswith("call-")) | "\(.task)=\(.on_answer)"] | sort | join(" ")')" \
     "the page must get each hold's outcome: recorded release, recorded close, and release for none"
+  main=$(shown call-main)
+  sm=$(shown call-sm)
+  far=$(shown call-far)
   id=$(write answer home main task call-main answer "合併" label "合併" mode "done")
   settle "$id" delivered
-  assert_contains "$(last_call fm-captain-hold.sh)" "argv=answers|--source|myshape|	home=$MAIN	stdin=call-main	合併	合併	release" \
-    "a main-home answer must release as the hold recorded, whatever mode the request names"
+  assert_equals "argv=answers|--source|myshape|	home=$MAIN	stdin=call-main	合併	合併	release			$main" \
+    "$(last_call fm-captain-hold.sh | cut -f2-)" \
+    "a main-home answer must release as the hold recorded, whatever mode the request names, with the question shown"
   assert_contains "$(last_call fm-inbox.sh)" "argv=note|--request-id|tb-$id-note|-|" "the notice must derive its request id from the write"
   assert_contains "$(last_call fm-inbox.sh)" "已在看板回答 main/call-main：合併" "the notice must say what was answered"
   assert_equals $((notes + 1)) "$(calls fm-inbox.sh)" "an answer must notify firstmate exactly once"
@@ -223,15 +234,17 @@ test_answers() {
 
   id=$(write answer home sm1 task call-sm answer "好" label "文字作答")
   settle "$id" delivered
-  assert_contains "$(last_call fm-captain-hold.sh)" "home=$LOCAL_SM	stdin=call-sm	好	文字作答	done" \
-    "a local secondmate's hold must be answered inside that home, closed as it recorded"
+  assert_equals "argv=answers|--source|myshape|	home=$LOCAL_SM	stdin=call-sm	好	文字作答	done			$sm" \
+    "$(last_call fm-captain-hold.sh | cut -f2-)" \
+    "a local secondmate's hold must be answered inside that home, closed as it recorded, with the question shown"
   play fm-on.sh.fm-captain-hold.sh '255' '0\tclosed: call-far'
   id=$(write answer home far1 task call-far answer "好" label "文字作答")
   settle "$id" delivered
   assert_contains "$(last_call fm-on.sh.fm-captain-hold.sh)" "argv=far1|answers|--source|myshape|	" \
     "a remote hold must be answered through fm-on.sh --stdin"
-  assert_contains "$(last_call fm-on.sh.fm-captain-hold.sh)" "stdin=call-far	好	文字作答	release" \
-    "a remote hold that records no outcome must be released"
+  assert_contains "$(last_call fm-on.sh.fm-captain-hold.sh)" "	stdin=call-far	好	文字作答	release			$far" \
+    "a remote hold that records no outcome must be released, with the question shown"
+  [[ "$(last_call fm-on.sh.fm-captain-hold.sh)" == *"$far" ]] || fail "the remote answer line must end in the question's SHA-256"
   assert_equals 2 "$(calls fm-on.sh.fm-captain-hold.sh)" "a transport failure must be retried by replaying the answer"
 
   refused answer home main task call-main answer "a	b" label x || fail "an answer with a tab must be refused"
@@ -239,13 +252,40 @@ test_answers() {
   pass "an answer is recorded on the hold first, then firstmate is told once"
 }
 
+# The hold tool applies no answer to a question that changed since the page
+# showed it. The write fails with a sentence that sends the person back to the
+# card, which still waits for an answer: no note, no record that the decision
+# was closed, and the decision is not listed as closed.
+test_an_answer_to_a_changed_question() {
+  local id notes mode sentence='問題在你回答之後改過，這個答案沒有用在新的問題上。請看卡上現在的問題再回答。'
+  hold_backlog "$MAIN" call-q release
+  view >/dev/null
+  for mode in 'done' release; do
+    notes=$(calls fm-inbox.sh)
+    play fm-captain-hold.sh '1\tskipped: call-q (the question changed since this answer)'
+    id=$(write answer home main task call-q answer "合併" label "合併" mode "$mode")
+    settle "$id" failed
+    assert_equals "$sentence" "$(view ".writes[] | select(.id == \"$id\") | .error")" \
+      "the page must say the question changed since the answer"
+    assert_equals "$notes" "$(calls fm-inbox.sh)" "an answer to a question that changed must not notify firstmate"
+  done
+  assert_equals 0 "$(jq -s '[.[] | select(.task == "call-q" and (.kind == "hold.answered" or .kind == "hold.closed"))]
+    | length' "$MAIN/data/myshape/events.jsonl")" "an answer to a question that changed must not record the decision closed"
+  assert_equals call-q "$(view '.holds[] | select(.task == "call-q") | .task')" "the decision must still wait for an answer"
+  assert_equals 0 "$(view '[.closed_decisions[] | select(.task == "call-q")] | length')" \
+    "a decision still open must not be listed as closed"
+  hold_backlog "$MAIN" call-main release
+  view >/dev/null
+  pass "an answer to a question that changed fails with a sentence, and the decision stays open"
+}
+
 # An option the hold records as "later", through the running board: every try of
 # one press carries the same write id, a new press a new one, and the decision
 # stays open. A hold tool that does not know the sixth field refuses the line
-# (here as the one at FIRSTMATE_COMMIT says it): the write ends failed with that
+# (here as the one at guybeju/firstmate@31c0cb3 says it): the write ends failed with that
 # reason on the page, and is not tried again.
 test_answers_that_put_off() {
-  local id line again reason='skipped: call-far (unknown close mode defer)' tries
+  local id line again reason='skipped: call-far (unknown close mode defer)' tries far
   hold_backlog "$REMOTE_SM" call-far release
   sed -i.bak 's/^  Captain hold on answer: .*/&\
   Captain hold option results: [{"option":"合併","result":"release"},{"option":"先不要","result":"later:14d"}]/' \
@@ -253,6 +293,7 @@ test_answers_that_put_off() {
   assert_equals '合併=release 先不要=later' \
     "$(view '.holds[] | select(.task == "call-far") | .option_results | map("\(.option)=\(.result.kind)") | join(" ")')" \
     "the page must get what each option does"
+  far=$(shown call-far)
   play fm-on.sh.fm-captain-hold.sh '255' '0\trecorded: call-far'
   id=$(write answer home far1 task call-far answer "先不要" label "先不要")
   settle "$id" delivered
@@ -260,8 +301,8 @@ test_answers_that_put_off() {
     "a retry must send the very line of the first try"
   line=$(last_call fm-on.sh.fm-captain-hold.sh)
   line=${line##*stdin=}
-  assert_equals "call-far|先不要|先不要|defer|$id" "$(cut -f1-4,6- <<< "$line" | tr '\t' '|')" \
-    "a deferral must end in its write id"
+  assert_equals "call-far|先不要|先不要|defer|$id|$far" "$(cut -f1-4,6- <<< "$line" | tr '\t' '|')" \
+    "a deferral must end in its write id and the question's SHA-256"
   [[ "$(cut -f5 <<< "$line")" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || fail "a deferral must carry its day: $line"
   grep -q '"kind":"hold.deferred"' "$MAIN/data/myshape/events.jsonl" || fail "a delivered deferral must leave its own record"
   assert_equals 0 "$(view '[.closed_decisions[] | select(.task == "call-far" and (.text | contains("先不要")))] | length')" \
@@ -696,7 +737,8 @@ test_hands_on_hold_with_the_real_hold_tool() {
     "a hands-on hold the real tool made must show as a decision, not as an item"
   tb_run "$home" "$HOLD_TOOL" hold real-merge --title "Merge x" --reason "可以合併嗎？" --on-answer release >/dev/null ||
     fail "the real hold tool refused --on-answer"
-  printf 'real-merge\t合併\t合併\trelease\n' | tb_run "$home" "$HOLD_TOOL" answers --source myshape >/dev/null ||
+  printf 'real-merge\t合併\t合併\trelease\t\t\t%s\n' "$(printf '%s' '可以合併嗎？' | sha256sum | cut -c1-64)" |
+    tb_run "$home" "$HOLD_TOOL" answers --source myshape >/dev/null ||
     fail "the board's release line was not accepted by the real hold tool"
   assert_equals "queued false" \
     "$(tb_run "$home" "$ROOT/bin/fm-topic-board-read.sh" 0 - | jq -r '.queued[] | select(.id == "real-merge") | "queued \(.captain)"')" \
@@ -755,6 +797,7 @@ test_audit_log() {
 
 setup_fleet
 fm_test_run test_message_to_firstmate test_direct_message test_retries_run_out test_answers \
+  test_an_answer_to_a_changed_question \
   test_answers_that_put_off test_tagging \
   test_same_home_writes_do_not_overlap test_restart_resumes_or_settles test_answer_notice_survives_a_restart \
   test_dispatchable_notice test_decisions_made_on_the_page_reach_firstmate test_hands_on_items \
