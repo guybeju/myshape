@@ -322,6 +322,10 @@ order new work is handed out in (`dispatch-order.ts`), and then:
     instead, and its message is handled. A topic has one such summary at
     most: the next one, a later plan, or a worker that takes the message
     takes it off with `retract`.
+  - When the supervisor is killed while a planner runs, that session counts,
+    but nothing tells the topic. After the third, the topic may still say it
+    is tried again, or say nothing. The message is kept, and a new one to the
+    topic has it planned again; a make-up is not made up any more.
   - To have it tried at once, write another message to the topic on the page.
     To take the summary off by hand, on Linux and macOS alike:
     `echo '<why>' | MYSHAPE_HOME=<home> <checkout>/bin/myshape.sh retract <topic>-unplanned failed -`;
