@@ -1,8 +1,10 @@
 const BOARD_READS = {
-    // The question and what answering does to it, which the step says.
+    // The question and what answering does to it, for any answer and per option, which the step says.
     "holds/answer": (view, body) => {
         const hold = view.holds.find((entry) => entry.home === body["home"] && entry.task === body["task"]);
-        return hold === undefined ? null : [hold.question, hold.on_answer, hold.on_answer_recorded];
+        return hold === undefined
+            ? null
+            : [hold.question, hold.on_answer, hold.on_answer_recorded, hold.option_results];
     },
     // The program the board would run in the role, with its path and SHA-256, which the step names.
     "programs/confirm": (view, body) => view.aggregator.confirm.find((program) => program.roles.some((role) => role === body["role"])) ?? null,

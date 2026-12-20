@@ -44,27 +44,36 @@ export const ON_HANDLED_ELSEWHERE = {
     direct: null,
     notice: null,
 };
+/** The kind of record a write that ended in `state` leaves, or null when it leaves none. */
+function recordKind(action, state) {
+    if (state !== "delivered" && state !== "handled_elsewhere")
+        return null;
+    // A deferral leaves its decision open, and one handled elsewhere may have too.
+    if (action.kind === "answer" && action.mode === "defer")
+        return "hold.deferred";
+    return (state === "delivered" ? ON_DELIVERED : ON_HANDLED_ELSEWHERE)[action.kind];
+}
+/** What the record of an answer to the decision `who` says. */
+function answerText(record, action, who) {
+    if (record.state === "delivered")
+        return `在看板回答 ${who}：${record.text}${action.mode === "defer" ? `（延到 ${action.until}）` : ""}`;
+    return action.mode === "defer"
+        ? `待決事項 ${who} 已在別處處理過，看板上的回答「${record.text}」沒有生效`
+        : `待決事項 ${who} 已在別處結束，看板上的回答「${record.text}」沒有送出`;
+}
 /** The record of how a write ended, or null when it leaves none. */
 export function deliveryRecord(record) {
-    const kinds = record.state === "delivered" ? ON_DELIVERED : ON_HANDLED_ELSEWHERE;
-    const kind = record.state === "delivered" || record.state === "handled_elsewhere"
-        ? kinds[record.action.kind]
-        : null;
+    const { action, state } = record;
+    const kind = recordKind(action, state);
     if (kind === null)
         return null;
     const where = { topic: record.topic, home: record.home, task: record.task };
     const who = `${record.home}/${record.task ?? ""}`;
-    if (record.action.kind !== "answer")
+    if (action.kind !== "answer")
         return { kind, ...where, text: `${who} ${record.text}` };
-    const outcome = record.action.label === "" ? record.action.answer : record.action.label;
-    if (kind === "hold.answered")
-        return { kind, ...where, outcome, text: `在看板回答 ${who}：${record.text}` };
-    return {
-        kind,
-        ...where,
-        outcome: "elsewhere",
-        text: `待決事項 ${who} 已在別處結束，看板上的回答「${record.text}」沒有送出`,
-    };
+    const said = action.label === "" ? action.answer : action.label;
+    const outcome = state === "delivered" ? said : "elsewhere";
+    return { kind, ...where, outcome, text: answerText(record, action, who) };
 }
 const AUDIT_MODE = 0o600;
 const ERROR_MAX = 600;

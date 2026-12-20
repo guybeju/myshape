@@ -6,6 +6,8 @@ import { parseMachines } from "./machines.js";
 import { parseMetrics } from "./metrics.js";
 export const REPORT_SCHEMA = 1;
 const ON_ANSWER = ["close", "release"];
+/** The longest "later" an option may carry, in days. */
+export const LATER_MAX_DAYS = 90;
 export const HOLD_BUCKETS = ["live", "aged", "dated", "deferred", "blocked"];
 /** How often a further home may be read, and how long one read may take, in seconds. */
 export const READ_EVERY_S = { min: 1, max: 3600 };
@@ -22,6 +24,31 @@ export function strings(value) {
 function onAnswerOf(value) {
     const found = ON_ANSWER.find((name) => name === value);
     return found === undefined ? null : found;
+}
+const LATER = /^later:([1-9][0-9]?)d$/;
+function optionResultOf(value) {
+    if (value === "close" || value === "release")
+        return { kind: value };
+    const later = typeof value === "string" ? LATER.exec(value) : null;
+    if (later === null)
+        return null;
+    const days = Number(later[1]);
+    return days <= LATER_MAX_DAYS ? { kind: "later", days } : null;
+}
+/** The recorded option results, or null when there are none or any entry cannot be read. */
+function optionResultsOf(value) {
+    if (!Array.isArray(value) || value.length === 0)
+        return null;
+    const outcomes = [];
+    for (const entry of value) {
+        if (!isRecord(entry) || typeof entry["option"] !== "string")
+            return null;
+        const result = optionResultOf(entry["result"]);
+        if (result === null)
+            return null;
+        outcomes.push({ option: entry["option"], result });
+    }
+    return outcomes;
 }
 /** A value the board could not read, as it shows it: the JSON it got, cut to 64 characters. */
 function shownValue(value) {
@@ -90,6 +117,7 @@ function parseHold(raw) {
         hold_age_days: typeof age === "number" ? age : null,
         origin: textField(raw, "origin"),
         on_answer: onAnswerOf(raw["on_answer"]),
+        option_results: optionResultsOf(raw["option_results"]),
         hold_set: stringField(raw, "hold_set"),
     };
 }

@@ -119,6 +119,7 @@ const hold = (id: string, origin = "", extra: Partial<ReportHold> = {}): ReportH
   hold_age_days: 1,
   origin,
   on_answer: "release",
+  option_results: null,
   hold_set: null,
   ...extra,
 });
@@ -140,6 +141,29 @@ function homes(): HomeSnapshot[] {
         hold("call-old", "", { on_answer: null }),
         hold("todo-old", "", { question: "動手：登入", on_answer: null }),
         hold("todo-kept", "", { question: "動手：登入" }),
+        // The 2026-12-16 card: release for any answer, but 先不要 must not free the work.
+        hold("call-dispatch", "", {
+          question: "派這個工作嗎？\n選項：派 | 先不要",
+          option_results: [
+            { option: "派", result: { kind: "release" } },
+            { option: "先不要", result: { kind: "later", days: 14 } },
+          ],
+        }),
+        hold("call-dispatch-close", "", {
+          question: "派這個工作嗎？\n選項：派 | 先不要",
+          option_results: [
+            { option: "派", result: { kind: "release" } },
+            { option: "先不要", result: { kind: "close" } },
+          ],
+        }),
+        // Results recorded for options the question no longer shows are not used.
+        hold("call-dispatch-stale", "", {
+          question: "派這個工作嗎？\n選項：派 | 先不要 | 改天",
+          option_results: [
+            { option: "派", result: { kind: "release" } },
+            { option: "先不要", result: { kind: "close" } },
+          ],
+        }),
       ],
       topics: { "ship-a": "billing T", "call-1": "login T", tagged: "login T1\nbilling T2" },
     }),
@@ -458,6 +482,37 @@ describe("answer", () => {
     expect(await modeOf("w2", "todo-w2")).toBe("release");
   });
 
+  it("sends the result recorded for the option picked: 派 releases, 先不要 defers or closes", async () => {
+    const h = harness();
+    const now = Date.parse("2026-12-16T10:00:00Z");
+    const sentFor = async (task: string, label: string): Promise<Record<string, unknown>> => {
+      const write = sent(
+        actions.answer(h.context, input({ task, answer: label, label }), "browser", now),
+      );
+      await settled(write, "delivered");
+      const call = h.calls[h.calls.length - 1] ?? {};
+      return { mode: call["mode"], until: call["until"] };
+    };
+    expect(await sentFor("call-dispatch", "派")).toEqual({ mode: "release", until: undefined });
+    expect(await sentFor("call-dispatch", "先不要")).toEqual({
+      mode: "defer",
+      until: "2026-12-30",
+    });
+    expect(await sentFor("call-dispatch-close", "先不要")).toEqual({
+      mode: "done",
+      until: undefined,
+    });
+    // A typed answer is no option: it does what the hold records for any answer.
+    expect(await sentFor("call-dispatch", "文字作答")).toEqual({
+      mode: "release",
+      until: undefined,
+    });
+    expect(await sentFor("call-dispatch-stale", "先不要")).toEqual({
+      mode: "release",
+      until: undefined,
+    });
+  });
+
   it("refuses a missing hold, an unknown home, and answers that are not one clean line", () => {
     const h = harness();
     expect(refused(actions.answer(h.context, input({ task: "nope" }), "browser"))).toContain(
@@ -607,6 +662,31 @@ describe("the record a finished write leaves", () => {
     });
     for (const state of ["failed", "undelivered", "sending"] as const)
       expect(deliveryRecord({ ...delivered, state })).toBeNull();
+  });
+
+  it("says a deferral put its decision off, which closes nothing, also when it was handled elsewhere", async () => {
+    const h = harness();
+    h.next(DELIVERED, outcome("handled_elsewhere"));
+    const put = { home: "main", task: "call-dispatch", answer: "先不要", label: "先不要" };
+    const now = Date.parse("2026-12-16T10:00:00Z");
+    const deferral = (): WriteRecord => sent(actions.answer(h.context, put, "browser", now));
+    const delivered = deferral();
+    await settled(delivered, "delivered");
+    expect(deliveryRecord(delivered)).toEqual({
+      kind: "hold.deferred",
+      topic: delivered.topic,
+      home: "main",
+      task: "call-dispatch",
+      outcome: "先不要",
+      text: "在看板回答 main/call-dispatch：先不要（延到 2026-12-30）",
+    });
+    const elsewhere = deferral();
+    await settled(elsewhere, "handled_elsewhere");
+    expect(deliveryRecord(elsewhere)).toMatchObject({
+      kind: "hold.deferred",
+      outcome: "elsewhere",
+      text: "待決事項 main/call-dispatch 已在別處處理過，看板上的回答「先不要」沒有生效",
+    });
   });
 });
 

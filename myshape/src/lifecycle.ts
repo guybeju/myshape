@@ -3,6 +3,7 @@
 // state of every card the board knows, derived from what it shows, and the
 // clocks that time the states the aggregator owns. Pure: board-server.ts
 // commits what evaluate returns.
+import crypto from "node:crypto";
 import {
   DATE_GRACE_MINUTES,
   REMIND_AGAIN_MINUTES,
@@ -25,7 +26,16 @@ import {
   stallStep,
 } from "./stalls.js";
 import type { Nudge, NudgeLine } from "./stalls.js";
-import type { AgentView, BoardView, HoldView, QueuedView, TodoView, TopicView } from "./view.js";
+import type {
+  AgentView,
+  BoardView,
+  HoldView,
+  HomeSnapshot,
+  QueuedView,
+  TodoView,
+  TopicView,
+} from "./view.js";
+import type { WriteEngine, WriteRecord } from "./writes.js";
 
 /** Who makes a state's next move (spec/lifecycle.markdown section 1). */
 export type Owner = "captain" | "aggregator" | "board" | "time" | "none";
@@ -201,6 +211,8 @@ export interface WriteLine {
   topic: string | null;
   state: string;
   question_sha256: string | null;
+  /** An answer's mode (done, release or defer); null for other writes. Absent counts as null. */
+  mode?: string | null;
   /** When the write reached its state, epoch ms, or null when the board does not know. */
   settledAt: number | null;
 }
@@ -281,6 +293,49 @@ function answerOf(context: LifecycleContext, hold: HoldView): WriteLine | undefi
       write.question_sha256 === sha,
   );
   return own.at(-1);
+}
+
+/** What the lifecycle reads of every write, oldest first, with topics as `resolve` finds them now. */
+export function writeLines(
+  writes: Pick<WriteEngine, "records" | "settledAt">,
+  resolve: (topic: string) => string,
+): WriteLine[] {
+  return [...writes.records.values()].map((write) =>
+    writeLine(write, resolve, writes.settledAt(write.id)),
+  );
+}
+
+function writeLine(
+  write: WriteRecord,
+  resolve: (topic: string) => string,
+  settledAt: number | null,
+): WriteLine {
+  const { action } = write;
+  const answer = action.kind === "answer" ? action : null;
+  return {
+    kind: action.kind,
+    home: write.home,
+    task: write.task,
+    topic: write.topic === null ? null : resolve(write.topic),
+    state: write.state,
+    question_sha256: answer === null ? null : answer.question_sha256,
+    mode: answer === null ? null : answer.mode,
+    settledAt,
+  };
+}
+
+/** The SHA-256 of every open decision's question, by "<home>\t<task>", as an answer names it. */
+export function questionHashes(homes: readonly HomeSnapshot[]): Map<string, string> {
+  return new Map(
+    homes.flatMap(({ id, report }) =>
+      report === null
+        ? []
+        : report.holds.map((hold): [string, string] => [
+            `${id}\t${hold.id}`,
+            crypto.createHash("sha256").update(hold.question).digest("hex"),
+          ]),
+    ),
+  );
 }
 
 /**
@@ -376,8 +431,11 @@ const HOLD_RULES: Rules<HoldFacts> = [
 function holdState(view: BoardView, context: LifecycleContext, hold: HoldView): CardState {
   const visible = (): boolean => visibleWait(view, hold.home, hold.blockers, new Set([hold.task]));
   const answer = answerOf(context, hold);
-  const sent = answer === undefined ? null : answer.state;
   const since = answer !== undefined && readSince(context, answer);
+  // A delivered deferral leaves the decision open on purpose: once a read
+  // since shows it, the decision is put off (D3) or due again (D1), not D8.
+  const deferred = answer?.mode === "defer" && answer.state === "delivered" && since;
+  const sent = answer === undefined || deferred ? null : answer.state;
   return firstState(HOLD_RULES, { hold, sent, readSince: since, visible }, "D1");
 }
 

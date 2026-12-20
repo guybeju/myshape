@@ -323,6 +323,15 @@ const BOUND: BoundCase[] = [
     after: board({ holds: [{ ...HOLD, on_answer: "close" }] }),
   },
   {
+    name: "an answer, what its option does changed",
+    key: "answer:main/t1",
+    path: "holds/answer",
+    body: { home: "main", task: "t1", answer: "好", label: "好" },
+    after: board({
+      holds: [{ ...HOLD, option_results: [{ option: "好", result: { kind: "close" } }] }],
+    }),
+  },
+  {
     name: "a schedule's deletion, the schedule made anew",
     key: "schedule-delete:a",
     path: "schedules/delete",
@@ -375,6 +384,33 @@ describe("a confirmation step whose code binds what the board reads itself", () 
       expect(confirmed()).toEqual([`POST ${path} ${JSON.stringify({ ...body, confirm: "code" })}`]);
     },
   );
+
+  it("draws the day the board bound for an answer as it comes, and sends that day back", async () => {
+    const control = start();
+    const body = { home: "main", task: "t1", answer: "先不要", label: "先不要" };
+    control.actions.ask("answer:main/t1", "holds/answer", body);
+    const drawn = draws;
+    await reply("holds/answer", 200, { ...code(), until: "2026-12-30" });
+    expect(draws).toBe(drawn + 1);
+    control.actions.confirm("answer:main/t1");
+    await settle();
+    await state(null);
+    expect(confirmed()).toEqual([
+      `POST holds/answer ${JSON.stringify({ ...body, until: "2026-12-30", confirm: "code" })}`,
+    ]);
+  });
+
+  it("sends no day with an answer confirmed before the step could show one", async () => {
+    const control = start();
+    const body = { home: "main", task: "t1", answer: "先不要", label: "先不要" };
+    control.actions.ask("answer:main/t1", "holds/answer", body);
+    control.actions.confirm("answer:main/t1");
+    await reply("holds/answer", 200, { ...code(), until: "2026-12-30" });
+    await state(null);
+    expect(confirmed()).toEqual([
+      `POST holds/answer ${JSON.stringify({ ...body, confirm: "code" })}`,
+    ]);
+  });
 
   it("sends nothing when a poll sent after its own read shows the item changed", async () => {
     const control = start();
@@ -899,6 +935,20 @@ describe("changes made one after the other", () => {
     // With the line empty again, a change goes with the click.
     control.actions.topic("reopen", { id: "a" });
     expect(changesSent().at(-1)).toBe("topics/reopen");
+  });
+
+  it("do not hold up the answer to a decision, whose second step goes while a change waits", async () => {
+    const control = start();
+    control.actions.move("a", "later", { last: true });
+    control.actions.move("b", "later", { last: true });
+    const body = { home: "main", task: "t1", answer: "先不要", label: "先不要" };
+    control.actions.ask("answer:main/t1", "holds/answer", body);
+    await reply("holds/answer", 200, { ...code(), until: "2026-12-30" });
+    control.actions.confirm("answer:main/t1");
+    await settle();
+    await state(null);
+    expect(changesSent()).toEqual(["topics/move", "holds/answer", "holds/answer"]);
+    expect(confirmed()).toHaveLength(1);
   });
 
   it("send the next when the board refuses one, and keep its reason when the next is taken", async () => {

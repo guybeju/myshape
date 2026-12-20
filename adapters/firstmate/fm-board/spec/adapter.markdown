@@ -83,6 +83,7 @@ session start 只要 `bind` 寫了設定檔，就印一次 `看板服務：已�
 | --- | --- | --- |
 | `bin/fm-fleet-snapshot.sh` 的封存 blocker 修正（第 1 節） | 有：它的文字裡有 `fm_backlog_archived_done_ids`（那個修正呼叫 `bin/fm-backlog-archive-lib.sh` 的這個函式）；檔案不在或讀不了不算缺，讀取照舊失敗 | exit 4。Done 的保留搬進封存檔的 blocker 被當成沒完成：`holds[].unresolved_blocker_ids`、`hold_bucket` 的 `blocked`、`queued[].blockers` 會說項目在等已經做完的事，這是錯的資料 |
 | `fm-captain-hold.sh hold --on-answer` 寫的 `Captain hold on answer:` 那一行 | 不檢查 | 照常回報：`holds[].on_answer` 是 `null`，contracts 第 4 節允許的值，完整的 fork 上沒帶這個旗標開的 hold 也是 `null`；頁面當成沒有記下，照預設處理 |
+| `fm-captain-hold.sh hold --option` 寫的 `Captain hold option results:` 那一行，與 `answers` 的 `defer` 加日期與看板的寫入 id（第五、六欄） | 不檢查 | 照常回報：`holds[].option_results` 是 `null`，每個選項照 `on_answer` 處理，看板不會送 `defer`。只有前一半、`answers` 不認得第六欄的 fork：每一次「延後」都被拒絕，作答記成失敗、頁面寫出原因，不會自己重試 |
 | `fm-captain-hold.sh` 寫的 `state/captain-hold-events.jsonl` | 不檢查 | 照常回報：`closed_holds[]` 照樣取自 backlog 與封存檔的 Resolution 紀錄，只有 `opened_at`、`closed_at` 是 `null`（C13 的「不知道」）；看板用讀到的時間，兩次讀取之間開了又關的待決事項不補記開啟 |
 | `bin/fm-session-start.sh` 裡的呼叫點（第 9 節） | 不檢查 | 和讀取無關：開 session 時不啟動看板；看板在跑、在讀時，回報不受影響 |
 
@@ -123,7 +124,7 @@ fork 補上的方法：把 `carry` 的這個修正移植過去，也就是 `bin/
 
 彙整腳本 `fm-topic-board-read.sh` 的輸出（contracts 第 4 節的形狀）：
 
-- `tasks[]`、`holds[]` 取自 `fm-fleet-snapshot.sh`：它的參數解析有 `--board-input` 這個 case 標籤時（某一行以 `--board-input)` 或 `--json|--board-input)` 這樣的標籤開頭；只出現在註解或 usage 文字裡不算）用 `--board-input`，沒有時用 `--json`（`fm-board-lib.sh` 的 `tb_snapshot_mode`）；`tasks` 與 `backlog.records[]`。`holds[]` 只收 `hold_kind` 是 captain 的紀錄，原因以 `動手：` 開頭的也收（第 3.3 節）。`origin` 從 hold 內文的 `Captain hold origin:` 那一行取出，取不到就是空字串。`on_answer` 取自 `Captain hold on answer:` 那一行（`fm-captain-hold.sh hold --on-answer` 寫的），沒有那一行或值不是 `close`、`release` 就是 `null`。
+- `tasks[]`、`holds[]` 取自 `fm-fleet-snapshot.sh`：它的參數解析有 `--board-input` 這個 case 標籤時（某一行以 `--board-input)` 或 `--json|--board-input)` 這樣的標籤開頭；只出現在註解或 usage 文字裡不算）用 `--board-input`，沒有時用 `--json`（`fm-board-lib.sh` 的 `tb_snapshot_mode`）；`tasks` 與 `backlog.records[]`。`holds[]` 只收 `hold_kind` 是 captain 的紀錄，原因以 `動手：` 開頭的也收（第 3.3 節）。`origin` 從 hold 內文的 `Captain hold origin:` 那一行取出，取不到就是空字串。`on_answer` 取自 `Captain hold on answer:` 那一行（`fm-captain-hold.sh hold --on-answer` 寫的），沒有那一行或值不是 `close`、`release` 就是 `null`。`option_results` 取自 `Captain hold option results:` 那一行的 JSON 陣列（`fm-captain-hold.sh hold --option` 寫的），原樣交出，每一筆由看板檢查；沒有那一行或不是 JSON 陣列就是 `null`。
 - `holds[].hold_set` 取自 snapshot 的 `hold_set`（`Captain hold set:` 那一行）。
 - `queued[]` 是 snapshot 的每一筆排隊中的 backlog 項目：`hold` 是 hold 的原因原文，`captain` 是 hold kind 是不是 `captain`，`blockers` 是 `unresolved_blocker_ids`，`topic_hint` 取自內文的 `topic:` 那一行；`hold_until` 是 hold 的日期（`tasks-axi hold --until`，沒有是 `null`），`turn` 只在 hold kind 是 `load` 時是 `true`：等容量的項目，有空位 first mate 照 `order` 派，看板把它當成排到就做（contracts C14）。其他 kind（`external`、`parked`、`future`）與派工計畫的 `看板佇列：` hold 都是 `false`。
 - `closed_holds[]` 是每一筆最新的 Resolution 紀錄（`Resolution recorded by fm-captain-hold.`，或已經退役的 `fm-decision-hold` 寫的），來自 snapshot 的每一筆 backlog 項目（放行的還在佇列裡，也算），加上 `--closed-since` 的游標之後 Done 的保留搬進封存檔的。
@@ -151,12 +152,13 @@ fork 補上的方法：把 `carry` 的這個修正移植過去，也就是 `bin/
 | `notice`，`event` 是 `todo.closed` | — | 使用者按的照 `notice`；aggregator 自己關的什麼都不跑；不看 `item.ref` | 使用者按的照 `notice`；aggregator 自己關的已送達；`item.id` 格式不對是失敗 |
 | `direct` | `main` | `fm-send.sh <task> <文字>` | 0 已送達；輸出有 `is not resolvable` 是失敗「這個 worker 已經結束或找不到，訊息沒有送出。」；其他失敗 |
 | `direct` | secondmate | `fm-send.sh <id> --fire-and-forget <id 的 SHA-256 前 16 位> 轉給 <task>：<文字>` | 0 已送達；3 而且是遠端的是重試；其他失敗 |
-| `answer` | `main` | `fm-captain-hold.sh answers --source myshape`，stdin `<task>\t<answer>\t<label>\t<mode>` | 見下 |
+| `answer` | `main` | `fm-captain-hold.sh answers --source myshape`，stdin `<task>\t<answer>\t<label>\t<mode>`，`defer` 另加 `\t<until>\t<寫入 id>` | 見下 |
 | `answer` | 同機 | `fm-board.sh --in-home <id> answers` | 見下 |
 | `answer` | 遠端 | `fm-on.sh --stdin <id> fm-captain-hold.sh answers --source myshape` | 見下；exit 255 是重試 |
 | `tag` | `main`／同機／遠端 | `fm-board.sh tag`／`fm-board.sh --in-home <id> tag`／`fm-on.sh <id> fm-board.sh tag`，參數 `<task> <議題 id>`；遠端的先跑 `fm-dispatch-plan.sh queues-push --to <id>`，不看它的結果 | 0 已送達；遠端 255 重試；其他失敗 |
 
 - 作答逐行讀 stdout：`closed: <task>` 之後接著送通知 `fm-inbox.sh note --request-id tb-<id>-note -`，內容「［議題：<名稱>］已在看板回答 <home>/<task>：<答案>」（沒有議題是「未分類」），結果照 `message`；`skipped: <task> (already closed)`、`(… records a different captain decision …)`、`(not held for the captain)` 是已由別處處理；其他的 `skipped:`、`refused:` 是失敗。同樣的答案重放一次，`answers` 回 `closed:`、什麼都不改，所以作答到一半重來是安全的。
+- `defer` 的作答照上一條，另外多兩種：`recorded: <task>`（待決事項留著，已延到那天）和 `closed:` 一樣接著送通知；`skipped: <task> (changed since this answer)`（這個答覆記過，之後待決事項又被改過或重新回答）是已由別處處理。兩條都沒列的 `skipped:`、`refused:` 是失敗，原因原樣寫在頁面上，不重試。第六欄是看板的寫入 id（`w-…`）：同一次按下的每次重試與手動重送都相同，再按一次就是新的，`answers` 靠它分辨重送與新的答覆。寫入 id 不是 `w-` 加小寫英數與 `-` 時不送，是失敗。
 - `home` 不是 `main` 也不是登記的 secondmate、紀錄不是合法的 JSON、`kind` 不認得、欄位不完整：結果都是失敗。
 - 給 worker 的文字以 `/`、`$`、`!` 或 `-` 開頭也是失敗；看板本來就擋，這裡再擋一次，因為 `fm-send.sh` 不收 `--` 終止符。
 
@@ -271,6 +273,7 @@ snapshot 的 JSON 裡用到的欄位（少了哪一個，對應的東西就從�
 | `backlog.records[]` 的 `hold_kind`（`captain`；排隊項目另看 `load`）、`hold_reason`、`hold_bucket`（`live`、`aged`、`dated`、`blocked`）、`hold_until`、`hold_age_days`、`unresolved_blocker_ids` | 待決事項、排隊項目在等什麼；排隊項目的 `hold_until` 與 `turn`（第 3.1 節） |
 | `backlog.records[].body_lines[]` 裡 `Captain hold origin: <id>` 那一行 | 待決事項沒有自己的議題標記時，跟著來源 task 的議題 |
 | `backlog.records[].body_lines[]` 裡 `Captain hold on answer: close\|release` 那一行 | 作答時送 `done` 還是 `release`（第 8 節） |
+| `backlog.records[].body_lines[]` 裡 `Captain hold option results: <JSON 陣列>` 那一行 | 按某個選項作答時送 `done`、`release` 或 `defer`（contracts 第 8 節） |
 | `backlog.records[].body_lines[]` 裡 `topic: <議題 id>` 那一行 | 排隊中的項目沒有議題標記時用它（C51）；first mate 轉交項目時寫的 |
 | `backlog.records[].hold_set` | `holds[].hold_set` |
 | `backlog.records[].body_lines[]` 裡的 Resolution 紀錄（`Resolution recorded by fm-captain-hold.`、`Decision digest:`、`Resolution mode:`、`Captain decision:` 或 `Reconciliation evidence:`，與其後的 `Captain answered this call through …`、`Answer:`、`Answer as shown to the captain:`） | `closed_holds[]`；封存檔裡的同樣格式，項目行是 `- [x] <id> - <標題> (…) (hold: <原因>)`，內文縮兩格 |
@@ -284,14 +287,14 @@ argv 的確切形狀與結果怎麼判在第 3.2 節。
 | `bin/fm-inbox.sh note --request-id <id> -` | exit 0 是送到（重放同一個 id 也是 0）；exit 3 是存了但沒叫醒 first mate，用同一個 id 重放會補叫醒；其他是失敗 | 替身：`fm-board/test/stage-2-deliver.sh`；`stage-4-writes.sh` 的 `test_message_to_firstmate`、`test_answer_notice_survives_a_restart`、`test_dispatchable_notice`、`test_decisions_made_on_the_page_reach_firstmate` |
 | `bin/fm-send.sh <task-id> <文字>` 與 `<sm> --fire-and-forget <16 位十六進位> <文字>` | exit 0 是送到；exit 3 是自己重試後仍未確認；不接受 `--` 終止符，所以開頭是 `/`、`$`、`!`、`-` 的文字由看板擋下 | 替身：`fm-board/test/stage-2-deliver.sh`；`stage-4-writes.sh` 的 `test_direct_message`、`test_retries_run_out` |
 | `bin/fm-on.sh <sm> <指令…>` 與 `--stdin` | 在遠端 home 執行並把 stdout、exit code 傳回；exit 255 是連線層失敗，可以重試 | 替身：`fm-board/test/stage-2-deliver.sh`、`stage-3-data.sh`（遠端 home 是本機的目錄）、`stage-4-writes.sh` 的 `test_answers`、`test_tagging` |
-| `bin/fm-captain-hold.sh answers --source myshape`，stdin 一行 `<task-id>\t<answer>\t<label>\t<mode>` | 逐行讀 stdout：`closed: <id>` 是成功；`skipped: <id> (already closed)`、`(… records a different captain decision …)`、`(not held for the captain)` 是別處已處理；其他的 `skipped:`、`refused:` 是失敗。`mode` 是 `done` 或 `release` | 替身：`fm-board/test/stage-2-deliver.sh`；`stage-4-writes.sh` 的 `test_answers`、`stage-5-http.sh` 的 `test_answer_takes_two_steps`。真的：`stage-2-deliver.sh` 的 `test_answer_with_the_real_hold_tool`（`done`）與 `stage-4-writes.sh` 的 `test_hands_on_hold_with_the_real_hold_tool`（`release`），只有裝了 `tasks-axi` 才跑 |
+| `bin/fm-captain-hold.sh answers --source myshape`，stdin 一行 `<task-id>\t<answer>\t<label>\t<mode>`，`defer` 另加第五欄 `<YYYY-MM-DD>` 與第六欄看板的寫入 id `w-…` | 逐行讀 stdout：`closed: <id>` 是成功，`defer` 的 `recorded: <id>`（記下答覆、延到那天）也是；`skipped: <id> (already closed)`、`(… records a different captain decision …)`、`(not held for the captain)` 是別處已處理，`defer` 的 `skipped: <id> (changed since this answer)` 也是；其他的 `skipped:`、`refused:` 是失敗。`mode` 是 `done`、`release` 或 `defer`，`defer` 一定帶日期與寫入 id、其他的都不帶 | 替身：`fm-board/test/stage-2-deliver.sh`（`defer` 在 `test_answer_defers_to_a_day` 與 `test_answer_deferral_not_recorded`，後者照抄兩支不認得第六欄的 `answers` 真的印出的拒絕；上游 `main` 的 `answers` 沒有 `defer`，所以沒有真的那一種）；`stage-4-writes.sh` 的 `test_answers` 與 `test_answers_that_put_off`、`stage-5-http.sh` 的 `test_answer_takes_two_steps`。真的：`stage-2-deliver.sh` 的 `test_answer_with_the_real_hold_tool`（`done`）與 `stage-4-writes.sh` 的 `test_hands_on_hold_with_the_real_hold_tool`（`release`），只有裝了 `tasks-axi` 才跑 |
 
 ## 8. fork 裡新增的檔案與限制
 
 這一節原本是 [contracts](../../myshape/spec/contracts.markdown) 第 2 節。
 
 
-看板只新增檔案，不改上游既有的檔案；例外有三處：`bin/fm-session-start.sh` 裡的呼叫點（第 9 節）；[open-issues](../../myshape/spec/open-issues.markdown) C19 的 `bin/fm-captain-hold.sh` `hold --on-answer` 與它在既有的 `tests/fm-captain-hold-lifecycle.test.sh` 裡的測試；以及 C59 的 `bin/fm-captain-hold.sh` `record_hold_line`，每次 hold、作答、放行在 `state/captain-hold-events.jsonl` 寫一行確切的時間（contracts 第 4 節，這一頁第 5 節）。
+看板只新增檔案，不改上游既有的檔案；例外有四處：`bin/fm-session-start.sh` 裡的呼叫點（第 9 節）；[open-issues](../../myshape/spec/open-issues.markdown) C19 的 `bin/fm-captain-hold.sh` `hold --on-answer` 與它在既有的 `tests/fm-captain-hold-lifecycle.test.sh` 裡的測試；以及 C59 的 `bin/fm-captain-hold.sh` `record_hold_line`，每次 hold、作答、放行在 `state/captain-hold-events.jsonl` 寫一行確切的時間（contracts 第 4 節，這一頁第 5 節）；以及 C79 的 `bin/fm-captain-hold.sh` `hold --option` 與 `answers` 的 `defer`（第五欄日期、第六欄寫入 id），[port-to-a-fork](port-to-a-fork.markdown) 第 2.5 節寫出它要做到什麼。
 上游合併進 `carry` 時這些檔可能衝突，衝突時保留這幾行。
 
 | 路徑 | 內容 | 哪一段加入 |

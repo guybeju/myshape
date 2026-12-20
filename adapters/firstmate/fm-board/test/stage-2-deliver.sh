@@ -336,7 +336,7 @@ test_answer_outcomes() {
   assert_equals "$(retry 'not woken yet')" "$(deliver "$(record answer)")" "a closed answer whose note exits 3 must be retried"
   assert_equals "$(failed 'no inbox here')" "$(deliver "$(record answer)")" "a closed answer whose note fails must fail"
   fresh
-  assert_equals "$(failed 'mode 只能是 done 或 release')" "$(deliver "$(record answer '.mode = "maybe"')")" \
+  assert_equals "$(failed 'mode 只能是 done、release 或 defer')" "$(deliver "$(record answer '.mode = "maybe"')")" \
     "an answer with an unknown mode must fail"
   assert_equals "$(failed '答案與選項只能有一行，不能有 tab')" "$(deliver "$(record answer '.answer = "a\tb"')")" \
     "an answer with a tab must fail"
@@ -345,6 +345,77 @@ test_answer_outcomes() {
     "an answer in an unknown home must fail"
   assert_equals '' "$(cat "$TB_LOG")" "a refused answer must run nothing"
   pass "answers results map to a note, handled_elsewhere, retry only for a remote 255, and failed"
+}
+
+# An option the hold records as "later" is sent as a deferral: its day is the
+# fifth field and the board's write id the sixth, so the hold tool tells a
+# resend from a new answer. Its recorded: line (the call stays open, put off to
+# that day) is a delivered answer with its note.
+test_answer_defers_to_a_day() {
+  local put='.answer = "先不要" | .label = "先不要" | .mode = "defer" | .until = "2026-12-30"' id
+  local deferred=$'call-1\t先不要\t先不要\tdefer\t2026-12-30\tw-mfz3k3-a1b2c3'
+  fresh
+  play fm-captain-hold.sh $'0\trecorded: call-1'
+  assert_equals "$DELIVERED" "$(deliver "$(record answer "$put")")" "a deferral the hold tool recorded must be delivered"
+  assert_equals "$(line fm-captain-hold.sh 'answers|--source|myshape|' "$MAIN" "$deferred")"$'\n'"$(line fm-inbox.sh \
+    'note|--request-id|tb-w-mfz3k3-a1b2c3-note|-|' "$MAIN" '［議題：帳務重構］已在看板回答 main/call-1：先不要')" \
+    "$(cat "$TB_LOG")" "a deferral must run the hold tool with its day and write id, then the note"
+  raw_is fm-captain-hold.sh "$deferred"$'\n' "the deferral must be one line with the day and the write id last"
+  fresh
+  play fm-captain-hold.sh $'0\trecorded: call-1'
+  assert_equals "$DELIVERED" "$(deliver "$(record answer "$put | .home = \"sm1\"")")" "a deferral in sm1 must be delivered"
+  raw_is fm-captain-hold.sh "$deferred"$'\n' "the deferral forwarded to sm1 must keep its day and write id"
+  fresh
+  play fm-on.sh.fm-captain-hold.sh $'255\tssh: lost' $'0\trecorded: call-1'
+  assert_equals "$(retry 'ssh: lost')" "$(deliver "$(record answer "$put | .home = \"far1\"")")" \
+    "a deferral far1 did not get must be retried"
+  raw_is fm-on.sh "$deferred"$'\n' "the remote deferral must keep its day and write id"
+  assert_equals "$DELIVERED" "$(deliver "$(record answer "$put | .home = \"far1\" | .attempt = 1")")" \
+    "the retried deferral in far1 must be delivered"
+  raw_is fm-on.sh "$deferred"$'\n' "a retry must be the same line, write id included"
+  fresh
+  assert_equals "$(failed 'defer 要帶 until 日期（YYYY-MM-DD）')" "$(deliver "$(record answer '.mode = "defer"')")" \
+    "a deferral without a day must fail"
+  assert_equals "$(failed 'defer 要帶 until 日期（YYYY-MM-DD）')" \
+    "$(deliver "$(record answer '.mode = "defer" | .until = "in 14 days"')")" "a deferral with no date must fail"
+  assert_equals "$(failed '只有 defer 可以帶 until')" "$(deliver "$(record answer '.until = "2026-12-30"')")" \
+    "a day on an answer that is no deferral must fail"
+  for id in '"x-1"' '"w-a\tb"' '"w-a\nb"' '"w-"'; do
+    assert_equals "$(failed 'defer 要帶看板的寫入 id（w-…）')" "$(deliver "$(record answer "$put | .id = $id")")" \
+      "a deferral under the id $id must fail"
+  done
+  assert_equals '' "$(cat "$TB_LOG")" "a refused deferral must run nothing"
+  pass "a deferral reaches the hold tool with its day and write id, and counts as delivered when recorded"
+}
+
+# What the hold tool says of a deferral it did not record. Handled elsewhere:
+# the three lines that mean so for any answer, and the newer answer's line (the
+# call was put off and has changed since). Anything else fails with its reason,
+# first the two lines a hold tool without the sixth field printed for it: the
+# one at FIRSTMATE_COMMIT, which knows no defer, and one that reads the day and
+# the id as a single date. The person must see those.
+test_answer_deferral_not_recorded() {
+  local put='.mode = "defer" | .until = "2026-12-30"' text
+  for text in 'skipped: call-1 (changed since this answer)' 'skipped: call-1 (already closed)' \
+    'refused: call-1 (task call-1 records a different captain decision)' 'skipped: call-1 (not held for the captain)'; do
+    fresh
+    play fm-captain-hold.sh "1"$'\t'"$text"
+    assert_equals "$ELSEWHERE" "$(deliver "$(record answer "$put")")" "\"$text\" to a deferral must be handled elsewhere"
+    assert_not_contains "$(cat "$TB_LOG")" fm-inbox.sh "a deferral handled elsewhere must send no note"
+  done
+  for text in 'skipped: call-1 (unknown close mode defer 2026-12-30 w-mfz3k3-a1b2c3)' \
+    'skipped: call-1 (invalid deferral date)' 'refused: call-1 (changed since this answer)' \
+    'skipped: call-1 (no longer changed since this answer)'; do
+    fresh
+    play fm-captain-hold.sh "1"$'\t'"$text"
+    assert_equals "$(failed "$text")" "$(deliver "$(record answer "$put")")" "\"$text\" must fail with its reason"
+    fresh
+    play fm-on.sh.fm-captain-hold.sh "1"$'\t'"$text"
+    assert_equals "$(failed "$text")" "$(deliver "$(record answer "$put | .home = \"far1\"")")" \
+      "\"$text\" from far1 must fail with its reason, not be retried"
+    assert_not_contains "$(cat "$TB_LOG")" fm-inbox.sh "a deferral that failed must send no note"
+  done
+  pass "a deferral changed since, closed, decided otherwise or not held is handled elsewhere; any other refusal fails with its reason"
 }
 
 # no_copies: forget every queue copy pushed to far1 and the main home's records of it.
@@ -668,7 +739,8 @@ test_schedule_notice_with_the_real_inbox() {
 }
 
 fm_test_run test_message_and_notice_become_notes test_note_outcomes test_direct_runs_fm_send \
-  test_direct_outcomes test_answer_runs_the_hold_tool_then_a_note test_answer_outcomes \
+  test_direct_outcomes test_answer_runs_the_hold_tool_then_a_note test_answer_outcomes test_answer_defers_to_a_day \
+  test_answer_deferral_not_recorded \
   test_tag_runs_fm_board_tag test_tag_outcomes test_remote_tag_sends_the_copy_first test_malformed_records_fail \
   test_answer_with_the_real_hold_tool test_closed_item_is_only_a_note \
   test_unknown_notice_event_is_a_note test_lifecycle_notices_are_notes \

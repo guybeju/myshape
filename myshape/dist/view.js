@@ -41,6 +41,22 @@ export function answerOutcome(hold) {
         return { on_answer: hold.on_answer, recorded: true };
     return { on_answer: "release", recorded: false };
 }
+/**
+ * What each option of `hold` does when picked: the hold's record when it
+ * names exactly the question's options, in their order; else null, and every
+ * option does what answerOutcome says, as on a hold without a record.
+ */
+export function optionOutcomes(hold) {
+    const recorded = hold.option_results;
+    if (recorded === null)
+        return null;
+    const named = recorded.map(({ option }) => option);
+    return JSON.stringify(named) === JSON.stringify(parseOptions(hold.question)) ? recorded : null;
+}
+/** What answering with the option labelled `label` does, or undefined when the hold records nothing for it. */
+export function optionResultFor(outcomes, label) {
+    return outcomes?.find((outcome) => outcome.option === label)?.result;
+}
 /** Parses a tag file: one "<topic-id> <UTC time>" per line, oldest first. */
 export function parseTags(text) {
     const tags = [];
@@ -345,6 +361,7 @@ function holdsOf(home, stale, placer, nowMs) {
                 options: parseOptions(hold.question),
                 on_answer: outcome.on_answer,
                 on_answer_recorded: outcome.recorded,
+                option_results: optionOutcomes(hold),
                 ...holdTiming(hold, nowMs),
                 hold_until: hold.hold_until,
                 bucket: hold.hold_bucket,

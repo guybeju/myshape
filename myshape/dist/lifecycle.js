@@ -3,6 +3,7 @@
 // state of every card the board knows, derived from what it shows, and the
 // clocks that time the states the aggregator owns. Pure: board-server.ts
 // commits what evaluate returns.
+import crypto from "node:crypto";
 import { DATE_GRACE_MINUTES, REMIND_AGAIN_MINUTES, TIMED_STATES, defaultSettings, durationWords, } from "./lifecycle-settings.js";
 import { MAIN_HOME } from "./journal.js";
 import { isNew, isRunNow } from "./schedules.js";
@@ -124,6 +125,33 @@ function answerOf(context, hold) {
         write.question_sha256 === sha);
     return own.at(-1);
 }
+/** What the lifecycle reads of every write, oldest first, with topics as `resolve` finds them now. */
+export function writeLines(writes, resolve) {
+    return [...writes.records.values()].map((write) => writeLine(write, resolve, writes.settledAt(write.id)));
+}
+function writeLine(write, resolve, settledAt) {
+    const { action } = write;
+    const answer = action.kind === "answer" ? action : null;
+    return {
+        kind: action.kind,
+        home: write.home,
+        task: write.task,
+        topic: write.topic === null ? null : resolve(write.topic),
+        state: write.state,
+        question_sha256: answer === null ? null : answer.question_sha256,
+        mode: answer === null ? null : answer.mode,
+        settledAt,
+    };
+}
+/** The SHA-256 of every open decision's question, by "<home>\t<task>", as an answer names it. */
+export function questionHashes(homes) {
+    return new Map(homes.flatMap(({ id, report }) => report === null
+        ? []
+        : report.holds.map((hold) => [
+            `${id}\t${hold.id}`,
+            crypto.createHash("sha256").update(hold.question).digest("hex"),
+        ])));
+}
 /**
  * Whether a good read of the answer's home began after the answer reached
  * its state: only such a read can say the decision is still open once
@@ -195,8 +223,11 @@ const HOLD_RULES = [
 function holdState(view, context, hold) {
     const visible = () => visibleWait(view, hold.home, hold.blockers, new Set([hold.task]));
     const answer = answerOf(context, hold);
-    const sent = answer === undefined ? null : answer.state;
     const since = answer !== undefined && readSince(context, answer);
+    // A delivered deferral leaves the decision open on purpose: once a read
+    // since shows it, the decision is put off (D3) or due again (D1), not D8.
+    const deferred = answer?.mode === "defer" && answer.state === "delivered" && since;
+    const sent = answer === undefined || deferred ? null : answer.state;
     return firstState(HOLD_RULES, { hold, sent, readSince: since, visible }, "D1");
 }
 /**

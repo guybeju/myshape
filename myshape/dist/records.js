@@ -29,6 +29,7 @@ export const RECORD_KINDS = [
     "todo.marks_carried",
     "hold.opened",
     "hold.answered",
+    "hold.deferred",
     "hold.closed",
     "hold.vanished",
     "agent.tagged",

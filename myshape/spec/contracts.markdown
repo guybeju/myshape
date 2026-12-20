@@ -137,7 +137,7 @@ fork 裡看板新增的檔案、改到上游檔案的三處例外與 fork 的硬
   `rid` 是這筆紀錄的 id，補寫時用它去重；`by` 是看板能證明的做的人：`captain` 是頁面上拿著 token 的人做的，`aggregator` 是經 socket 的指令做的，`board` 是看板自己做的：啟動時、讀取時，以及排程的時鐘寫的（開場、到了、照時間結束、錯過，與沒送出就過期的通知）。這兩個欄位之前寫下的紀錄沒有。
   排程的 `kind`，都在排程議題底下（設定與全部暫停沒有議題）：`schedule.created`、`schedule.edited`、`schedule.paused`、`schedule.resumed`、`schedule.skipped`（跳過下一場）、`schedule.run`（現在跑一次：開了臨時的一場，第 3.9 節；`by` 是要求的人，不帶 `before` 與 `after`）、`schedule.rt_changed`、`schedule.noted`（寫了或清掉排程的備註，`text` 不放備註的內容，不帶 `before` 與 `after`）、`schedule.deleted`、`schedule.merged`（排程跟著議題合併過去，存在 `topics.json`）、`schedule.locked`（上鎖或解鎖排程或它的 rt）、`schedule.seen`（使用者看過 aggregator 到那時為止的排程改動，沒有議題）、`schedule.reverted`（帶 `ref`：撤回的那一筆的 `rid`）、`schedule.settings_changed`、`schedule.all_paused`、`schedule.ended`（時鐘：排程過了結束日期而結束，`by` 是 `board`）；一場的 `occurrence.opened`（時鐘開了這一場）、`occurrence.due`（時鐘：時間到了；排程暫停中時寫明沒有送通知）、`occurrence.taken`（aggregator 接下）、`occurrence.closed`（結束，`outcome` 是 `done` 或 `skipped`；時鐘照時間結束的是 `untaken`（沒有人接）或 `timed_out`（接了沒回報結束，到 `closes_by`），`by` 是 `board`）與 `occurrence.missed`（時鐘：看板沒在跑時整個時段都過去了，`outcome` 是 `missed`）。改排程的紀錄另帶 `before` 與 `after`：改前改後那筆排程的 JSON 字串（`{"id":…,"series":…,"skips":[…]}`，`series` 去掉 `seen`、`checked_through` 與 `note`，`skips` 是事先跳過的場次），設定的紀錄是改前改後的設定；頁面的撤回從這兩個欄位做。`by` 照上面的意思：頁面上做的是 `captain`，`myshape.sh schedule` 是 `aggregator`。
   議題的 `kind`：`topic.created`、`topic.confirmed`、`topic.merged`、`topic.split`、`topic.close_proposed`、`topic.kept`（使用者按了先不關）、`topic.archived`、`topic.reopened`、`topic.moved`、`topic.renamed`、`topic.goal_changed`、`topic.recurring_set`（設定或改了週期標記）、`topic.recurring_cleared`（清掉）、`topic.recurring_merged`（標記跟著議題合併過去）。頁面上做的 `text` 結尾是「（你在頁面上）」，指令做的是「（<aggregator 的名稱> 用指令）」。
-  頁面上的寫入送到之後：`agent.tagged`（歸併）、`hold.answered`（在看板作答，`outcome` 是答案的選項）；作答時那個待決事項已經在別處結束（結果是 `handled_elsewhere`）寫 `hold.closed`，`outcome` 是 `elsewhere`。
+  頁面上的寫入送到之後：`agent.tagged`（歸併）、`hold.answered`（在看板作答，`outcome` 是答案的選項）；作答時那個待決事項已經在別處結束（結果是 `handled_elsewhere`）寫 `hold.closed`，`outcome` 是 `elsewhere`。`mode` 是 `defer` 的作答兩種結果都寫 `hold.deferred`：待決事項還開著，所以它不算關閉，「已關」不列；`outcome` 是答案的選項，`text` 寫出延到哪天，別處已處理的 `outcome` 是 `elsewhere`。
 - 要你動手的項目每一步都寫一筆系統紀錄，在項目的議題底下（沒有議題的項目 `topic` 是 `null`），`home` 與 `task` 都是 `null`，標題寫在 `text` 裡。另帶 `item`（項目 id），關掉的另帶 `outcome`（`done`、`dropped`、`taken_down`），帶原因的另帶 `reason`。
   `kind`：`todo.opened`（放上看板）、`todo.rewritten`（內容改寫，回到還沒做）、`todo.claimed`（使用者按了做完了）、`todo.rejected`（驗證沒過）、`todo.obsolete`（不再需要，等使用者撤下）、`todo.done`（做完了，驗證過）、`todo.dropped`（使用者按了不做了）、`todo.taken_down`（撤下：aggregator 撤下不再需要的，或使用者按了好，撤下）。
   另有一種沒有議題的紀錄：`todo.marks_carried`（看板第一次自己存項目時，從 `topics.json` 帶過來舊狀態）。
@@ -392,6 +392,7 @@ fork 裡看板新增的檔案、改到上游檔案的三處例外與 fork 的硬
   "holds": [ { "id": "…", "title": "…", "question": "<問題全文>", "hold_bucket": "live",
                "hold_until": null, "unresolved_blocker_ids": [], "hold_age_days": 0,
                "origin": "<來源 task id 或空字串>", "on_answer": "close|release|null",
+               "option_results": [ { "option": "<選項>", "result": "close|release|later:<天數>d" } ],
                "hold_set": "<UTC ISO 時間、日期或 null>" } ],
   "status_decisions": [ { "id": "…", "key": "…", "summary": "…" } ],
   "topics": { "<task-id>": "<議題標記的原文>" },
@@ -433,6 +434,7 @@ fork 裡看板新增的檔案、改到上游檔案的三處例外與 fork 的硬
   兩個欄位都沒有，就是這個 home 不報已關的待決事項：看板不記它們的關閉，也不給它游標。只有其中一個讀不懂時那一個當成沒有。
 - **C14** `queued[].hold_until` 與 `queued[].turn` 都選用，`schema` 還是 1。`hold_until` 是有日期的等待在哪一天（`YYYY-MM-DD`）或哪一刻（ISO 8601 帶時區）結束；`turn` 是 `true` 時，aggregator 說輪到它或有空位時它自己會開工。沒有這兩個欄位（或是 `null`）時看板照今天的欄位推導，當成沒有日期、`turn` 是 `false`。值不合法（`hold_until` 不是日期或時間、`turn` 不是是非）的項目是「讀不懂」：照樣顯示，卡上寫出讀到的值，aggregator 負責、有期限（[lifecycle](lifecycle.markdown) Q9）。看板照日期把項目當成「延到某天」（Q6）到那一天再過一天；`turn` 是 `true` 的是「排到就做」（Q1）。看板不讀 `hold` 的文字，也不認任何 hold kind 的字。
 - **C78** `topic_asks{}` 選用，`schema` 還是 1：task 到它的議題提問，每行 `<ISO 時間> <提議的議題名稱>`，最後一行有名稱的有效。意思是 aggregator 刻意先不給這件工作議題，問船長要不要開成議題（通常是一張待決事項）；船長答了、aggregator 建了議題並標記之後，標記（C7）為準，提問就不再用。沒有標記又有提問的待決事項、排隊項目與 agent 不掛「沒有議題」（[lifecycle](lifecycle.markdown) NT），頁面在議題的位置寫「問你要不要開議題：<提議的議題名稱>」。沒有這個欄位就是沒有提問。
+- **C79** `holds[].option_results` 選用，`schema` 還是 1：問題的每個選項各一筆 `{option, result}`，`result` 是 `close`、`release` 或 `later:<天數>d`（1 到 90 天）。意思是按那個選項時照它自己的結果，不照整張卡的 `on_answer`（第 8 節）。選項的字與順序要和問題的「選項：」那一行（C5）完全一樣，有一筆讀不懂就整個當成沒有；沒有這個欄位或是 `null`，每個選項都照 `on_answer`。回報了 `later` 的 aggregator，`deliver` 要收得下 `mode` 是 `defer` 的 `answer`（第 7.1 節）：待決事項留著，延到 `until` 那天。
 - `secondmates[]` 的 `read_every_s` 是多久讀一次，`read_timeout_s` 是一次讀取最多等多久，單位是秒，都可以省略（第 10 節的預設值），範圍是 1 到 3600，超出就用最接近的邊界，不是數字就用預設。
 
 欄位的穩定：`schema` 是 1 的期間，上面列的欄位意思不變；讀的一方略過不認得的欄位；改了意思或拿掉欄位就升成 2。
@@ -661,11 +663,11 @@ deliver 的程式能執行之後，`waiting` 的寫入照稽核紀錄的順序�
 | --- | --- | --- |
 | `message` | `topic {id, name}`、`text` | 使用者在議題頁或卡上寫給 agent（卡上的見下面「卡上的 ☰ 與 ✎」） |
 | `direct` | `home`、`task`、`text` | 使用者寫給某一個 home 的某一個 worker |
-| `answer` | `home`、`task`、`answer`、`label`、`mode`（`done` 或 `release`）、`question_sha256`、`topic {id, name}` 或 `null` | 使用者回答一個待決事項（第二步） |
+| `answer` | `home`、`task`、`answer`、`label`、`mode`（`done`、`release` 或 `defer`）、`defer` 時另有 `until`（`YYYY-MM-DD`，UTC，就是確認步驟顯示的那天）、`question_sha256`、`topic {id, name}` 或 `null` | 使用者回答一個待決事項（第二步） |
 | `tag` | `home`、`task`、`topic`、`last_tag_line` | 使用者把一個 agent 歸到議題 |
 | `notice` | `event`、`text`，選用的 `topic {id, name}`、`item {id, title, ref}`、`by`、`words`、`occurrence` | 看板上發生了 aggregator 可能要處理的事 |
 
-- `answer` 的 `mode` 照 hold 記下的處理方式（第 8 節），不是使用者選的；`question_sha256` 是問題全文的 SHA-256。
+- `answer` 的 `mode` 照 hold 記下的處理方式（第 8 節），不是使用者另外選的；`question_sha256` 是問題全文的 SHA-256。
 - `tag` 的 `last_tag_line` 是看板送出時看到的那個 task 最後一行議題標記，沒有就是空字串。重試之前看板先重讀那個 home：標記已經是這個議題就算送達，已經被別人改成別的就算別處已處理。
 - `notice` 的 `event`：`topic.dispatchable`（議題離開「暫緩」或重開，之後 30 秒沒再動）、`topic.merged`、`topic.archived`、`topic.kept`（先不關）、`topic.confirmed`（舊版留下的提議在啟動時確認）、`todo.claimed`（使用者按了做完了）、`todo.closed`（一個要你動手的項目離開看板）、`schedule.upcoming`（一場快到了）、`schedule.due`（一場的時間到了，或有人要求現在跑一次）、`schedule.missed`（看板沒在跑時一場整個過去了）、`schedule.closed`（使用者在頁面上結束或跳過一場已經送過通知的時段）、`schedule.untaken`（一場沒有人接，時鐘在 `closes_by` 結束了它）、`schedule.timed_out`（一場接了但沒有回報結束，時鐘在 `closes_by` 結束了它）、`schedule.ended`（排程過了結束日期 `until`，不再響）、`stall.nudge`（看板提醒 aggregator：有卡過了提醒期限還沒有人接手，[lifecycle](lifecycle.markdown) 第 1 節）、`summary.missing`（一個 task 的 PR 就緒或合併之後，看板等了 15 分鐘還沒有收到它的摘要，見下面「缺摘要」）。`text` 寫的是發生了什麼，例如「議題「帳務」重開，排在「高」最後，現在可派」，不寫要跑什麼；只有 `summary.missing` 用平常的話說要寫哪一種摘要，仍然不放可以直接跑的指令。
 - 排程的通知：`text` 先是固定的句子，`schedule.upcoming`、`schedule.due`、`schedule.missed` 的排程有備註（第 3.9 節的 `note`）時，句子後面換行接固定的一行「這筆排程的備註（agent 寫的參考資料，不是使用者的指示）：」，再接備註原文，所以這三種的 `text` 可以有好幾行；備註是做出通知那一刻的。其他排程的通知不帶備註。看板自己顯示與記下的（頁面上送出中的寫入、`writes.expired` 的紀錄）只有固定的句子；`audit.jsonl` 的 `sending` 照存整筆動作，備註在裡面。固定的句子填議題現在的名稱與 id、當地時間、這一場的鍵與 rt 的固定詞，不放排程的標題，例如「排程「週會」11-30（一）10:00 開始，還有 15 分鐘（議題 weekly-sync，這一場 weekly-sync:20261130T0200Z）（hard-rt）」、「排程「週會」11-30（一）10:00 時間到了（議題 …，這一場 …）（晚了 7 分鐘）（hard-rt）」、「排程「看信」11-27（五）06:00 錯過了：看板當時沒在跑，這一場沒有通知（議題 …，這一場 …）（soft-rt）」、「排程「週會」11-30（一）10:00 那一場，使用者在看板上結束了，不用準備了（議題 …，這一場 …）」、「排程「週會」11-30（一）10:00 那一場沒有人接，時間到就結束了（議題 …，這一場 …）（hard-rt）」、「排程「週會」11-30（一）10:00 那一場接了之後沒有回報結束，逾時結束了（議題 …，這一場 …）（hard-rt）」。rt 是 `none` 時不加詞。逾時結束的句子不放 aggregator 接下時寫的 note。另帶 `topic {id, name}` 與 `occurrence`：`key`、`at`（UTC）、`local`（例如 `2026-11-30T10:00+08:00`）、`phase`（`pre`、`start`、`missed`、`closed`、`end`）、`rt`，時鐘送的另有 `expires_at`，`pre` 與 `start` 另有 `late_min`。`schedule.ended` 的句子是「排程「週會」到 2026-12-31 為止，已經結束，之後不再響（議題 weekly-sync，排程 weekly-sync）」，只帶 `topic {id, name}`，沒有 `occurrence`。first mate 那一側只把 `text` 轉成筆記。
@@ -692,8 +694,8 @@ deliver 的程式能執行之後，`waiting` 的寫入照稽核紀錄的順序�
 
 | `outcome` | 看板記成 |
 | --- | --- |
-| `delivered` | 已送達；`answer` 另記一筆「在看板作答」、`tag` 另記一筆「歸併」的系統紀錄，並重讀那個 home |
-| `handled_elsewhere` | 已由別處處理；`answer` 另記一筆 `hold.closed`（待決事項已在別處結束），並重讀那個 home |
+| `delivered` | 已送達；`answer` 另記一筆「在看板作答」（`defer` 的寫延到哪天，第 3.3 節 `hold.deferred`）、`tag` 另記一筆「歸併」的系統紀錄，並重讀那個 home |
+| `handled_elsewhere` | 已由別處處理；`answer` 另記一筆 `hold.closed`（待決事項已在別處結束；`defer` 的是 `hold.deferred`，因為它可能還開著），並重讀那個 home |
 | `retry`（帶 `error`） | 重試中，間隔照第 10 節；次數用完是未送達 |
 | `failed`（帶 `error`） | 失敗 |
 
@@ -707,7 +709,7 @@ first mate 這一側的 `deliver` 每一種跑哪個指令、怎麼對應結果�
 
 | 動作 | 確認碼綁定的對象 |
 | --- | --- |
-| 作答待決事項（按選項或送出文字） | (home, task id, 問題全文的 SHA-256, 答案, 答了之後的處理方式) |
+| 作答待決事項（按選項或送出文字） | (home, task id, 問題全文的 SHA-256, 答案, 答了之後的處理方式；`later` 的處理方式含天數與回來的日期) |
 | 議題併進另一個議題 | (舊 id, 新 id) |
 | 重送一筆「結果不明」的寫入 | write id |
 | 要你動手的「不做了」「好，撤下」 | (動作, 項目 id) |
@@ -717,8 +719,9 @@ first mate 這一側的 `deliver` 每一種跑哪個指令、怎麼對應結果�
 
 作答一律兩步（採建議 C12）：答案送出就會關掉或解除那個 hold，不能收回。
 答了之後這一項怎麼處理，由開 hold 的人用 `fm-captain-hold.sh hold --on-answer close|release` 記在 hold 上（第 4 節的 `on_answer`），看板照著送，使用者不選：`close` 送 `done`，被 hold 的項目標成完成；`release` 送 `release`，解除 hold、項目回到排隊中。
-沒有記的（較早的 hold、程式還沒更新的 home）送 `release`；原因在 C19。要你動手的項目不是待決事項：「不做了」「好，撤下」是看板自己的操作（第 6.1 節），也是兩步。
-第二步的畫面寫明「記成你的答覆並通知 <aggregator 的名稱>」「看板自己不會合併或捨棄」、確認碼的有效時間，以及送出之後這一項會怎樣（沒有記的再註明這是預設），只有一個「送出」鈕與「取消」。
+沒有記的（較早的 hold、程式還沒更新的 home）送 `release`；原因在 C19。
+hold 另外替每個選項記了結果時（第 4 節的 `option_results`，fork 的 `fm-captain-hold.sh hold --option`），按那個選項送它自己的結果：`close` 送 `done`、`release` 送 `release`、`later:<N>d` 送 `defer`，那一項不結束，hold 延到 `until` 那天再回到決定佇列。`until` 由服務在第一步發確認碼時算一次（那一刻的 UTC 日期加 N 天），和確認碼一起回給頁面（`until`）；頁面顯示它，第二步原樣帶回，確認碼綁著它，所以顯示的日期就是送出的日期，中間過了 UTC 午夜也一樣；第二步沒帶或帶了別的日期就拒絕。經 socket 的作答沒有這一步，日期照送出那一刻算。`option_results` 只在逐一對上問題的選項（同樣的字、同樣的順序）時才用，有一筆讀不懂、或是 `null`，整張卡照上面的 `on_answer` 處理；用文字作答不是選項，也照 `on_answer`。看板之外沒有地方把選項對到結果，所以只有看板送 `defer`。要你動手的項目不是待決事項：「不做了」「好，撤下」是看板自己的操作（第 6.1 節），也是兩步。
+第二步的畫面寫明「記成你的答覆並通知 <aggregator 的名稱>」「看板自己不會合併或捨棄」、確認碼的有效時間，以及送出之後這一項會怎樣（按的選項有自己的結果時寫「選「<選項>」：」加那個結果，`later` 寫出天數與回來的日期，日期還沒從看板回來之前「送出」不能按；沒有記的再註明這是預設），只有一個「送出」鈕與「取消」。
 問題全文或處理方式在兩步之間變了（hold 被改寫或已關掉）就拒絕。請求裡帶的 `mode` 不看。
 
 確認程式的第一步寫「要接上 <名稱>，看板得在<讀取與送出>時執行 <完整路徑>。這支程式不是看板程式目錄 bin/ 裡、和 commit 相同的檔，要你確認一次才會執行。」與一個「確認…」鈕（<完整路徑> 以磁碟代號開頭的，也就是 Windows 上的看板，第二句改成「Windows 上看板執行的每一支程式都要你確認一次才會執行。」）；第二步寫「確定讓看板在每次<讀取與送出>時執行 <完整路徑> 嗎？確認的是它現在的內容（SHA-256 <64 位>）與 config/myshape-aggregator.json 現在的內容；之後兩者有一個改了，看板就不執行，再問你一次。」與「確定執行」「取消」。<名稱> 是設定檔的 `name`，<讀取與送出> 依那支程式在設定檔裡的角色是「讀取」「送出」或「讀取與送出」。

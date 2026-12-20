@@ -7,9 +7,9 @@ import type { HomeReport, ReportHold } from "./report.js";
 import { MAIN_HOME } from "./journal.js";
 import { resolveTopicId } from "./topics.js";
 import type { TopicState } from "./topics.js";
-import { answerOutcome, placeTask } from "./view.js";
+import { answerOutcome, optionOutcomes, optionResultFor, placeTask } from "./view.js";
 import type { HomeSnapshot } from "./view.js";
-import type { TopicRef, WriteEngine, WriteRecord } from "./writes.js";
+import type { AnswerEffect, TopicRef, WriteEngine, WriteRecord } from "./writes.js";
 
 export interface ActionContext {
   topics: Frozen<TopicState>;
@@ -98,6 +98,8 @@ export interface AnswerInput {
   task: string;
   answer: string;
   label: string;
+  /** The day a deferral comes back, when a confirmation already bound one (api.ts answer). */
+  until?: string;
 }
 
 function oneLineProblem(what: string, text: string): string | null {
@@ -154,13 +156,43 @@ function holdTopic(
   return placeTask(context.topics, context.homes, home, origin).topic;
 }
 
-/** The mode an answer carries for what answering `hold` does: close the item or let it go on. */
-export function answerMode(hold: ReportHold): "done" | "release" {
-  return answerOutcome(hold).on_answer === "close" ? "done" : "release";
+/** What an answer does to its decision's item: its mode, and for a deferral how many days. */
+export type AnswerPlan = { mode: "done" | "release" } | { mode: "defer"; days: number };
+
+const DAY_MS = 86_400_000;
+
+/**
+ * What answering `hold` with the option labelled `label` does: that option's
+ * recorded result when the hold records one for it, else what the hold
+ * records for any answer (answerOutcome). A typed answer's label is no option.
+ */
+export function answerPlan(hold: ReportHold, label: string): AnswerPlan {
+  const result = optionResultFor(optionOutcomes(hold), label);
+  if (result === undefined)
+    return { mode: answerOutcome(hold).on_answer === "close" ? "done" : "release" };
+  if (result.kind === "later") return { mode: "defer", days: result.days };
+  return { mode: result.kind === "close" ? "done" : "release" };
 }
 
-/** An answer to a waiting decision, closing or releasing it as the decision recorded. */
-export function answer(context: ActionContext, input: AnswerInput, channel: Channel): ActionResult {
+/** The UTC day `days` days after `nowMs`, as YYYY-MM-DD. */
+export function daysLater(nowMs: number, days: number): string {
+  return new Date(nowMs + days * DAY_MS).toISOString().slice(0, 10);
+}
+
+/** What `plan` asks of the aggregator: a deferral until the day given, else its days after `nowMs`. */
+function effectOf(plan: AnswerPlan, given: string | undefined, nowMs: number): AnswerEffect {
+  if (plan.mode !== "defer") return { mode: plan.mode };
+  const until = given === undefined ? daysLater(nowMs, plan.days) : given;
+  return { mode: "defer", until };
+}
+
+/** An answer to a waiting decision, closing, releasing or deferring it as the decision recorded (answerPlan). */
+export function answer(
+  context: ActionContext,
+  input: AnswerInput,
+  channel: Channel,
+  nowMs: number = Date.now(),
+): ActionResult {
   const target = agentTarget(context, input.home, input.task);
   if (target !== null) return target;
   const hold = findHold(context, input.home, input.task);
@@ -185,7 +217,7 @@ export function answer(context: ActionContext, input: AnswerInput, channel: Chan
         task: input.task,
         answer: input.answer,
         label: input.label,
-        mode: answerMode(hold),
+        ...effectOf(answerPlan(hold, input.label), input.until, nowMs),
         question_sha256: crypto.createHash("sha256").update(hold.question).digest("hex"),
         topic: topicRef(context.topics, topic),
       },
