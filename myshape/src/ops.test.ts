@@ -787,15 +787,18 @@ describe("the queue rules of scheduled topics", () => {
 
   it("a declared score's answer reads the machines of the last report", () => {
     const machines = parseMachines({ v: 1, machines: [{ id: "PC-1", label: "本 PC" }] });
-    const line = (who: typeof WHO): string =>
+    const answerTo = (who: typeof WHO) =>
       applyOperation(
         target,
         readBoard(paths).board,
         { op: "machine-score", args: FIXTURES["machine-score"].args, fromPage: false },
         who,
-      ).response.line;
-    expect(line(WHO)).toContain("回報裡現在沒有 PC-1");
-    expect(line({ ...WHO, machines: () => machines })).toBe("ok PC-1 公布的跑分沒有變");
+      ).response;
+    expect(answerTo(WHO).line).toContain("回報裡現在沒有 PC-1");
+    expect(answerTo({ ...WHO, machines: () => machines })).toEqual({
+      ok: true,
+      line: "ok PC-1 公布的跑分沒有變",
+    });
   });
 
   it("archiving pauses the schedule and ends its open occurrence in schedules.json, with records", () => {
