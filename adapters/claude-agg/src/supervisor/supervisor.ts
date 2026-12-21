@@ -58,6 +58,7 @@ import {
   type HoldRequest,
 } from "./ending.js";
 import { parseInboxFile, sortInbox, type GapItem, type InboxItem, type Sorted } from "./inbox.js";
+import { isoTime } from "./iso-time.js";
 import { closeReason } from "./landing.js";
 import {
   NO_NUDGES,
@@ -80,6 +81,17 @@ import {
 } from "./occurrences.js";
 import { parsePlannerOutput, type HashtagAsk, type PlannerOutput, type Todo } from "./outputs.js";
 import {
+  failedLog,
+  failedWord,
+  NO_WORK,
+  PlanWords,
+  planWordId,
+  whyNoPlan,
+  whyThrew,
+  type PlannedFor,
+  type PlanWhyNot,
+} from "./plan-word.js";
+import {
   livePrompt,
   plannerPrompt,
   resumePrompt,
@@ -87,6 +99,7 @@ import {
   type PlannerBrief,
   type ResumeInput,
 } from "./prompts.js";
+import { QUOTA_WAIT_MS, quotaUntil } from "./quota-wait.js";
 import { ScheduleStep, type MakeUp } from "./schedule-step.js";
 import { WAIT, schedule, type Candidate, type Slot, type TopicStatus } from "./scheduler.js";
 import { checkPlugin, checkPluginPlace } from "./plugin.js";
@@ -106,6 +119,7 @@ import {
 import { checkSettings, takeLock, type RepoSetting, type Settings } from "./settings.js";
 import { StateStore, type PlannedTask } from "./state-store.js";
 import { boardTodos, todoOps, type TodoOp } from "./todos.js";
+import { Unplanned } from "./unplanned.js";
 import { AUTH_SOURCE, redactor, type Credential } from "./credential.js";
 import {
   IDENTITY_ROOT,
@@ -178,8 +192,8 @@ export const QUOTA_HOLD = {
     ].join("\n"),
 };
 
-/** How long dispatching waits when the quota signal gives no time it clears. */
-export const QUOTA_WAIT_MS = 30 * 60 * 1000;
+/** Why a nudge does not start a planner on a topic whose messages wait. */
+const MESSAGES_WAIT = "its messages wait for their next try, or for the user's next one";
 
 const PLAN_PREFIX = "plan:";
 
@@ -241,6 +255,25 @@ interface PlanWhy {
   nudged: boolean;
 }
 
+/** One planner session: what it plans for, and the inbox files it is given. */
+interface PlanJob extends PlanWhy {
+  entry: OrderEntry;
+  /** The topic's messages, all given to the planner. */
+  messages: readonly (InboxItem & { kind: "message" })[];
+  /**
+   * The inbox files whose tries this session counts as: the make-up's notice,
+   * or the messages when it plans nothing else. An occurrence has none.
+   */
+  own: readonly string[];
+}
+
+/** How a planner session ended: its plan is in the queue, or it left nothing behind. */
+type PlanEnd =
+  | { kind: "planned"; queued: number; hashtags: readonly HashtagAsk[] }
+  | { kind: "failed"; why: PlanWhyNot }
+  /** The quota, or the supervisor stopping: no fault of the plan, so no try. */
+  | { kind: "cutOff" };
+
 /** A resume: what the captain did, and the inbox files it consumes. */
 interface Resume {
   input: ResumeInput;
@@ -250,10 +283,6 @@ interface Resume {
   files: InboxItem[];
   /** The write id of the answer to the task's hold, when an answer resumes it. */
   answerId: string | undefined;
-}
-
-export function isoTime(ms: number): string {
-  return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
 interface Quota {
@@ -281,6 +310,8 @@ export class Supervisor {
     { topic: string; occurrence?: string; done: Promise<void> }
   >();
   private readonly planned = new Set<string>();
+  /** The inbox files a planner was given that are still in inbox/. */
+  private unplanned = new Unplanned(new Map(), new Set());
   private quota: Quota | null = null;
   /** Set by stop(): nothing new starts, and a session cut off by it is not ended as failed. */
   private stopping = false;
@@ -292,11 +323,9 @@ export class Supervisor {
   private readonly streams = new Map<string, PromptStream>();
   /** Inbox files pushed into a running session and not taken yet, with the task. */
   private readonly pushed = new Map<string, string>();
-  /**
-   * Message files already handed to a planner this run. A planner is given
-   * each message once, so a message whose file could not be moved never
-   * starts the planner again and again.
-   */
+  /** Handled inbox files that did not move, each logged once this run. */
+  private readonly unmoved = new Set<string>();
+  /** The message files given to the planners that run now. */
   private readonly offered = new Set<string>();
   /** The board's 要你動手 items as this pass read them. */
   private todoItems: ReadonlyMap<string, TodoItem> = new Map();
@@ -307,10 +336,9 @@ export class Supervisor {
   /** The board's schedules as the last pass read them. */
   private schedules: SchedulesFile = NO_SCHEDULES;
   private readonly step: ScheduleStep;
+  private readonly words: PlanWords;
   /** Occurrences whose planner planned nothing, or gave no usable plan, this run. */
   private readonly plannedFor = new Map<string, "nothing" | "failed">();
-  /** Missed occurrences whose make-up's planner failed outside its session, this run. */
-  private readonly failedMakeUps = new Set<string>();
   /** Missed soft-rt occurrences waiting for their planner this pass, by topic. */
   private makeUps: ReadonlyMap<string, MakeUp> = new Map();
   /** The board's nudges waiting in the inbox, and what this pass does about them. */
@@ -337,6 +365,15 @@ export class Supervisor {
     this.board = new BoardCommand(deps.run, settings.boardCommand, settings.home, deps.env);
     this.tagger = new Tagger(settings.home, this.board, deps.nowMs);
     this.git = new Git(deps.run, deps.env);
+    this.words = new PlanWords({
+      home: settings.home,
+      board: this.board,
+      store: this.store,
+      redact: this.redact,
+      log: (line) => this.log(line),
+      nowMs: deps.nowMs,
+      current: (topic) => this.current(topic),
+    });
     this.step = new ScheduleStep({
       board: this.board,
       store: this.store,
@@ -431,6 +468,10 @@ export class Supervisor {
     this.store.writeTasks(this.tasks);
   }
 
+  private saveQueued(): void {
+    this.store.writeQueued(this.queued, this.unplanned.stored());
+  }
+
   private task(id: string): TaskEntry {
     const task = this.tasks.get(id);
     if (task === undefined) throw new Error(`no task ${id} in tasks.json`);
@@ -451,6 +492,8 @@ export class Supervisor {
     this.tasks = this.store.readTasks();
     this.holds = this.store.readHolds();
     this.queued = this.store.readQueued().filter((entry) => !this.tasks.has(entry.id));
+    const waiting = new Set(this.store.readInbox().map(({ file }) => file));
+    this.unplanned = new Unplanned(this.store.readUnplanned(), waiting);
     for (const [id, task] of this.tasks) {
       if (task.state === "working") this.setState(id, "paused", DETAIL.restarted);
     }
@@ -461,7 +504,7 @@ export class Supervisor {
     }
     this.quota = this.openQuotaStop();
     this.saveTasks();
-    this.store.writeQueued(this.queued);
+    this.saveQueued();
   }
 
   /** The quota stop an open quota hold of the last run still says, or null. */
@@ -548,9 +591,15 @@ export class Supervisor {
     this.writeWaiting(decision.waiting);
   }
 
-  /** The schedule notices to act on: none of a make-up that failed this run, whose file waits. */
+  /** The schedule notices to act on: none of a make-up that waits for its next try. */
   private openNotices(): Sorted["schedule"] {
-    return this.sorted.schedule.filter((item) => !this.failedMakeUps.has(item.schedule.key));
+    return this.sorted.schedule.filter((item) => this.mayPlan([item]));
+  }
+
+  /** Whether a planner may start now for these inbox files. */
+  private mayPlan(items: readonly InboxItem[]): boolean {
+    const files = items.map((item) => item.file);
+    return this.unplanned.due(files, this.deps.nowMs());
   }
 
   private slots(): Slot[] {
@@ -683,7 +732,7 @@ export class Supervisor {
     for (const id of ids)
       this.log(`${id}: its occurrence ended before it started; taken off the queue`);
     this.queued = this.queued.filter((entry) => !drop.has(entry.id));
-    this.store.writeQueued(this.queued);
+    this.saveQueued();
   }
 
   /** Whether an occurrence still needs its planner: no work of it exists or was planned this run. */
@@ -737,11 +786,24 @@ export class Supervisor {
     return undefined;
   }
 
+  /** The inbox items still to sort: neither passed to a running session nor planned. */
+  private openItems(): InboxItem[] {
+    return this.readInboxItems().filter(
+      (item) => !this.pushed.has(item.file) && !this.movePlanned(item.file),
+    );
+  }
+
+  /** Moves `file` when its plan is taken already; whether it is. */
+  private movePlanned(file: string): boolean {
+    const planned = this.unplanned.isPlanned(file);
+    if (planned && this.retireLogged(file)) this.unplanned.forget(file);
+    return planned;
+  }
+
   /** Sorts the inbox, and does now what needs no session: retire, close holds, push input. */
   private takeInbox(): void {
     this.todoItems = this.readTodoItems();
-    const items = this.readInboxItems().filter((item) => !this.pushed.has(item.file));
-    this.sorted = sortInbox(items, {
+    this.sorted = sortInbox(this.openItems(), {
       tasks: this.tasks,
       holds: this.holds,
       current: (topic) => this.current(topic),
@@ -749,11 +811,7 @@ export class Supervisor {
       takesInput: (task) => this.streams.get(task)?.open === true,
       quotaTitle: QUOTA_HOLD.title,
     });
-    for (const [topic, messages] of this.sorted.messages) {
-      const fresh = messages.filter((item) => !this.offered.has(item.file));
-      if (fresh.length === 0) this.sorted.messages.delete(topic);
-      else this.sorted.messages.set(topic, fresh);
-    }
+    this.hideOffered();
     for (const { item, log } of this.sorted.retire) {
       if (log !== undefined) this.log(log);
       this.store.retireInbox(item.file);
@@ -761,6 +819,15 @@ export class Supervisor {
     for (const item of this.sorted.close) this.closeAnswered(item);
     for (const { task, item } of this.sorted.push) this.pushInput(task, item);
     for (const item of this.sorted.gaps) this.fillGap(item);
+  }
+
+  /** Leaves out the messages a planner running now was given. */
+  private hideOffered(): void {
+    for (const [topic, messages] of this.sorted.messages) {
+      const fresh = messages.filter((item) => !this.offered.has(item.file));
+      if (fresh.length === 0) this.sorted.messages.delete(topic);
+      else this.sorted.messages.set(topic, fresh);
+    }
   }
 
   // --- the board's nudges and missing summaries --------------------------------
@@ -794,6 +861,8 @@ export class Supervisor {
     if (entry === undefined) return NUDGE_WHY.notDispatchable;
     if (entry.occurrence !== null) return NUDGE_WHY.occurrence;
     if ([...this.live.values()].some((slot) => slot.topic === topic)) return NUDGE_WHY.busy;
+    const messages = this.sorted.messages.get(topic);
+    if (messages !== undefined && !this.mayPlan(messages)) return MESSAGES_WAIT;
     const open = this.topicTasks(topic).some((task) => !ENDED_STATES.has(task.state));
     return open ? NUDGE_WHY.openWork : undefined;
   }
@@ -817,14 +886,17 @@ export class Supervisor {
   private fillGap(item: GapItem): void {
     if (this.gapsTaken.has(item.file)) return;
     this.gapsTaken.add(item.file);
-    const chore = this.writeGap(item.gap)
+    const work = this.writeGap(item.gap)
       .catch((error: unknown) =>
         this.log(`summary.missing: task ${item.gap.task}: ${(error as Error).message}`),
       )
-      .finally(() => {
-        this.retireLogged(item.file);
-        this.chores.delete(chore);
-      });
+      .then(() => void this.retireLogged(item.file));
+    this.addChore(work);
+  }
+
+  /** Has idle() wait for `work`, which never rejects. */
+  private addChore(work: Promise<void>): void {
+    const chore = work.then(() => void this.chores.delete(chore));
     this.chores.add(chore);
   }
 
@@ -877,18 +949,28 @@ export class Supervisor {
       } catch (error) {
         this.log(`inbox/${item.file} was passed on but not moved: ${(error as Error).message}`);
       }
+      if (this.unplanned.forget(item.file)) this.addChore(this.words.takeDown(this.topicOf(task)));
     };
     this.pushed.set(item.file, task);
     if (stream?.push(livePrompt(item.kind, item.text), taken) !== true)
       this.pushed.delete(item.file);
   }
 
-  /** Moves an inbox file to inbox/handled/, logging a failure instead of throwing. */
-  private retireLogged(file: string): void {
+  /**
+   * Moves an inbox file to inbox/handled/, logging a failure once instead of throwing.
+   *
+   * Returns:
+   *   Whether it moved.
+   */
+  private retireLogged(file: string): boolean {
     try {
       this.store.retireInbox(file);
+      return true;
     } catch (error) {
-      this.log(`inbox/${file} was handled but not moved: ${(error as Error).message}`);
+      if (!this.unmoved.has(file))
+        this.log(`inbox/${file} was handled but not moved: ${(error as Error).message}`);
+      this.unmoved.add(file);
+      return false;
     }
   }
 
@@ -1002,11 +1084,15 @@ export class Supervisor {
         (a, b) => (rank.get(a.topic) ?? order.length) - (rank.get(b.topic) ?? order.length),
       );
     const busy = new Set([
-      ...[...tags.values()].map(current),
+      ...[...tags].filter(([id, topic]) => id !== planWordId(topic)).map(([, id]) => current(id)),
       ...planned.map((entry) => entry.topic),
       ...this.planned,
     ]);
-    const asked = (topic: string) => this.sorted.messages.has(topic) || this.nudgedTopic(topic);
+    const ready = (topic: string) => {
+      if (this.nudgedTopic(topic)) return true;
+      const messages = this.sorted.messages.get(topic);
+      return messages === undefined ? !busy.has(topic) : this.mayPlan(messages);
+    };
     const due = order.flatMap((entry) =>
       entry.occurrence !== null && this.needsPlan(entry.occurrence.key)
         ? [{ id: planId(entry.topic), topic: entry.topic, occurrence: entry.occurrence.key }]
@@ -1015,7 +1101,7 @@ export class Supervisor {
     const makeUps = [...this.makeUps.keys()].map((topic) => ({ id: planId(topic), topic }));
     const ordinary = order
       .filter((entry) => entry.occurrence === null)
-      .filter((entry) => !busy.has(entry.topic) || asked(entry.topic))
+      .filter((entry) => ready(entry.topic))
       .map((entry) => ({ id: planId(entry.topic), topic: entry.topic }));
     const toPlan = [...due, ...makeUps, ...ordinary].filter((entry) => !this.live.has(entry.id));
     return [...resume, ...planned, ...toPlan];
@@ -1043,7 +1129,7 @@ export class Supervisor {
       else delete entry.turn;
       changed = true;
     }
-    if (changed) this.store.writeQueued(this.queued);
+    if (changed) this.saveQueued();
   }
 
   /**
@@ -1100,21 +1186,7 @@ export class Supervisor {
     } else if (!purpose.ref.makeUp)
       this.step.takeIfOpen(purpose.ref.key, this.schedules, NOTE.takeDue);
     const messages = this.sorted.messages.get(candidate.topic) ?? [];
-    const done = this.plan(entry, messages, { purpose, nudged });
-    if (purpose === undefined) return done;
-    return done.catch((error: unknown) => this.planThrew(candidate.topic, purpose.ref, error));
-  }
-
-  /**
-   * Notes that the planner for `ref` failed outside its session, so that it is
-   * not planned again this run: the pass that follows would do so at once.
-   */
-  private planThrew(topic: string, ref: WorkRef, error: unknown): void {
-    if (ref.makeUp) this.failedMakeUps.add(ref.key);
-    else this.notePlanned(ref, "failed");
-    const what = ref.makeUp ? `the make-up of ${ref.key}` : `occurrence ${ref.key}`;
-    const why = quoted((error as Error).message);
-    this.log(`planner for ${topic} failed: ${what} is not planned again this run: ${why}`);
+    return this.plan({ entry, messages, purpose, nudged, own: ownFiles(purpose, messages) });
   }
 
   /** What a plan candidate plans for: its occurrence, the topic's make-up, or undefined. */
@@ -1189,39 +1261,99 @@ export class Supervisor {
     return [...tasks, ...queued];
   }
 
-  private async plan(
-    entry: OrderEntry,
-    messages: readonly (InboxItem & { kind: "message" })[],
-    why: PlanWhy,
-  ): Promise<void> {
-    const { purpose } = why;
-    for (const item of messages) this.offered.add(item.file);
-    const abort = this.sessionAbort();
-    const prompt = new PromptStream(plannerPrompt(this.plannerBrief(entry, messages, why)));
-    const repos = Object.values(this.settings.repos).map((repo) => repo.path);
-    const cwd = join(this.settings.worktreeRoot, PLANNER_DIR);
+  /** Runs one planner and takes what came of it: its plan, or its failure. */
+  private async plan(job: PlanJob): Promise<void> {
+    for (const item of job.messages) this.offered.add(item.file);
+    const undo = this.unplanned.mark(job.own);
+    const tries = this.unplanned.begin(job.own, this.deps.nowMs());
+    const end = await this.planEnd(job);
+    for (const item of job.messages) this.offered.delete(item.file);
+    if (end.kind === "planned") await this.planTaken(job, end);
+    else if (end.kind === "failed") await this.planFailed(job, tries, end.why);
+    else {
+      undo();
+      this.saveQueuedLogged();
+    }
+  }
+
+  /**
+   * How `job`'s session ended. Its try is written down before it starts, and
+   * none starts when that fails. Whatever throws on the way is a failure.
+   */
+  private async planEnd(job: PlanJob): Promise<PlanEnd> {
+    try {
+      this.saveQueued();
+      const report = await this.runPlanner(job);
+      return this.stopping ? { kind: "cutOff" } : this.takePlan(job, report);
+    } catch (error) {
+      return { kind: "failed", why: whyThrew(error) };
+    }
+  }
+
+  private async runPlanner(job: PlanJob): Promise<SessionReport> {
     const tmpdir = sessionTmpdir(this.deps.tmpRoot);
-    const options = plannerOptions(cwd, repos, this.sessionContext(null, abort, tmpdir));
-    const run = this.deps.query({ prompt, options });
-    const report = await followSession(run, prompt, abort, {
-      mode: SESSION_MODE,
-      apiKeySource: this.apiKeySource(),
-      tools: PLANNER_TOOLS,
-      onStart: () => {},
-    });
-    this.removeDir(tmpdir);
-    this.aborts.delete(abort);
-    if (this.stopping) {
-      for (const item of messages) this.offered.delete(item.file);
-      return;
+    const abort = this.sessionAbort();
+    try {
+      const brief = this.plannerBrief(job.entry, job.messages, job);
+      const prompt = new PromptStream(plannerPrompt(brief));
+      const repos = Object.values(this.settings.repos).map((repo) => repo.path);
+      const cwd = join(this.settings.worktreeRoot, PLANNER_DIR);
+      const options = plannerOptions(cwd, repos, this.sessionContext(null, abort, tmpdir));
+      const run = this.deps.query({ prompt, options });
+      return await followSession(run, prompt, abort, {
+        mode: SESSION_MODE,
+        apiKeySource: this.apiKeySource(),
+        tools: PLANNER_TOOLS,
+        onStart: () => {},
+      });
+    } finally {
+      this.removeDir(tmpdir);
+      this.aborts.delete(abort);
     }
-    await this.retag(entry.topic, this.takePlan(entry, report, purpose?.ref));
-    if (report.end.kind === "quota") {
-      for (const item of messages) this.offered.delete(item.file);
-      return;
+  }
+
+  /** The plan is in the queue: its files move, the topic's word is put right, its hashtags go. */
+  private async planTaken(job: PlanJob, end: PlanEnd & { kind: "planned" }): Promise<void> {
+    for (const file of givenFiles(job)) this.movePlanned(file);
+    const topic = this.current(job.entry.topic);
+    if (end.queued === 0 && job.messages.length > 0) await this.words.say(topic, "report", NO_WORK);
+    else await this.words.takeDown(topic);
+    await this.retag(job.entry.topic, end.hashtags);
+  }
+
+  /** No plan came: what has another try waits in the inbox, and the topic says so. */
+  private async planFailed(job: PlanJob, tries: number, why: PlanWhyNot): Promise<void> {
+    const { entry, purpose } = job;
+    this.notePlanned(purpose?.ref, "failed");
+    const what = this.failedFor(job, tries);
+    if (what.kind === "makeUp" && what.attempt.nextMs === null) this.unplanned.planned(job.own);
+    this.saveQueuedLogged();
+    for (const file of job.own) this.movePlanned(file);
+    this.log(`planner for ${entry.topic} gave no usable plan (${why.log}); ${failedLog(what)}`);
+    const word = failedWord(what, why.word, job.messages.length > 0);
+    await this.words.say(this.current(entry.topic), "failed", word);
+  }
+
+  /** What the failed `job` was to plan, with its next try when it has one. */
+  private failedFor({ entry, purpose, own }: PlanJob, tries: number): PlannedFor {
+    const nowMs = this.deps.nowMs();
+    if (purpose === undefined) {
+      if (own.length === 0) return { kind: "topic" };
+      return { kind: "messages", attempt: this.unplanned.failed(own, tries, nowMs, null) };
     }
-    for (const item of messages) this.retireLogged(item.file);
-    if (purpose?.makeUp !== undefined) this.retireLogged(purpose.makeUp.item.file);
+    const { key } = purpose.ref;
+    if (purpose.makeUp === undefined) return { kind: "occurrence", key };
+    const { expiresAtMs } = purpose.makeUp.item.schedule;
+    const attempt = this.unplanned.failed(own, tries, nowMs, expiresAtMs);
+    return { kind: "makeUp", key, attempt, later: entry.queue === "later" };
+  }
+
+  private saveQueuedLogged(): void {
+    try {
+      this.saveQueued();
+    } catch (error) {
+      this.log(`queued.json was not written: ${(error as Error).message}`);
+    }
   }
 
   private plannerBrief(
@@ -1244,34 +1376,22 @@ export class Supervisor {
     return brief;
   }
 
-  /**
-   * Takes the planner's tasks for `topic`.
-   *
-   * Returns:
-   *   The hashtag changes of a usable plan; none for any other ending.
-   */
-  private takePlan(
-    entry: OrderEntry,
-    report: SessionReport,
-    ref: WorkRef | undefined,
-  ): readonly HashtagAsk[] {
-    const { topic } = entry;
-    const { end } = report;
+  /** Takes a planner's plan into the queue, or says why there is none. */
+  private takePlan(job: PlanJob, { end }: SessionReport): PlanEnd {
+    const { entry, purpose } = job;
     if (end.kind === "quota") {
-      this.planned.delete(topic);
+      this.planned.delete(entry.topic);
       this.stopForQuota(null, end.resetsAtMs);
-      return [];
+      return { kind: "cutOff" };
     }
     const output = end.kind === "output" ? parsePlannerOutput(end.output) : undefined;
-    if (output === undefined) {
-      const why = end.kind === "refused" ? `refused: ${end.reason}` : end.kind;
-      this.log(`planner for ${topic} gave no usable plan (${why}); not planned again this run`);
-      this.notePlanned(ref, "failed");
-      return [];
-    }
+    if (output === undefined) return { kind: "failed", why: whyNoPlan(end) };
+    const ref = purpose?.ref;
     const tasks = this.withAsk(entry, output, ref);
-    if (this.queuePlanned(topic, tasks, ref) === 0) this.notePlanned(ref, "nothing");
-    return output.hashtags;
+    const queued = this.queuePlanned(entry.topic, tasks, givenFiles(job), ref);
+    if (output.question !== null) this.asked.add(askKey(entry, ref));
+    if (queued === 0) this.notePlanned(ref, "nothing");
+    return { kind: "planned", queued, hashtags: output.hashtags };
   }
 
   /**
@@ -1285,13 +1405,11 @@ export class Supervisor {
   ): readonly AskedWork[] {
     const { question } = output;
     if (question === null) return output.tasks;
-    const key = ref === undefined ? `topic ${entry.topic}` : `occurrence ${ref.key}`;
-    if (this.asked.has(key)) {
+    if (this.asked.has(askKey(entry, ref))) {
       const why = "a task that asks first was planned this run";
       this.log(`planner for ${entry.topic} asked again: ${question.title}; ${why}`);
       return output.tasks;
     }
-    this.asked.add(key);
     return askFirst(question, output.tasks, entry, Object.keys(this.settings.repos));
   }
 
@@ -1343,13 +1461,41 @@ export class Supervisor {
   }
 
   /**
-   * Puts the planner's tasks for `topic` at the end of the queue, those for
-   * known repositories, named after the occurrence when they are its work.
+   * Puts the planner's tasks in the queue and notes, in the same write, that
+   * `files` are planned, so they never are twice. When the write fails, the
+   * queue and the notes are as they were.
    *
    * Returns:
    *   How many it queued.
    */
-  private queuePlanned(topic: string, tasks: readonly AskedWork[], ref?: WorkRef): number {
+  private queuePlanned(
+    topic: string,
+    tasks: readonly AskedWork[],
+    files: readonly string[],
+    ref: WorkRef | undefined,
+  ): number {
+    const before = [...this.queued];
+    const undo = this.unplanned.mark(files);
+    try {
+      const queued = this.addPlanned(topic, tasks, ref);
+      this.unplanned.planned(files);
+      this.saveQueued();
+      return queued;
+    } catch (error) {
+      this.queued = before;
+      undo();
+      throw error;
+    }
+  }
+
+  /**
+   * Adds the planner's tasks for `topic` at the end of the queue, those for
+   * known repositories, named after the occurrence when they are its work.
+   *
+   * Returns:
+   *   How many it added.
+   */
+  private addPlanned(topic: string, tasks: readonly AskedWork[], ref: WorkRef | undefined): number {
     let queued = 0;
     for (const work of tasks) {
       if (this.settings.repos[work.repo] === undefined) {
@@ -1375,7 +1521,6 @@ export class Supervisor {
         ...(work.ask === undefined ? {} : { ask: work.ask }),
       });
     }
-    this.store.writeQueued(this.queued);
     return queued;
   }
 
@@ -1411,7 +1556,7 @@ export class Supervisor {
     if (repo === undefined) {
       this.log(`task ${id}: repo ${planned.repo} is not in the settings; taken off the queue`);
       this.queued = this.queued.filter((item) => item.id !== id);
-      this.store.writeQueued(this.queued);
+      this.saveQueued();
       return;
     }
     const worktree = join(this.settings.worktreeRoot, id);
@@ -1430,7 +1575,7 @@ export class Supervisor {
     this.saveTasks();
     this.store.appendTag(id, topic, isoTime(this.deps.nowMs()));
     this.queued = this.queued.filter((item) => item.id !== id);
-    this.store.writeQueued(this.queued);
+    this.saveQueued();
     this.store.appendLedger({ event: "task.dispatched", task: id, kind: planned.kind });
     const problem = await this.git.addWorktree(repo.path, worktree, branch, repo.base);
     if (problem !== undefined) {
@@ -1716,7 +1861,7 @@ export class Supervisor {
   // --- the quota stop ----------------------------------------------------------
 
   private stopForQuota(id: string | null, resetsAtMs: number | null): void {
-    const untilMs = Math.max(resetsAtMs ?? this.deps.nowMs() + QUOTA_WAIT_MS, this.deps.nowMs());
+    const untilMs = quotaUntil(resetsAtMs, this.deps.nowMs());
     const quota = this.quota ?? { untilMs, hold: null };
     quota.untilMs = Math.max(quota.untilMs, untilMs);
     this.quota = quota;
@@ -1773,6 +1918,22 @@ export class Supervisor {
     this.store.writeHolds(this.holds);
     if (answerId !== undefined) this.store.retireAnswer(id, answerId);
   }
+}
+
+/** The inbox files whose tries a planner counts as (PlanJob's `own`). */
+function ownFiles(purpose: PlanFor | undefined, messages: readonly InboxItem[]): string[] {
+  if (purpose === undefined) return messages.map((item) => item.file);
+  return purpose.makeUp === undefined ? [] : [purpose.makeUp.item.file];
+}
+
+/** Every inbox file a plan of `job` answers. */
+function givenFiles({ messages, own }: PlanJob): string[] {
+  return [...own, ...messages.map((item) => item.file)];
+}
+
+/** What a planner's question is asked once for: its occurrence, or its topic. */
+function askKey(entry: OrderEntry, ref: WorkRef | undefined): string {
+  return ref === undefined ? `topic ${entry.topic}` : `occurrence ${ref.key}`;
 }
 
 /** The detail of a task resumed with `input`, or undefined when nothing resumes it. */

@@ -116,7 +116,10 @@ name that does.
 {"v": 1, "queued": [
   {"id": "billing-2", "kind": "ship", "title": "Second step", "hold": "等空位（2/2）",
    "captain": false, "blockers": [], "topic_hint": "billing", "turn": true}
-]}
+], "unplanned": {
+  "w-12.json": {"tries": 1, "next": "2026-11-27T02:10:00Z"},
+  "w-13.json": {"planned": true}
+}}
 ```
 
 The array order is the dispatch order. Each entry goes to the board's
@@ -128,6 +131,22 @@ the supervisor starts the entry by itself once its turn or a free place
 comes, and the supervisor writes it for an entry that waits only for a free
 place (`等空位`), so the board times it as ready to run rather than stopped
 (the board's contracts C14). Other fields are the supervisor's.
+
+`unplanned` is the supervisor's own and may be left out; `feed` does not read
+it. It holds, by file name, the `inbox/` files a planner was given and that
+are still there:
+
+- `tries` is how many planner sessions the file has started (3 at most) and
+  `next` the UTC time from which the next may start, or `null` when there is
+  none: a message then waits for the topic's next message. The supervisor
+  writes it before the session starts.
+- `{"planned": true}` says the file's plan is in `queued`, or that it was
+  given up, so it only has to be moved to `inbox/handled/`. It is written in
+  the same rename as the tasks, so a file is never planned twice.
+
+At its start the supervisor drops the entries of files no longer in `inbox/`.
+One that does not know the field drops it all, and plans each file left in
+`inbox/` once more.
 
 ## `ledger.jsonl`
 
@@ -152,7 +171,8 @@ the board sent it and `received_ms` is when `deliver` landed it, so the
 supervisor handles the files in `received_ms` order. A write id already in
 `inbox/` or `inbox/handled/` has landed: delivering it again changes nothing.
 The supervisor moves a file into `inbox/handled/` under the same name once it
-has handled it.
+has handled it. A file whose planner gave no plan stays (`unplanned` in
+`queued.json`).
 
 ## `answers/<task-id>.json`
 
@@ -175,7 +195,8 @@ reports every file here, so ended tasks keep their topic.
 `tags/` may also hold a summary-only id: one with no `tasks.json` entry and
 no ledger line, whose tag exists only so the board files that id's summary
 under the topic. The supervisor uses one for the report of a missed schedule
-occurrence (`<schedule id>-at-<UTC>-missed`, at most 64 characters). The line
+occurrence (`<schedule id>-at-<UTC>-missed`, at most 64 characters) and one
+for what a topic's planner did not plan (`<topic id>-unplanned`). The line
 format is the same. Restart reconciliation and cleanup read `tasks.json`, so
 they ignore such ids; the board shows no agent for one, since it has no task
 and no ledger line.
