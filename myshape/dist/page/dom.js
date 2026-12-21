@@ -189,7 +189,10 @@ function syncValue(old, next) {
         return;
     box.value = value;
 }
-/** An open keyed fold stays as the captain left it; render() reopens the ones a new element replaced. */
+/**
+ * A keyed fold stays open or closed as the captain left it, however it was
+ * rendered; redraw() does the same for the ones a new element replaced.
+ */
 function keepsOwn(element, name) {
     return (name === "open" &&
         element.tagName.toLowerCase() === "details" &&
@@ -199,7 +202,7 @@ function keepsOwn(element, name) {
 function syncAttributes(old, next) {
     for (const name of next.getAttributeNames()) {
         const value = next.getAttribute(name) ?? "";
-        if (old.getAttribute(name) !== value)
+        if (old.getAttribute(name) !== value && !keepsOwn(old, name))
             old.setAttribute(name, value);
     }
     for (const name of old.getAttributeNames()) {

@@ -1,16 +1,19 @@
 // A redraw of a part of the page that keeps what the captain was doing in it:
-// the focused input and its caret, and the opened <details>. The new part is
+// the focused input and its caret, and which <details> are open. The new part is
 // patched into the old one (dom.ts morph), so what did not change stays on
 // the page untouched, and with it the scroll position.
 import { isKept, morph } from "./dom.js";
-/** The keys of the opened <details> under `root`. */
-export function openedIn(root) {
-    return [...root.querySelectorAll("details[open][data-key]")].map((element) => element.getAttribute("data-key") ?? "");
+/** The <details> with a key under `root`, and whether each is open. */
+function foldsIn(root) {
+    return new Map([...root.querySelectorAll("details[data-key]")].map((fold) => [
+        fold.getAttribute("data-key") ?? "",
+        fold.hasAttribute("open"),
+    ]));
 }
-/** Opens again the <details> under `root` that were open before a redraw. */
-export function reopen(root, opened) {
-    for (const key of opened)
-        root.querySelector(`details[data-key="${CSS.escape(key)}"]`)?.setAttribute("open", "");
+/** Opens or closes the <details> under `root` as `folds` had them before a redraw. */
+function restoreFolds(root, folds) {
+    for (const [key, open] of folds)
+        root.querySelector(`details[data-key="${CSS.escape(key)}"]`)?.toggleAttribute("open", open);
 }
 /** Whether `element`, focused before a redraw and still on the page, stands for what it did. */
 function standsForSame(root, element, key) {
@@ -30,9 +33,9 @@ function standsForSame(root, element, key) {
  */
 export function redraw(root, children) {
     const focus = focusIn(root);
-    const opened = openedIn(root);
+    const folds = foldsIn(root);
     morph(root, children);
-    reopen(root, opened);
+    restoreFolds(root, folds);
     if (focus !== null)
         restoreFocus(root, focus);
 }

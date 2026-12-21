@@ -91,6 +91,10 @@ export class FakeElement extends FakeNode {
   removeAttribute(name: string): void {
     this.attributes.delete(name);
   }
+  toggleAttribute(name: string, force: boolean): void {
+    if (force) this.setAttribute(name, "");
+    else this.removeAttribute(name);
+  }
   getAttributeNames(): string[] {
     return [...this.attributes.keys()];
   }
