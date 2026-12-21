@@ -375,7 +375,8 @@ async function confirmTheProgram(page) {
 
 /**
  * 機器: one card per machine in the aggregator's order; the current one lists its
- * work by name and links the one with a topic, the one the aggregator cannot
+ * work by name and status and links the one with a topic, finished work is
+ * folded until its group is opened, the one the aggregator cannot
  * reach says 問不到 in its words, and the tab carries a dot.
  */
 async function machines(page) {
@@ -383,7 +384,7 @@ async function machines(page) {
   await page.waitFor("the 機器 tab's dot", `document.querySelector('.tabs button[data-tab="machines"] .dot') !== null`);
   await showTab(page, "機器");
   await page.waitFor("the two machine cards", `[...document.querySelectorAll(".mcard")].map((el) => el.dataset.machine).join() === "PC-1,PC-2"`);
-  for (const text of ["本 PC", "算力 100", "j1", "建置", "nightly", "SER-1", "被 j1 占用"]) {
+  for (const text of ["本 PC", "算力 100", "共 3 件：在跑 1 · 做完還沒收 1 · 狀態不明 1", "j1", "建置", "做了 2 小時", "nightly", "SER-1", "被 j1 占用"]) {
     if (!(await page.evaluate(`${card("PC-1")}.includes(${JSON.stringify(text)})`))) throw new Error(`the PC-1 card must show ${text}:\n${await page.evaluate(card("PC-1"))}`);
   }
   for (const text of ["問不到", "連不上 PC-2。"]) {
@@ -391,6 +392,10 @@ async function machines(page) {
   }
   const links = await page.evaluate(`[...document.querySelectorAll('.mcard[data-machine="PC-1"] button')].map((el) => el.textContent).join()`);
   if (links !== "建置") throw new Error(`only the work with a topic links to it: ${links}`);
+  const finished = `.mgroup[data-key="work:PC-1:finished"]`;
+  if (await page.evaluate(`document.querySelector('${finished}').open`)) throw new Error("finished work starts folded");
+  await page.click(`${finished} > summary`, "做完還沒收 1");
+  await page.waitFor("the finished work", `${card("PC-1")}.includes("old-job · 停了 1 天")`);
   await noFirstmate(page, "the 機器 tab");
 }
 

@@ -470,7 +470,10 @@ first mate 這一側怎麼產生這份回報（`fm-topic-board-read.sh` 讀 back
       "memory": { "linux": { "avail_gb": 9.55, "total_gb": 13.65 },
                   "windows": { "avail_gb": 30.1, "total_gb": 48.9 } },
       "disks": [ { "label": "home", "free_gb": 863.9, "total_gb": 1006.9 } ],
-      "work": { "count": 3, "items": [ { "name": "…", "topic": "…" }, { "name": "…" } ] } },
+      "work": { "count": 3, "items": [
+        { "name": "…", "topic": "…", "status": "running", "since": 1795400420 },
+        { "name": "…", "status": "needs_you", "since": 1795397000, "also_running": true },
+        { "name": "…" } ] } },
     "cpu": { "score": { "single": 0, "multi": 0, "threads": 8, "measured_epoch": 0 } },
     "phones": { "state": "ok", "note": "", "measured_epoch": 1795400590,
       "devices": [ { "serial": "…", "state": "device", "source": "usb", "used_by": [ "…" ] } ] } } ] }
@@ -485,7 +488,22 @@ first mate 這一側怎麼產生這份回報（`fm-topic-board-read.sh` 讀 back
   - `measured_epoch`（選用）：這台的數字是什麼時候讀的，aggregator 那台的時鐘換算成 epoch 秒；沒有時數字一律當成過時。
   - `wsl`（選用，是非）：這台的 Linux 是不是跑在 Windows 的 WSL 裡；`true` 時記憶體一行標「只有 WSL 這一邊」。不是 Windows 的機器不帶或帶 `false`。
   - `resources`（選用）：`load1`（1 分鐘負載）、`threads`（執行緒數）、`usable_threads`（aggregator 的工作可以用的執行緒數，沒有時當成 `threads`）（數字，可以是 `null`）；`memory.linux`、`memory.windows`（各有 `avail_gb`、`total_gb`）；`disks`（最多 16 個，`label`、`free_gb`、`total_gb`）；`work`（`count` 是這台共幾件，`items` 最多 128 筆）。
-  - `work.items` 每一筆是 `{name, topic}`：`name`（必要，1 到 128 碼位的一行字）是 aggregator 給這件工作的名字，看板照抄；`topic`（選用）是它所屬的議題 id。`topic` 不是合格的議題 id、或看板沒有這個議題時，這一筆照樣顯示、只是沒有議題連結，不算不合格；議題被併掉的，連到併進去的議題。同一個名字出現在兩台機器、或同一台列兩次，照給的顯示，看板不去重。
+  - `work.items` 每一筆是 `{name, topic, status, since, also_running}`：`name`（必要，1 到 128 碼位的一行字）是 aggregator 給這件工作的名字，看板照抄；`topic`（選用）是它所屬的議題 id。`topic` 不是合格的議題 id、或看板沒有這個議題時，這一筆照樣顯示、只是沒有議題連結，不算不合格；議題被併掉的，連到併進去的議題。同一個名字出現在兩台機器、或同一台列兩次，照給的顯示，看板不去重。
+  - `status`（選用）：這件工作現在怎樣，下面七個字之一；分頁照這個順序分組；同時符合幾個時算哪一個，由 aggregator 決定。沒有、或不是這七個字的，算 `unknown`；看板不從別的欄位猜。
+
+    | `status` | 分頁上的組 | 意思 | `since` 是什麼時候 |
+    | --- | --- | --- | --- |
+    | `running` | 在跑 | 做這件工作的 agent 現在正在做 | 這一輪開始 |
+    | `needs_you` | 等你 | 有一個決定在等使用者回答，不管 agent 有沒有在做 | 開始等 |
+    | `stuck` | 卡住 | 它自己說做不下去，或失敗了 | 它這樣說的時候 |
+    | `waiting` | 等背景或外部 | 停在它說過的一件事上，那件事不是等使用者 | 它這樣說的時候，或它停下來的時候 |
+    | `idle` | 閒著 | agent 停著，沒有說在等什麼 | 停下來的時候 |
+    | `finished` | 做完還沒收 | 做完了，還沒有收掉 | 它說做完的時候 |
+    | `unknown` | 狀態不明 | aggregator 不確定 | 不顯示 |
+
+  - `since`（選用）：進到這個狀態的時間，epoch 秒，0 以上的數字。沒有、或不是這種數字時，那一列不寫多久。分頁照頁面的時鐘寫「做了」（`running`）、「等了」（`needs_you`、`waiting`）或「停了」（`stuck`、`idle`、`finished`）多久；比頁面的時鐘晚的當成 0 秒。
+  - `also_running`（選用）：`true` 是等使用者的工作，agent 同時也在做，那一列標「也在跑」。只有 `status` 是 `needs_you` 時有意義，其他時候、或不是 `true` 的值，都當成沒有。
+  - `status`、`since`、`also_running` 不合格都不會丟掉這一筆或這台機器。它們只用在這個分頁。
   - `cpu.score`（選用）：測速分數，`single`、`multi`、`threads`、`measured_epoch`；只和同一份區塊裡的分數比較。`multi` 沒有、是 `null` 或 0 時算還沒測速，不算不合格。
   - `phones`（選用）：`state` 是 `ok` 或 `fault`，`note` 一行，`measured_epoch`，`devices` 最多 32 支（`serial`、`state`、`source`、`used_by`：正在用這支手機的工作名字，最多 8 個，每個是 1 到 128 碼位的一行字）。沒有這個欄位就是那台本來沒有手機清單，那一段不出現。
 - 一台機器只要有一個欄位不合格就整台不用，分頁上寫丟了哪台、為什麼；其他台照常顯示。不認得的欄位略過。

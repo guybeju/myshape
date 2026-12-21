@@ -36,6 +36,17 @@ export const MACHINE_STATES = ["ok", "unreachable"] as const;
 export type MachineState = (typeof MACHINE_STATES)[number];
 export const PHONE_STATES = ["ok", "fault"] as const;
 export type PhonesState = (typeof PHONE_STATES)[number];
+/** The groups of a machine's work, in the order the tab shows them (contracts section 4.2). */
+export const WORK_STATUSES = [
+  "running",
+  "needs_you",
+  "stuck",
+  "waiting",
+  "idle",
+  "finished",
+  "unknown",
+] as const;
+export type WorkStatus = (typeof WORK_STATUSES)[number];
 
 export interface Memory {
   avail_gb: number | null;
@@ -48,11 +59,17 @@ export interface Disk {
   total_gb: number | null;
 }
 
-/** A piece of running work, as the aggregator names it. */
+/** A piece of work on the machine, as the aggregator names it. */
 export interface WorkItem {
   name: string;
   /** The topic it is filed under, when the aggregator gives a usable topic id; else null. */
   topic: string | null;
+  /** Its group; "unknown" when the aggregator gives none or a word the board does not know. */
+  status: WorkStatus;
+  /** When it came into that status, epoch seconds; null when the aggregator does not say. */
+  since: number | null;
+  /** True for work that waits for the captain while its agent is also running. */
+  also_running: boolean;
 }
 
 export interface Score {
@@ -222,12 +239,26 @@ function topicOf(value: unknown): string | null {
   return typeof value === "string" && isValidTopicId(value) ? value : null;
 }
 
+/** A work item's group: a status that is missing or not one of the words is "unknown", never a guess. */
+function statusOf(value: unknown): WorkStatus {
+  return WORK_STATUSES.find((status) => status === value) ?? "unknown";
+}
+
+/** When a work item last changed, or null when it is missing or not an epoch second. */
+function sinceOf(value: unknown): number | null {
+  return isNumber(value) && value >= 0 ? value : null;
+}
+
 function workItemOf(value: unknown, index: number): WorkItem {
   const name = `resources.work.items[${index}]`;
   const item = entryOf(value, name);
+  const status = statusOf(item["status"]);
   return {
     name: textOf(item["name"], `${name}.name`, NAME_MAX, false),
     topic: topicOf(item["topic"]),
+    status,
+    since: sinceOf(item["since"]),
+    also_running: status === "needs_you" && item["also_running"] === true,
   };
 }
 
@@ -502,7 +533,7 @@ function memoryBar(memory: Memory | null, scale: Scale): Bar | null {
 /** The work items with each topic replaced by the one `link` finds, or null. */
 function linkedWork(work: WorkItem[], link: TopicLink): WorkItem[] {
   return work.map((item) => ({
-    name: item.name,
+    ...item,
     topic: item.topic === null ? null : link(item.topic),
   }));
 }

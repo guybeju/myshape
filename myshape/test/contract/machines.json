@@ -28,11 +28,19 @@
           }
         ],
         "work": {
-          "count": 3,
+          "count": 4,
           "items": [
             {
               "name": "run-a",
-              "topic": "build"
+              "topic": "build",
+              "status": "running",
+              "since": 1795400420
+            },
+            {
+              "name": "review-b",
+              "status": "needs_you",
+              "since": 1795397000,
+              "also_running": true
             },
             {
               "name": "nightly-check"
