@@ -1,8 +1,8 @@
 // Loads the board's state files and is their only writer. A change and its
 // records are saved together: commitChange renames the change's commit file
-// (topics.json, todos.json, confirmations.json, hashtags.json, schedules.json
-// or lifecycle.json) with the records in its `outbox`, then appends them to
-// events.jsonl, and every later commit (and every start) first saves any
+// (topics.json, todos.json, confirmations.json, hashtags.json, schedules.json,
+// lifecycle.json or machine-scores.json) with the records in its `outbox`,
+// then appends them to events.jsonl, and every later commit (and every start) first saves any
 // outbox record the journal still lacks. The one change without a record is
 // the board's memory of what it saw (lifecycle.ts LifecycleMemory).
 import fs from "node:fs";
@@ -48,6 +48,8 @@ import type { Confirmation, ConfirmationStore } from "./confirmations.js";
 import { carryMarks, emptyTodos, isValidItemId, parseSteps, withProjection } from "./todos.js";
 import { emptyHashtags, parseHashtags, reconcile } from "./hashtags.js";
 import type { HashtagStore } from "./hashtags.js";
+import { emptyScores, parseScores } from "./machine-scores.js";
+import type { ScoreStore } from "./machine-scores.js";
 import { emptySchedules, parseSchedules } from "./schedules.js";
 import type { ScheduleStore } from "./schedules.js";
 import { clockOf, emptyLifecycle } from "./lifecycle.js";
@@ -344,7 +346,8 @@ export type CommitFile =
   | "confirmations"
   | "hashtags"
   | "schedules"
-  | "lifecycle";
+  | "lifecycle"
+  | "scores";
 
 /** What the board keeps on disk, as the service holds it. */
 export interface StoredBoard {
@@ -354,6 +357,7 @@ export interface StoredBoard {
   hashtags: Frozen<HashtagStore>;
   schedules: Frozen<ScheduleStore>;
   lifecycle: Frozen<LifecycleStore>;
+  scores: Frozen<ScoreStore>;
   outbox: Readonly<Record<CommitFile, readonly StoredRecord[]>>;
 }
 
@@ -407,7 +411,8 @@ export type Change =
   | { file: "todos"; next: Frozen<TodoStore>; records: Records }
   | { file: "confirmations"; next: Frozen<ConfirmationStore>; records: Records }
   | { file: "hashtags"; next: Frozen<HashtagStore>; records: Records }
-  | { file: "schedules"; next: Frozen<ScheduleStore>; records: Records };
+  | { file: "schedules"; next: Frozen<ScheduleStore>; records: Records }
+  | { file: "scores"; next: Frozen<ScoreStore>; records: Records };
 
 export type Committed =
   | {
@@ -444,6 +449,7 @@ function flushOutbox(sink: RecordSink, outbox: StoredBoard["outbox"]): string | 
     ...outbox.hashtags,
     ...outbox.schedules,
     ...outbox.lifecycle,
+    ...outbox.scores,
   ];
   for (const record of waiting) {
     if (sink.has(record.rid)) continue;
@@ -512,7 +518,7 @@ function storedItems(store: Frozen<TodoStore>): Record<string, unknown> {
 
 /**
  * Writes a file that is its own commit point: the captain's confirmations,
- * the hashtags, or the schedules. A topic change with a follow-up in
+ * the hashtags, the schedules, or the machines' declared scores. A topic change with a follow-up in
  * hashtags.json writes it after topics.json, so a crash between the two
  * leaves the topic change made and recorded and the follow-up neither: a
  * topic without its hashtags, never a hashtag on a topic that is not there.
@@ -522,12 +528,13 @@ function storedItems(store: Frozen<TodoStore>): Record<string, unknown> {
  */
 function writeOwnFile(
   paths: BoardPaths,
-  file: "confirmations" | "hashtags" | "schedules" | "lifecycle",
+  file: "confirmations" | "hashtags" | "schedules" | "lifecycle" | "scores",
   next:
     | Frozen<ConfirmationStore>
     | Frozen<HashtagStore>
     | Frozen<ScheduleStore>
-    | Frozen<LifecycleStore>,
+    | Frozen<LifecycleStore>
+    | Frozen<ScoreStore>,
   outbox: readonly StoredRecord[],
 ): void {
   fs.mkdirSync(paths.boardDataDir, { recursive: true });
@@ -571,6 +578,11 @@ function writeChange(
     writeOwnFile(paths, "schedules", change.next, records);
     const outbox = { ...board.outbox, schedules: records };
     return { board: { ...board, schedules: change.next, outbox }, records };
+  }
+  if (change.file === "scores") {
+    writeOwnFile(paths, "scores", change.next, records);
+    const outbox = { ...board.outbox, scores: records };
+    return { board: { ...board, scores: change.next, outbox }, records };
   }
   if (change.file === "lifecycle" || change.file === "memory")
     return { board: writeLifecycle(paths, board, change, records), records };
@@ -723,6 +735,7 @@ export function readBoard(
   const rawHashtags = readFile(paths.hashtags);
   const rawSchedules = readFile(paths.schedules);
   const rawLifecycle = readFile(paths.lifecycle);
+  const rawScores = readFile(paths.scores);
   const live =
     rawTopics === null
       ? { doc: empty.doc, confirmed: [], misplaced: [], dropped: [] }
@@ -751,6 +764,7 @@ export function readBoard(
       hashtags: readHashtags(paths, rawHashtags, state),
       schedules,
       lifecycle: parseOr(paths.lifecycle, rawLifecycle, parseLifecycle, emptyLifecycle),
+      scores: parseOr(paths.scores, rawScores, parseScores, emptyScores),
       outbox: {
         topics: parseOutbox(rawTopics),
         todos: parseOutbox(rawTodos),
@@ -758,6 +772,7 @@ export function readBoard(
         hashtags: parseOutbox(rawHashtags),
         schedules: parseOutbox(rawSchedules),
         lifecycle: parseOutbox(rawLifecycle),
+        scores: parseOutbox(rawScores),
       },
     },
     hasTodos: store !== null,

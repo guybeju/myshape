@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Journal } from "./journal.js";
 import { boardPaths } from "./layout.js";
 import type { BoardPaths } from "./layout.js";
+import { NO_MACHINES, parseMachines } from "./machines.js";
 import { OPERATIONS, applyOperation, assertUnchanged } from "./ops.js";
 import type { OperationName } from "./ops.js";
 import { RECORD_KINDS } from "./records.js";
@@ -32,6 +33,7 @@ const WHO = {
   records: [],
   zone: "Asia/Taipei",
   stalls: () => [],
+  machines: () => NO_MACHINES,
 };
 /** The record of the aggregator pausing schedule f, which schedule-revert takes back. */
 const PAUSED_F: HashtagRecord[] = [];
@@ -116,6 +118,20 @@ const FIXTURES = {
   "schedule-pause-all": { args: { paused: true }, fromPage: true },
   "schedule-revert": { args: { rid: "r-paused-f" }, fromPage: true, records: PAUSED_F },
   "schedule-seen": { args: {}, fromPage: true },
+  "machine-score": {
+    args: {
+      id: "PC-1",
+      text: JSON.stringify({
+        single: 2140,
+        multi: 10600,
+        threads: 20,
+        cpu: "Intel Core i7-13700H",
+        source: "https://a.example/cpu",
+        date: "2026-12-16",
+      }),
+    },
+    fromPage: false,
+  },
 } satisfies Record<OperationName, Fixture>;
 
 function hashtagsFixture(): HashtagStore {
@@ -303,6 +319,7 @@ function files(): Record<string, string | null> {
     hashtags: read(paths.hashtags),
     schedules: read(paths.schedules),
     lifecycle: read(paths.lifecycle),
+    scores: read(paths.scores),
     events: read(paths.events),
   };
 }
@@ -322,6 +339,7 @@ const WHOLE_BOARD = new Set([
   "schedule.all_paused",
   "schedule.seen",
   "lifecycle.settings_changed",
+  "machine.score_declared",
 ]);
 
 function run(board: StoredBoard, op: OperationName) {
@@ -732,6 +750,52 @@ describe("the queue rules of scheduled topics", () => {
       code: "refused",
       line: "schedule-note 只能從指令送。",
     });
+  });
+
+  it("a declared score is refused whole when it is malformed, and is not the page's to change", () => {
+    const board = readBoard(paths).board;
+    const before = files();
+    const { args } = FIXTURES["machine-score"];
+    expect(apply(board, "machine-score", { ...args, text: "{" }).response).toEqual({
+      ok: false,
+      code: "usage",
+      line: "跑分不是合格的 JSON。",
+    });
+    expect(apply(board, "machine-score", args, true).response).toEqual({
+      ok: false,
+      code: "refused",
+      line: "machine-score 只能從指令送。",
+    });
+    expect(files()).toEqual(before);
+  });
+
+  it("a declared score is cleared again, each change saying who made it", () => {
+    const { args } = FIXTURES["machine-score"];
+    const declared = apply(readBoard(paths).board, "machine-score", args);
+    const cleared = apply(declared.board, "machine-score", { id: "PC-1", clear: true });
+    expect(cleared.response).toEqual({ ok: true, line: "ok PC-1 公布的跑分已拿掉" });
+    expect(cleared.records).toMatchObject([
+      {
+        kind: "machine.score_cleared",
+        topic: null,
+        by: "aggregator",
+        text: "機器 PC-1 公布的跑分拿掉了（plain 用指令）",
+      },
+    ]);
+    expect(readBoard(paths).board.scores.scores).toEqual({});
+  });
+
+  it("a declared score's answer reads the machines of the last report", () => {
+    const machines = parseMachines({ v: 1, machines: [{ id: "PC-1", label: "本 PC" }] });
+    const line = (who: typeof WHO): string =>
+      applyOperation(
+        target,
+        readBoard(paths).board,
+        { op: "machine-score", args: FIXTURES["machine-score"].args, fromPage: false },
+        who,
+      ).response.line;
+    expect(line(WHO)).toContain("回報裡現在沒有 PC-1");
+    expect(line({ ...WHO, machines: () => machines })).toBe("ok PC-1 公布的跑分沒有變");
   });
 
   it("archiving pauses the schedule and ends its open occurrence in schedules.json, with records", () => {

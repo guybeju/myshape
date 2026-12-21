@@ -3,8 +3,8 @@
 // board builds with, so a comment or a string is never code, and prints one
 // line per problem:
 //   - topics.json, the archive, todos.json, confirmations.json, hashtags.json,
-//     schedules.json and lifecycle.json are written (writeFileAtomic or writeIfChanged) only
-//     in store.ts's writeTopics, writeTodos, writeOwnFile and writeIfChanged,
+//     schedules.json, lifecycle.json and machine-scores.json are written
+//     (writeFileAtomic or writeIfChanged) only in store.ts's writeTopics, writeTodos, writeOwnFile and writeIfChanged,
 //     and those three writers are called only from commitChange, the
 //     writeChange it calls, and the writeSchedulePart, writeLifecycle and
 //     writeTopicChange that writeChange calls;
@@ -20,11 +20,11 @@
 //   - no file but topics.ts, todos.ts, confirmations.ts, hashtags.ts,
 //     schedules.ts, schedule-clock.ts (the clock's pure step over the
 //     schedules, which the service commits), lifecycle.ts, lifecycle-settings.ts
-//     and stalls.ts (the lifecycle's pure steps) and store.ts assigns into,
+//     and stalls.ts (the lifecycle's pure steps), machine-scores.ts and store.ts assigns into,
 //     deletes from or pushes onto the board's state (doc, archive, items,
 //     marks, closed, outbox, queues, merged, history, confirmations, entries,
 //     hashtags, views, settings, series, occurrences, recent, removed, clocks,
-//     stalls, idle, kept), which a cast past the read-only types would otherwise allow.
+//     stalls, idle, kept, scores), which a cast past the read-only types would otherwise allow.
 //
 // Usage: node state-writers.mjs <typescript-package-dir> <src-dir>
 import fs from "node:fs";
@@ -36,10 +36,11 @@ const { createScanner } = await import(path.join(typescript, "dist/ast/scanner.j
 
 const STATE_FIELDS = new Set(["doc", "archive", "items", "marks", "closed", "outbox", "queues", "merged", "history",
   "confirmations", "entries", "hashtags", "views", "settings", "series", "occurrences", "recent", "removed",
-  "clocks", "stalls", "idle", "kept"]);
+  "clocks", "stalls", "idle", "kept", "scores"]);
 const STATE_OWNERS = new Set(["topics.ts", "todos.ts", "confirmations.ts", "hashtags.ts", "schedules.ts",
-  "schedule-clock.ts", "lifecycle.ts", "lifecycle-settings.ts", "stalls.ts", "store.ts"]);
-const STATE_PATHS = new Set(["topics", "archive", "todos", "confirmations", "hashtags", "schedules", "lifecycle"]);
+  "schedule-clock.ts", "lifecycle.ts", "lifecycle-settings.ts", "stalls.ts", "machine-scores.ts", "store.ts"]);
+const STATE_PATHS = new Set(["topics", "archive", "todos", "confirmations", "hashtags", "schedules", "lifecycle",
+  "scores"]);
 const STORE_EXPORTS = new Set(["readBoard", "loadBoard", "commitChange"]);
 const WRITERS = new Set(["writeTopics", "writeTodos", "writeOwnFile", "writeIfChanged"]);
 const WRITER_CALLERS = new Set(["commitChange", "writeChange", "writeSchedulePart", "writeLifecycle",
@@ -56,7 +57,7 @@ const BEFORE_REGEX = new Set([K.OpenParenToken, K.CommaToken, K.EqualsToken, K.C
 const MUTABLE_STATE = new Set(["TopicState", "TopicsDoc", "ArchiveDoc", "Topic", "TodoStore", "TodoItem", "StoredBoard",
   "ConfirmationStore", "Confirmation", "HashtagStore", "HashtagEntry", "SavedView", "HashtagSettings",
   "ScheduleStore", "Series", "Occurrence", "RecentEntry", "Settings", "LifecycleStore", "LifecycleSettings", "Stall",
-  "Clock"]);
+  "Clock", "ScoreStore", "DeclaredScore"]);
 const MUTATORS = new Set(["push", "pop", "splice", "shift", "unshift", "sort", "reverse", "fill"]);
 
 /** Every code token of `text` with the top-level function it is in. */

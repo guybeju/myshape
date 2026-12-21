@@ -1814,6 +1814,22 @@ describe("machines", () => {
     ]);
   });
 
+  it("get the score declared for their id", () => {
+    const score = {
+      single: 2000,
+      multi: 9000,
+      threads: 16,
+      cpu: "Example CPU",
+      source: "https://a.example/cpu",
+      date: "2026-12-16",
+    };
+    const shown = input({ homes: homes(machines, NO_MACHINES), scores: { "PC-2": score } });
+    expect(buildView(shown).machines.machines.map((entry) => entry.score)).toMatchObject([
+      null,
+      { multi: 9000, published: { cpu: "Example CPU" } },
+    ]);
+  });
+
   it("change nothing else the board shows or decides", () => {
     const plain = evaluateBoard(input({ homes: homes(NO_MACHINES, NO_MACHINES) }));
     const shown = evaluateBoard(input({ homes: homes(machines, NO_MACHINES) }));

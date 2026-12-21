@@ -14,6 +14,7 @@ import {
   parseMachines,
 } from "./machines.js";
 import type { Machines } from "./machines.js";
+import { withDeclared } from "./machine-scores.js";
 
 const FIXTURE = new URL("../test/contract/machines.json", import.meta.url);
 
@@ -464,6 +465,26 @@ describe("machinesView", () => {
       cpu_bar: { base: 1, used: 0.5 },
       memory_bar: { base: 1, used: 0.75 },
     });
+  });
+
+  it("puts measured and declared scores on one scale, an estimate by what it comes to", () => {
+    const declared = { cpu: "c", source: "https://a.example/", date: "2026-12-16", threads: 16 };
+    const parsed = parseMachines(
+      block([
+        machine({ id: "OWN", cpu: { score: { single: 1000, multi: 4000 } } }),
+        machine({ id: "PART" }),
+        machine({ id: "WHOLE", resources: { load1: 8, threads: 16 } }),
+      ]),
+    );
+    // 8 of 16 threads: 1000 x 8^0.75, with 1000 at one thread and 8000 at all.
+    const score = { ...declared, single: 1000, multi: 8000 };
+    const [own, part, whole] = machinesView(
+      withDeclared(parsed, { PART: score, WHOLE: score }),
+      same,
+    ).machines;
+    expect([own?.power, part?.power, whole?.power]).toEqual([50, 59, 100]);
+    expect(part).toMatchObject({ power_free: 30, cpu_own_scale: false, cpu_bar: { used: 0.5 } });
+    expect(part?.cpu_bar?.base).toBeCloseTo(8 ** 0.75 / 8, 10);
   });
 
   it("measures a scored machine against the strongest, and an unscored one on its own scale beside it", () => {

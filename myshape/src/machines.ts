@@ -55,11 +55,30 @@ export interface WorkItem {
   topic: string | null;
 }
 
+/** A published benchmark of a machine's CPU, as an agent declared it (machine-scores.ts). */
+export interface DeclaredScore {
+  single: number;
+  multi: number;
+  /** The chip's own threads, by its maker's specification. */
+  threads: number;
+  cpu: string;
+  /** The https address the numbers came from. */
+  source: string;
+  /** The day they were looked up, YYYY-MM-DD. */
+  date: string;
+}
+
 export interface Score {
   single: number | null;
+  /** The score of all the machine's threads; an estimate when `published` says so. */
   multi: number;
   threads: number | null;
   measured_epoch: number | null;
+  /** The declared benchmark the score comes from; absent for one the aggregator measured. */
+  published?: DeclaredScore & {
+    /** True when `multi` is worked out for a machine with fewer threads than the chip. */
+    estimated: boolean;
+  };
 }
 
 export interface Phone {
@@ -133,12 +152,12 @@ function isNumber(value: unknown): value is number {
 }
 
 /** True for a string in the id grammar of at most ID_MAX characters. */
-function isId(value: unknown): value is string {
+export function isMachineId(value: unknown): value is string {
   return typeof value === "string" && value.length <= ID_MAX && ID.test(value);
 }
 
 function idOf(value: unknown, name: string): string {
-  need(isId(value), `${name} 不是合格的 id`);
+  need(isMachineId(value), `${name} 不是合格的 id`);
   return value as string;
 }
 
@@ -337,7 +356,7 @@ function blockFields(raw: Record<string, unknown>): {
 /** How a list entry is named when it is left out: its id when that is a usable id, else its place. */
 function entryName(entry: unknown, index: number): string {
   const id = isRecord(entry) ? entry["id"] : undefined;
-  return isId(id) ? id : `第 ${index + 1} 台`;
+  return isMachineId(id) ? id : `第 ${index + 1} 台`;
 }
 
 /** One list entry: the machine, or why it is left out. */

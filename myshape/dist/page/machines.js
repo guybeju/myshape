@@ -1,4 +1,5 @@
 import { h } from "./dom.js";
+import { linked } from "./links.js";
 import { topicLink } from "./parts.js";
 /** When this page opened, for 更新中. */
 const OPENED_MS = Date.now();
@@ -52,21 +53,38 @@ function row(label, text, extra = null) {
 }
 /**
  * The power line: 算力 N（最強 = 100）· 單核 S × 可用 T 執行緒 · 空著約 M; none
- * without a score. A score older than `scoreStaleS` seconds is dimmed and says when it was measured.
+ * without a score, and marked 估計 when the score is an estimate. A score older than `scoreStaleS` seconds is dimmed and says when it was measured.
  */
 export function powerLine(machine, scoreStaleS, nowMs) {
     if (machine.power === null || machine.score === null)
         return null;
     const score = machine.score;
-    const stale = score.measured_epoch !== null && nowMs / SECOND_MS - score.measured_epoch > scoreStaleS;
+    const measured = score.measured_epoch;
+    const age = measured !== null && nowMs / SECOND_MS - measured > scoreStaleS
+        ? `，測速是 ${agoText(measured, nowMs)}量的`
+        : null;
     const parts = [
-        `算力 ${machine.power}（最強 = 100）`,
+        `算力 ${machine.power}（${score.published?.estimated === true ? "估計，" : ""}最強 = 100）`,
         `單核 ${figure(score.single)} × 可用 ${figure(machine.usable_threads)} 執行緒`,
         machine.power_free === null ? null : `空著約 ${machine.power_free}`,
     ].filter((part) => part !== null);
-    return h("div", { class: stale ? "mpower dim" : "mpower" }, parts.join(" · "), stale && score.measured_epoch !== null
-        ? `，測速是 ${agoText(score.measured_epoch, nowMs)}量的`
-        : null);
+    return h("div", { class: age === null ? "mpower" : "mpower dim" }, parts.join(" · "), age);
+}
+/**
+ * Where a declared score comes from: a published number, not a measurement of
+ * this machine, and beside it the estimate when the machine has fewer threads
+ * than the chip. None for a measured score or no score.
+ */
+export function publishedLine(machine) {
+    const score = machine.score;
+    if (score?.published === undefined)
+        return null;
+    const { cpu, single, multi, threads, date, source, estimated } = score.published;
+    const estimate = estimated
+        ? `；這台 ${figure(machine.threads)} 執行緒，全部核心估計約 ${Math.round(score.multi)}`
+        : "";
+    return h("div", { class: "note mscore" }, `公布的跑分，不是這台量的：${cpu}，單核 ${figure(single)}、全部核心 ${figure(multi)}` +
+        `（晶片 ${threads} 執行緒）${estimate}。${date} 查，來源 `, linked(source));
 }
 /** "，每執行緒 L" when the load and a positive thread count are known; else nothing. */
 function perThread(load1, threads) {
@@ -160,7 +178,7 @@ export function machineCard(machine, view, actions, nowMs, openedMs) {
     const reading = readingOf(machine, limits.stale_after_s, nowMs, openedMs);
     return h("div", { class: "mcard", "data-machine": machine.id, "data-reading": reading }, headLine(machine, reading, nowMs), reading === "unreachable"
         ? h("div", { class: "mfault" }, unreachableNote(machine, limits.stale_after_s))
-        : null, h("div", { class: reading === "ok" ? "mbody" : "mbody dim" }, powerLine(machine, limits.score_stale_after_s, nowMs), cpuPart(machine), memoryPart(machine), machine.disks.map(diskPart), workPart(machine, view, actions), phonesPart(machine, nowMs)));
+        : null, h("div", { class: reading === "ok" ? "mbody" : "mbody dim" }, powerLine(machine, limits.score_stale_after_s, nowMs), publishedLine(machine), cpuPart(machine), memoryPart(machine), machine.disks.map(diskPart), workPart(machine, view, actions), phonesPart(machine, nowMs)));
 }
 /** The 機器 tab. */
 export function machinesPart(view, actions, nowMs = Date.now(), openedMs = OPENED_MS) {

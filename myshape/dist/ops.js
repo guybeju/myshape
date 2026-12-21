@@ -8,6 +8,7 @@ import { commitChange } from "./store.js";
 import * as topics from "./topics.js";
 import * as todos from "./todos.js";
 import * as hashtags from "./hashtags.js";
+import { changeScore } from "./machine-scores.js";
 import * as schedules from "./schedules.js";
 import { scheduleEnv, scheduleOperations } from "./schedule-ops.js";
 import { closedNotice } from "./schedule-notices.js";
@@ -814,6 +815,11 @@ export const OPERATIONS = {
             return confirmations.confirmProgram(ctx.confirmations, input, ctx.now);
         },
     },
+    "machine-score": {
+        channel: "socket",
+        commitFile: "scores",
+        run: (ctx, args) => changeScore(ctx.scores, args, ctx.machines()),
+    },
     ...HASHTAG_OPERATIONS,
     ...scheduleOperations,
 };
@@ -943,19 +949,17 @@ function applyTopicOp(target, board, request, actor, run) {
         decisions: request.fromPage ? decisionNotices(stamped.records) : [],
     };
 }
-function applyHashtagOp(target, board, request, actor, result) {
+/** Saves what `result` did to `held`, as the `change` of its file, its records saying who made it. */
+function applyStoreOp(target, board, request, actor, run) {
+    const { held, result } = run;
     if (!result.ok)
         return answer(board, { ok: false, code: result.code, line: result.line });
     if (!result.changed) {
-        assertUnchanged(request.op, board.hashtags, result.store);
+        assertUnchanged(request.op, held, result.store);
         return answer(board, { ok: true, line: result.line });
     }
-    const change = {
-        file: "hashtags",
-        next: result.store,
-        records: withSuffix(result.records, suffixOf(request, actor)),
-    };
-    return commit(target, board, change, actor, result.line);
+    const records = withSuffix(result.records, suffixOf(request, actor));
+    return commit(target, board, run.change(result.store, records), actor, result.line);
 }
 function applyTodoOp(target, board, request, actor, result) {
     if (!result.ok)
@@ -1086,6 +1090,7 @@ export function applyOperation(target, board, request, who) {
         hashtags: board.hashtags,
         schedules: board.schedules,
         lifecycle: board.lifecycle,
+        scores: board.scores,
         by,
         ...who,
     };
@@ -1101,12 +1106,22 @@ function runOperation(target, board, request, run) {
     if (operation.commitFile === "topics")
         return runTopicOp(target, board, request, actor, { operation, ctx });
     if (operation.commitFile === "hashtags")
-        return applyHashtagOp(target, board, request, actor, operation.run(ctx, request.args));
+        return applyStoreOp(target, board, request, actor, {
+            held: board.hashtags,
+            result: operation.run(ctx, request.args),
+            change: (next, records) => ({ file: "hashtags", next, records }),
+        });
     if (operation.commitFile === "confirmations")
         return applyConfirmOp(target, board, request, actor, operation.run(ctx, request.args));
     if (operation.commitFile === "schedules")
         return applyScheduleOp(target, board, request, actor, operation.run(ctx, request.args));
     if (operation.commitFile === "lifecycle")
         return applyLifecycleOp(target, board, actor, operation.run(ctx, request.args));
+    if (operation.commitFile === "scores")
+        return applyStoreOp(target, board, request, actor, {
+            held: board.scores,
+            result: operation.run(ctx, request.args),
+            change: (next, records) => ({ file: "scores", next, records }),
+        });
     return applyTodoOp(target, board, request, actor, operation.run(ctx, request.args));
 }

@@ -376,19 +376,27 @@ async function confirmTheProgram(page) {
 /**
  * 機器: one card per machine in the aggregator's order; the current one lists its
  * work by name and links the one with a topic, the one the aggregator cannot
- * reach says 問不到 in its words, and the tab carries a dot.
+ * reach says 問不到 in its words, and the tab carries a dot. A machine without a
+ * measured score shows the published one declared for it, estimated and with a
+ * link to its source, or 還沒測速 when there is none.
  */
 async function machines(page) {
   const card = (id) => `(document.querySelector('.mcard[data-machine="${id}"]')?.innerText ?? "")`;
   await page.waitFor("the 機器 tab's dot", `document.querySelector('.tabs button[data-tab="machines"] .dot') !== null`);
   await showTab(page, "機器");
-  await page.waitFor("the two machine cards", `[...document.querySelectorAll(".mcard")].map((el) => el.dataset.machine).join() === "PC-1,PC-2"`);
-  for (const text of ["本 PC", "算力 100", "j1", "建置", "nightly", "SER-1", "被 j1 占用"]) {
+  await page.waitFor("the machine cards", `[...document.querySelectorAll(".mcard")].map((el) => el.dataset.machine).join() === "PC-1,PC-2,PC-3,PC-4"`);
+  for (const text of ["本 PC", "算力 62", "j1", "建置", "nightly", "SER-1", "被 j1 占用"]) {
     if (!(await page.evaluate(`${card("PC-1")}.includes(${JSON.stringify(text)})`))) throw new Error(`the PC-1 card must show ${text}:\n${await page.evaluate(card("PC-1"))}`);
   }
   for (const text of ["問不到", "連不上 PC-2。"]) {
     if (!(await page.evaluate(`${card("PC-2")}.includes(${JSON.stringify(text)})`))) throw new Error(`the PC-2 card must show ${text}`);
   }
+  for (const text of ["（估計，最強 = 100）", "公布的跑分，不是這台量的：Intel Core i7-13700H", "估計約 6498"]) {
+    if (!(await page.evaluate(`${card("PC-3")}.includes(${JSON.stringify(text)})`))) throw new Error(`the PC-3 card must show ${text}:\n${await page.evaluate(card("PC-3"))}`);
+  }
+  const source = await page.evaluate(`document.querySelector('.mcard[data-machine="PC-3"] a')?.getAttribute("href")`);
+  if (source !== "https://a.example/cpu") throw new Error(`the declared score must link its source: ${source}`);
+  if (!(await page.evaluate(`${card("PC-4")}.includes("還沒測速")`))) throw new Error("the PC-4 card must say 還沒測速");
   const links = await page.evaluate(`[...document.querySelectorAll('.mcard[data-machine="PC-1"] button')].map((el) => el.textContent).join()`);
   if (links !== "建置") throw new Error(`only the work with a topic links to it: ${links}`);
   await noFirstmate(page, "the 機器 tab");
