@@ -51,6 +51,7 @@ const FINISHED = new Set(["done", "failed"]);
 const RESERVED_KIND = "secondmate";
 const COMMAND_START = /^\s*[/$!-]/;
 const COMMAND_TEXT = "以 /、$、! 或 - 開頭會被當成指令。要跑指令請到終端機，要傳文字請在開頭加字。";
+const MACHINES_UNREAD = "agg/machine.json 讀不了；supervisor 在跑的話，一分鐘內會重寫。";
 const ENDED_TEXT = "這個 worker 已經結束，訊息沒有送出。";
 
 /** An error that ends the run with its exit code and a one-line message on stderr. */
@@ -299,6 +300,19 @@ function readAnswer(agg, task) {
   throw broken(`${path} 不是 deliver 寫的答案檔`);
 }
 
+/**
+ * The machine the supervisor runs on, as it wrote it, or null when it wrote none. It is only
+ * shown, so a file that cannot be read never takes the report with it: the board says so instead.
+ * @param {string} agg
+ */
+function reportMachines(agg) {
+  try {
+    return readStateFile(agg, "machine.json", "machines", null);
+  } catch {
+    return { v: 1, note: MACHINES_UNREAD, machines: [] };
+  }
+}
+
 /** @param {string} text */
 function sha256(text) {
   return createHash("sha256").update(text).digest("hex");
@@ -496,6 +510,7 @@ function feed(args) {
     status_decisions: [],
     topics: readTags(agg, null),
     ledger: readLedger(agg, cursor),
+    machines: reportMachines(agg),
     aggregator: { name: AGENT_NAME, label: AGENT_LABEL },
     secondmates: [],
   };

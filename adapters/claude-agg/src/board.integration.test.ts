@@ -35,7 +35,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { AGENT_NAME } from "./agent-name.js";
 import { BoardCommand, spawnCommand, type RunCommand } from "./supervisor/commands.js";
+import { machineReporter, MACHINE_ID, thisMachine } from "./supervisor/machine.js";
 import { changeKey, hashtagKey, revertedChanges, Tagger } from "./supervisor/hashtags.js";
+import { StateStore } from "./supervisor/state-store.js";
 import type { LandedRecord } from "./state-files.js";
 import { appendTag, REPO_ROOT, writeHolds, writeTasks } from "./test-home.js";
 
@@ -318,6 +320,9 @@ async function setUp(): Promise<void> {
   });
   for (const task of ["t1", "t2", "t3"])
     appendTag(board.agg, task, "build", "2026-11-25T00:00:00Z");
+  const seconds = (): number => Math.floor(Date.now() / 1000);
+  const store = new StateStore(board.agg, (text) => text, seconds);
+  machineReporter(store, thisMachine(home), seconds, () => {})();
   bind(program);
   started = true;
 }
@@ -383,6 +388,27 @@ describe.skipIf(!IN_CI)("on a real board (runs only when CI is set; skipped othe
         "utf8",
       );
       expect(confirmations).toContain(board.program);
+    },
+    STEP_MS,
+  );
+
+  it(
+    "(9) shows the machine claude-agg runs on, with its tasks",
+    async () => {
+      const view = (await state())["machines"] as {
+        problem: string | null;
+        dropped: Json[];
+        machines: Json[];
+      };
+      expect(view.problem).toBeNull();
+      expect(view.dropped).toEqual([]);
+      expect(view.machines.map((machine) => machine["id"])).toEqual([MACHINE_ID]);
+      const work = view.machines[0]?.["work"] as Json[];
+      expect(work.map((item) => [item["name"], item["topic"], item["status"]])).toEqual([
+        ["t1", "build", "running"],
+        ["t2", "build", "stuck"],
+        ["t3", "build", "needs_you"],
+      ]);
     },
     STEP_MS,
   );
