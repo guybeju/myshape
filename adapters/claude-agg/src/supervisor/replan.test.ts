@@ -399,6 +399,17 @@ describe("a plan that was taken", () => {
     next.close();
   });
 
+  it("leaves nothing on record of a message that was moved", async () => {
+    const { world, supervisor } = await given(1);
+    world.query.planner.push(planning(WORK));
+    world.query.worker.push(working());
+    await later(world, supervisor, 10 * MINUTE);
+    expect(world.inbox()).toEqual({ waiting: [], handled: ["w-1.json"] });
+    const { unplanned } = JSON.parse(readFileSync(join(world.agg, "queued.json"), "utf8"));
+    expect(unplanned).toEqual({});
+    supervisor.close();
+  });
+
   it("has its message moved before its hashtags are sent", async () => {
     const world = new World({ normal: ["build"] });
     world.query.planner.push(planning(plan([], [{ name: "帳務", change: "new" }])));
