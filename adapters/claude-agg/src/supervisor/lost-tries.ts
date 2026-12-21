@@ -15,7 +15,7 @@ export interface LostTry {
   files: readonly string[];
   /** What was lost, or undefined for messages a new one now goes with: nothing waits or ended. */
   what: PlannedFor | undefined;
-  /** Whether the topic has messages besides what was lost. */
+  /** Whether the topic has messages waiting: a make-up's word speaks for them too. */
   riding: boolean;
 }
 
@@ -67,7 +67,7 @@ export function lostTries(
     if (!files.some((file) => unplanned.isRunning(file))) continue;
     const attempt = unplanned.tryOf(files);
     const what = attempt === undefined ? undefined : ({ kind: "messages", attempt } as const);
-    found.push({ topic, files, what, riding: false });
+    found.push({ topic, files, what, riding: messages.has(topic) });
   }
   for (const { file, schedule } of open.filter(isMakeUp)) {
     const last = unplanned.tryOf([file]);

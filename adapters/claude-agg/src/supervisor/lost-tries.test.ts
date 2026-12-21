@@ -286,6 +286,8 @@ describe("what is no lost try", () => {
     expect(lost()).toEqual([]);
     record.failed(["w-1.json", "w-2.json", "w-3.json"], 1, START_MS, null);
     expect(lost()).toEqual([]);
+    record.begin(["w-4.json"], START_MS);
+    expect(lost(), "a notice of an occurrence to come is no make-up").toEqual([]);
     record.begin(["w-1.json"], START_MS);
     expect(lost().map(({ files, riding }) => ({ files, riding }))).toEqual([
       { files: ["w-1.json"], riding: true },
