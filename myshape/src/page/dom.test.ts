@@ -255,6 +255,14 @@ describe("a render that patches the page in place", () => {
     expect(fake(root.childNodes[1]).hasAttribute("open")).toBe(false);
   });
 
+  it("keeps a fold with a key closed when the captain closed it and the render opens it", () => {
+    const fold = (): HTMLElement => h("details", { "data-key": "k", open: true });
+    const root = page(fold());
+    fake(root.childNodes[0]).removeAttribute("open");
+    morph(root as unknown as Element, fold());
+    expect(fake(root.childNodes[0]).hasAttribute("open")).toBe(false);
+  });
+
   it("builds a fresh element where the key changed, so an open fold never carries over to another", () => {
     const root = page([h("details", { "data-key": "k1" }, h("summary", {}, "s"))]);
     const fold = root.childNodes[0];
