@@ -62,6 +62,7 @@ FMB_NOT_ON_FORK=(
 FMB_NOT_ON_FORK_LINE="還沒換到 fork：在那台的 code root 加上 fork remote、寫 config/self-update-source 為「fork carry」，再回主 home 跑 /updatefirstmate。它的 agent 不會顯示。"
 FMB_AGGREGATOR='{"name":"firstmate","label":"first mate","update_hint":"請在主 home 跑 /updatefirstmate。"}'
 FMB_ERROR_MAX=600
+FMB_QUESTION_CHANGED="問題在你回答之後改過，這個答案沒有用在新的問題上。請看卡上現在的問題再回答。"
 
 # The Claude usage the main home's report carries (fmb_usage_metrics): how long
 # quota-axi may take, how old a reading it may reuse instead of asking the
@@ -726,6 +727,9 @@ fmb_answer_verdict() {
     [ "$line" != "recorded: $task" ] || { printf 'closed\n'; return; }
     # A deferral whose call was revisited or answered again since: the newer answer stands.
     [ "$line" != "skipped: $task (changed since this answer)" ] || { fmb_outcome handled_elsewhere; return; }
+    # The question changed after the person saw it: the card still waits for an answer.
+    [ "$line" != "skipped: $task (the question changed since this answer)" ] ||
+      { fmb_outcome failed "$FMB_QUESTION_CHANGED"; return; }
     case "$line" in "skipped: $task "* | "refused: $task "*) [ -n "$verdict" ] || verdict=$line ;; esac
   done <<< "$FMB_OUT"
   case "$verdict" in
@@ -742,8 +746,18 @@ fmb_answer_verdict() {
   esac
 }
 
+# fmb_question_sha256 <record>: the SHA-256 of the question the person was
+# shown, when it is exactly 64 lowercase hexadecimal characters; else status 1.
+fmb_question_sha256() {
+  local LC_ALL=C sha
+  sha=$(jq -r '.question_sha256 | select(type == "string" and length == 64)' <<< "$1" 2>/dev/null) || return 1
+  [ "${#sha}" -eq 64 ] || return 1
+  case "$sha" in *[!0-9a-f]*) return 1 ;; esac
+  printf '%s' "$sha"
+}
+
 fmb_deliver_answer() {
-  local home task answer label mode until id name remote=0 line verdict
+  local home task answer label mode until id="" question name remote=0 line verdict
   home=$(fmb_field "$1" .home)
   task=$(fmb_field "$1" .task)
   answer=$(fmb_field "$1" .answer)
@@ -752,9 +766,12 @@ fmb_deliver_answer() {
   until=$(fmb_field "$1" .until)
   tb_valid_id "$task" && [ -n "$answer" ] || { fmb_outcome failed "作答紀錄不完整"; return; }
   case "$mode" in done | release | defer) ;; *) fmb_outcome failed "mode 只能是 done、release 或 defer"; return ;; esac
-  # Only a deferral carries two more fields of fm-captain-hold.sh answers: the
-  # day it comes back, and the write id, the same over every try of one press
-  # and new for each press, which tells a resend from a new answer.
+  question=$(fmb_question_sha256 "$1") || { fmb_outcome failed "作答紀錄沒有問題的 SHA-256（64 個小寫十六進位字元）"; return; }
+  # Only a deferral fills the fifth and sixth fields of fm-captain-hold.sh
+  # answers: the day it comes back, and the write id, the same over every try of
+  # one press and new for each press, which tells a resend from a new answer.
+  # Every answer sends the seventh, the question's SHA-256, so the hold tool
+  # applies no answer to a question that changed since.
   if [ "$mode" = defer ]; then
     id=$(fmb_field "$1" .id)
     [[ "$until" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { fmb_outcome failed "defer 要帶 until 日期（YYYY-MM-DD）"; return; }
@@ -764,9 +781,7 @@ fmb_deliver_answer() {
     return
   fi
   case "$answer$label" in *$'\t'* | *$'\n'*) fmb_outcome failed "答案與選項只能有一行，不能有 tab"; return ;; esac
-  line="$task"$'\t'"$answer"$'\t'"$label"$'\t'"$mode"
-  [ "$mode" != defer ] || line+=$'\t'"$until"$'\t'"$id"
-  line+=$'\n'
+  line="$task"$'\t'"$answer"$'\t'"$label"$'\t'"$mode"$'\t'"$until"$'\t'"$id"$'\t'"$question"$'\n'
   if [ "$home" = main ]; then
     fmb_run "$line" "$SCRIPT_DIR/fm-captain-hold.sh" answers --source myshape
   else

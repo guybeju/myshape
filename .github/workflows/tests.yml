@@ -40,9 +40,10 @@ concurrency:
 
 env:
   # The guybeju/firstmate commit the adapter is tested against: the merge of
-  # guybeju/firstmate#76, whose carry vendors this repository. Changing it is a
-  # pull request here.
-  FIRSTMATE_COMMIT: 31c0cb3d168e3d9e7ef7e24a604547290fd1ec32
+  # guybeju/firstmate#141 into carry, whose `answers` compares the question
+  # SHA-256 the board sends in its seventh field. Changing it is a pull request
+  # here.
+  FIRSTMATE_COMMIT: 464a7e082057e0ba510c8340d630d843d92b6e9b
 
 defaults:
   run:
@@ -112,11 +113,14 @@ jobs:
         # fm-board/, dispatch-plan/ and each bin/ file the two lists name are
         # removed, exactly the tracked files the lists name are copied in, and
         # the result is committed in the runner's checkout, so the suites see
-        # them tracked and unchanged. A line of myshape/vendor-files keeps its
-        # path; a line of adapters/firstmate/fm-board/vendor-files names
-        # adapters/firstmate/<line> here and <line> in the fork. The fork keeps
-        # its own ci-tools/board-tests. The commit stays on the runner; nothing
-        # is pushed.
+        # them tracked and unchanged. As the vendor script does, a list line is
+        # a literal path, not a pattern, and only a regular file (mode 100644
+        # or 100755) is copied: a symlink or a submodule fails the step. A line
+        # of myshape/vendor-files keeps its path; a line of
+        # adapters/firstmate/fm-board/vendor-files names adapters/firstmate/<line>
+        # here and <line> in the fork. The fork keeps its own
+        # ci-tools/board-tests. The commit stays on the runner; nothing is
+        # pushed.
         run: |
           lines=$RUNNER_TEMP/vendor-lines
           : > "$lines"
@@ -136,12 +140,21 @@ jobs:
           laid=0
           while IFS=$'\t' read -r source target; do
             found=0
-            while IFS= read -r -d '' path; do
+            while IFS= read -r -d '' entry; do
+              mode=${entry%% *}
+              path=${entry#*$'\t'}
+              case "$mode" in
+                100644 | 100755) ;;
+                *)
+                  echo "::error::$path has mode $mode; only regular files are laid over"
+                  exit 1
+                  ;;
+              esac
               to=firstmate/$target${path#"$source"}
               mkdir -p "$(dirname "$to")"
               cp -p "board/$path" "$to"
               found=$((found + 1))
-            done < <(git -C board ls-files -z -- "$source")
+            done < <(git -C board --literal-pathspecs ls-files -s -z -- "$source")
             if [ "$found" -eq 0 ]; then
               echo "::error::the vendor list line $target names no tracked file"
               exit 1
