@@ -109,6 +109,12 @@ describe("the multi-core score at n threads", () => {
     kept({ threads: Number.NaN });
   });
 
+  it("estimates from any score above zero, however small", () => {
+    const small = multiAt({ single: 0.5, multi: 2, threads: 16 }, 4);
+    expect(small.estimated).toBe(true);
+    expect(small.multi).toBeCloseTo(1, 10);
+  });
+
   it("is flat, and still an estimate, for a chip whose two scores are the same", () => {
     expect(multiAt({ ...LAPTOP, multi: 2140 }, 8)).toEqual({ multi: 2140, estimated: true });
   });

@@ -198,7 +198,7 @@ export function parseScores(raw) {
  * for numbers that give no curve; an estimate is never above it.
  */
 export function multiAt({ single, multi, threads: all }, threads) {
-    const curve = single > 0 && multi >= single && all > 1;
+    const curve = single > 0 && multi >= single;
     if (!curve || threads === null || !(threads >= 1 && threads < all))
         return { multi, estimated: false };
     const power = Math.log(multi / single) / Math.log(all);

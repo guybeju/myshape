@@ -245,7 +245,7 @@ export function multiAt(
   { single, multi, threads: all }: Pick<DeclaredScore, "single" | "multi" | "threads">,
   threads: number | null,
 ): { multi: number; estimated: boolean } {
-  const curve = single > 0 && multi >= single && all > 1;
+  const curve = single > 0 && multi >= single;
   if (!curve || threads === null || !(threads >= 1 && threads < all))
     return { multi, estimated: false };
   const power = Math.log(multi / single) / Math.log(all);
