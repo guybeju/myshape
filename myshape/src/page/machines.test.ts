@@ -329,10 +329,10 @@ describe("a machine's card", () => {
 
   it("sizes each bar's base and used part from the fleet scale", () => {
     const widths = (shown: FakeElement, name: string) =>
-      byClass(shown, name).map((element) => element.getAttribute("style"));
+      byClass(shown, name).map((element) => element.style.width);
     const shown = card();
-    expect(widths(shown, "mbar-base")).toEqual(["width:100.0%", "width:100.0%", "width:100.0%"]);
-    expect(widths(shown, "mbar-used")).toEqual(["width:50.0%", "width:75.0%", "width:75.0%"]);
+    expect(widths(shown, "mbar-base")).toEqual(["100.0%", "100.0%", "100.0%"]);
+    expect(widths(shown, "mbar-used")).toEqual(["50.0%", "75.0%", "75.0%"]);
   });
 
   it("leaves out the CPU part and every bar when nothing is known, and writes ? for a missing load", () => {

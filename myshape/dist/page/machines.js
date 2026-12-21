@@ -64,10 +64,17 @@ export function figure(value) {
         return "?";
     return String(Number(value.toFixed(1)));
 }
+/** A part of a bar `share` (0 to 1) as wide as what it is in. The page's policy blocks a `style` attribute, not this. */
+function barPart(name, share, inside = null) {
+    const part = h("div", { class: name }, inside);
+    part.style.width = `${(share * PERCENT).toFixed(1)}%`;
+    return part;
+}
 function bar(value) {
     if (value === null)
         return null;
-    return h("div", { class: "mbar" }, h("div", { class: "mbar-base", style: `width:${(value.base * PERCENT).toFixed(1)}%` }, h("div", { class: "mbar-used", style: `width:${(value.used * PERCENT).toFixed(1)}%` })));
+    const used = barPart("mbar-used", value.used);
+    return h("div", { class: "mbar" }, barPart("mbar-base", value.base, used));
 }
 function row(label, text, extra = null) {
     return h("div", { class: "mrow" }, h("span", { class: "mlabel" }, label), h("span", {}, text), extra);

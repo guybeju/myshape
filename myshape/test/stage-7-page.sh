@@ -84,7 +84,7 @@ JSON
   # 機器: a machine read now, with work named by the aggregator (one with a topic,
   # one of no known status, one finished) and a phone in use, one the aggregator
   # cannot reach, and two it has not measured the speed of: one with 8 of its
-  # chip's 20 threads, as WSL may have.
+  # chip's 20 threads, as WSL may have, and one with half the first one's memory.
   jq --argjson now "$(date +%s)" '. + {machines: {v: 1, stale_after_s: 3600, machines: [
       {id: "PC-1", label: "本 PC", measured_epoch: $now,
        resources: {load1: 2, threads: 8, memory: {linux: {avail_gb: 8, total_gb: 16}},
@@ -94,7 +94,8 @@ JSON
        phones: {devices: [{serial: "SER-1", state: "device", source: "usb", used_by: ["j1"]}]}},
       {id: "PC-2", label: "PC-2", state: "unreachable", note: "連不上 PC-2。", measured_epoch: $now},
       {id: "PC-3", label: "PC-3", measured_epoch: $now, resources: {load1: 1, threads: 8}},
-      {id: "PC-4", label: "PC-4", measured_epoch: $now, resources: {load1: 1, threads: 4}}]}}' \
+      {id: "PC-4", label: "PC-4", measured_epoch: $now,
+       resources: {load1: 1, threads: 4, memory: {linux: {avail_gb: 6, total_gb: 8}}}}]}}' \
     "$agg/plain/main.json" > "$agg/plain/main.json.tmp"
   mv "$agg/plain/main.json.tmp" "$agg/plain/main.json"
   printf '%s\n' '{ "tasks": [ { "id": "w2-job", "kind": "job", "state": "working" } ] }' > "$agg/plain/w2.json"
@@ -119,7 +120,7 @@ SH
   assert_equals 0 "$rc" "the browser walk with an aggregator failed: $out"
   sa "$home" stop >/dev/null
   sa_check_decoys "$home"
-  pass "the program's confirmation, drag, topic page, answer, banners, the 機器 cards, the agent's name and the reload all work with stub-plain on the other side (AT9.2, AT10.1-10.5, 10.7, 10.8)"
+  pass "the program's confirmation, drag, topic page, answer, banners, the 機器 cards and their bars, the agent's name and the reload all work with stub-plain on the other side (AT9.2, AT10.1-10.5, 10.7, 10.8)"
 }
 
 test_the_page_with_nothing_connected() {

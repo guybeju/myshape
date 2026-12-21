@@ -407,6 +407,53 @@ async function machines(page) {
   await noFirstmate(page, "the 機器 tab");
 }
 
+/** The memory bar of machine `id`: the last bar of a card without disks. */
+const memoryBar = (id) => `[...document.querySelectorAll('.mcard[data-machine="${id}"] .mbar')].at(-1)`;
+
+/** Fails unless `bar`'s two parts are drawn `base` of the track and `used` of the base wide, to a pixel. */
+async function drawnBar(page, where, bar, base, used) {
+  const drawn = JSON.parse(await page.evaluate(`(() => {
+    const track = ${bar};
+    return JSON.stringify([track, track.querySelector(".mbar-base"), track.querySelector(".mbar-used")].map((el) => el.getBoundingClientRect().width));
+  })()`));
+  const [track] = drawn;
+  const wanted = [track, track * base, track * base * used];
+  if (track < 100 || drawn.some((width, at) => Math.abs(width - wanted[at]) > 1))
+    throw new Error(`${where}: the track and the bar's two parts must be ${wanted.join(", ")} px wide, drawn ${drawn.join(", ")}`);
+}
+
+/** Rewrites the free memory of machine `id` in what the stub reports. */
+function reportFreeMemory(id, availGb) {
+  const file = `${process.env.TB_AGG}/plain/main.json`;
+  const report = JSON.parse(fs.readFileSync(file, "utf8"));
+  report.machines.machines.find((machine) => machine.id === id).resources.memory.linux.avail_gb = availGb;
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify(report));
+  fs.renameSync(`${file}.tmp`, file);
+}
+
+/**
+ * The bars on 機器 are drawn as wide as the machines' loads say, and a redraw
+ * with a changed load gives the same bar its new width and leaves the others
+ * theirs, with nothing the page's Content-Security-Policy blocks.
+ */
+async function bars(page) {
+  await drawnBar(page, "PC-1 with half its memory used", memoryBar("PC-1"), 1, 0.5);
+  await drawnBar(page, "PC-4 with a quarter of its memory used", memoryBar("PC-4"), 0.5, 0.25);
+  await page.evaluate(`(() => {
+    window.__bar = ${memoryBar("PC-1")};
+    window.__blocked = [];
+    document.addEventListener("securitypolicyviolation", (event) => window.__blocked.push(event.violatedDirective));
+    return true;
+  })()`);
+  reportFreeMemory("PC-1", 2);
+  await page.waitFor("PC-1's new free memory", `document.querySelector('.mcard[data-machine="PC-1"]').innerText.includes("可用 2 / 16 GB")`, 15000);
+  if (!(await page.evaluate(`window.__bar === ${memoryBar("PC-1")}`))) throw new Error("the redraw must keep PC-1's bar on the page");
+  await drawnBar(page, "PC-1 after the redraw", memoryBar("PC-1"), 1, 0.875);
+  await drawnBar(page, "PC-4 after the redraw", memoryBar("PC-4"), 0.5, 0.25);
+  const blocked = await page.evaluate("window.__blocked.join()");
+  if (blocked !== "") throw new Error(`the redraw must set nothing the page's policy blocks: ${blocked}`);
+}
+
 async function connected(page) {
   await confirmTheProgram(page);
   await page.waitFor("the fed work", has("建置"));
@@ -444,6 +491,7 @@ async function connected(page) {
   await page.click(".usage-spot > summary", "用量");
   await page.waitFor("the 用量 panel closed", `!${opened}`);
   await machines(page);
+  await bars(page);
   // The drag below is done on the 佇列 tab.
   await showTab(page, "佇列");
 
