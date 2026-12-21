@@ -4,7 +4,8 @@
 // (the settings' gitIdentity, else the global git config), takes the lock,
 // starts the
 // supervisor, runs a pass whenever the board's files or the agent's inbox
-// change and at least once a minute, and on SIGINT or SIGTERM stops: no new
+// change and at least once a minute, writes the machine's reading for the board
+// (machine.ts) once a minute, and on SIGINT or SIGTERM stops: no new
 // session starts, running sessions are aborted (their tasks are found paused
 // at the next start), and the lock is given back.
 
@@ -14,18 +15,20 @@ import { join, resolve } from "node:path";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 
 import { spawnCommand, type PlainEnv } from "./commands.js";
-import { readCredentialFile } from "./credential.js";
+import { readCredentialFile, redactor } from "./credential.js";
 import { resolveGitIdentity } from "./git-identity.js";
 import { existingRealPath } from "./guard.js";
+import { machineReporter, thisMachine } from "./machine.js";
 import { PLUGIN_DIR } from "./plugin.js";
 import type { QueryFn } from "./sdk.js";
 import { SESSION_TMP_ROOT } from "./session-options.js";
 import { readSettingsFile } from "./settings-file.js";
+import { StateStore } from "./state-store.js";
 import { Supervisor } from "./supervisor.js";
 
 export const USAGE = "usage: claude-agg-supervisor.mjs <settings.json>";
 
-/** How often a pass runs when nothing changed. */
+/** How often a pass runs when nothing changed, and how often the machine is read. */
 export const POLL_MS = 60_000;
 /** How long a burst of file changes is gathered into one pass. */
 const SETTLE_MS = 500;
@@ -64,12 +67,22 @@ function isAlive(pid: number): boolean {
   }
 }
 
-async function startFrom(path: string, deps: MainDeps): Promise<Supervisor> {
+function nowSeconds(): number {
+  return Math.floor(Date.now() / 1000);
+}
+
+/** The started supervisor, and what takes and writes one reading of the machine. */
+interface Started {
+  supervisor: Supervisor;
+  reportMachine: () => void;
+}
+
+async function startFrom(path: string, deps: MainDeps): Promise<Started> {
   const { settings, auth } = readSettingsFile(path, deps.uid);
   const credential = readCredentialFile(settings.credentialFile, deps.uid, auth);
   const env = plainEnv(deps.env);
   const gitIdentity = await resolveGitIdentity(settings.gitIdentity, spawnCommand, env);
-  return Supervisor.start(settings, {
+  const supervisor = await Supervisor.start(settings, {
     query: deps.query,
     run: spawnCommand,
     credential,
@@ -83,6 +96,14 @@ async function startFrom(path: string, deps: MainDeps): Promise<Supervisor> {
     tmpRoot: SESSION_TMP_ROOT,
     pluginDir: PLUGIN_DIR,
   });
+  const store = new StateStore(
+    join(supervisor.home, "agg"),
+    redactor(credential.secret),
+    nowSeconds,
+  );
+  const system = thisMachine(settings.worktreeRoot);
+  const log = (line: string) => supervisor.log(line);
+  return { supervisor, reportMachine: machineReporter(store, system, nowSeconds, log) };
 }
 
 /** Runs passes, one at a time: on a timer, and soon after a watched directory changes. */
@@ -164,19 +185,24 @@ export async function main(argv: readonly string[], deps: MainDeps): Promise<num
     deps.log(USAGE);
     return 2;
   }
-  let supervisor: Supervisor;
+  let started: Started;
   try {
-    supervisor = await startFrom(resolve(path), deps);
+    started = await startFrom(resolve(path), deps);
   } catch (error) {
     deps.log(`claude-agg: not started: ${(error as Error).message}`);
     return 1;
   }
+  const { supervisor, reportMachine } = started;
   const home = supervisor.home;
   const passes = new Passes(supervisor, deps.log, deps.pollMs);
   passes.watch([join(home, "agg", "inbox"), join(home, "data"), join(home, "data", "myshape")]);
   passes.run();
+  reportMachine();
+  // Not part of a pass: one may wait long for GitHub, and the board would show the reading as old.
+  const machineTimer = setInterval(reportMachine, deps.pollMs);
   deps.log(`claude-agg: running (pid ${deps.pid}); stop it with Ctrl-C or kill ${deps.pid}`);
   const signal = await deps.stopSignal;
+  clearInterval(machineTimer);
   const stopped = supervisor.stop();
   deps.log(`claude-agg: ${signal}: stopping; running sessions are aborted`);
   await passes.close();

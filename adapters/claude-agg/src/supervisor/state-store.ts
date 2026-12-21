@@ -1,10 +1,11 @@
 // The supervisor's side of the agent's state files (spec/state-files.markdown):
-// it is the only writer of tasks.json, holds.json, queued.json and
+// it is the only writer of tasks.json, holds.json, queued.json, machine.json and
 // ledger.jsonl, and it writes the first line of each tags/<task-id>. Whole
 // files are written to a new temporary file in the same directory (opened
 // with `wx`, so it never follows or reuses a name) and renamed over the old
-// one. Every byte written passes through `redact`, so the subscription token
-// cannot reach a state file.
+// one; the temporary file of a write that fails is removed. Every byte
+// written passes through `redact`, so the subscription token cannot reach a
+// state file.
 
 import { randomBytes } from "node:crypto";
 import {
@@ -17,6 +18,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  unlinkSync,
   writeSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -29,9 +31,11 @@ import type {
   QueuedFile,
   TaskEntry,
   TasksFile,
+  TaskState,
   UnplannedEntry,
 } from "#agg/state-files.js";
 
+import type { MachinesBlock } from "./machine.js";
 import type { Question } from "./outputs.js";
 
 /** A queued entry with the supervisor's own fields; the board reads only QueuedEntry's. */
@@ -65,6 +69,17 @@ const DIRS = ["inbox/handled", "answers/handled", "tags"];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The ledger line as a `task.status` event, or undefined when it is another one or not whole. */
+function statusEvent(line: string): Extract<LedgerEvent, { event: "task.status" }> | undefined {
+  if (!line.includes('"task.status"')) return undefined;
+  try {
+    const event = JSON.parse(line) as LedgerEvent;
+    return event.event === "task.status" ? event : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export class StateStore {
@@ -109,12 +124,17 @@ export class StateStore {
     const temp = join(this.agg, `.tmp-${name}-${process.pid}-${randomBytes(6).toString("hex")}`);
     const fd = openSync(temp, "wx", 0o600);
     try {
-      writeSync(fd, this.redact(`${JSON.stringify(doc)}\n`));
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
+      try {
+        writeSync(fd, this.redact(`${JSON.stringify(doc)}\n`));
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+      renameSync(temp, path);
+    } catch (error) {
+      unlinkSync(temp);
+      throw error;
     }
-    renameSync(temp, path);
   }
 
   readTasks(): Map<string, TaskEntry> {
@@ -159,6 +179,27 @@ export class StateStore {
       unplanned: Object.fromEntries(unplanned),
     };
     this.writeFile("queued.json", file);
+  }
+
+  /** Writes the block about the machine the supervisor runs on (machine.ts). */
+  writeMachines(machines: MachinesBlock): void {
+    this.writeFile("machine.json", { v: 1, machines });
+  }
+
+  /**
+   * Each task's last `task.status` line: the state it told and when, in epoch
+   * seconds. A line that cannot be read is passed over; the board, which gets
+   * every line, is the one that reports it.
+   */
+  readLastStatus(): Map<string, { state: TaskState; ts: number }> {
+    const path = join(this.agg, "ledger.jsonl");
+    const last = new Map<string, { state: TaskState; ts: number }>();
+    if (!existsSync(path)) return last;
+    for (const line of readFileSync(path, "utf8").split("\n")) {
+      const event = statusEvent(line);
+      if (event !== undefined) last.set(event.task, { state: event.state, ts: event.ts });
+    }
+    return last;
   }
 
   /** Appends one ledger line, in one write. */

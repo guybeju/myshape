@@ -13,15 +13,18 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import { afterAll, describe, expect, it } from "vitest";
 
 import { removeTrees } from "./fixtures.test-helper.js";
 import { boardHome, CANARY, ScriptedQuery, takeScratch } from "./harness.test-helper.js";
+import { MACHINE_ID } from "./machine.js";
 import { main, plainEnv, USAGE, type MainDeps } from "./main.js";
 import { LOCK_NAME } from "./settings.js";
 import { PLANNER_DIR } from "./supervisor.js";
@@ -113,6 +116,29 @@ describe("main", () => {
     expect(existsSync(join(root, LOCK_NAME))).toBe(false);
     expect(logs.at(-1)).toBe("claude-agg: stopped");
     expect(logs.join("\n")).not.toContain(CANARY);
+  });
+
+  it("writes the machine's reading at the start and again on the timer, until it stops", async () => {
+    const { home, root, settings } = scene();
+    let signal: (name: string) => void = () => {};
+    const stop = new Promise<string>((done) => (signal = done));
+    const running = main([settings], { ...deps(root, stop, []), pollMs: 20 });
+    const reading = join(home, "agg", "machine.json");
+    await expect.poll(() => existsSync(reading)).toBe(true);
+    const file = JSON.parse(readFileSync(reading, "utf8")) as {
+      machines: { generated_epoch: number; machines: unknown[] };
+    };
+    expect(Math.abs(file.machines.generated_epoch - Date.now() / 1000)).toBeLessThan(60);
+    expect(file.machines.machines).toEqual([
+      expect.objectContaining({ id: MACHINE_ID, measured_epoch: file.machines.generated_epoch }),
+    ]);
+    unlinkSync(reading);
+    await expect.poll(() => existsSync(reading)).toBe(true);
+    signal("SIGINT");
+    expect(await running).toBe(0);
+    unlinkSync(reading);
+    await sleep(100);
+    expect(existsSync(reading)).toBe(false);
   });
 
   it("takes the API key mode from the settings", async () => {
