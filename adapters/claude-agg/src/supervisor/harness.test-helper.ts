@@ -377,6 +377,12 @@ function closeResult(args: readonly string[]): Json {
   return stored;
 }
 
+/** What the board's command answers about its service. */
+const SERVICE_ANSWERS: ReadonlyMap<string | undefined, string> = new Map([
+  ["status", "看板服務：在跑\n"],
+  ["open", "http://127.0.0.1:1/\n"],
+]);
+
 /**
  * Plays git (worktree add, remove, list; rev-list), the board's command
  * (status, open, summary, and schedule take and close against the home's
@@ -388,6 +394,7 @@ export class FakeCommands {
   readonly worktrees = new Map<string, Set<string>>();
   readonly unpushed = new Map<string, number>();
   readonly prStates = new Map<string, string>();
+  /** The summaries in effect: each one stored and not retracted. */
   readonly summaries: { task: string; kind: string; text: string }[] = [];
   failAdd = false;
   summaryStatus = 0;
@@ -413,18 +420,40 @@ export class FakeCommands {
 
   private board(request: CommandRequest): CommandResult {
     const [command, task = "", kind = ""] = request.args;
-    if (command === "status") return done(0, "看板服務：在跑\n");
-    if (command === "open") return done(0, "http://127.0.0.1:1/\n");
+    const service = SERVICE_ANSWERS.get(command);
+    if (service !== undefined) return done(0, service);
     if (command === "schedule" && this.throwOnSchedule) throw new Error("spawn failed");
     if (command === "schedule") return this.schedule(request);
-    if (command === "hashtag" && this.summaryStatus === 0) this.recordHashtag(request);
-    if (command === "summary" && this.summaryStatus === 0) {
-      this.summaries.push({ task, kind, text: request.input ?? "" });
-      const file = `${request.env["MYSHAPE_HOME"] ?? ""}/data/myshape/summaries.jsonl`;
-      const line = { ts: 0, home: "main", task, kind, text: request.input ?? "" };
-      if (existsSync(dirname(file))) appendFileSync(file, `${JSON.stringify(line)}\n`);
-    }
-    return done(this.summaryStatus, "", this.summaryStatus === 0 ? "" : "refused");
+    if (this.summaryStatus !== 0) return done(this.summaryStatus, "", "refused");
+    if (command === "retract") return this.retract(request, task, kind);
+    if (command === "hashtag") this.recordHashtag(request);
+    if (command === "summary") this.summarize(request, task, kind);
+    return done(0, "");
+  }
+
+  private summarize(request: CommandRequest, task: string, kind: string): void {
+    this.summaries.push({ task, kind, text: request.input ?? "" });
+    this.recordSummary(request, { task, kind });
+  }
+
+  /** A line of summaries.jsonl with the request's text, as the board saves it. */
+  private recordSummary(request: CommandRequest, fields: object): void {
+    const file = `${request.env["MYSHAPE_HOME"] ?? ""}/data/myshape/summaries.jsonl`;
+    const line = { ts: 0, home: "main", text: request.input ?? "", ...fields };
+    if (existsSync(dirname(file))) appendFileSync(file, `${JSON.stringify(line)}\n`);
+  }
+
+  /**
+   * `retract <task> <kind> -`: the task's latest summary of that kind leaves
+   * `summaries`, and the file gets the board's line for it.
+   */
+  private retract(request: CommandRequest, task: string, kind: string): CommandResult {
+    const at = this.summaries.findLastIndex((known) => known.task === task && known.kind === kind);
+    if (at === -1) return done(1, "", `${task} 沒有可以撤回的 ${kind} 摘要。`);
+    const [gone] = this.summaries.splice(at, 1);
+    const target = { kind, ts: 0, text: gone?.text };
+    this.recordSummary(request, { task, kind: "retract", target });
+    return done(0, `ok 已撤回 ${task}\n`);
   }
 
   /**

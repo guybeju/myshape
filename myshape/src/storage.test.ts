@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { emptySchedules } from "./schedules.js";
 import { clockOf, emptyLifecycle } from "./lifecycle.js";
+import { emptyScores } from "./machine-scores.js";
 import { emptyConfirmations } from "./confirmations.js";
 import * as files from "./files.js";
 import { Journal, Offsets, Summaries } from "./journal.js";
@@ -59,6 +60,7 @@ function boardOf(state: TopicState): StoredBoard {
     hashtags: emptyHashtags(),
     schedules: emptySchedules(),
     lifecycle: emptyLifecycle(),
+    scores: emptyScores(),
     outbox: {
       topics: [],
       todos: [],
@@ -66,6 +68,7 @@ function boardOf(state: TopicState): StoredBoard {
       hashtags: [],
       schedules: [],
       lifecycle: [],
+      scores: [],
     },
   };
 }
@@ -188,6 +191,7 @@ describe("layout", () => {
       hashtags: "/d/myshape/hashtags.json",
       schedules: "/d/myshape/schedules.json",
       lifecycle: "/d/myshape/lifecycle.json",
+      scores: "/d/myshape/machine-scores.json",
       summaryGaps: "/d/myshape/summary-gaps.json",
       snoozes: "/d/myshape/snoozes.json",
     });
@@ -1203,6 +1207,58 @@ describe("a change and its record survive a crash between them", () => {
     failing = true;
     commitTopic(board, archive(board.topics, "a", "T2"));
     expect(() => restart()).toThrow("看板寫不進紀錄（disk full）");
+  });
+});
+
+describe("machine-scores.json", () => {
+  const score = {
+    single: 2140,
+    multi: 10600,
+    threads: 20,
+    cpu: "Intel Core i7-13700H",
+    source: "https://a.example/cpu",
+    date: "2026-12-16",
+  };
+  const next = { v: 1 as const, scores: { "PC-1": score } };
+  const records = [{ kind: "machine.score_declared" as const, topic: null, text: "t" }] as const;
+  const actor = { by: "aggregator" as const, label: "plain" };
+
+  it("is no declared score for a board from before it, and starting makes no file", () => {
+    fs.writeFileSync(paths.topics, JSON.stringify(emptyState().doc));
+    expect(loadBoard(target, "plain").board.scores).toEqual(emptyScores());
+    expect(fs.existsSync(paths.scores)).toBe(false);
+  });
+
+  it("keeps a change with its record, touches no other file, and reads back", () => {
+    const result = commitChange(
+      target,
+      boardOf(emptyState()),
+      { file: "scores", next, records },
+      actor,
+    );
+    if (!result.ok) throw new Error(result.line);
+    expect(result.board.scores).toEqual(next);
+    expect(fs.readdirSync(paths.boardDataDir)).toEqual(["machine-scores.json"]);
+    expect(fs.existsSync(paths.topics)).toBe(false);
+    expect(mode(paths.scores)).toBe(0o644);
+    const read = readBoard(paths).board;
+    expect(read.scores).toEqual(next);
+    expect(read.outbox.scores.map((record) => record.kind)).toEqual(["machine.score_declared"]);
+    expect(saved.map((record) => record.kind)).toEqual(["machine.score_declared"]);
+  });
+
+  it("saves a record a crash left in its outbox at the next start, once", () => {
+    const lost = { ...target, sink: { ...target.sink, append: () => undefined } };
+    commitChange(lost, boardOf(emptyState()), { file: "scores", next, records }, actor);
+    expect(saved).toEqual([]);
+    loadBoard(target, "plain");
+    loadBoard(target, "plain");
+    expect(saved.map((record) => record.kind)).toEqual(["machine.score_declared"]);
+  });
+
+  it("stops the start, naming the file, when it cannot be read", () => {
+    fs.writeFileSync(paths.scores, "{");
+    expect(() => readBoard(paths)).toThrow(`${paths.scores} 讀不懂`);
   });
 });
 

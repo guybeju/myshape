@@ -29,6 +29,7 @@ import type {
   QueuedFile,
   TaskEntry,
   TasksFile,
+  UnplannedEntry,
 } from "#agg/state-files.js";
 
 import type { Question } from "./outputs.js";
@@ -96,6 +97,13 @@ export class StateStore {
     return doc[key];
   }
 
+  /** The object under `key` as a map; a missing file or key is an empty one. */
+  private readEntries<Entry>(name: string, key: string): Map<string, Entry> {
+    const entries = this.readFile(name, key) ?? {};
+    if (!isRecord(entries)) throw new StateFileError(join(this.agg, name), `bad ${key}`);
+    return new Map(Object.entries(entries as Record<string, Entry>));
+  }
+
   private writeFile(name: string, doc: object): void {
     const path = join(this.agg, name);
     const temp = join(this.agg, `.tmp-${name}-${process.pid}-${randomBytes(6).toString("hex")}`);
@@ -110,9 +118,7 @@ export class StateStore {
   }
 
   readTasks(): Map<string, TaskEntry> {
-    const tasks = this.readFile("tasks.json", "tasks") ?? {};
-    if (!isRecord(tasks)) throw new StateFileError(join(this.agg, "tasks.json"), "bad tasks");
-    return new Map(Object.entries(tasks as Record<string, TaskEntry>));
+    return this.readEntries<TaskEntry>("tasks.json", "tasks");
   }
 
   writeTasks(tasks: ReadonlyMap<string, TaskEntry>): void {
@@ -121,9 +127,7 @@ export class StateStore {
   }
 
   readHolds(): Map<string, HoldEntry> {
-    const holds = this.readFile("holds.json", "holds") ?? {};
-    if (!isRecord(holds)) throw new StateFileError(join(this.agg, "holds.json"), "bad holds");
-    return new Map(Object.entries(holds as Record<string, HoldEntry>));
+    return this.readEntries<HoldEntry>("holds.json", "holds");
   }
 
   writeHolds(holds: ReadonlyMap<string, HoldEntry>): void {
@@ -139,8 +143,21 @@ export class StateStore {
     return queued as PlannedTask[];
   }
 
-  writeQueued(queued: readonly PlannedTask[]): void {
-    const file: QueuedFile = { v: 1, queued: [...queued] };
+  /** What queued.json remembers of the inbox files a planner was given, by file name. */
+  readUnplanned(): Map<string, UnplannedEntry> {
+    return this.readEntries<UnplannedEntry>("queued.json", "unplanned");
+  }
+
+  /** Writes the queue and what is remembered of the inbox files, in one rename. */
+  writeQueued(
+    queued: readonly PlannedTask[],
+    unplanned: ReadonlyMap<string, UnplannedEntry>,
+  ): void {
+    const file: QueuedFile = {
+      v: 1,
+      queued: [...queued],
+      unplanned: Object.fromEntries(unplanned),
+    };
     this.writeFile("queued.json", file);
   }
 

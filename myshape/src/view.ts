@@ -21,8 +21,10 @@ import type { ItemState, TodoStep, TodoStore } from "./todos.js";
 import { emptyLifecycle, evaluate } from "./lifecycle.js";
 import type { Evaluation, IdleView, LifecycleContext, StallView } from "./lifecycle.js";
 import { TURN_ORDER } from "./lifecycle-settings.js";
+import { withDeclared } from "./machine-scores.js";
+import type { ScoreStore } from "./machine-scores.js";
 import { machinesView, NO_MACHINES } from "./machines.js";
-import type { MachinesView } from "./machines.js";
+import type { Machines, MachinesView } from "./machines.js";
 import { boardMetrics } from "./metrics.js";
 import type { HomeMetricsView } from "./metrics.js";
 import type { SummaryGap } from "./summary-gaps.js";
@@ -67,6 +69,13 @@ export interface ViewInput {
   lifecycle?: LifecycleContext;
   /** The summaries still missing (summary-gaps.ts), whose ledger rows are marked. */
   gaps?: readonly SummaryGap[];
+  /** The published benchmarks declared for machines, by machine id. */
+  scores?: Frozen<ScoreStore["scores"]>;
+}
+
+/** The machines of the main home's last report; no other home's are read. */
+export function mainMachines(homes: readonly HomeSnapshot[]): Machines {
+  return homes.find((home) => home.id === MAIN_HOME)?.report?.machines ?? NO_MACHINES;
 }
 
 export type Placement =
@@ -1145,9 +1154,9 @@ function baseView(input: ViewInput): BoardView {
   });
   view.holds = ranked.toSorted(holdOrder(view)).map((entry) => entry.view);
   view.todos = todoViews(input, view);
-  view.machines = machinesView(
-    input.homes.find((home) => home.id === MAIN_HOME)?.report?.machines ?? NO_MACHINES,
-    (topic) => heldTopic(view, resolveTopicId(input.topics.doc, topic)),
+  const machines = withDeclared(mainMachines(input.homes), input.scores ?? {});
+  view.machines = machinesView(machines, (topic) =>
+    heldTopic(view, resolveTopicId(input.topics.doc, topic)),
   );
   return view;
 }

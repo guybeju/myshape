@@ -1,13 +1,7 @@
 // The note a schedule carries (schedule-note.ts): what a request and a stored
-// value may hold, the forms of `schedule note`, and the lines a notice adds.
+// value may hold, and the lines a notice adds.
 import { describe, expect, it } from "vitest";
-import {
-  SCHEDULE_NOTE_MAX,
-  noteArgs,
-  noteLines,
-  requestedNote,
-  storedNote,
-} from "./schedule-note.js";
+import { SCHEDULE_NOTE_MAX, noteLines, requestedNote, storedNote } from "./schedule-note.js";
 
 const asked = (text: unknown) => requestedNote({ text });
 
@@ -57,36 +51,6 @@ describe("the note a file holds", () => {
   it("reads as none when it is missing or damaged", () => {
     for (const bad of [undefined, null, 7, ["a"], "", " \n", "a\u0000b", "a".repeat(2001)])
       expect(storedNote(bad)).toEqual({});
-  });
-});
-
-describe("the forms of schedule note", () => {
-  const usage = (): never => {
-    throw new Error("usage");
-  };
-  const unread = (): string => {
-    throw new Error("stdin was read");
-  };
-
-  it("reads stdin for -, and not for --clear", () => {
-    expect(noteArgs(["sync", "-"], false, () => "text\n", usage)).toEqual({
-      topic: "sync",
-      text: "text\n",
-    });
-    expect(noteArgs(["sync"], true, unread, usage)).toEqual({ topic: "sync", clear: true });
-  });
-
-  it("is a usage error in any other form, with stdin left alone", () => {
-    const forms: [string[], boolean][] = [
-      [[], false],
-      [[], true],
-      [["sync"], false],
-      [["sync", "text"], false],
-      [["sync", "-", "more"], false],
-      [["sync", "-"], true],
-    ];
-    for (const [words, clear] of forms)
-      expect(() => noteArgs(words, clear, unread, usage)).toThrow("usage");
   });
 });
 

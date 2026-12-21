@@ -216,7 +216,8 @@ order new work is handed out in (`dispatch-order.ts`), and then:
   (an entry that is not a name); fewer tools pass. What may be listed is, for
   a worker, the built-in tools above, plus the two forge tools for a ship
   worker; for the planner, `Read`, `Grep`, `Glob` and `StructuredOutput`. A
-  stopped planner plans nothing, and the log gives the reason;
+  stopped planner plans nothing: the log gives the reason, and the topic says
+  so (see "keeps what was not planned" below);
 - **sandboxes** each worker: its Bash commands run in the SDK's sandbox
   (bubblewrap and socat on Linux; on macOS the system's own sandbox), which
   must start or the session does not (`failIfUnavailable`), with no
@@ -277,7 +278,8 @@ order new work is handed out in (`dispatch-order.ts`), and then:
     else to the planner together with the topic's tasks, which may plan a new
     task; a `direct` goes into the running session, or resumes a stopped
     worker's session; one that lands after its worker ended is logged and
-    dropped (`deliver` refuses one for a worker already ended);
+    dropped (`deliver` refuses one for a worker already ended). A `message` is
+    handled once its plan is in the queue, or once the worker took it;
   - a worker's `todos` go on the board with `todo add` (item ids under the
     task id, the task id as `--ref`); once the user claimed or dropped
     every open item of a task, the worker's session is resumed to check, and
@@ -303,10 +305,34 @@ order new work is handed out in (`dispatch-order.ts`), and then:
   (after the PR merged or closed, for a PR), never with `--force`, and records
   `blocked` with 「worktree 還有沒推的提交」 instead when it holds commits no remote
   has;
+- **keeps what was not planned** (`unplanned.ts`, `plan-word.ts`). When a
+  planner is stopped at its start, ends in an error or at its turn limit,
+  gives no plan that can be read, or does not start at all, the messages it
+  was given stay in `agg/inbox/` and are planned again: at most 3 sessions,
+  the second 10 minutes after the first failed, the third an hour after the
+  second. A restart neither starts the count again nor shortens the wait. A
+  session is counted before it starts; one that ends on the quota, or because
+  the supervisor stops, is not. After the third, the messages wait for the
+  user's next one to the topic, which is planned at once with those kept, for
+  3 new sessions. The make-up of a missed occurrence has the same 3 sessions;
+  it is given up after the third, or when its notice expires before the next.
+  - The topic says what was not planned, why, and what to do, as a `failed`
+    summary of the id `<topic>-unplanned`. What the SDK said is in the log
+    only. A plan that is valid but queues no task gets a `report` there
+    instead, and its message is handled. A topic has one such summary at
+    most: the next one, a later plan, or a worker that takes the message
+    takes it off with `retract`.
+  - When the supervisor is killed while a planner runs, that session counts,
+    but nothing tells the topic. After the third, the topic may still say it
+    is tried again, or say nothing. The message is kept, and a new one to the
+    topic has it planned again; a make-up is not made up any more.
+  - To have it tried at once, write another message to the topic on the page.
+    To take the summary off by hand, on Linux and macOS alike:
+    `echo '<why>' | MYSHAPE_HOME=<home> <checkout>/bin/myshape.sh retract <topic>-unplanned failed -`;
 - **stops dispatching** when a session ends on the quota or rate limit,
   leaves running workers alone, opens a hold on that task, and resumes its
-  session when the time the limit gave has passed or the user answers
-  「現在恢復」;
+  session when the time the limit gave has passed (at least 10 minutes later,
+  also when that time is past already) or the user answers 「現在恢復」;
 - **follows the board's schedules** (plan section 3.8, `occurrences.ts` and
   `schedule-step.ts`), reading each occurrence from `schedules.json` every
   pass and never working one out itself:
@@ -334,11 +360,11 @@ order new work is handed out in (`dispatch-order.ts`), and then:
   - `schedule.untaken`, `schedule.timed_out` (the board ended an occurrence at
     its closing time) and `schedule.ended` (a schedule passed its end date)
     are logged and retired: nothing is made up or started for them;
-  - an occurrence or a make-up whose planner fails outside its session (say,
-    no temporary folder can be made for it) is logged and not planned again
-    until the supervisor is started again. The occurrence stays taken and
-    open, and the make-up's notice stays in `agg/inbox/`; after a restart each
-    is planned again, unless the occurrence has closed or the notice expired;
+  - an occurrence whose planner gives no plan is not planned again until the
+    supervisor is started again, and the topic says so. The occurrence stays
+    taken and open; after a restart it is planned again, unless it has closed.
+    A make-up is tried again without a restart (see "keeps what was not
+    planned" above);
   - an occurrence's tasks are named after it (`<schedule>-at-<UTC>-<n>`, a
     make-up `<schedule>-at-<UTC>-makeup-<n>`, the missed report's carrier
     `<schedule>-at-<UTC>-missed`, at most 64 characters, with a long schedule

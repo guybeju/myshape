@@ -21,6 +21,7 @@ import {
   result,
   workerOutput,
 } from "./harness.test-helper.js";
+import { isoTime } from "./iso-time.js";
 import { NOTE } from "./occurrences.js";
 import { SCHEDULE_LOG } from "./schedule-step.js";
 import { WAIT } from "./scheduler.js";
@@ -628,7 +629,7 @@ describe("a planner that fails outside its session", () => {
     expect(world.query.calls).toEqual([]);
     expect(world.logs.filter((line) => line.includes("ENOENT"))).toEqual([
       expect.stringMatching(
-        `^planner for weekly failed: occurrence ${KEY} is not planned again this run: "ENOENT`,
+        `^planner for weekly gave no usable plan \\("ENOENT.*"\\); occurrence ${KEY} is not planned again this run$`,
       ),
     ]);
     expect(world.schedulesDoc().occurrences[KEY]?.["state"]).toBe("taken");
@@ -642,7 +643,7 @@ describe("a planner that fails outside its session", () => {
     again.close();
   });
 
-  it("tries a make-up once, keeps its notice, makes up another, and tries again after a restart", async () => {
+  it("tries a make-up once, keeps its notice, makes up another, and tries again after its wait", async () => {
     const world = scheduled("soft-rt");
     world.endOccurrence(KEY);
     let tries = 0;
@@ -654,7 +655,7 @@ describe("a planner that fails outside its session", () => {
     await passes(supervisor);
     expect(tries).toBe(1);
     expect(world.logs).toContain(
-      `planner for weekly failed: the make-up of ${MISSED} is not planned again this run: "no session"`,
+      `planner for weekly gave no usable plan ("no session"); the make-up of ${MISSED} is planned again after ${isoTime(world.nowMs + 600_000)}`,
     );
     expect(world.inbox().waiting).toHaveLength(1);
     world.notice("schedule.missed", "weekly:20261125T0215Z", "weekly", { rt: "soft-rt" });
@@ -664,6 +665,9 @@ describe("a planner that fails outside its session", () => {
 
     for (let i = 0; i < 2; i += 1) planNothing(world);
     const again = await world.start();
+    await passes(again);
+    expect(plannerCalls(world)).toEqual([]);
+    world.nowMs += 600_000;
     await passes(again);
     expect(plannerCalls(world)).toHaveLength(2);
     expect(world.inbox().waiting).toEqual([]);

@@ -4,6 +4,7 @@ import { QUEUES, resolveTopicId } from "./topics.js";
 import { itemTopic } from "./todos.js";
 import { emptyLifecycle, evaluate } from "./lifecycle.js";
 import { TURN_ORDER } from "./lifecycle-settings.js";
+import { withDeclared } from "./machine-scores.js";
 import { machinesView, NO_MACHINES } from "./machines.js";
 import { boardMetrics } from "./metrics.js";
 /** How old a home's last good read may be and still count as current. */
@@ -15,6 +16,10 @@ export function isFresh(home, nowMs, staleMs) {
     if (home.report === null || home.lastOkAt === null)
         return false;
     return nowMs - home.lastOkAt <= staleLimit(home, staleMs);
+}
+/** The machines of the main home's last report; no other home's are read. */
+export function mainMachines(homes) {
+    return homes.find((home) => home.id === MAIN_HOME)?.report?.machines ?? NO_MACHINES;
 }
 /**
  * How many ledger lines the view keeps per topic, and for lines with no topic.
@@ -759,7 +764,8 @@ function baseView(input) {
     });
     view.holds = ranked.toSorted(holdOrder(view)).map((entry) => entry.view);
     view.todos = todoViews(input, view);
-    view.machines = machinesView(input.homes.find((home) => home.id === MAIN_HOME)?.report?.machines ?? NO_MACHINES, (topic) => heldTopic(view, resolveTopicId(input.topics.doc, topic)));
+    const machines = withDeclared(mainMachines(input.homes), input.scores ?? {});
+    view.machines = machinesView(machines, (topic) => heldTopic(view, resolveTopicId(input.topics.doc, topic)));
     return view;
 }
 /**

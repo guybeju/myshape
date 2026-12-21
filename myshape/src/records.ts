@@ -75,6 +75,8 @@ export const RECORD_KINDS = [
   "stall.settled",
   "lifecycle.answered",
   "lifecycle.settings_changed",
+  "machine.score_declared",
+  "machine.score_cleared",
 ] as const;
 export type RecordKind = (typeof RECORD_KINDS)[number];
 

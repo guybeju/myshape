@@ -41,22 +41,6 @@ export function storedNote(raw: unknown): { note?: string } {
   return result !== null && "note" in result ? result : {};
 }
 
-/**
- * The request of `schedule note <topic> -` or `schedule note <topic> --clear`;
- * the text is read only for the first. Any other form is a usage error.
- */
-export function noteArgs(
-  words: string[],
-  clear: boolean,
-  readText: () => string,
-  usage: () => never,
-): Record<string, unknown> {
-  const [topic, dash, ...more] = words;
-  if (topic === undefined || more.length > 0) return usage();
-  if (clear) return dash === undefined ? { topic, clear: true } : usage();
-  return dash === "-" ? { topic, text: readText() } : usage();
-}
-
 /** What a notice adds after its fixed sentence: the note on its own lines, or nothing. */
 export function noteLines(note: string | undefined): string {
   return note === undefined ? "" : `\n${LABEL}\n${note}`;

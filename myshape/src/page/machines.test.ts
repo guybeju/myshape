@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { withDeclared } from "#board/machine-scores.js";
 import { WORK_STATUSES, machinesView, parseMachines } from "#board/machines.js";
 import type { MachineView, MachinesView, WorkStatus } from "#board/machines.js";
 import { byClass, elements, stubDocument, textOf } from "./fake-dom.test-helper.js";
@@ -10,6 +11,7 @@ import {
   machinesDot,
   machinesPart,
   powerLine,
+  publishedLine,
   readingOf,
   sinceText,
   workTotal,
@@ -235,6 +237,76 @@ describe("the power line", () => {
     const power = (machines: MachinesView) => byClass(cardOf(machines), "mpower")[0] as FakeElement;
     expect(power(view).className).toBe("mpower");
     expect(power({ ...view, score_stale_after_s: DAY_S }).className).toBe("mpower dim");
+  });
+});
+
+describe("a declared score's words", () => {
+  beforeEach(stubDocument);
+  afterEach(() => vi.unstubAllGlobals());
+
+  const SCORE = {
+    single: 2140,
+    multi: 10600,
+    threads: 20,
+    cpu: "Intel Core i7-13700H",
+    source: "https://browser.geekbench.com/processors/intel-core-i7-13700h",
+    date: "2026-12-16",
+  };
+  const NUMBERS =
+    "公布的跑分，不是這台量的：Intel Core i7-13700H，單核 2140、全部核心 10600（晶片 20 執行緒）";
+  /** The card of a machine with `threads` threads and SCORE declared for it. */
+  const declaredView = (change: Record<string, unknown> = {}): MachinesView => {
+    const parsed = parseMachines({ v: 1, stale_after_s: LIMIT_S, machines: [machine(change)] });
+    return machinesView(withDeclared(parsed, { "PC-1": SCORE }), held);
+  };
+  const shownCard = (change?: Record<string, unknown>): FakeElement => cardOf(declaredView(change));
+  const words = (shown: FakeElement, name: string): string[] => byClass(shown, name).map(textOf);
+
+  it("say that it is published, for which CPU, when it was looked up and where", () => {
+    const shown = shownCard({ resources: { load1: 10, threads: 20 } });
+    expect(words(shown, "mpower")).toEqual([
+      "算力 100（最強 = 100） · 單核 2140 × 可用 20 執行緒 · 空著約 50",
+    ]);
+    expect(words(shown, "mscore")).toEqual([`${NUMBERS}。2026-12-16 查，來源 ${SCORE.source}`]);
+    expect(textOf(shown)).not.toContain("估計");
+    expect(textOf(shown)).not.toContain("還沒測速");
+  });
+
+  it("mark an estimate and give it beside the published numbers", () => {
+    const shown = shownCard();
+    expect(words(shown, "mpower")).toEqual([
+      "算力 100（估計，最強 = 100） · 單核 2140 × 可用 8 執行緒 · 空著約 50",
+    ]);
+    expect(words(shown, "mscore")).toEqual([
+      `${NUMBERS}；這台 8 執行緒，全部核心估計約 6498。2026-12-16 查，來源 ${SCORE.source}`,
+    ]);
+  });
+
+  it("link the source in a new tab, without telling it where the reader came from", () => {
+    const [link] = elements(shownCard()).filter((element) => element.tagName === "a");
+    expect(link?.getAttribute("href")).toBe(SCORE.source);
+    expect(link?.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(link?.getAttribute("target")).toBe("_blank");
+  });
+
+  it("never age: the line is neither dimmed nor dated by the 8-day rule", () => {
+    const line = powerLine(declaredView().machines[0] as MachineView, SCORE_LIMIT_S, NOW * 2);
+    expect((line as unknown as FakeElement).className).toBe("mpower");
+    expect(textOf(line as unknown as FakeElement)).not.toContain("測速是");
+  });
+
+  it("give way to a measured score, which keeps the 8-day rule", () => {
+    const old = { single: 512, multi: 4000, measured_epoch: NOW_S - 9 * DAY_S };
+    const shown = shownCard({ cpu: { score: old } });
+    expect(words(shown, "mpower")).toEqual([
+      "算力 100（最強 = 100） · 單核 512 × 可用 8 執行緒 · 空著約 50，測速是 9 天前量的",
+    ]);
+    expect(byClass(shown, "mscore")).toEqual([]);
+  });
+
+  it("are absent for a machine without a declared score, measured or not", () => {
+    expect(publishedLine(one())).toBeNull();
+    expect(publishedLine(one({ cpu: { score: { single: 1, multi: 2 } } }))).toBeNull();
   });
 });
 

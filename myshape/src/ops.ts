@@ -8,7 +8,7 @@ import { stringField } from "./files.js";
 import type { BoardResponse } from "./protocol.js";
 import type { Actor, Draft, Frozen, Records, StoredRecord } from "./records.js";
 import { commitChange } from "./store.js";
-import type { CommitFile, CommitTarget, SchedulePart, StoredBoard } from "./store.js";
+import type { Change, CommitFile, CommitTarget, SchedulePart, StoredBoard } from "./store.js";
 import * as topics from "./topics.js";
 import type { MovePosition, Queue, Runner, TopicResult, TopicState } from "./topics.js";
 import * as todos from "./todos.js";
@@ -16,6 +16,9 @@ import type { CloseWords, TodoNotice, TodoResult, TodoStore } from "./todos.js";
 import type { NoticeEvent } from "./writes.js";
 import * as hashtags from "./hashtags.js";
 import type { Carried, HashtagRecord, HashtagResult, HashtagStore } from "./hashtags.js";
+import { changeScore } from "./machine-scores.js";
+import type { ScoreResult, ScoreStore } from "./machine-scores.js";
+import type { Machines } from "./machines.js";
 import * as schedules from "./schedules.js";
 import type { ScheduleResult, ScheduleStore } from "./schedules.js";
 import { scheduleEnv, scheduleOperations } from "./schedule-ops.js";
@@ -42,12 +45,15 @@ export interface OpContext {
   hashtags: Frozen<HashtagStore>;
   schedules: Frozen<ScheduleStore>;
   lifecycle: Frozen<LifecycleStore>;
+  scores: Frozen<ScoreStore>;
   /** The board's saved records, oldest first, which the hashtag and schedule rails read. */
   records: readonly HashtagRecord[];
   /** This machine's time zone, for a schedule made without one. */
   zone: string;
   /** The 沒人接 cards as the page shows them now, members and all. */
   stalls: () => readonly StallView[];
+  /** The machines of the main home's last report. */
+  machines: () => Machines;
   /** Who asks: the captain on the page or the aggregator over the socket. */
   by: "captain" | "aggregator";
   /** The agent side's label, which its records and texts use. */
@@ -131,13 +137,20 @@ interface LifecycleOperation {
   run: (ctx: OpContext, args: Record<string, unknown>) => LifecycleResult;
 }
 
+interface ScoreOperation {
+  channel: "socket";
+  commitFile: "scores";
+  run: (ctx: OpContext, args: Record<string, unknown>) => ScoreResult;
+}
+
 export type Operation =
   | TopicOperation
   | TodoOperation
   | ConfirmOperation
   | HashtagOperation
   | ScheduleOperation
-  | LifecycleOperation;
+  | LifecycleOperation
+  | ScoreOperation;
 
 /** The schedule on `id`, if any. */
 function scheduled(ctx: OpContext, id: string): boolean {
@@ -976,6 +989,11 @@ export const OPERATIONS = {
       return confirmations.confirmProgram(ctx.confirmations, input, ctx.now);
     },
   },
+  "machine-score": {
+    channel: "socket",
+    commitFile: "scores",
+    run: (ctx, args) => changeScore(ctx.scores, args, ctx.machines()),
+  },
   ...HASHTAG_OPERATIONS,
   ...scheduleOperations,
 } satisfies Record<string, Operation>;
@@ -1165,24 +1183,32 @@ function applyTopicOp(
   };
 }
 
-function applyHashtagOp(
+/** What an operation did to a store with a file of its own. */
+type StoreResult<Store> =
+  | { ok: true; changed: true; store: Store; line: string; records: Records }
+  | { ok: true; changed: false; store: Store; line: string }
+  | { ok: false; code: "refused" | "usage"; line: string };
+
+/** Saves what `result` did to `held`, as the `change` of its file, its records saying who made it. */
+function applyStoreOp<Store>(
   target: CommitTarget,
   board: StoredBoard,
   request: OpRequest,
   actor: Actor,
-  result: HashtagResult,
+  run: {
+    held: Store;
+    result: StoreResult<Store>;
+    change: (next: Store, records: Records) => Change;
+  },
 ): Applied {
+  const { held, result } = run;
   if (!result.ok) return answer(board, { ok: false, code: result.code, line: result.line });
   if (!result.changed) {
-    assertUnchanged(request.op, board.hashtags, result.store);
+    assertUnchanged(request.op, held, result.store);
     return answer(board, { ok: true, line: result.line });
   }
-  const change = {
-    file: "hashtags" as const,
-    next: result.store,
-    records: withSuffix(result.records, suffixOf(request, actor)),
-  };
-  return commit(target, board, change, actor, result.line);
+  const records = withSuffix(result.records, suffixOf(request, actor));
+  return commit(target, board, run.change(result.store, records), actor, result.line);
 }
 
 function applyTodoOp(
@@ -1334,6 +1360,7 @@ export interface Who {
   records: readonly HashtagRecord[];
   zone: string;
   stalls: () => readonly StallView[];
+  machines: () => Machines;
 }
 
 /**
@@ -1363,6 +1390,7 @@ export function applyOperation(
     hashtags: board.hashtags,
     schedules: board.schedules,
     lifecycle: board.lifecycle,
+    scores: board.scores,
     by,
     ...who,
   };
@@ -1383,12 +1411,22 @@ function runOperation(
   if (operation.commitFile === "topics")
     return runTopicOp(target, board, request, actor, { operation, ctx });
   if (operation.commitFile === "hashtags")
-    return applyHashtagOp(target, board, request, actor, operation.run(ctx, request.args));
+    return applyStoreOp<Frozen<HashtagStore>>(target, board, request, actor, {
+      held: board.hashtags,
+      result: operation.run(ctx, request.args),
+      change: (next, records) => ({ file: "hashtags", next, records }),
+    });
   if (operation.commitFile === "confirmations")
     return applyConfirmOp(target, board, request, actor, operation.run(ctx, request.args));
   if (operation.commitFile === "schedules")
     return applyScheduleOp(target, board, request, actor, operation.run(ctx, request.args));
   if (operation.commitFile === "lifecycle")
     return applyLifecycleOp(target, board, actor, operation.run(ctx, request.args));
+  if (operation.commitFile === "scores")
+    return applyStoreOp<Frozen<ScoreStore>>(target, board, request, actor, {
+      held: board.scores,
+      result: operation.run(ctx, request.args),
+      change: (next, records) => ({ file: "scores", next, records }),
+    });
   return applyTodoOp(target, board, request, actor, operation.run(ctx, request.args));
 }

@@ -55,6 +55,29 @@ describe("BoardCommand", () => {
     expect(calls).toHaveLength(2);
   });
 
+  it("takes a summary off with myshape.sh retract <task> <kind> - and the reason on stdin", async () => {
+    const { run, calls } = scripted();
+    const board = new BoardCommand(run, BOARD, "/srv/home", ENV);
+    expect(await board.retract("build-unplanned", "failed", "過時了")).toBeUndefined();
+    expect(calls).toEqual([
+      {
+        file: BOARD,
+        args: ["retract", "build-unplanned", "failed", "-"],
+        env: { MYSHAPE_HOME: "/srv/home", ...ENV },
+        input: "過時了",
+      },
+    ]);
+  });
+
+  it.each([1, 3])("runs a retraction once, also when it exits %i", async (status) => {
+    const { run, calls } = scripted({ status, stdout: "", stderr: "看板拒收\n沒有這一則" });
+    const board = new BoardCommand(run, BOARD, "/srv/home", ENV);
+    expect(await board.retract("t", "report", "字".repeat(700))).toBe(
+      `myshape.sh retract exited ${status}: 沒有這一則`,
+    );
+    expect(calls.map((call) => call.input)).toEqual([clip("字".repeat(700))]);
+  });
+
   it("opens the board only when status does not say it runs", async () => {
     const running = scripted(ok("看板服務：在跑（pid：1）\n"));
     expect(await new BoardCommand(running.run, BOARD, "/h", ENV).ensureRunning()).toBeUndefined();

@@ -168,6 +168,30 @@ describe("StateStore", () => {
     expect(() => store.readHolds()).toThrow("is not a v 1 object");
     writeFileSync(join(agg, "queued.json"), '{"v":1,"queued":{}}');
     expect(() => store.readQueued()).toThrow("bad queued");
+    for (const bad of ["[]", "0"]) {
+      writeFileSync(join(agg, "queued.json"), `{"v":1,"queued":[],"unplanned":${bad}}`);
+      expect(() => store.readUnplanned()).toThrow("bad unplanned");
+    }
+  });
+
+  it("keeps the inbox files a planner was given in queued.json, and reads a file without them", () => {
+    const agg = join(dir, "unplanned");
+    const store = new StateStore(agg, redactor(CANARY), () => 1);
+    store.setUp();
+    expect(store.readUnplanned()).toEqual(new Map());
+    writeFileSync(join(agg, "queued.json"), '{"v":1,"queued":[]}');
+    expect(store.readUnplanned()).toEqual(new Map());
+    const files = new Map([
+      ["w-1.json", { tries: 1, next: "2026-11-27T02:10:00Z" }],
+      ["w-2.json", { planned: true } as const],
+    ]);
+    store.writeQueued([], files);
+    expect(store.readUnplanned()).toEqual(files);
+    expect(JSON.parse(readFileSync(join(agg, "queued.json"), "utf8"))).toEqual({
+      v: 1,
+      queued: [],
+      unplanned: Object.fromEntries(files),
+    });
   });
 });
 

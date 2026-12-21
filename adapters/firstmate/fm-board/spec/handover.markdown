@@ -44,7 +44,7 @@ shellcheck -x bin/fm-board.sh bin/fm-board-lib.sh bin/fm-board-io-lib.sh bin/fm-
 - 使用者 2026-11-17 決定：做看板的那個 session 到完工線就停，之後不再從它推送看板的修改。看板的修改與 PR 走 fleet 的流程，和 fork 上其他的修改一樣由使用者經主 first mate 決定要不要合併。
 - 看板 handover 第 3 節「還開著」的項目與第 4 節「延後、之後要補的」由 fleet 接手。
 - 上游的新版合併進 `carry`：fleet 負責，見 [rollout](rollout.markdown)「之後怎麼更新」。
-- 看板的檔案是 `myshape/**` 與 `bin/myshape*.sh`，另外在上游的 `bin/fm-session-start.sh` 裡有一個呼叫點（[adapter](adapter.markdown) 第 9 節），`bin/fm-captain-hold.sh` 裡有兩處（adapter 第 8 節）。改到 adapter 第 7 節列的任何一支框架指令時，跑那一列寫的測試。
+- 看板的檔案是 `myshape/**` 與 `bin/myshape*.sh`，另外在上游的 `bin/fm-session-start.sh` 裡有一個呼叫點（[adapter](adapter.markdown) 第 9 節），`bin/fm-captain-hold.sh` 裡有三處（adapter 第 8 節）。改到 adapter 第 7 節列的任何一支框架指令時，跑那一列寫的測試。
 - first mate 這一側接看板的檔是 `bin/fm-board.sh`、`bin/fm-board-lib.sh`、`bin/fm-board-io-lib.sh`、`bin/fm-dispatch-plan.sh`、`fm-board/**` 與 `dispatch-plan/**`（[adapter](adapter.markdown)）；改它們走同樣的流程，這一節的規則也適用。
 - 規則範本改了要升版本號（`fm-board/rules/captain.block.md.tmpl` 第一行），`fm-board/test/stage-6-rules.sh` 裡的版本與 token 上限跟著改，真的 home 由使用者明講之後重跑 `bin/fm-board.sh install-rules`。
 - 看板與這一側的修改都在 guybeju/myshape 做、在那裡合併。
