@@ -21,7 +21,10 @@
 # only), a ledger_hint for a home whose ledger is off, and read hints of 60 s
 # and 400 s for remote secondmates. The main home's report also carries the
 # metrics block with this machine's Claude usage (fmb_usage_metrics) and the
-# machines block of every machine's resources (fmb_machines_block). Exit 0
+# machines block of every machine's resources (fmb_machines_block). Each home's
+# report is also kept here as one status per task (fmb_agents_save), which the
+# machines block shows; what the reader adds for it (tasks[].agent) is not
+# handed to the board. Exit 0
 # prints the report; 4 says the home cannot report, with one line on stderr:
 # the remote checkout has no reader, or
 # the reader found the Firstmate it runs on missing a capability it needs (the
@@ -145,6 +148,7 @@ fmb_decorate() {
   jq -c --arg home "$1" --arg hint "$(fmb_ledger_hint "$1" "$2")" --argjson agg "$FMB_AGGREGATOR" \
     --argjson metrics "${3:-null}" --slurpfile machines <(printf '%s\n' "${4:-null}") '
     ($machines | if length == 1 then .[0] else null end) as $machines
+    | del(.tasks[]?.agent)
     | (if .ledger_enabled == false then . + {ledger_hint: $hint} else . end)
     | if $home == "main" then
         . + {aggregator: $agg}
@@ -196,6 +200,75 @@ fmb_usage_metrics() {
     fmb_usage_unavailable "quota-axi 的輸出讀不懂，這次沒有用量。"
 }
 
+# The status of each piece of work on the machines block: every home's report
+# passes through cmd_feed, which keeps one file per home,
+# state/fm-board/agents/<home>.json, {schema, home, report_epoch, tasks {<task
+# id>: {status[, since][, also_running]}}}: the group of each task that is not
+# a secondmate (FMB_AGENTS_JQ), when it came into it, and when this side had
+# read the report. No title, detail or path is kept. One file per home, so two
+# feeds never write one file; each is written with a rename, 0600 in a 0700
+# directory. The block joins them by home and task id (fmb_machines_block).
+#
+# A report older than FMB_AGENTS_STALE_S says nothing about now, and its work
+# is unknown. That is the board's own limit for a home (contracts section 5),
+# counted as the board counts it: from when the read came back. A remote home
+# is read again 60 s after its last read came back, so its file is at most 60 s
+# plus one read old, and a read may take 120 s before the status is lost, which
+# is when the board itself calls the home stale too.
+FMB_AGENTS_STALE_S=180
+FMB_AGENTS_FILE_SCHEMA="fm-board-agents.v1"
+
+# One home's report to its kept file. The first rule that fits a task gives its
+# status (adapter section 3.1 has the table); the words matched are the ones
+# fm-crew-state.sh and fm-fleet-snapshot.sh print.
+# shellcheck disable=SC2016 # jq variables, not shell ones.
+FMB_AGENTS_JQ='
+  def obj: if type == "object" then . else {} end;
+  def str: if type == "string" then . else "" end;
+  def epoch: if type == "number" and . >= 0 then . else null end;
+  # Whether the current state says that the agent, or its endpoint, is gone or silent.
+  def is_gone:
+    (.source == "none" and (.detail | test("^(backend target gone|backend unreachable|worktree gone|no backend target)")))
+    or (.source == "status-log" and (.detail | test(" · worker endpoint (closed: |.* not answering )")))
+    or (.source == "review-park" and (.detail | startswith("parked on review")));
+  # A pane whose state fm-busy-lib.sh called unknown has no turn to trust either.
+  def known_turn:
+    if is_gone or .agent.exists == false or (.state == "unknown" and .source == "pane") then null
+    else .agent.turn end;
+  # When the declaration behind the state was made; null when the last line is another one.
+  def declared($words):
+    if .source == "status-log" and (.agent.declared | IN($words[])) then .agent.declared_epoch else null end;
+  def nothing_declared:
+    (.state == "working" and .source == "status-log")
+    or (.state == "unknown"
+        and ((.source == "none" and .detail == "no current-state source available")
+             or (.source == "run-step" and (.detail | startswith("run cancelled")))));
+  def placed($held):
+    .id as $id
+    | known_turn as $turn
+    | (.state == "working" and .source == "pane" or $turn == "busy") as $running
+    | (if $turn == "busy" then .agent.turn_epoch else null end) as $began
+    | (if $turn == "idle" then .agent.turn_epoch else null end) as $ended
+    | ($turn == "idle" and .agent.exists == true) as $idle
+    | if $held | has($id) then
+        {status: "needs_you", since: $held[$id]} + (if $running then {also_running: true} else {} end)
+      elif $running then {status: "running", since: $began}
+      elif .state == "blocked" then {status: "stuck", since: declared(["blocked", "done"])}
+      elif .state == "failed" then {status: "stuck", since: declared(["failed"])}
+      elif .state == "parked" then {status: "waiting", since: (declared(["needs-decision"]) // $ended)}
+      elif .state == "paused" then {status: "waiting", since: (declared(["paused"]) // $ended)}
+      elif .state == "working" and .source == "run-step" and $idle then {status: "waiting", since: $ended}
+      elif .state == "done" then {status: "finished", since: declared(["done"])}
+      elif $idle and nothing_declared then {status: "idle", since: $ended}
+      else {status: "unknown", since: null} end
+    | if (.since | epoch) == null then del(.since) else . end;
+  ([.holds[]? | select(.hold_bucket == "live")
+    | {key: .id, value: (.hold_set | (try fromdateiso8601 catch null))}] | from_entries) as $held
+  | {schema: $schema, home: $home, report_epoch: $now,
+     tasks: ([.tasks[]? | select(.kind != "secondmate")
+              | {id, state: (.state | str), source: (.source | str), detail: (.detail | str), agent: (.agent | obj)}
+              | {key: .id, value: placed($held)}] | from_entries)}'
+
 # The machines block of the main home's report (myshape/spec/contracts.markdown
 # section 4.2): each machine's resources and the work this side places on it,
 # read in the background from fm-fleet-capacity.sh and saved in
@@ -227,7 +300,12 @@ fmb_usage_metrics() {
 # The work on each card is task ids, placed by this side: every local home's
 # lanes (main and each local registered secondmate, counted from state/*.meta
 # as fm-capacity.sh counts them, each with the topic of its tag file) on this
-# machine, and each remote route's lanes on that route's machine. A phone's
+# machine, and each remote route's lanes on that route's machine. The saved
+# reading keeps the home of each piece of work this side knows it for: a local
+# lane's own, and the registered secondmate's for a route read from here. The
+# block takes that home's kept status for it and leaves the home out. A
+# board-only route, and one read through another machine, has no home here,
+# whatever its capacity document calls itself, so its work is unknown. A phone's
 # used_by is the task ids whose In flight note claims it. A machine whose
 # route fails keeps its last reading, marked unreachable with a plain reason
 # and what to do; a route's own error text never reaches the page. Every field
@@ -243,7 +321,8 @@ FMB_MACHINES_FILE_SCHEMA="fm-board-machines.v1"
 
 # The board's shape of one machine (card) and of the block (block), each field
 # cut to the board's limits; both the merge and the feed use them, so the saved
-# reading and the block carry only these fields.
+# reading and the block carry only these fields, except that the saved
+# reading's work has its home, which the block turns into a status.
 # shellcheck disable=SC2016 # jq variables, not shell ones.
 FMB_MACHINES_DEFS_JQ='
   def arr: if type == "array" then . else [] end;
@@ -265,7 +344,8 @@ FMB_MACHINES_DEFS_JQ='
   def work: obj
     | {count: (.count | fig),
        items: ([.items | arr | .[] | obj | select(.name | type == "string")
-                | {name: (.name | line(128))} + (if .topic | istopic then {topic} else {} end)]
+                | {name: (.name | line(128))} + (if .topic | istopic then {topic} else {} end)
+                  + (if (.home | type) == "string" then {home} else {} end)]
                | .[:128])};
   def phone: obj
     | {serial, state: (.state | text(80)), source: (.source | text(80)),
@@ -288,8 +368,12 @@ FMB_MACHINES_DEFS_JQ='
             note: (.note | text(300)), measured_epoch: (.measured_epoch | epoch),
             devices: ([.devices | arr | .[] | obj | select(.serial | isid)] | .[:32] | map(phone))}})
         end);
-  def block($v; $stale):
-    ([.machines | arr | .[] | obj | card]
+  # A piece of work with its status from the homes'"'"' kept reports, and without its home.
+  def placed_by($agents): ($agents[.home // ""] // {})[.name] as $agent
+    | del(.home) + (if $agent == null then {status: "unknown"} else
+        ($agent | {status, since, also_running} | with_entries(select(.value != null))) end);
+  def block($v; $stale; $agents):
+    ([.machines | arr | .[] | obj | card | .resources.work.items |= map(placed_by($agents))]
      | reduce .[] as $m ([]; if any(.[]; .id == $m.id) then . else . + [$m] end)) as $all
     | {v: $v, stale_after_s: $stale, generated_epoch: (.attempt_epoch | epoch),
        note: ([(.note | text(300)),
@@ -362,7 +446,9 @@ FMB_MACHINES_MERGE_JQ='
                disks: ($pr.disks | arr),
                work: {count: ([$ln.machine, ($c.budget | obj).machine_lanes] | map(numbers) | max),
                  items: (if $here then $local_work
-                         else [$ln.ids | arr | .[] | strings | {name: .}] end)}},
+                         else [$ln.ids | arr | .[] | strings | {name: .}
+                               + (if $r.source == "registered" and $r.via == null
+                                  then {home: ($r.route | tostring)} else {} end)] end)}},
              phones: ($r.phones | obj)}]) as $readings
       | ([$readings | group_by(.id)[] | sort_by(.pos) | . as $g | $g[0] as $first
           | ([$g[] | .phones | select(.status == "ok")][0]
@@ -424,13 +510,13 @@ fmb_tag_topic() {
 }
 
 # fmb_machines_context: set FMB_MACHINES_WORK to the work on this machine, a
-# JSON list of {name, topic} with one entry per lane of each local home (main,
+# JSON list of {name, home, topic} with one entry per lane of each local home (main,
 # then each local registered secondmate), and FMB_MACHINES_HOSTS to a JSON
 # object of each remote registered secondmate's ssh host by its id, without
 # any user@: it only names a machine on the page, nothing connects with it.
 fmb_machines_context() {
-  local reg="$DATA/secondmates.md" line home meta id lanes="" hosts=""
-  local -a homes=("$STATE	$DATA")
+  local reg="$DATA/secondmates.md" line home state_dir data_dir meta id lanes="" hosts=""
+  local -a homes=("main	$STATE	$DATA")
   if [ -f "$reg" ] && [ ! -L "$reg" ]; then
     while IFS= read -r line || [ -n "$line" ]; do
       case "$line" in '- '*) ;; *) continue ;; esac
@@ -439,21 +525,22 @@ fmb_machines_context() {
         hosts="$hosts$SECONDMATE_REGISTRY_ID	${SECONDMATE_REGISTRY_HOST##*@}
 "
       else
-        homes+=("$SECONDMATE_REGISTRY_HOME/state	$SECONDMATE_REGISTRY_HOME/data")
+        homes+=("$SECONDMATE_REGISTRY_ID	$SECONDMATE_REGISTRY_HOME/state	$SECONDMATE_REGISTRY_HOME/data")
       fi
     done < "$reg"
   fi
-  for home in "${homes[@]}"; do
-    for meta in "${home%%	*}"/*.meta; do
+  for line in "${homes[@]}"; do
+    IFS=$'\t' read -r home state_dir data_dir <<< "$line"
+    for meta in "$state_dir"/*.meta; do
       [ -f "$meta" ] || continue
       if grep -qx 'kind=secondmate' "$meta" 2> /dev/null; then continue; fi
       id=$(basename "$meta" .meta)
-      lanes="$lanes$id	$(fmb_tag_topic "${home#*	}/$id/topic")
+      lanes="$lanes$id	$home	$(fmb_tag_topic "$data_dir/$id/topic")
 "
     done
   done
   FMB_MACHINES_WORK=$(printf '%s' "$lanes" | jq -Rnc '[inputs | split("\t")
-    | {name: .[0]} + (if (.[1] // "") == "" then {} else {topic: .[1]} end)]')
+    | {name: .[0], home: .[1]} + (if (.[2] // "") == "" then {} else {topic: .[2]} end)]')
   FMB_MACHINES_HOSTS=$(printf '%s' "$hosts" | jq -Rnc '[inputs | split("\t")
     | {key: .[0], value: .[1]}] | from_entries')
 }
@@ -542,13 +629,43 @@ fmb_machines_kick() {
   nice -n 19 "$SELF" machines-refresh < /dev/null > /dev/null 2>&1 &
 }
 
-# fmb_machines_block: the machines block from the saved reading; without one,
-# a block with no machines that says why.
+# fmb_agents_save <home>: keep the statuses of <home>'s report, on stdin
+# (FMB_AGENTS_JQ). Returns 1, with the reason on stderr, when it cannot; that
+# leaves the home's work unknown and must not cost the board the report.
+fmb_agents_save() {
+  local dir file next
+  dir="$(fmb_machines_dir)/agents"
+  file="$dir/$1.json"
+  next=$(jq -c --arg schema "$FMB_AGENTS_FILE_SCHEMA" --arg home "$1" --argjson now "$(date +%s)" \
+    "$FMB_AGENTS_JQ") || return 1
+  (umask 077 && mkdir -p "$dir" && printf '%s\n' "$next" > "$file.tmp.$$" && mv -f "$file.tmp.$$" "$file")
+}
+
+# fmb_agents_current: {<home>: {<task id>: {status, …}}} of every kept report
+# that still says something about now; one that cannot be read is left out.
+fmb_agents_current() {
+  local file
+  local -a files=()
+  for file in "$(fmb_machines_dir)"/agents/*.json; do
+    [ ! -f "$file" ] || files+=("$file")
+  done
+  jq -Rnc --arg schema "$FMB_AGENTS_FILE_SCHEMA" --argjson now "$(date +%s)" \
+    --argjson stale "$FMB_AGENTS_STALE_S" '[inputs | fromjson? | objects
+      | select(.schema == $schema and (.home | type) == "string" and (.report_epoch | type) == "number"
+               and (.tasks | type) == "object")
+      | select($now - .report_epoch <= $stale and .report_epoch - $now <= $stale)
+      | {key: .home, value: .tasks}] | from_entries' ${files[@]+"${files[@]}"} < /dev/null
+}
+
+# fmb_machines_block: the machines block from the saved reading, each piece of
+# work with its home's current status; without a reading, a block with no
+# machines that says why.
 fmb_machines_block() {
   if jq -cse --arg schema "$FMB_MACHINES_FILE_SCHEMA" --argjson v "$FMB_MACHINES_VERSION" \
-    --argjson stale "$FMB_MACHINES_STALE_S" "$FMB_MACHINES_DEFS_JQ"'
+    --argjson stale "$FMB_MACHINES_STALE_S" --slurpfile agents <(fmb_agents_current) \
+    "$FMB_MACHINES_DEFS_JQ"'
       select(length == 1) | .[0] | select(type == "object" and .schema == $schema)
-      | block($v; $stale)' "$(fmb_machines_dir)/machines.json" 2> /dev/null; then
+      | block($v; $stale; $agents[0] // {})' "$(fmb_machines_dir)/machines.json" 2> /dev/null; then
     return 0
   fi
   jq -cn --argjson v "$FMB_MACHINES_VERSION" --argjson stale "$FMB_MACHINES_STALE_S" \
@@ -568,6 +685,7 @@ cmd_feed() {
   fi
   if [ "$home" = main ]; then
     out=$("$SCRIPT_DIR/fm-topic-board-read.sh" ${closed[@]+"${closed[@]}"} "$offset" "$sha") || exit $?
+    printf '%s\n' "$out" | fmb_agents_save main || true
     fmb_machines_kick
     printf '%s\n' "$out" | fmb_decorate main 0 "$(fmb_usage_metrics)" "$(fmb_machines_block)"
     return
@@ -593,6 +711,7 @@ cmd_feed() {
     fi
     rm -f "$err"
   fi
+  printf '%s\n' "$out" | fmb_agents_save "$home" || true
   printf '%s\n' "$out" | fmb_decorate "$home" "$remote"
 }
 

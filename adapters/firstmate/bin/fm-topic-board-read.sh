@@ -17,7 +17,8 @@
 # Task state, holds, and worker questions come from fm-fleet-snapshot.sh
 # --board-input when the snapshot beside it offers that option (its argument
 # parser has that case label; tb_snapshot_mode in bin/fm-board-lib.sh), else --json; this script does
-# not parse status logs or state files itself. The exceptions
+# not parse status logs or state files itself: a task's turn comes from
+# bin/fm-busy-lib.sh's own reader (below). The exceptions
 # are three lines of a hold's body: its origin ("Captain hold origin:"), what
 # answering it does ("Captain hold on answer: close|release", from
 # fm-captain-hold.sh hold --on-answer), reported as on_answer, null when the
@@ -25,6 +26,20 @@
 # results: <JSON array of {option, result}>", from a fork's fm-captain-hold.sh
 # hold --option), reported as option_results, null when the hold has no such
 # line or its value is not a JSON array; the board checks each entry.
+#
+# tasks[].agent is what the 機器 tab needs to say how the task's agent is:
+#   exists          the snapshot's endpoint.exists: true, false or null
+#   turn            "busy" or "idle" from the task's busy record, or null when
+#                   fm-busy-lib.sh does not read it as valid or does not trust
+#                   its source for the task's harness, when the record says
+#                   unknown, for a t3code task (its server answers, never the
+#                   record), and when this Firstmate has no fm-busy-lib.sh
+#   turn_epoch      when that turn began or ended: the record file's change
+#                   time, taken between two reads that agree; null when they
+#                   differ or the time is ahead of this clock (turns_section)
+#   declared        the word of the last status line, "" for none
+#   declared_epoch  when that line was written, or null
+# A secondmate has none. fm-board.sh feed uses them and does not hand them on.
 #
 # ledger.status is "delta" (lines follow), "absent" (no ledger file), or
 # "continuity-broken" (the ledger is shorter than <ledger-offset> or its first
@@ -359,6 +374,60 @@ closed_section() {
   ' > "$out"
 }
 
+# busy_reads <list-file>: one "<id>\t<the record as fm-busy-lib.sh reads it>" a
+# line for each "<id>\t<harness>" of the list whose record is valid and whose
+# source is trusted for that harness; nothing for any other.
+busy_reads() {
+  local id harness record rest
+  while IFS=$'\t' read -r id harness; do
+    record=$(fm_busy_record_read "$STATE" "$id") || continue
+    rest=${record#* }
+    fm_busy_source_trusted "$harness" "${rest%% *}" || continue
+    printf '%s\t%s\n' "$id" "$record"
+  done < "$1"
+}
+
+# file_times <file>...: one "<change time> <file>" a line, for those that are there.
+file_times() {
+  stat -c '%Y %n' "$@" 2> /dev/null || stat -f '%m %N' "$@" 2> /dev/null || true
+}
+
+# Write {"<task-id>": {turn, turn_epoch}} for the tasks whose turn the busy
+# record gives to <out-file>, from the snapshot's tasks. fm-busy-lib.sh hands
+# out no time, so the time is the record file's own: its one writer replaces
+# the file by a rename at every event, so what changed the file is the event.
+# It is taken between two reads, and kept only when both say the same, so a
+# time never goes with another event's state. One stat reads every file.
+turns_section() {
+  local out=$1 id _
+  local -a records=()
+  # shellcheck source=bin/fm-busy-lib.sh
+  . "$SCRIPT_DIR/fm-busy-lib.sh" || return 1
+  jq -r '.tasks[] | select(.kind != "secondmate" and .backend != "t3code")
+    | "\(.id)\t\(.harness // "")"' "$WORK/snapshot" > "$WORK/turn-tasks" || return 1
+  busy_reads "$WORK/turn-tasks" > "$WORK/turns-before" || return 1
+  while IFS=$'\t' read -r id _; do
+    records+=("$(fm_busy_record_path "$STATE" "$id")")
+  done < "$WORK/turns-before"
+  : > "$WORK/turn-times" || return 1
+  if [ "${#records[@]}" -gt 0 ]; then file_times "${records[@]}" > "$WORK/turn-times"; fi
+  busy_reads "$WORK/turn-tasks" > "$WORK/turns-after" || return 1
+  jq -n --argjson now "$(date +%s)" --rawfile before "$WORK/turns-before" \
+    --rawfile times "$WORK/turn-times" --rawfile after "$WORK/turns-after" '
+    def rows($re): split("\n") | map(capture($re) | {key: .id, value: .v}) | from_entries;
+    ($before | rows("^(?<id>[^\t]+)\t(?<v>.*)$")) as $was
+    | ($times | rows("^(?<v>[0-9]+) (.*/)?(?<id>[^/]+)\\.busy-state$") | map_values(tonumber)) as $at
+    | $after | rows("^(?<id>[^\t]+)\t(?<v>.*)$") | to_entries
+    | map((.value | split(" ")[0]) as $turn
+          | select($turn == "busy" or $turn == "idle")
+          | .key as $id
+          | {key: $id, value: {turn: $turn,
+              turn_epoch: (if $was[$id] == .value and $at[$id] != null and $at[$id] <= $now
+                           then $at[$id] else null end)}})
+    | from_entries
+  ' > "$out"
+}
+
 # Refuses an offset that is not a non-negative integer or a hash that is not '-' or 64 hex.
 check_cursor() {  # <offset> <prefix-sha256>
   case "$1" in '' | *[!0-9]*) usage_error "the offset must be a non-negative integer: $1" ;; esac
@@ -418,13 +487,25 @@ main() {
   code_commit=$(home_commit)
   closed_section "$closed_offset" "$closed_prefix" "$WORK/closed" "$is_secondmate" 2>/dev/null ||
     printf '{}\n' > "$WORK/closed"
+  # A Firstmate without the library, or one this cannot use, costs only the turns.
+  if [ ! -f "$SCRIPT_DIR/fm-busy-lib.sh" ] || ! (turns_section "$WORK/turns"); then
+    printf '{}\n' > "$WORK/turns"
+  fi
 
   jq -n --argjson schema "$SCHEMA" --arg code_commit "$code_commit" \
     --argjson ledger_enabled "$ledger_enabled" --argjson is_secondmate "$is_secondmate" \
     --slurpfile snapshot "$WORK/snapshot" --slurpfile ledger "$WORK/ledger" \
     --slurpfile topics "$WORK/topics" --slurpfile secondmates "$WORK/secondmates" \
-    --slurpfile closed "$WORK/closed" --slurpfile topic_asks "$WORK/topic-asks" '
+    --slurpfile closed "$WORK/closed" --slurpfile topic_asks "$WORK/topic-asks" \
+    --slurpfile turns "$WORK/turns" '
+    # The last status line of a task: its word, and when it was written.
+    def last_line($taken):
+      (.paths.status_log.last_event // {}) as $line
+      | {declared: ($line.state // ""),
+         declared_epoch: (if $taken != null and ($line.age_seconds | type) == "number" and $line.age_seconds >= 0
+                          then $taken - ($line.age_seconds | floor) else null end)};
     $snapshot[0] as $snap
+    | ($snap.generated | (try fromdateiso8601 catch null)) as $taken
     | {
         schema: $schema,
         code_commit: $code_commit,
@@ -434,7 +515,11 @@ main() {
                  | {id, kind, state: (.current_state.state // "unknown"),
                     source: (.current_state.source // ""), detail: (.current_state.detail // ""),
                     unstarted: (.current_state.state == "working"
-                                and .current_state.detail == "harness busy (fm-spawn)")} ],
+                                and .current_state.detail == "harness busy (fm-spawn)")}
+                   + (if .kind == "secondmate" then {} else
+                       {agent: ({exists: .endpoint.exists}
+                                + ($turns[0][.id] // {turn: null, turn_epoch: null})
+                                + last_line($taken))} end) ],
         holds: [ $snap.backlog.records[]
                  | select(.structured == true and .hold_kind == "captain"
                           and .hold_reason != null and .state != "done")

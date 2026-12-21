@@ -20,7 +20,7 @@
 | `bin/fm-backlog-archive-lib.sh` | tasks-axi 的 Done 保留把完成的項目搬去的封存檔在哪裡、裡面有哪些完成的 id；上游的 `fm-fleet-snapshot.sh` source 它（見下面）。它是 fork 自己的檔，不在這個 repo、不在 `fm-board/vendor-files`，vendor 不會帶來 |
 | `fm-board/rules/` | 三個規則範本，副檔名 `.md.tmpl`（fork 不能新增追蹤的 `.md`） |
 | `fm-board/vendor-files` | fork 要 vendor 的這一側的檔，一行一個 fork 裡的路徑，來源是 myshape 的 `adapters/firstmate/<那一行>`；看板的檔列在 `myshape/vendor-files` |
-| `fm-board/test/` | `run.sh` 與這一側的測試：`feed`（`stage-1-feed.sh`），沒有 `state/` 的 home 的容量讀數（`stage-1-capacity.sh`），`deliver`（`stage-2-deliver.sh`），`tag`、`setup`、`bind`、`--in-home`（`stage-1-tag.sh`），帶 task 的 `split`（`stage-3-split.sh`），看板存項目之前的要你動手，與舊版搬上來的項目換到新程式之後（`stage-3-handson-holds.sh`，第 3.3 節），設定檔、session start 與群組能寫的 checkout（`stage-4-binding.sh`），規則（`stage-6-rules.sh`），vendor 腳本（`stage-8-vendor.sh`）；彙整腳本（`stage-1-read.sh`），session start 的檢查（`stage-2-startup.sh`），看板改過的議題接上 `tag`（`stage-2-topics-tag.sh`），看板接上真的 `fm-board.sh` 的第三到五段（`stage-3-data.sh`、`stage-4-writes.sh`、`stage-5-http.sh`、`stage-5-page.sh`），跨 fork 歷史的升級（`stage-7-upgrade.sh`）；建 first mate 的 home 與替身的 `helpers.sh`，它先載入看板的測試套件 `myshape/test/kit/helpers.sh` |
+| `fm-board/test/` | `run.sh` 與這一側的測試：`feed`（`stage-1-feed.sh`），「機器」分頁上工作的狀態（`stage-1-agents.sh`），沒有 `state/` 的 home 的容量讀數（`stage-1-capacity.sh`），`deliver`（`stage-2-deliver.sh`），`tag`、`setup`、`bind`、`--in-home`（`stage-1-tag.sh`），帶 task 的 `split`（`stage-3-split.sh`），看板存項目之前的要你動手，與舊版搬上來的項目換到新程式之後（`stage-3-handson-holds.sh`，第 3.3 節），設定檔、session start 與群組能寫的 checkout（`stage-4-binding.sh`），規則（`stage-6-rules.sh`），vendor 腳本（`stage-8-vendor.sh`）；彙整腳本（`stage-1-read.sh`），session start 的檢查（`stage-2-startup.sh`），看板改過的議題接上 `tag`（`stage-2-topics-tag.sh`），看板接上真的 `fm-board.sh` 的第三到五段（`stage-3-data.sh`、`stage-4-writes.sh`、`stage-5-http.sh`、`stage-5-page.sh`），跨 fork 歷史的升級（`stage-7-upgrade.sh`）；建 first mate 的 home 與替身的 `helpers.sh`，它先載入看板的測試套件 `myshape/test/kit/helpers.sh` |
 | `dispatch-plan/test/` | `run.sh` 與 `fm-dispatch-plan.sh` 的測試（`stage-1` 到 `stage-4`） |
 | `dispatch-plan/spec/` | `fm-dispatch-plan.sh` 的說明 |
 | `fm-board/spec/` | 這一頁、[rollout](rollout.markdown)（上線）、[handover](handover.markdown)（這一側的測試與交接之後的分工） |
@@ -116,12 +116,36 @@ fork 補上的方法：把 `carry` 的這個修正移植過去，也就是 `bin/
   讀數超過 60 秒、又沒有正在跑的一次時，feed 用 `nice -n 19 fm-board.sh machines-refresh` 在背景讀一次 `fm-fleet-capacity.sh --json --timeout 20`（輸出接 `/dev/null`，整次最多 120 秒）。一次只跑一個：鎖是用 `mkdir` 建的目錄 `state/fm-board/machines.lock`，所以不需要 `setsid` 或 `flock`；超過 150 秒的鎖是死掉的那一次留下的，下一次接手。每一次都寫一份讀數，讀取或合併失敗也寫，所以失敗不會讓每次 feed 都再起一個。`stale_after_s` 是 240：讀數最舊是 60 + 10 + 120 秒時下一份存好，頁面再晚 10 + 5 秒看到，205 秒還不到 240。這是有頁面開著時；沒有人看時看板每 900 秒才讀一次主 home，所以頁面剛打開時交出的讀數可能比 240 秒舊，卡片顯示不是最新，等這次 feed 起的那一次讀完（路線都通時幾秒，最多 120 秒）。
   `bin/myshape.sh stop` 不會結束正在跑的這一次：它自己讀完、存好讀數並放掉鎖，整次讀取最多 120 秒（那時還在等的一個呼叫最多再 20 秒）；看板停了之後不會再起下一次。
   每台機器一筆，不帶 home：`id` 是容量文件的 `machine`（換成 id 的字元、最長 128），名稱是「本 PC」（本機路線）、`config/fleet-capacity-routes` 的路線名稱，或 `machine`。
-  卡上的工作（`work.items`）是 task id：這台機器上每個本機 home（主 home 與每個同機的 secondmate，照 `fm-capacity.sh` 的算法數 `state/*.meta`）的 lane，帶它的議題標記最後一行的議題 id；其他機器是那條路線的容量文件的 `lanes.ids`，沒有議題。`work.count` 是列的件數，容量文件有 `lanes.machine`（或 auto 模式的 `budget.machine_lanes`）而且比較大時用它。手機的 `used_by` 是 In flight 備註寫著那支手機的 task id。
+  卡上的工作（`work.items`）是 task id：這台機器上每個本機 home（主 home 與每個同機的 secondmate，照 `fm-capacity.sh` 的算法數 `state/*.meta`）的 lane，帶它的議題標記最後一行的議題 id；其他機器是那條路線的容量文件的 `lanes.ids`，沒有議題。每一件的狀態見下面「工作的狀態」。`work.count` 是列的件數，容量文件有 `lanes.machine`（或 auto 模式的 `budget.machine_lanes`）而且比較大時用它。手機的 `used_by` 是 In flight 備註寫著那支手機的 task id。
   `wsl` 取容量文件的 `wsl`，沒有時取 auto 模式的 `vitals.wsl`；`memory.windows` 取 auto 模式的 `vitals.host`；`threads` 與 `usable_threads` 都是容量文件的 `threads`。容量文件沒有的欄位是 `null` 或不帶。
   一條路線讀不到時，那台機器留著上一次的數字，`state` 是 `unreachable`，`note` 寫白話的原因與要怎麼辦（逾時、ssh 連線失敗，或只寫 exit code；路線自己的錯誤文字不交出去）；從沒讀到的遠端 secondmate 用登記檔的 ssh host 當名稱，去掉 `user@`（最後一個 `@` 以前的部分）；`id` 與 `note` 也用這個名稱，所以同一個 host 的兩個登入名是同一台、一張卡，有讀數的那一張優先。整次失敗（沒有 `fm-fleet-capacity.sh`、120 秒內沒讀完、exit 大於 1、讀不懂）時每台都是 `unreachable`，區塊的 `note` 寫原因；沒有讀數時區塊沒有機器、`note` 說明第一次讀取已經開始。
   每個欄位照第 10 節的上限截斷（16 台、16 個磁碟、128 筆工作、32 支手機、每支 8 件占用、名稱 80 或 128 碼位、說明 300 碼位），字串去掉控制字元與改變方向的字元，數字超出 0 到 10<sup>9</sup> 的不帶，所以看板不會因為一個欄位丟掉整台。
   手機：那台沒有手機清單檔就沒有 `phones`；清單過舊或讀不到是 `fault`，留著上一次的清單。
   另一場的全隊回報（`fm-host-fleet.sh`）做好之後，來源換成它；區塊的形狀不變。
+- **工作的狀態**（`work.items` 的 `status`、`since`、`also_running`；`bin/fm-board-io-lib.sh` 的 `FMB_AGENTS_*`）：每個 home 的回報都經過主 home 的 `feed`，所以狀態在這裡對上工作，不另外跑 `fm-crew-state.sh` 或 `fm-fleet-snapshot.sh`。
+  彙整腳本在每個 home（遠端也是）給 `tasks[]` 加 `agent`：`exists`（snapshot 的 `endpoint.exists`）、`turn` 與 `turn_epoch`（在不在一輪裡、從什麼時候）、`declared` 與 `declared_epoch`（狀態檔最後一行的字與時間）。`feed` 用完就拿掉，不交給看板；舊版的 home 沒有它。
+  每次 `feed` 把那個 home 每個 task 的狀態存成主 home 的 `state/fm-board/agents/<home>.json`（目錄 `0700`、檔案 `0600`、暫存檔加 rename）：`{schema, home, report_epoch, tasks: {<task id>: {status, since, also_running}}}`，沒有標題、說明文字或路徑。一個 home 一個檔，所以兩個同時跑的 `feed` 不會寫同一個。存不了時 stderr 一行，回報照樣交出。已經不在登記檔的 home 留下的檔沒有人讀，可以刪。
+  做區塊時用（home、task id）對：存著的 `machines.json` 每件工作記著它的 home（本機的 lane 是它自己的 home，從這裡登記的遠端 secondmate 是它的 id），放進區塊之前拿掉，換成狀態。`config/fleet-capacity-routes` 的路線與經另一台機器轉讀的路線不記 home，不管容量文件自己寫哪個 home，所以是 `unknown`。同一個 home 兩種路線都有時，`fm-fleet-capacity.sh` 留下直接讀的那一筆，它的工作也是 `unknown`。
+  `report_epoch` 是主 home 讀完那份回報的時間；超過 180 秒的回報不算，工作是 `unknown`。這和看板判斷一個 home 過時的算法相同（contracts 第 5 節）。遠端的 home 讀完 60 秒後再讀，所以一次讀取要超過 120 秒才會掉成 `unknown`，那時看板也把那個 home 當成過時。
+
+  由上往下，第一條符合的算：
+
+  | # | 條件 | `status` | `since` |
+  | --- | --- | --- | --- |
+  | 1 | 有 `hold_bucket` 是 `live` 的 captain hold；同時符合第 2 條的加 `also_running` | `needs_you` | `hold_set`；只寫日期的沒有 |
+  | 2 | 現在的狀態是 `working`、來源是 `pane`；或 busy 紀錄可信而且是 `busy`，現在的狀態又沒有說 agent 不在 | `running` | 那一輪開始 |
+  | 3 | `blocked`、`failed` | `stuck` | 那一次宣告 |
+  | 4 | `parked`、`paused`；或 `working` 來自驗證（`run-step`）而 agent 自己停著 | `waiting` | 那一次宣告，沒有時是上一輪結束 |
+  | 5 | `done` | `finished` | 那一次宣告 |
+  | 6 | busy 紀錄可信而且是 `idle`、endpoint 在，也沒有上面的宣告（最後一行只是 `working` 或 `resolved` 的、驗證被取消的，都不算在等） | `idle` | 上一輪結束 |
+  | 7 | 其他：沒有可信的紀錄、agent 或 endpoint 不在或不回答、狀態讀到一半逾時、驗證的狀態核對不了、回報太舊、沒有這些欄位的 home | `unknown` | 沒有 |
+
+  「那一次宣告」只在狀態檔最後一行就是現在狀態的那個宣告時才有（`blocked` 也收 `done`：`fm-crew-state.sh` 會把還沒推上去的 `done` 讀成 `blocked`）；後面又寫了別的，就沒有時間。
+  「說 agent 不在」是 `fm-crew-state.sh` 印的這些字：`backend target gone`、`backend unreachable`、`worktree gone`、`no backend target`、`worker endpoint … closed` 或 `not answering`、`parked on review`；它說 `harness state unavailable`（例如還停在啟動提示）時，紀錄也不算。
+  busy 紀錄只經 `bin/fm-busy-lib.sh` 的 `fm_busy_record_read` 讀、用它的 `fm_busy_source_trusted` 判斷可不可信；t3code 的 task 由它的伺服器回答，紀錄不算，和那個 lib 一樣：在一輪裡的是 `running`、沒有時間，停著又沒有宣告的是 `unknown`。
+  剛派出、還沒開始第一輪的 task（`harness busy (fm-spawn)`）也是 `running`，從派出的時間算；它一直沒開始時，議題頁上「還沒開始第一輪」的提醒照舊。
+  **那一輪的時間是這一側自己的規則，不是那個 lib 的承諾**：lib 檢查紀錄裡的 `ts`，但沒有函式把它交出來，所以用 `fm_busy_record_path` 指的那個檔的修改時間。成立的理由是紀錄只有一個寫的人（`fm-busy-event.sh`），每一個事件都用暫存檔加 rename 換掉整個檔，所以檔案改變的時間就是那個事件的時間；同一輪裡又收到指示也會換一次，所以 `running` 從最近一次指示算。
+  時間在兩次讀取之間拿；兩次讀到的不一樣、或時間在未來，就只有狀態、沒有時間。整個 home 的紀錄只跑一次 `stat`。遠端的 home 的時間是它自己的時鐘，和這一台差多少，頁面上就差多少。框架改成就地改寫這個檔、或另外有人碰它，這個時間就不對，狀態還是對的。
 
 彙整腳本 `fm-topic-board-read.sh` 的輸出（contracts 第 4 節的形狀）：
 
@@ -138,7 +162,7 @@ fork 補上的方法：把 `carry` 的這個修正移植過去，也就是 `bin/
 - `secondmates[]` 只在主 home 的輸出裡有，資料取自上游的 `fm-secondmate-registry-lib.sh` 逐行解析 `data/secondmates.md`。
 - 腳本自己設 `FM_CREW_STATE_NO_FORGE=1`。
 
-測試：`fm-board/test/stage-1-feed.sh`（每個欄位、和 `myshape/test/contract/report-main.json` 一樣的欄位結構、三種 home、exit 4、`test_a_missing_capability_is_exit_4` 的三種 home 缺封存 blocker 修正、`test_closed_decisions` 的游標與封存，`test_the_main_report_carries_this_machines_claude_usage` 等四個測 `metrics`，`test_the_main_report_carries_the_saved_machines_reading` 等十五個測 `machines`：它們跑真的 `fm-fleet-capacity.sh`，遠端經假的 `ssh` 與假的 `fm-on.sh`）；彙整腳本的能力檢查不執行 snapshot、不寫 home：`stage-1-read.sh` 的 `test_a_snapshot_without_the_archive_fix_is_exit_4`。
+測試：`fm-board/test/stage-1-agents.sh`（工作的狀態：上表的每一條、不可信的紀錄、同名的工作在幾個 home、舊版的 home、太舊的回報、存的檔、真的 snapshot 印的字）；`fm-board/test/stage-1-feed.sh`（每個欄位、和 `myshape/test/contract/report-main.json` 一樣的欄位結構、三種 home、exit 4、`test_a_missing_capability_is_exit_4` 的三種 home 缺封存 blocker 修正、`test_closed_decisions` 的游標與封存，`test_the_main_report_carries_this_machines_claude_usage` 等四個測 `metrics`，`test_the_main_report_carries_the_saved_machines_reading` 等十五個測 `machines`：它們跑真的 `fm-fleet-capacity.sh`，遠端經假的 `ssh` 與假的 `fm-on.sh`）；彙整腳本的能力檢查不執行 snapshot、不寫 home：`stage-1-read.sh` 的 `test_a_snapshot_without_the_archive_fix_is_exit_4`。
 
 ### 3.2 `deliver`
 
@@ -256,6 +280,8 @@ second mate 的 home 讀不到那一份時（沒有檔或副本、讀不懂、�
 | 框架的東西 | 誰用 | 這一側靠的是 | 測試 |
 | --- | --- | --- | --- |
 | `bin/fm-fleet-snapshot.sh --board-input`（它的參數解析有這個 case 標籤時），否則 `--json`，環境變數 `FM_SNAPSHOT_SECONDMATES=1`、`FM_SNAPSHOT_BUDGET=1`、`FM_CREW_STATE_NO_FORGE=1`、`FM_HOME` | `fm-topic-board-read.sh` | exit 0 並在 stdout 印一個 JSON 物件；失敗時非 0。用到的欄位見下一張表。執行之前，它的文字裡要有 `fm_backlog_archived_done_ids`（第 3.1 節「能力檢查」） | 真的：`fm-board/test/stage-1-feed.sh`、`stage-1-read.sh` 全部、`stage-3-data.sh` 全部；沒有修正的替身：`stage-1-feed.sh` 的 `test_a_missing_capability_is_exit_4`、`stage-1-read.sh` 的 `test_a_snapshot_without_the_archive_fix_is_exit_4` |
+| `bin/fm-busy-lib.sh` 的 `fm_busy_record_read <state> <id>`、`fm_busy_source_trusted <harness> <source>`、`fm_busy_record_path <state> <id>`；沒有這個檔也照常回報 | `fm-topic-board-read.sh`，在 subshell 裡載入 | 可信的紀錄印 `<state> <source> <event> <seq>`、exit 0，其他非 0；紀錄檔只由 `bin/fm-busy-event.sh` 寫、每次用 rename 換掉，所以檔案的修改時間是那個事件的時間（這一點 lib 沒有承諾，第 3.1 節）。載入時不做別的事 | 真的：`stage-1-agents.sh` 全部；`test_a_code_root_without_the_busy_library`、`test_a_record_that_changes_while_it_is_read_has_no_time` |
+| `bin/fm-crew-state.sh` 經 snapshot 交出的字（`current_state` 的 `state`、`source`，與 `detail` 裡說 agent 不在、沒有來源、讀取逾時、驗證取消的句子） | `fm-board-io-lib.sh` 的 `FMB_AGENTS_JQ` | 第 3.1 節「工作的狀態」列的那些字；改了字，那件工作會變成 `unknown`，或 agent 不在時還照舊的紀錄算 | 真的：`stage-1-agents.sh` 的 `test_the_real_scripts_words`（agent 不在、視窗不在、沒有來源與各種宣告）；其他的句子是測試照抄的 |
 | `state/fleet-ledger.jsonl` | `fm-topic-board-read.sh` 逐位元組分段讀；服務解析每一行 | 只會從尾端增加的 JSONL。每行是物件，有字串 `event`、字串 `task`、數字 `ts`；另外用到 `kind`、`pr`、`text`、`state`。`event` 認得 `task.dispatched`、`task.status`、`task.pr_ready`、`task.merged`、`task.cleaned_up`，其他的照原樣顯示 | `stage-1-read.sh` 的 `test_ledger_delta_and_continuity`；`stage-3-data.sh` 的 `test_updates_and_topics`、`test_ledger_is_stored_once_and_survives_rewrites`（帳本是測試自己寫的固定內容，不是框架產生的） |
 | `config/fleet-ledger` 存在與否 | `fm-topic-board-read.sh` | 檔案存在就是這個 home 的帳本開著（由 first mate 這一側的 `fm-board.sh setup` 建立） | `stage-3-data.sh` 的 `test_home_status` |
 | `bin/fm-primary-scope-lib.sh` 的 `fm_root_is_secondmate_home <home>` | `fm-topic-board-read.sh`、`fm-topic-session-start.sh` | 回傳值分辨 secondmate home（標記檔 `.fm-secondmate-home`） | 真的：`stage-1-read.sh` 的 `test_secondmates_and_in_home`；`stage-2-startup.sh` 的 `test_secondmate_home_gets_nothing` |

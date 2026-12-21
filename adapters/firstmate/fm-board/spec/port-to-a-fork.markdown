@@ -78,10 +78,16 @@ bin/fm-fleet-ledger.sh appended
 bin/fm-fleet-snapshot.sh --json
 bin/fm-tasks-axi.sh tasks-axi
 bin/fm-lock.sh fm-lock
+bin/fm-busy-lib.sh fm_busy_record_read()
+bin/fm-busy-lib.sh fm_busy_source_trusted()
+bin/fm-busy-lib.sh fm_busy_record_path()
+bin/fm-busy-event.sh fm-busy-event.sh
 EOF
 ```
 
-有 `MISSING` 時停下：那個 fork 的上游太舊，先合併較新的上游，或把那一行回報給自己的 captain；這一頁不處理。
+最後四行（`bin/fm-busy-*.sh`）是 `MISSING` 時不用停：看板照常回報，只是「機器」分頁的工作少了 agent 在不在一輪裡，停著的會是「狀態不明」。
+
+其他的有 `MISSING` 時停下：那個 fork 的上游太舊，先合併較新的上游，或把那一行回報給自己的 captain；這一頁不處理。
 
 ### 1.2 四個 hook 點在不在
 
