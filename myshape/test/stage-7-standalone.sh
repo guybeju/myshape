@@ -440,6 +440,8 @@ test_a_note_stays_out_of_the_boards_own_lines() {
   printf '跑 digest.sh\n看結果\n' | sa "$home" schedule note noted - >/dev/null || fail "schedule note failed"
   sa "$home" stop >/dev/null
   # Up in about twelve minutes, inside its lead: no command makes one ring this soon.
+  # Near 00:00 UTC the add skipped that occurrence in advance; left in recent, it
+  # would keep the clock from looking at the earlier time written here.
   times=$(node -e '
     const m = 60000, at = (Math.floor(Date.now() / m) + 12) * m;
     const iso = (t) => new Date(t).toISOString().replace(/\.\d{3}Z$/, "Z");
@@ -448,7 +450,7 @@ test_a_note_stays_out_of_the_boards_own_lines() {
   read -r hm compact made <<< "$times"
   file=$home/data/myshape/schedules.json
   jq --arg rule "daily $hm" --arg made "$made" '.series.noted += {rule: $rule, created_at: $made}
-    | del(.series.noted.checked_through)' "$file" > "$TMP_ROOT/noted.json" || fail "could not write the schedule"
+    | del(.series.noted.checked_through) | del(.recent.noted)' "$file" > "$TMP_ROOT/noted.json" || fail "could not write the schedule"
   cp "$TMP_ROOT/noted.json" "$file"
   sa "$home" open >/dev/null || fail "open failed"
   sa "$home" schedule tick >/dev/null || fail "schedule tick failed"
