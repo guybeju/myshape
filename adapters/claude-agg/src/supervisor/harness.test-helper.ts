@@ -397,6 +397,8 @@ export class FakeCommands {
   /** The summaries in effect: each one stored and not retracted. */
   readonly summaries: { task: string; kind: string; text: string }[] = [];
   failAdd = false;
+  /** Called as `git worktree add` runs. */
+  onWorktreeAdd: () => void = () => {};
   summaryStatus = 0;
   /** The exit status of `schedule close` while it is not 0; the board does nothing then. */
   closeStatus = 0;
@@ -554,6 +556,7 @@ export class FakeCommands {
     const listed = this.worktrees.get(dir) ?? new Set<string>();
     this.worktrees.set(dir, listed);
     if (sub.startsWith("worktree add ")) {
+      this.onWorktreeAdd();
       if (this.failAdd) return done(128, "", "fatal: cannot add");
       listed.add(rest[2] ?? "");
       return done(0);
