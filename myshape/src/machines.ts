@@ -36,6 +36,17 @@ export const MACHINE_STATES = ["ok", "unreachable"] as const;
 export type MachineState = (typeof MACHINE_STATES)[number];
 export const PHONE_STATES = ["ok", "fault"] as const;
 export type PhonesState = (typeof PHONE_STATES)[number];
+/** The groups of a machine's work, in the order the tab shows them (contracts section 4.2). */
+export const WORK_STATUSES = [
+  "running",
+  "needs_you",
+  "stuck",
+  "waiting",
+  "idle",
+  "finished",
+  "unknown",
+] as const;
+export type WorkStatus = (typeof WORK_STATUSES)[number];
 
 export interface Memory {
   avail_gb: number | null;
@@ -48,18 +59,43 @@ export interface Disk {
   total_gb: number | null;
 }
 
-/** A piece of running work, as the aggregator names it. */
+/** A piece of work on the machine, as the aggregator names it. */
 export interface WorkItem {
   name: string;
   /** The topic it is filed under, when the aggregator gives a usable topic id; else null. */
   topic: string | null;
+  /** Its group; "unknown" when the aggregator gives none or a word the board does not know. */
+  status: WorkStatus;
+  /** When it came into that status, epoch seconds; null when the aggregator does not say. */
+  since: number | null;
+  /** True for work that waits for the captain while its agent is also running. */
+  also_running: boolean;
+}
+
+/** A published benchmark of a machine's CPU, as an agent declared it (machine-scores.ts). */
+export interface DeclaredScore {
+  single: number;
+  multi: number;
+  /** The chip's own threads, by its maker's specification. */
+  threads: number;
+  cpu: string;
+  /** The https address the numbers came from. */
+  source: string;
+  /** The day they were looked up, YYYY-MM-DD. */
+  date: string;
 }
 
 export interface Score {
   single: number | null;
+  /** The score of all the machine's threads; an estimate when `published` says so. */
   multi: number;
   threads: number | null;
   measured_epoch: number | null;
+  /** The declared benchmark the score comes from; absent for one the aggregator measured. */
+  published?: DeclaredScore & {
+    /** True when `multi` is worked out for a machine with fewer threads than the chip. */
+    estimated: boolean;
+  };
 }
 
 export interface Phone {
@@ -133,12 +169,12 @@ function isNumber(value: unknown): value is number {
 }
 
 /** True for a string in the id grammar of at most ID_MAX characters. */
-function isId(value: unknown): value is string {
+export function isMachineId(value: unknown): value is string {
   return typeof value === "string" && value.length <= ID_MAX && ID.test(value);
 }
 
 function idOf(value: unknown, name: string): string {
-  need(isId(value), `${name} 不是合格的 id`);
+  need(isMachineId(value), `${name} 不是合格的 id`);
   return value as string;
 }
 
@@ -222,12 +258,26 @@ function topicOf(value: unknown): string | null {
   return typeof value === "string" && isValidTopicId(value) ? value : null;
 }
 
+/** A work item's group: a status that is missing or not one of the words is "unknown", never a guess. */
+function statusOf(value: unknown): WorkStatus {
+  return WORK_STATUSES.find((status) => status === value) ?? "unknown";
+}
+
+/** When a work item last changed, or null when it is missing or not an epoch second. */
+function sinceOf(value: unknown): number | null {
+  return isNumber(value) && value >= 0 ? value : null;
+}
+
 function workItemOf(value: unknown, index: number): WorkItem {
   const name = `resources.work.items[${index}]`;
   const item = entryOf(value, name);
+  const status = statusOf(item["status"]);
   return {
     name: textOf(item["name"], `${name}.name`, NAME_MAX, false),
     topic: topicOf(item["topic"]),
+    status,
+    since: sinceOf(item["since"]),
+    also_running: status === "needs_you" && item["also_running"] === true,
   };
 }
 
@@ -337,7 +387,7 @@ function blockFields(raw: Record<string, unknown>): {
 /** How a list entry is named when it is left out: its id when that is a usable id, else its place. */
 function entryName(entry: unknown, index: number): string {
   const id = isRecord(entry) ? entry["id"] : undefined;
-  return isId(id) ? id : `第 ${index + 1} 台`;
+  return isMachineId(id) ? id : `第 ${index + 1} 台`;
 }
 
 /** One list entry: the machine, or why it is left out. */
@@ -502,7 +552,7 @@ function memoryBar(memory: Memory | null, scale: Scale): Bar | null {
 /** The work items with each topic replaced by the one `link` finds, or null. */
 function linkedWork(work: WorkItem[], link: TopicLink): WorkItem[] {
   return work.map((item) => ({
-    name: item.name,
+    ...item,
     topic: item.topic === null ? null : link(item.topic),
   }));
 }

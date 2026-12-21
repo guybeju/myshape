@@ -139,6 +139,20 @@ claude-agg.
 - For a job a script runs, a notice means: check that the script still runs and
   that its result is right.
 
+## The machines' speed
+
+When a machine on the 機器 tab says 還沒測速, or its CPU changed, look up the
+CPU's published Geekbench 6 score once and declare it with
+`myshape.sh machine score <machine-id> -` (JSON on stdin; the fields are in
+`myshape.sh --help`). The method is in
+[`spec/machines.markdown`](spec/machines.markdown), section 「機器的算力」:
+only the CPU's name goes into the search, the chip's thread count comes from
+its maker's page and not from the machine, and the numbers go in as published,
+also for WSL or a virtual machine, because the board works out the estimate.
+When you find nothing you trust, declare nothing. If you measure the speed
+yourself, put it in the report as `cpu.score` instead: it wins over a
+declared one.
+
 ## Keep the board moving
 
 - Take an ended task off the board once its last summary is written, or was

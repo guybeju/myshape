@@ -173,7 +173,7 @@ machines_contract() {
 # aggregator lists on it by name, so its types, its parser, its page, its
 # contract and its fixture must name no home.
 test_no_machine_field() {
-  local found
+  local found field
   found=$(cd "$ROOT/myshape/src" && grep -nE '^[[:space:]]*(readonly[[:space:]]+)?(remote|machine|host|placement)\??:' \
     report.ts view.ts topics.ts writes.ts actions.ts poller.ts commands.ts binding.ts confirmations.ts machines.ts || true)
   assert_equals "" "$found" "no board type may have a remote, machine, host or placement field"
@@ -186,6 +186,13 @@ test_no_machine_field() {
     "the machines block's contract must document no home field"
   assert_equals "[]" "$(home_keys "$ROOT/myshape/test/contract/machines.json")" \
     "the machines block's fixture must carry no home field"
+  # The scans above cover a work item's status only while the contract and the fixture have it.
+  for field in status since also_running; do
+    assert_contains "$(machines_contract)" "\"$field\":" "contracts section 4.2 must document a work item's $field"
+  done
+  assert_equals '["also_running","name","since","status","topic"]' \
+    "$(jq -c '[.machines[].resources.work.items[] | keys[]] | unique' "$ROOT/myshape/test/contract/machines.json")" \
+    "the fixture's work must carry each field of the contract, and none that says where it runs"
   pass "no board type or feed field knows a machine, and the machines block names no home (AT3.5)"
 }
 

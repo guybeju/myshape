@@ -36,6 +36,7 @@ export function boardPaths(config) {
         hashtags: path.join(boardDataDir, "hashtags.json"),
         schedules: path.join(boardDataDir, "schedules.json"),
         lifecycle: path.join(boardDataDir, "lifecycle.json"),
+        scores: path.join(boardDataDir, "machine-scores.json"),
         summaryGaps: path.join(boardDataDir, "summary-gaps.json"),
         snoozes: path.join(boardDataDir, "snoozes.json"),
     };

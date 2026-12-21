@@ -13,9 +13,11 @@ import type {
   Phone,
   Phones,
   WorkItem,
+  WorkStatus,
 } from "#board/machines.js";
 import { h } from "./dom.js";
 import type { Child } from "./dom.js";
+import { linked } from "./links.js";
 import { topicLink } from "./parts.js";
 import type { Actions, View } from "./state.js";
 
@@ -26,6 +28,26 @@ const MINUTE_S = 60;
 const HOUR_S = 60 * MINUTE_S;
 const DAY_S = 24 * HOUR_S;
 const PERCENT = 100;
+
+/** How a group of work reads: its name, what its time counts (null: no time), and whether it starts folded. */
+interface Group {
+  label: string;
+  counts: string | null;
+  folded: boolean;
+}
+
+/** The groups in the order they are shown, which is the board's WORK_STATUSES. */
+const GROUPS: Record<WorkStatus, Group> = {
+  running: { label: "在跑", counts: "做了", folded: false },
+  needs_you: { label: "等你", counts: "等了", folded: false },
+  stuck: { label: "卡住", counts: "停了", folded: false },
+  waiting: { label: "等背景或外部", counts: "等了", folded: false },
+  idle: { label: "閒著", counts: "停了", folded: true },
+  finished: { label: "做完還沒收", counts: "停了", folded: true },
+  unknown: { label: "狀態不明", counts: null, folded: false },
+};
+/** Read from the table: the page cannot load a module from outside dist/page. */
+const GROUP_ORDER = Object.keys(GROUPS) as WorkStatus[];
 
 /** What a card's numbers are: current, on their way after the page opened, or out of reach. */
 export type Reading = "ok" | "updating" | "unreachable";
@@ -55,13 +77,24 @@ export function machinesDot(view: MachinesView, nowMs: number, openedMs: number)
   );
 }
 
-/** How long ago, in seconds, minutes, hours or days: "12 秒前", "3 分鐘前". */
-export function agoText(epochSeconds: number, nowMs: number): string {
+/** The time since `epochSeconds` in seconds, minutes, hours or days: "12 秒", "3 分鐘". */
+function spanText(epochSeconds: number, nowMs: number): string {
   const seconds = Math.max(0, Math.floor(nowMs / SECOND_MS - epochSeconds));
-  if (seconds < MINUTE_S) return `${seconds} 秒前`;
-  if (seconds < HOUR_S) return `${Math.floor(seconds / MINUTE_S)} 分鐘前`;
-  if (seconds < DAY_S) return `${Math.floor(seconds / HOUR_S)} 小時前`;
-  return `${Math.floor(seconds / DAY_S)} 天前`;
+  if (seconds < MINUTE_S) return `${seconds} 秒`;
+  if (seconds < HOUR_S) return `${Math.floor(seconds / MINUTE_S)} 分鐘`;
+  if (seconds < DAY_S) return `${Math.floor(seconds / HOUR_S)} 小時`;
+  return `${Math.floor(seconds / DAY_S)} 天`;
+}
+
+/** How long ago, in the largest unit: "12 秒前", "3 分鐘前". */
+export function agoText(epochSeconds: number, nowMs: number): string {
+  return `${spanText(epochSeconds, nowMs)}前`;
+}
+
+/** How long work has been in its group, "做了 3 分鐘"; null for a group or a time that says nothing. */
+export function sinceText(status: WorkStatus, since: number | null, nowMs: number): string | null {
+  const { counts } = GROUPS[status];
+  return counts === null || since === null ? null : `${counts} ${spanText(since, nowMs)}`;
 }
 
 /** A figure with at most one decimal, or "?" when it is not known. */
@@ -70,17 +103,17 @@ export function figure(value: number | null): string {
   return String(Number(value.toFixed(1)));
 }
 
+/** A part of a bar `share` (0 to 1) as wide as what it is in. The page's policy blocks a `style` attribute, not this. */
+function barPart(name: string, share: number, inside: Child = null): HTMLElement {
+  const part = h("div", { class: name }, inside);
+  part.style.width = `${(share * PERCENT).toFixed(1)}%`;
+  return part;
+}
+
 function bar(value: Bar | null): Child {
   if (value === null) return null;
-  return h(
-    "div",
-    { class: "mbar" },
-    h(
-      "div",
-      { class: "mbar-base", style: `width:${(value.base * PERCENT).toFixed(1)}%` },
-      h("div", { class: "mbar-used", style: `width:${(value.used * PERCENT).toFixed(1)}%` }),
-    ),
-  );
+  const used = barPart("mbar-used", value.used);
+  return h("div", { class: "mbar" }, barPart("mbar-base", value.base, used));
 }
 
 function row(label: string, text: Child, extra: Child = null): Child {
@@ -95,25 +128,42 @@ function row(label: string, text: Child, extra: Child = null): Child {
 
 /**
  * The power line: 算力 N（最強 = 100）· 單核 S × 可用 T 執行緒 · 空著約 M; none
- * without a score. A score older than `scoreStaleS` seconds is dimmed and says when it was measured.
+ * without a score, and marked 估計 when the score is an estimate. A score older than `scoreStaleS` seconds is dimmed and says when it was measured.
  */
 export function powerLine(machine: MachineView, scoreStaleS: number, nowMs: number): Child {
   if (machine.power === null || machine.score === null) return null;
   const score = machine.score;
-  const stale =
-    score.measured_epoch !== null && nowMs / SECOND_MS - score.measured_epoch > scoreStaleS;
+  const measured = score.measured_epoch;
+  const age =
+    measured !== null && nowMs / SECOND_MS - measured > scoreStaleS
+      ? `，測速是 ${agoText(measured, nowMs)}量的`
+      : null;
   const parts = [
-    `算力 ${machine.power}（最強 = 100）`,
+    `算力 ${machine.power}（${score.published?.estimated === true ? "估計，" : ""}最強 = 100）`,
     `單核 ${figure(score.single)} × 可用 ${figure(machine.usable_threads)} 執行緒`,
     machine.power_free === null ? null : `空著約 ${machine.power_free}`,
   ].filter((part): part is string => part !== null);
+  return h("div", { class: age === null ? "mpower" : "mpower dim" }, parts.join(" · "), age);
+}
+
+/**
+ * Where a declared score comes from: a published number, not a measurement of
+ * this machine, and beside it the estimate when the machine has fewer threads
+ * than the chip. None for a measured score or no score.
+ */
+export function publishedLine(machine: MachineView): Child {
+  const score = machine.score;
+  if (score?.published === undefined) return null;
+  const { cpu, single, multi, threads, date, source, estimated } = score.published;
+  const estimate = estimated
+    ? `；這台 ${figure(machine.threads)} 執行緒，全部核心估計約 ${Math.round(score.multi)}`
+    : "";
   return h(
     "div",
-    { class: stale ? "mpower dim" : "mpower" },
-    parts.join(" · "),
-    stale && score.measured_epoch !== null
-      ? `，測速是 ${agoText(score.measured_epoch, nowMs)}量的`
-      : null,
+    { class: "note mscore" },
+    `公布的跑分，不是這台量的：${cpu}，單核 ${figure(single)}、全部核心 ${figure(multi)}` +
+      `（晶片 ${threads} 執行緒）${estimate}。${date} 查，來源 `,
+    linked(source),
   );
 }
 
@@ -154,43 +204,73 @@ function diskPart(disk: DiskView): Child {
   return [row(`磁碟 ${disk.label}`, `剩 ${figure(disk.free_gb)}${total} GB`), bar(disk.bar)];
 }
 
-/** One piece of work: its name, and a link to its topic when it has one the board holds. */
-function workLine(item: WorkItem, view: View, actions: Actions): Child {
+/**
+ * One piece of work: its name, 也在跑 when it waits for the captain in a turn,
+ * a link to its topic when it has one the board holds, and how long it has been so.
+ */
+function workLine(item: WorkItem, view: View, actions: Actions, nowMs: number): Child {
+  const since = sinceText(item.status, item.since, nowMs);
   return h(
     "li",
     {},
     h("span", { class: "mtask" }, item.name),
+    item.also_running ? [" ", h("span", { class: "malso" }, "也在跑")] : null,
     item.topic === null ? null : [" · ", topicLink(view, item.topic, actions)],
+    since === null ? null : h("span", { class: "note" }, ` · ${since}`),
   );
 }
 
+/** The machine's work by group, in the groups' order, without the empty ones. */
+function groupsOf(work: WorkItem[]): { status: WorkStatus; items: WorkItem[] }[] {
+  return GROUP_ORDER.map((status) => ({
+    status,
+    items: work.filter((item) => item.status === status),
+  })).filter((group) => group.items.length > 0);
+}
+
 /**
- * The total line: 這台共 N 件. When the aggregator counts more than it lists,
+ * The total line: 共 N 件 and the count of each group that has any. When the aggregator counts more than it lists,
  * the line says both; when it counts fewer or none, the list is the better
  * count and stands alone.
  */
 export function workTotal(machine: MachineView): string | null {
   const listed = machine.work.length;
   const count = machine.work_count;
-  if (count === null || count <= listed)
-    return listed === 0 && count === null ? null : `這台共 ${listed} 件`;
-  return `這台共 ${count} 件，aggregator 列出 ${listed} 件`;
+  if (count === null && listed === 0) return null;
+  const total =
+    count === null || count <= listed
+      ? `共 ${listed} 件`
+      : `共 ${count} 件，aggregator 列出 ${listed} 件`;
+  const counts = groupsOf(machine.work).map(
+    ({ status, items }) => `${GROUPS[status].label} ${items.length}`,
+  );
+  return counts.length === 0 ? total : `${total}：${counts.join(" · ")}`;
 }
 
-function workPart(machine: MachineView, view: View, actions: Actions): Child {
+/** The work part: the total, then a fold per group; the page keeps each as the captain left it (redraw.ts). */
+function workPart(machine: MachineView, view: View, actions: Actions, nowMs: number): Child {
   const total = workTotal(machine);
   if (total === null) return null;
   return h(
     "div",
     { class: "mwork" },
-    row("正在跑的工作", total),
-    machine.work.length === 0
-      ? null
-      : h(
+    row("工作", total),
+    groupsOf(machine.work).map(({ status, items }) =>
+      h(
+        "details",
+        {
+          class: "mgroup",
+          "data-key": `work:${machine.id}:${status}`,
+          open: !GROUPS[status].folded,
+        },
+        h("summary", {}, `${GROUPS[status].label} ${items.length}`),
+        h(
           "ul",
           {},
-          machine.work.map((item) => workLine(item, view, actions)),
+          items.map((item) => workLine(item, view, actions, nowMs)),
         ),
+      ),
+    ),
   );
 }
 
@@ -269,10 +349,11 @@ export function machineCard(
       "div",
       { class: reading === "ok" ? "mbody" : "mbody dim" },
       powerLine(machine, limits.score_stale_after_s, nowMs),
+      publishedLine(machine),
       cpuPart(machine),
       memoryPart(machine),
       machine.disks.map(diskPart),
-      workPart(machine, view, actions),
+      workPart(machine, view, actions, nowMs),
       phonesPart(machine, nowMs),
     ),
   );

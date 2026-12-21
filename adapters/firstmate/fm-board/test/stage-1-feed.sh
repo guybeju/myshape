@@ -1169,7 +1169,7 @@ test_the_reading_is_the_adapters_own_and_private() {
   assert_equals '700 600 ' "$mode" "the reading must be 0600 in a 0700 directory"
   left=""
   for entry in "$MACHINES_DIR"/*; do
-    case "${entry##*/}" in rules*) ;; *) left="$left ${entry##*/}" ;; esac
+    case "${entry##*/}" in rules* | agents) ;; *) left="$left ${entry##*/}" ;; esac
   done
   assert_equals ' machines.json' "$left" "no lock, fleet output or temporary file may stay behind"
   rm -f "$MAIN/state/myshape/machines.json"

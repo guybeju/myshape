@@ -125,6 +125,36 @@ describe("a redraw that keeps what the captain is doing", () => {
     expect(page.querySelector("details")?.hasAttribute("open")).toBe(true);
   });
 
+  describe("a fold that starts open", () => {
+    const fold = (key = "group"): Child =>
+      h("details", { "data-key": key, open: true }, h("summary", {}, "在跑"));
+    const isOpen = (page: FakeElement): boolean | undefined =>
+      page.querySelector("details")?.hasAttribute("open");
+
+    it("stays closed once the captain closed it, however often the page redraws", () => {
+      const page = root();
+      draw(page, [fold()]);
+      expect(isOpen(page)).toBe(true);
+      page.querySelector("details")?.removeAttribute("open");
+      draw(page, [fold()]);
+      draw(page, [fold()]);
+      expect(isOpen(page)).toBe(false);
+      page.querySelector("details")?.setAttribute("open", "");
+      draw(page, [fold()]);
+      expect(isOpen(page)).toBe(true);
+    });
+
+    it("stays closed when it goes in anew, and another fold in its place starts open", () => {
+      const page = root();
+      draw(page, [h("section", {}, fold())]);
+      page.querySelector("details")?.removeAttribute("open");
+      draw(page, [h("div", {}, fold())]);
+      expect(isOpen(page)).toBe(false);
+      draw(page, [h("div", {}, fold("other"))]);
+      expect(isOpen(page)).toBe(true);
+    });
+  });
+
   it("leaves alone a focus outside the part it redraws, even on a box with the same key", () => {
     const shown = root();
     const hidden = root();

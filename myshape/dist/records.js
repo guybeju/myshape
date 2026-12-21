@@ -74,6 +74,8 @@ export const RECORD_KINDS = [
     "stall.settled",
     "lifecycle.answered",
     "lifecycle.settings_changed",
+    "machine.score_declared",
+    "machine.score_cleared",
 ];
 /** The optional text fields a record may carry, in the order they are saved. */
 export const OPTIONAL_TEXT_FIELDS = [

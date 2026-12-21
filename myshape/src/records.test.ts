@@ -40,6 +40,11 @@ describe("a saved record", () => {
     expect(full).toMatchObject({ home: "", task: "", item: "i", outcome: "A", reason: "r" });
   });
 
+  it("keeps the time its draft gives, even the first second there is", () => {
+    const draft = { kind: "hold.opened" as const, topic: null, at: 0, text: "t" };
+    expect(stampRecord(draft, actor, "r-0", 9).ts).toBe(0);
+  });
+
   it("keeps a decision's key, answer, source and time, and the journal knows the key again", () => {
     const record = stampRecord(
       {

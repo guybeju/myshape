@@ -32,6 +32,16 @@ export const POWER_TOP = 100;
 const ID = /^[A-Za-z0-9_][A-Za-z0-9._:-]*$/;
 export const MACHINE_STATES = ["ok", "unreachable"];
 export const PHONE_STATES = ["ok", "fault"];
+/** The groups of a machine's work, in the order the tab shows them (contracts section 4.2). */
+export const WORK_STATUSES = [
+    "running",
+    "needs_you",
+    "stuck",
+    "waiting",
+    "idle",
+    "finished",
+    "unknown",
+];
 export const NO_MACHINES = { kind: "none" };
 /** Why one machine is left out; thrown inside its parse and caught by the list. */
 class Bad extends Error {
@@ -44,11 +54,11 @@ function isNumber(value) {
     return Number.isFinite(value);
 }
 /** True for a string in the id grammar of at most ID_MAX characters. */
-function isId(value) {
+export function isMachineId(value) {
     return typeof value === "string" && value.length <= ID_MAX && ID.test(value);
 }
 function idOf(value, name) {
-    need(isId(value), `${name} 不是合格的 id`);
+    need(isMachineId(value), `${name} 不是合格的 id`);
     return value;
 }
 function textOf(value, name, max, mayBeEmpty) {
@@ -123,12 +133,24 @@ function diskOf(value, index) {
 function topicOf(value) {
     return typeof value === "string" && isValidTopicId(value) ? value : null;
 }
+/** A work item's group: a status that is missing or not one of the words is "unknown", never a guess. */
+function statusOf(value) {
+    return WORK_STATUSES.find((status) => status === value) ?? "unknown";
+}
+/** When a work item last changed, or null when it is missing or not an epoch second. */
+function sinceOf(value) {
+    return isNumber(value) && value >= 0 ? value : null;
+}
 function workItemOf(value, index) {
     const name = `resources.work.items[${index}]`;
     const item = entryOf(value, name);
+    const status = statusOf(item["status"]);
     return {
         name: textOf(item["name"], `${name}.name`, NAME_MAX, false),
         topic: topicOf(item["topic"]),
+        status,
+        since: sinceOf(item["since"]),
+        also_running: status === "needs_you" && item["also_running"] === true,
     };
 }
 /** A speed score, or null when there is none yet: missing, or a multi of null or 0. */
@@ -229,7 +251,7 @@ function blockFields(raw) {
 /** How a list entry is named when it is left out: its id when that is a usable id, else its place. */
 function entryName(entry, index) {
     const id = isRecord(entry) ? entry["id"] : undefined;
-    return isId(id) ? id : `第 ${index + 1} 台`;
+    return isMachineId(id) ? id : `第 ${index + 1} 台`;
 }
 /** One list entry: the machine, or why it is left out. */
 function parseEntry(entry, index, kept) {
@@ -345,7 +367,7 @@ function memoryBar(memory, scale) {
 /** The work items with each topic replaced by the one `link` finds, or null. */
 function linkedWork(work, link) {
     return work.map((item) => ({
-        name: item.name,
+        ...item,
         topic: item.topic === null ? null : link(item.topic),
     }));
 }

@@ -1783,7 +1783,7 @@ describe("machines", () => {
     { name: "held", topic: "n2" },
     { name: "merged", topic: "old" },
     { name: "unknown", topic: "nowhere" },
-    { name: "plain" },
+    { name: "plain", status: "needs_you", since: 1, also_running: true },
   ];
   const machines = parseMachines({
     v: 1,
@@ -1800,17 +1800,33 @@ describe("machines", () => {
   it("come from the main home's report only, each card listing the work the aggregator gives it", () => {
     const view = buildView(input({ homes: homes(machines, NO_MACHINES) })).machines;
     expect(view.machines.map((entry) => entry.id)).toEqual(["PC-1", "PC-2"]);
-    expect(view.machines[1]?.work).toEqual([{ name: "held", topic: "n2" }]);
+    expect(view.machines[1]?.work).toMatchObject([{ name: "held", topic: "n2" }]);
     expect(buildView(input({ homes: homes(NO_MACHINES, machines) })).machines.machines).toEqual([]);
   });
 
   it("link a work item to the topic the board holds now: a merged one to where it went, an unknown one not at all", () => {
     const view = buildView(input({ homes: homes(machines, NO_MACHINES) })).machines;
-    expect(view.machines[0]?.work).toEqual([
+    expect(view.machines[0]?.work).toMatchObject([
       { name: "held", topic: "n2" },
       { name: "merged", topic: "n1" },
       { name: "unknown", topic: null },
       { name: "plain", topic: null },
+    ]);
+  });
+
+  it("get the score declared for their id", () => {
+    const score = {
+      single: 2000,
+      multi: 9000,
+      threads: 16,
+      cpu: "Example CPU",
+      source: "https://a.example/cpu",
+      date: "2026-12-16",
+    };
+    const shown = input({ homes: homes(machines, NO_MACHINES), scores: { "PC-2": score } });
+    expect(buildView(shown).machines.machines.map((entry) => entry.score)).toMatchObject([
+      null,
+      { multi: 9000, published: { cpu: "Example CPU" } },
     ]);
   });
 

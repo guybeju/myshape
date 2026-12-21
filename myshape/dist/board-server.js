@@ -39,7 +39,7 @@ import { commitChange, loadBoard } from "./store.js";
 import * as topics from "./topics.js";
 import { boardMetrics, metricFlags } from "./metrics.js";
 import { gapNotice, loadGoLive, summaryGaps, summaryRefusalLine } from "./summary-gaps.js";
-import { buildView, evaluateBoard, isFresh, placeTask } from "./view.js";
+import { buildView, evaluateBoard, isFresh, mainMachines, placeTask } from "./view.js";
 import { questionHashes, scheduleLines, writeLines } from "./lifecycle.js";
 import { ASK_LABEL, DEFAULT_DEADLINES, STATE_LABEL, TIMED_STATES } from "./lifecycle-settings.js";
 import { findLines } from "./lineage.js";
@@ -478,6 +478,7 @@ function viewInput(service) {
         label: labelOf(service),
         lifecycle: lifecycleContext(service),
         gaps: currentGaps(service),
+        scores: service.board.scores.scores,
     };
 }
 /** The summaries still missing now (summary-gaps.ts). */
@@ -646,6 +647,13 @@ const SERVICE_HANDLERS = {
         ? { dump, "test-write": testWrite, "test-resend": testResend, "test-ignore": testIgnore }
         : {}),
 };
+/** The commit files whose commands wait for a first read of the root home. */
+const READING_FILES = new Set([
+    "topics",
+    "hashtags",
+    "schedules",
+    "scores",
+]);
 async function handle(service, request) {
     const serviceHandler = Object.hasOwn(SERVICE_HANDLERS, request.op)
         ? SERVICE_HANDLERS[request.op]
@@ -656,7 +664,7 @@ async function handle(service, request) {
     // the root home asks it once, so they do not say "aggregator" for Firstmate.
     // A hands-on op never waits for a read: the aggregator may be asking from inside one.
     const commitFile = operationOf(request.op)?.commitFile;
-    const reads = commitFile === "topics" || commitFile === "hashtags" || commitFile === "schedules";
+    const reads = commitFile !== undefined && READING_FILES.has(commitFile);
     if (service.aggregator === null && reads)
         await beforeDeadline(lookupDeadline(), false, () => service.poller.readNow(MAIN_HOME));
     return topicOp(service, request.op, request.args);
@@ -1107,6 +1115,7 @@ function topicOp(service, op, args, fromPage = false) {
         records: boardRecords(service),
         zone: machineTimeZone(),
         stalls: () => evaluateBoard(viewInput(service)).view.stalls,
+        machines: () => mainMachines(service.poller.snapshots()),
     };
     const applied = applyOperation(commitTarget(service), before, { op, args, fromPage }, who);
     if (applied.committed !== null) {

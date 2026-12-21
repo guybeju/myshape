@@ -24,7 +24,7 @@ import {
   UNPROVEN_STATE_LINE,
 } from "./protocol.js";
 import type { BoardRequest, BoardResponse, HealthData } from "./protocol.js";
-import { noteArgs } from "./schedule-note.js";
+import { stdinArgs } from "./stdin-args.js";
 
 const EXIT_REFUSED = 1;
 const EXIT_USAGE = 2;
@@ -651,26 +651,22 @@ async function summaryCommand(
   );
 }
 
-/** schedule-note reads its text from stdin: `schedule-note <topic> -`, or `--clear` without one. */
-async function scheduleNote(
-  config: BoardConfig,
-  paths: BoardPaths,
-  args: string[],
-): Promise<never> {
-  const { positional, flags } = parseArgs(args, [], ["clear"]);
-  const note = noteArgs(
-    positional,
-    flags.has("clear"),
-    () => fs.readFileSync(0, "utf8"),
-    () => {
-      throw new Exit(
-        EXIT_USAGE,
-        "schedule note 的用法：myshape.sh schedule note <議題 id> -（備註走 stdin），或 --clear 清掉",
-      );
-    },
-  );
-  await ensureRunning(config, paths);
-  return finish(await send(config, paths, request("schedule-note", note)));
+type Handler = (config: BoardConfig, paths: BoardPaths, args: string[]) => Promise<never>;
+
+/** A command whose text comes on stdin: `<op> <subject> -`, or `--clear` without one. */
+function stdinCommand(op: string, name: string, usage: string): Handler {
+  return async (config, paths, args) => {
+    const { positional, flags } = parseArgs(args, [], ["clear"]);
+    const forms = {
+      read: () => fs.readFileSync(0, "utf8"),
+      usage: () => {
+        throw new Exit(EXIT_USAGE, usage);
+      },
+    };
+    const asked = stdinArgs(name, positional, flags.has("clear"), forms);
+    await ensureRunning(config, paths);
+    return finish(await send(config, paths, request(op, asked)));
+  };
 }
 
 /** todo-add reads the item, one JSON object built by myshape.sh, from stdin. */
@@ -736,15 +732,21 @@ async function topicCommand(
 }
 
 /** The subcommands that are not one operation's plain arguments, by name. */
-const HANDLERS: Record<
-  string,
-  (config: BoardConfig, paths: BoardPaths, args: string[]) => Promise<never>
-> = {
+const HANDLERS: Record<string, Handler> = {
   status,
   stop: (_config, paths) => stop(paths),
   restart,
   open,
-  "schedule-note": scheduleNote,
+  "schedule-note": stdinCommand(
+    "schedule-note",
+    "topic",
+    "schedule note 的用法：myshape.sh schedule note <議題 id> -（備註走 stdin），或 --clear 清掉",
+  ),
+  "machine-score": stdinCommand(
+    "machine-score",
+    "id",
+    "machine score 的用法：myshape.sh machine score <機器 id> -（跑分的 JSON 走 stdin），或 --clear 拿掉",
+  ),
 };
 
 async function run(): Promise<never> {

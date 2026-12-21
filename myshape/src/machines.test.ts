@@ -10,11 +10,14 @@ import {
   NO_MACHINES,
   STALE_AFTER_S,
   VALUE_MAX,
+  WORK_STATUSES,
   machinesView,
   parseMachines,
 } from "./machines.js";
-import type { Machines } from "./machines.js";
+import type { Machines, WorkItem } from "./machines.js";
+import { withDeclared } from "./machine-scores.js";
 
+const NOW_S = 1_795_400_420;
 const FIXTURE = new URL("../test/contract/machines.json", import.meta.url);
 
 /** One machine as the aggregator sends it, with `change` merged over it. */
@@ -48,6 +51,11 @@ function ok(parsed: Machines): Extract<Machines, { kind: "ok" }> {
   return parsed;
 }
 
+/** A parsed piece of work that says nothing but its name, changed by `change`. */
+function item(name: string, change: Partial<WorkItem> = {}): WorkItem {
+  return { name, topic: null, status: "unknown", since: null, also_running: false, ...change };
+}
+
 describe("parseMachines", () => {
   it("reads the contract fixture's block with nothing dropped", () => {
     const parsed = ok(parseMachines(JSON.parse(fs.readFileSync(FIXTURE, "utf8"))));
@@ -56,8 +64,9 @@ describe("parseMachines", () => {
       ["MACHINE-A", "本 PC"],
     ]);
     expect(parsed.machines[0]?.work).toEqual([
-      { name: "run-a", topic: "build" },
-      { name: "nightly-check", topic: null },
+      item("run-a", { topic: "build", status: "running", since: 1795400420 }),
+      item("review-b", { status: "needs_you", since: 1795397000, also_running: true }),
+      item("nightly-check"),
     ]);
     expect(parsed.machines[0]?.phones?.devices[0]?.used_by).toEqual(["run-a"]);
   });
@@ -330,13 +339,58 @@ describe("parseMachines", () => {
     const parsed = ok(parseMachines(block([machine({ resources: { work: { items } } })])));
     expect(parsed.dropped).toEqual([]);
     expect(parsed.machines[0]?.work).toEqual([
-      { name: "a", topic: "build" },
-      { name: "b", topic: null },
-      { name: "c", topic: null },
-      { name: "d", topic: null },
-      { name: "e", topic: null },
-      { name: "f", topic: null },
+      item("a", { topic: "build" }),
+      item("b"),
+      item("c"),
+      item("d"),
+      item("e"),
+      item("f"),
     ]);
+  });
+
+  /** The work of a machine whose items are `items`, with nothing dropped. */
+  const workOf = (items: unknown[]): WorkItem[] | undefined => {
+    const parsed = ok(parseMachines(block([machine({ resources: { work: { items } } })])));
+    expect(parsed.dropped).toEqual([]);
+    return parsed.machines[0]?.work;
+  };
+
+  it("reads each of the seven status words, and any other as unknown, keeping the item", () => {
+    const words = ["running", "needs_you", "stuck", "waiting", "idle", "finished", "unknown"];
+    expect(WORK_STATUSES).toEqual(words);
+    expect(workOf(words.map((status) => ({ name: "a", status })))?.map((x) => x.status)).toEqual(
+      words,
+    );
+    const others = ["Running", "", "在跑", "constructor", 1, null, ["running"], undefined];
+    expect(workOf(others.map((status) => ({ name: "a", status })))).toEqual(
+      others.map(() => item("a")),
+    );
+  });
+
+  it("reads the time of the last change, and none from anything but an epoch second", () => {
+    const times = [NOW_S, 0, 12.5, -1, "1795400420", null, undefined, {}, Number.POSITIVE_INFINITY];
+    expect(workOf(times.map((since) => ({ name: "a", since })))?.map((x) => x.since)).toEqual([
+      NOW_S,
+      0,
+      12.5,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+    ]);
+  });
+
+  it("reads 也在跑 only as true, and only on work that waits for the captain", () => {
+    const marks = [true, false, "true", 1, null, undefined];
+    const marked = (status: string) =>
+      workOf(marks.map((also_running) => ({ name: "a", status, also_running })))?.map(
+        (x) => x.also_running,
+      );
+    expect(marked("needs_you")).toEqual([true, false, false, false, false, false]);
+    for (const status of WORK_STATUSES.filter((word) => word !== "needs_you"))
+      expect(marked(status)).toEqual(marks.map(() => false));
   });
 
   it("drops a machine with a work item that is not an object or has no name", () => {
@@ -466,6 +520,26 @@ describe("machinesView", () => {
     });
   });
 
+  it("puts measured and declared scores on one scale, an estimate by what it comes to", () => {
+    const declared = { cpu: "c", source: "https://a.example/", date: "2026-12-16", threads: 16 };
+    const parsed = parseMachines(
+      block([
+        machine({ id: "OWN", cpu: { score: { single: 1000, multi: 4000 } } }),
+        machine({ id: "PART" }),
+        machine({ id: "WHOLE", resources: { load1: 8, threads: 16 } }),
+      ]),
+    );
+    // 8 of 16 threads: 1000 x 8^0.75, with 1000 at one thread and 8000 at all.
+    const score = { ...declared, single: 1000, multi: 8000 };
+    const [own, part, whole] = machinesView(
+      withDeclared(parsed, { PART: score, WHOLE: score }),
+      same,
+    ).machines;
+    expect([own?.power, part?.power, whole?.power]).toEqual([50, 59, 100]);
+    expect(part).toMatchObject({ power_free: 30, cpu_own_scale: false, cpu_bar: { used: 0.5 } });
+    expect(part?.cpu_bar?.base).toBeCloseTo(8 ** 0.75 / 8, 10);
+  });
+
   it("measures a scored machine against the strongest, and an unscored one on its own scale beside it", () => {
     const scored = machine({ id: "S", cpu: { score: { single: 1, multi: 2000 } } });
     const [, plain] = view([scored, machine({ id: "P" })]).machines;
@@ -528,7 +602,7 @@ describe("machinesView", () => {
       [
         machine({
           resources: work([
-            { name: "run-a", topic: "t1" },
+            { name: "run-a", topic: "t1", status: "needs_you", since: 5, also_running: true },
             { name: "run-b", topic: "gone" },
           ]),
         }),
@@ -537,23 +611,20 @@ describe("machinesView", () => {
       held,
     ).machines;
     expect(first?.work).toEqual([
-      { name: "run-a", topic: "t1-now" },
-      { name: "run-b", topic: null },
+      item("run-a", { topic: "t1-now", status: "needs_you", since: 5, also_running: true }),
+      item("run-b"),
     ]);
     expect(second?.work).toEqual([]);
   });
 
   it("shows the same work on every card the aggregator puts it on, and twice when it is listed twice", () => {
-    const items = [
-      { name: "run-a", topic: "t1" },
-      { name: "run-a", topic: "t1" },
-    ];
+    const items = [item("run-a", { topic: "t1" }), item("run-a", { topic: "t1" })];
     const [first, second] = view([
       machine({ resources: { work: { items } } }),
       machine({ id: "PC-2", resources: { work: { items: [{ name: "run-a" }] } } }),
     ]).machines;
     expect(first?.work).toEqual(items);
-    expect(second?.work).toEqual([{ name: "run-a", topic: null }]);
+    expect(second?.work).toEqual([item("run-a")]);
   });
 
   it("keeps the dropped machines, the note and the stale limits", () => {

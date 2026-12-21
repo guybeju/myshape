@@ -37,6 +37,8 @@
 #   myshape.sh schedule take <key> [--note <one line>]
 #   myshape.sh schedule close <key> done|skipped [--note <one line>] [--link <url or path>] [--parts <json>]
 #   myshape.sh schedule tick
+#   myshape.sh machine score <machine-id> -
+#   myshape.sh machine score <machine-id> --clear
 #   myshape.sh open | status | stop | restart | reset-token
 #
 # Every subcommand except open runs only in a home where the board has run:
@@ -254,6 +256,32 @@
 # undoing a change and marking a schedule seen are only on the page. These
 # are guard rails against a careless or misled aggregator, not a boundary:
 # the socket does not check who is calling.
+#
+# machine score declares the published benchmark of a machine's CPU, which the
+# page's 機器 tab uses for a machine the aggregator reports no measured score
+# of. The board looks nothing up: whoever runs this found the numbers first, by
+# the method in myshape/spec/machines.markdown 「機器的算力」. <machine-id> is
+# the id of the machine in the aggregator's report. The score is one JSON
+# object on stdin, at most 4096 bytes, with exactly these six fields:
+#   single   the published single-core score, above 0
+#   multi    the published multi-core score, not below single
+#   threads  the chip's own threads, by its maker's specification (1 to 4096)
+#   cpu      the CPU's name, one line of at most 128 characters
+#   source   the https address the numbers came from, at most 500 characters
+#   date     the day they were looked up, YYYY-MM-DD
+# For example:
+#   printf '%s' '{"single":2140,"multi":10600,"threads":20,
+#     "cpu":"Intel Core i7-13700H","source":"https://browser.geekbench.com/...",
+#     "date":"2026-12-16"}' | myshape.sh machine score PC-1 -
+# Give the numbers as published, also for a WSL or virtual machine with fewer
+# threads than its chip: the page works out the estimate for its threads and
+# marks it 估計. A malformed score is refused whole (exit 2). The board keeps
+# it in data/myshape/machine-scores.json, for at most 64 machines, until it is
+# replaced or --clear takes it away; it does not age, and the card says it is a
+# published number, with its source. A score the aggregator measured itself is
+# always the one shown. A score for an id the report does not have now is kept
+# and the reply says so: the machine may come back, and a wrong id is taken
+# away with --clear.
 #
 # list puts the topics with an open occurrence first, one line each:
 # <topic-id>, now, the occurrence's state (upcoming, due or taken), its key,
@@ -573,6 +601,13 @@ cmd_schedule() {
   esac
 }
 
+cmd_machine() {
+  local sub=${1:-}
+  [ "$sub" = score ] || usage_error "machine 的用法是 machine score <機器 id> - 或 --clear"
+  shift
+  cmd_service machine-score "$@"
+}
+
 service_unavailable() {  # <reason> <fix>
   printf '%s\n' "看板服務無法啟動：$1。$2。這次的要求沒有寫入。" >&2
   exit "$EXIT_UNAVAILABLE"
@@ -680,7 +715,7 @@ main() {
       usage
       return 0
       ;;
-    open | list | hashtags | todo | schedule | split | create | merge | close-propose | move | rename | \
+    open | list | hashtags | todo | schedule | machine | split | create | merge | close-propose | move | rename | \
       hashtag | goal | archive | reopen | recurring | summary | retract | which | find | status | stop | \
       restart | reset-token) ;;
     *) usage_error "不認得的子命令：$sub" ;;
@@ -694,6 +729,7 @@ main() {
     hashtags) cmd_hashtags "$@" ;;
     todo) cmd_todo "$@" ;;
     schedule) cmd_schedule "$@" ;;
+    machine) cmd_machine "$@" ;;
     *) cmd_service "$sub" "$@" ;;
   esac
 }

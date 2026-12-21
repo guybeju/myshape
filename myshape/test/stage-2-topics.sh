@@ -572,6 +572,52 @@ test_schedule_tick() {
   pass "schedule tick opens, sends under fixed ids, ends and reports missed, once"
 }
 
+# score_json [<jq filter>]: a whole declared score, changed by the filter.
+score_json() {
+  jq -cn '{single: 2140, multi: 10600, threads: 20, cpu: "Intel Core i7-13700H",
+    source: "https://a.example/cpu", date: "2026-12-16"}' | jq -c "${1:-.}"
+}
+
+test_machine_score() {
+  local out file before change
+  file=$HOME_DIR/data/myshape/machine-scores.json
+  assert_absent "$file" "a board without a declared score must have no file for them"
+  out=$(score_json | t machine score PC-1 -)
+  assert_contains "$out" "ok PC-1 已填上公布的跑分：單核 2140、全部核心 10600（Intel Core i7-13700H，20 執行緒）" \
+    "machine score must say what it kept"
+  assert_contains "$out" "aggregator 的回報裡現在沒有 PC-1" "an id the report does not have must be said"
+  assert_equals "$(score_json | jq -S .)" "$(jq -S '.scores["PC-1"]' "$file")" "the numbers must be kept as published"
+  assert_equals "-rw-r--r--" "$(tb_mode "$file")" "the scores are stored like the board's other data"
+  assert_contains "$(score_json | t machine score PC-1 -)" "ok PC-1 公布的跑分沒有變" "the same score again must change nothing"
+  assert_contains "$(score_json '.multi = 11000' | t machine score PC-1 -)" "全部核心 11000" "a new score must replace the old one"
+  assert_equals "aggregator:10600 aggregator:11000" \
+    "$(jq -r 'select(.kind == "machine.score_declared") | "\(.by):\(.after | fromjson | .multi)"' \
+      "$HOME_DIR/data/myshape/events.jsonl" | paste -sd ' ' -)" "each change must leave one record, a repeat none"
+
+  before=$(cat "$file")
+  for change in '.single = 0' '.multi = 5' '.threads = 1.5' '.cpu = ""' '.source = "http://a.example/"' \
+    '.source = "javascript:alert(1)"' '.date = "2026-02-30"' '.extra = 1' 'del(.source)' '[.]'; do
+    expect_code 2 "$(score_json "$change" | code machine score PC-1 -)" "a score changed by $change"
+  done
+  expect_code 2 "$(printf 'not json' | code machine score PC-1 -)" "a score that is not JSON"
+  expect_code 2 "$({ score_json; printf '%5000s' ''; } | code machine score PC-1 -)" "a score of more than 4096 bytes"
+  expect_code 2 "$(score_json | code machine score "PC 1" -)" "a machine id with a space"
+  expect_code 2 "$(code machine score PC-1)" "machine score without - or --clear"
+  expect_code 2 "$(code machine score PC-1 - --clear)" "machine score with both - and --clear"
+  expect_code 2 "$(code machine score)" "machine score without a machine"
+  expect_code 2 "$(code machine)" "machine without a subcommand"
+  expect_code 2 "$(code machine speed PC-1)" "a machine subcommand the board does not have"
+  assert_equals "$before" "$(cat "$file")" "a refused score must write nothing"
+
+  t stop >/dev/null
+  t open >/dev/null || fail "the board did not start again"
+  assert_contains "$(score_json '.multi = 11000' | t machine score PC-1 -)" "公布的跑分沒有變" "a score must outlive a restart"
+  assert_equals "ok PC-1 公布的跑分已拿掉" "$(t machine score PC-1 --clear)" "--clear must take the score away"
+  assert_equals "{}" "$(jq -c .scores "$file")" "a cleared score must leave the file"
+  assert_contains "$(t machine score PC-1 --clear)" "本來就沒有填上的跑分" "clearing again must change nothing"
+  pass "machine score keeps, repeats, replaces, refuses and clears a published score"
+}
+
 test_recurring() {
   local out
   t create "Daily sweep" --goal "g" --id rsweep >/dev/null
@@ -614,5 +660,6 @@ test_recurring() {
 
 fm_test_run test_create test_move test_rename_goal_and_close_propose \
   test_archive_and_reopen test_merge test_hashtags test_reset_token test_confirms_leftover_proposals \
-  test_secondmate_home_cannot_create test_schedules test_schedule_tick test_recurring
+  test_secondmate_home_cannot_create test_schedules test_schedule_tick test_recurring \
+  test_machine_score
 t stop >/dev/null

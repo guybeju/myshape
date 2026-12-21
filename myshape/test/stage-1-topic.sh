@@ -200,7 +200,7 @@ SH
   chmod +x "$fakebin/node"
   before=$(cd "$home/data" && find . -type f -exec cksum {} + | sort)
   subs=$(tb_run "$home" "$TOPIC" --help |
-    sed -nE 's/^[[:space:]]+myshape\.sh ((todo|schedule) [a-z-]+|[a-z][a-z-]*( \| [a-z][a-z-]*)*).*/\1/p' |
+    sed -nE 's/^[[:space:]]+myshape\.sh ((todo|schedule|machine) [a-z-]+|[a-z][a-z-]*( \| [a-z][a-z-]*)*).*/\1/p' |
     tr '|' '\n' | sed 's/^ *//; s/ *$//' | sort -u)
   [ -n "$subs" ] || fail "--help names no subcommand"
   ops=$("$real_node" --input-type=module -e "import('$ROOT/myshape/dist/ops.js').then((m) => console.log(Object.keys(m.OPERATIONS).join('\\n')))") ||
@@ -235,6 +235,7 @@ SH
       'schedule take') case_args='schedule take parked:20991130T0200Z' ;;
       'schedule close') case_args='schedule close parked:20991130T0200Z done' ;;
       'schedule tick') case_args='schedule tick' ;;
+      'machine score') case_args='machine score PC-1 --clear' ;;
       *) fail "myshape.sh $sub has no case here: add one, and an operation for it if it changes the board" ;;
     esac
     : > "$log"
@@ -243,6 +244,7 @@ SH
       fail "myshape.sh $sub failed before reaching the board: $out"
     op=${sub/todo /todo-}
     op=${op/schedule /schedule-}
+    op=${op/machine /machine-}
     assert_contains "$(cat "$log")" "-- $op" "myshape.sh $sub must hand $op to the board's client"
     # The client turns hashtag +NAME into the hashtag-add operation.
     [ "$op" != hashtag ] || op=hashtag-add

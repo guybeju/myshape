@@ -81,15 +81,21 @@ JSON
               {id: "cost", label: "今天的花費", value: 3.25, unit: "USD", measured_at: $now},
               {id: "bad id", label: "x", value: 1}]}}' "$agg/plain/main.json" > "$agg/plain/main.json.tmp"
   mv "$agg/plain/main.json.tmp" "$agg/plain/main.json"
-  # 機器: a machine read now, with work named by the aggregator (one with a topic)
-  # and a phone in use, and one the aggregator cannot reach.
+  # 機器: a machine read now, with work named by the aggregator (one with a topic,
+  # one of no known status, one finished) and a phone in use, one the aggregator
+  # cannot reach, and two it has not measured the speed of: one with 8 of its
+  # chip's 20 threads, as WSL may have, and one with half the first one's memory.
   jq --argjson now "$(date +%s)" '. + {machines: {v: 1, stale_after_s: 3600, machines: [
       {id: "PC-1", label: "本 PC", measured_epoch: $now,
        resources: {load1: 2, threads: 8, memory: {linux: {avail_gb: 8, total_gb: 16}},
-                   work: {count: 2, items: [{name: "j1", topic: "solo"}, {name: "nightly"}]}},
+                   work: {count: 3, items: [{name: "j1", topic: "solo", status: "running", since: ($now - 7200)},
+                                           {name: "nightly"}, {name: "old-job", status: "finished", since: ($now - 90000)}]}},
        cpu: {score: {single: 500, multi: 4000, measured_epoch: $now}},
        phones: {devices: [{serial: "SER-1", state: "device", source: "usb", used_by: ["j1"]}]}},
-      {id: "PC-2", label: "PC-2", state: "unreachable", note: "連不上 PC-2。", measured_epoch: $now}]}}' \
+      {id: "PC-2", label: "PC-2", state: "unreachable", note: "連不上 PC-2。", measured_epoch: $now},
+      {id: "PC-3", label: "PC-3", measured_epoch: $now, resources: {load1: 1, threads: 8}},
+      {id: "PC-4", label: "PC-4", measured_epoch: $now,
+       resources: {load1: 1, threads: 4, memory: {linux: {avail_gb: 6, total_gb: 8}}}}]}}' \
     "$agg/plain/main.json" > "$agg/plain/main.json.tmp"
   mv "$agg/plain/main.json.tmp" "$agg/plain/main.json"
   printf '%s\n' '{ "tasks": [ { "id": "w2-job", "kind": "job", "state": "working" } ] }' > "$agg/plain/w2.json"
@@ -106,12 +112,15 @@ SH
   sa "$home" create "建置" --goal "把 x 建起來" --id solo >/dev/null
   sa "$home" create "之後" --goal "g" --id later-one --queue later >/dev/null
   printf '建好了。\n' | sa "$home" summary j1 ready - >/dev/null
+  printf '%s' '{"single":2140,"multi":10600,"threads":20,"cpu":"Intel Core i7-13700H",
+    "source":"https://a.example/cpu","date":"2026-12-16"}' | sa "$home" machine score PC-3 - >/dev/null ||
+    fail "the declared score was refused"
   out=$(TB_TOPIC="$TMP_ROOT/topic" TB_AGG="$agg" TB_PROGRAM="$program" TB_RECOMMIT="$TMP_ROOT/recommit" TB_PAGE_MODE=connected \
     node "$ROOT/myshape/test/kit/browser.mjs" "$(sa "$home" open)" "$ROOT/myshape/test/stage-7-page.mjs" 2>&1) || rc=$?
   assert_equals 0 "$rc" "the browser walk with an aggregator failed: $out"
   sa "$home" stop >/dev/null
   sa_check_decoys "$home"
-  pass "the program's confirmation, drag, topic page, answer, banners, the 機器 cards, the agent's name and the reload all work with stub-plain on the other side (AT9.2, AT10.1-10.5, 10.7, 10.8)"
+  pass "the program's confirmation, drag, topic page, answer, banners, the 機器 cards and their bars, the agent's name and the reload all work with stub-plain on the other side (AT9.2, AT10.1-10.5, 10.7, 10.8)"
 }
 
 test_the_page_with_nothing_connected() {

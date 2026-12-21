@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { machinesView, parseMachines } from "#board/machines.js";
-import type { MachineView, MachinesView } from "#board/machines.js";
+import { withDeclared } from "#board/machine-scores.js";
+import { WORK_STATUSES, machinesView, parseMachines } from "#board/machines.js";
+import type { MachineView, MachinesView, WorkStatus } from "#board/machines.js";
 import { byClass, elements, stubDocument, textOf } from "./fake-dom.test-helper.js";
 import type { FakeElement } from "./fake-dom.test-helper.js";
 import {
@@ -10,7 +11,9 @@ import {
   machinesDot,
   machinesPart,
   powerLine,
+  publishedLine,
   readingOf,
+  sinceText,
   workTotal,
 } from "./machines.js";
 import type { Actions, View } from "./state.js";
@@ -120,6 +123,22 @@ describe("the words on a card", () => {
     expect(agoText(NOW_S + 50, NOW)).toBe("0 秒前");
   });
 
+  it("say how long a piece of work has been in its group, by the kind of group", () => {
+    const since = NOW_S - 180;
+    const text = (status: WorkStatus, at: number | null = since) => sinceText(status, at, NOW);
+    expect(text("running")).toBe("做了 3 分鐘");
+    for (const status of ["needs_you", "waiting"] as const)
+      expect(text(status)).toBe("等了 3 分鐘");
+    for (const status of ["stuck", "idle", "finished"] as const)
+      expect(text(status)).toBe("停了 3 分鐘");
+    expect(text("unknown")).toBeNull();
+    expect(text("running", null)).toBeNull();
+    expect(text("running", NOW_S - 59)).toBe("做了 59 秒");
+    expect(text("idle", NOW_S - 7200)).toBe("停了 2 小時");
+    expect(text("finished", NOW_S - 3 * DAY_S)).toBe("停了 3 天");
+    expect(text("stuck", NOW_S + 50)).toBe("停了 0 秒");
+  });
+
   it("change unit exactly at a minute, an hour and a day", () => {
     expect(agoText(NOW_S - 59, NOW)).toBe("59 秒前");
     expect(agoText(NOW_S - 60, NOW)).toBe("1 分鐘前");
@@ -136,15 +155,25 @@ describe("the words on a card", () => {
   });
 
   it("count the work: the list when the aggregator counts no more, else both", () => {
-    const items = [{ name: "run-a" }];
-    expect(workTotal(one())).toBe("這台共 1 件");
-    expect(workTotal(one({ resources: { work: { count: 0, items } } }))).toBe("這台共 1 件");
-    expect(workTotal(one({ resources: { work: { count: 1, items } } }))).toBe("這台共 1 件");
-    expect(workTotal(one({ resources: { work: { count: 2, items } } }))).toBe(
-      "這台共 2 件，aggregator 列出 1 件",
-    );
+    const items = [{ name: "run-a", status: "running" }];
+    const total = (work: Record<string, unknown>) => workTotal(one({ resources: { work } }));
+    expect(workTotal(one())).toBe("共 1 件：狀態不明 1");
+    expect(total({ count: 0, items })).toBe("共 1 件：在跑 1");
+    expect(total({ count: 1, items })).toBe("共 1 件：在跑 1");
+    expect(total({ count: 2, items })).toBe("共 2 件，aggregator 列出 1 件：在跑 1");
     expect(workTotal(one({ resources: {} }))).toBeNull();
-    expect(workTotal(one({ resources: { work: { count: 0 } } }))).toBe("這台共 0 件");
+    expect(total({ count: 0 })).toBe("共 0 件");
+    expect(total({ count: 3 })).toBe("共 3 件，aggregator 列出 0 件");
+  });
+
+  it("count each group that has any, in the groups' order", () => {
+    const items = ["finished", "odd", "idle", "running", "finished", "needs_you"].map((status) => ({
+      name: "a",
+      status,
+    }));
+    expect(workTotal(one({ resources: { work: { count: 6, items } } }))).toBe(
+      "共 6 件：在跑 1 · 等你 1 · 閒著 1 · 做完還沒收 2 · 狀態不明 1",
+    );
   });
 });
 
@@ -211,6 +240,76 @@ describe("the power line", () => {
   });
 });
 
+describe("a declared score's words", () => {
+  beforeEach(stubDocument);
+  afterEach(() => vi.unstubAllGlobals());
+
+  const SCORE = {
+    single: 2140,
+    multi: 10600,
+    threads: 20,
+    cpu: "Intel Core i7-13700H",
+    source: "https://browser.geekbench.com/processors/intel-core-i7-13700h",
+    date: "2026-12-16",
+  };
+  const NUMBERS =
+    "公布的跑分，不是這台量的：Intel Core i7-13700H，單核 2140、全部核心 10600（晶片 20 執行緒）";
+  /** The card of a machine with `threads` threads and SCORE declared for it. */
+  const declaredView = (change: Record<string, unknown> = {}): MachinesView => {
+    const parsed = parseMachines({ v: 1, stale_after_s: LIMIT_S, machines: [machine(change)] });
+    return machinesView(withDeclared(parsed, { "PC-1": SCORE }), held);
+  };
+  const shownCard = (change?: Record<string, unknown>): FakeElement => cardOf(declaredView(change));
+  const words = (shown: FakeElement, name: string): string[] => byClass(shown, name).map(textOf);
+
+  it("say that it is published, for which CPU, when it was looked up and where", () => {
+    const shown = shownCard({ resources: { load1: 10, threads: 20 } });
+    expect(words(shown, "mpower")).toEqual([
+      "算力 100（最強 = 100） · 單核 2140 × 可用 20 執行緒 · 空著約 50",
+    ]);
+    expect(words(shown, "mscore")).toEqual([`${NUMBERS}。2026-12-16 查，來源 ${SCORE.source}`]);
+    expect(textOf(shown)).not.toContain("估計");
+    expect(textOf(shown)).not.toContain("還沒測速");
+  });
+
+  it("mark an estimate and give it beside the published numbers", () => {
+    const shown = shownCard();
+    expect(words(shown, "mpower")).toEqual([
+      "算力 100（估計，最強 = 100） · 單核 2140 × 可用 8 執行緒 · 空著約 50",
+    ]);
+    expect(words(shown, "mscore")).toEqual([
+      `${NUMBERS}；這台 8 執行緒，全部核心估計約 6498。2026-12-16 查，來源 ${SCORE.source}`,
+    ]);
+  });
+
+  it("link the source in a new tab, without telling it where the reader came from", () => {
+    const [link] = elements(shownCard()).filter((element) => element.tagName === "a");
+    expect(link?.getAttribute("href")).toBe(SCORE.source);
+    expect(link?.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(link?.getAttribute("target")).toBe("_blank");
+  });
+
+  it("never age: the line is neither dimmed nor dated by the 8-day rule", () => {
+    const line = powerLine(declaredView().machines[0] as MachineView, SCORE_LIMIT_S, NOW * 2);
+    expect((line as unknown as FakeElement).className).toBe("mpower");
+    expect(textOf(line as unknown as FakeElement)).not.toContain("測速是");
+  });
+
+  it("give way to a measured score, which keeps the 8-day rule", () => {
+    const old = { single: 512, multi: 4000, measured_epoch: NOW_S - 9 * DAY_S };
+    const shown = shownCard({ cpu: { score: old } });
+    expect(words(shown, "mpower")).toEqual([
+      "算力 100（最強 = 100） · 單核 512 × 可用 8 執行緒 · 空著約 50，測速是 9 天前量的",
+    ]);
+    expect(byClass(shown, "mscore")).toEqual([]);
+  });
+
+  it("are absent for a machine without a declared score, measured or not", () => {
+    expect(publishedLine(one())).toBeNull();
+    expect(publishedLine(one({ cpu: { score: { single: 1, multi: 2 } } }))).toBeNull();
+  });
+});
+
 describe("a machine's card", () => {
   beforeEach(stubDocument);
   afterEach(() => vi.unstubAllGlobals());
@@ -222,7 +321,7 @@ describe("a machine's card", () => {
       "CPU負載 4 / 8 執行緒，每執行緒 0.50還沒測速",
       "記憶體可用 4 / 16 GB只有 WSL 這一邊",
       "磁碟 home剩 100 / 400 GB",
-      "正在跑的工作這台共 1 件",
+      "工作共 1 件：狀態不明 1",
     ]);
     expect(textOf(byClass(shown, "mhead")[0] as FakeElement)).toBe("本 PC 10 秒前");
     expect(byClass(shown, "mbody")).toHaveLength(1);
@@ -230,10 +329,10 @@ describe("a machine's card", () => {
 
   it("sizes each bar's base and used part from the fleet scale", () => {
     const widths = (shown: FakeElement, name: string) =>
-      byClass(shown, name).map((element) => element.getAttribute("style"));
+      byClass(shown, name).map((element) => element.style.width);
     const shown = card();
-    expect(widths(shown, "mbar-base")).toEqual(["width:100.0%", "width:100.0%", "width:100.0%"]);
-    expect(widths(shown, "mbar-used")).toEqual(["width:50.0%", "width:75.0%", "width:75.0%"]);
+    expect(widths(shown, "mbar-base")).toEqual(["100.0%", "100.0%", "100.0%"]);
+    expect(widths(shown, "mbar-used")).toEqual(["50.0%", "75.0%", "75.0%"]);
   });
 
   it("leaves out the CPU part and every bar when nothing is known, and writes ? for a missing load", () => {
@@ -257,6 +356,7 @@ describe("a machine's card", () => {
     const shown = card({ resources: { work: { count: 2, items } } });
     const lines = elements(shown).filter((element) => element.tagName === "li");
     expect(lines.map(textOf)).toEqual(["run-a · 議題一", "nightly"]);
+    expect(byClass(shown, "mgroup")).toHaveLength(1);
     const links = elements(shown).filter((element) => element.tagName === "button");
     expect(links.map(textOf)).toEqual(["議題一"]);
     links[0]?.click();
@@ -269,6 +369,80 @@ describe("a machine's card", () => {
     const single = card({ resources: { work: { count: 1, items: [{ name: "only" }] } } });
     expect(lists(single).map(textOf)).toEqual(["only"]);
     expect(lists(card({ resources: { work: { count: 3 } } }))).toEqual([]);
+  });
+
+  it("groups the work by status in one order, each group a fold with its count", () => {
+    const words = ["finished", "unknown", "idle", "waiting", "stuck", "needs_you", "running"];
+    const items = [...words, "running"].map((status, index) => ({ name: `n${index}`, status }));
+    const groups = byClass(card({ resources: { work: { items } } }), "mgroup");
+    const summaries = groups.map((group) => textOf(group.querySelector("summary") as FakeElement));
+    expect(summaries).toEqual([
+      "在跑 2",
+      "等你 1",
+      "卡住 1",
+      "等背景或外部 1",
+      "閒著 1",
+      "做完還沒收 1",
+      "狀態不明 1",
+    ]);
+    const names = (group: FakeElement) => byClass(group, "mtask").map(textOf);
+    expect(groups.map(names)).toEqual([
+      ["n6", "n7"],
+      ["n5"],
+      ["n4"],
+      ["n3"],
+      ["n2"],
+      ["n0"],
+      ["n1"],
+    ]);
+    expect(groups.map((group) => group.tagName)).toEqual(groups.map(() => "details"));
+    expect(groups.map((group) => group.hasAttribute("open"))).toEqual([
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      true,
+    ]);
+    expect(groups.map((group) => group.getAttribute("data-key"))).toEqual([
+      "work:PC-1:running",
+      "work:PC-1:needs_you",
+      "work:PC-1:stuck",
+      "work:PC-1:waiting",
+      "work:PC-1:idle",
+      "work:PC-1:finished",
+      "work:PC-1:unknown",
+    ]);
+  });
+
+  it("says on each row how long, and marks work waiting for the captain that is also running", () => {
+    const since = NOW_S - 300;
+    const items = [
+      { name: "asks", topic: "t1", status: "needs_you", since, also_running: true },
+      { name: "waits", status: "needs_you", since },
+      { name: "undated", status: "needs_you" },
+      { name: "runs", status: "running", since, also_running: true },
+      { name: "lost", status: "unknown", since },
+    ];
+    const shown = card({ resources: { work: { items } } });
+    const lines = elements(shown).filter((element) => element.tagName === "li");
+    expect(lines.map(textOf)).toEqual([
+      "runs · 做了 5 分鐘",
+      "asks 也在跑 · 議題一 · 等了 5 分鐘",
+      "waits · 等了 5 分鐘",
+      "undated",
+      "lost",
+    ]);
+    expect(byClass(shown, "malso").map(textOf)).toEqual(["也在跑"]);
+  });
+
+  it("has the board's groups in the board's order, and no button but the topic links", () => {
+    const items = WORK_STATUSES.map((status) => ({ name: status, status, topic: "t1" }));
+    const shown = card({ resources: { work: { items } } });
+    expect(byClass(shown, "mtask").map(textOf)).toEqual([...WORK_STATUSES]);
+    const buttons = elements(shown).filter((element) => element.tagName === "button");
+    expect(buttons.map(textOf)).toEqual(WORK_STATUSES.map(() => "議題一"));
   });
 
   it("shows no 未分類 mark for work without a topic", () => {

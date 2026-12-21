@@ -54,6 +54,7 @@ fork 裡看板新增的檔案、改到上游檔案的三處例外與 fork 的硬
 | `data/myshape/summary-gaps.json` | 0644 | 看板開始找缺的摘要的那一刻，`{"v":1,"since":"<UTC>"}`（第 7.1 節「缺摘要」） | 只有看板服務，只在第一次用這一版啟動時 |
 | `data/myshape/lifecycle.json` | 0644 | 期限設定、先不關的日期，與看板記下的每張計時中的卡何時進入那個狀態、兩種看板的卡（[lifecycle](lifecycle.markdown) 第 6 節） | 只有看板服務 |
 | `data/myshape/confirmations.json` | 0644 | 使用者在頁面上確認過的程式：每支程式一筆，完整路徑、程式內容與設定檔內容的 SHA-256、時間，加上一次改動的 `outbox`（第 7 節） | 只有看板服務，只在頁面上的確認動作 |
+| `data/myshape/machine-scores.json` | 0644 | aggregator 為機器填上的公布跑分（第 3.11 節），加上一次改動的 `outbox` | 只有看板服務，只在 `machine-score` 操作 |
 | `data/myshape/snoozes.json` | 0600 | 使用者在「待辦」延後的卡與回來的時間（第 3.10 節）；看板讀，還沒回來的放進頁面的 `GET /api/state`，從不交給 aggregator | 只有看板服務，只在頁面上的延後與取消延後 |
 | `data/<task-id>/topic` | 0644 | 議題標記，每個 home 各自一份 | `fm-board.sh tag`（first mate 這一側；看板經 feed 讀） |
 | `state/myshape/` | 0700 | 下面這些檔的目錄 | 服務 |
@@ -70,7 +71,7 @@ fork 裡看板新增的檔案、改到上游檔案的三處例外與 fork 的硬
 | `config/myshape-aggregator.json` | 0644，別的帳號不能寫 | 看板接哪個 aggregator：名稱與 feed、deliver 兩支程式的路徑（第 7 節）；看板只讀 | 使用者，或 aggregator 照使用者的意思寫（first mate 是 `fm-board.sh setup`、`bind` 與 session start） |
 | `config/fleet-ledger` | — | 上游的帳本旗標，每個 home 各一 | `fm-board.sh setup`（first mate 這一側） |
 
-每次改寫整個檔（`topics.json`、`topics-archive.json`、`offsets.json`、`notify-pending.json`、`aggregator.json`、`todos.json`、`decisions.json`、`confirmations.json`、`hashtags.json`、`schedules.json`、`lifecycle.json`、`summary-gaps.json`、`snoozes.json`、`token`、`port`、`pid`、`pipe-key`）都用同目錄的暫存檔 `<檔名>.tmp-<pid>` 加 rename。
+每次改寫整個檔（`topics.json`、`topics-archive.json`、`offsets.json`、`notify-pending.json`、`aggregator.json`、`todos.json`、`decisions.json`、`confirmations.json`、`hashtags.json`、`schedules.json`、`lifecycle.json`、`machine-scores.json`、`summary-gaps.json`、`snoozes.json`、`token`、`port`、`pid`、`pipe-key`）都用同目錄的暫存檔 `<檔名>.tmp-<pid>` 加 rename。
 
 ### 3.1 `data/topics.json`
 
@@ -147,6 +148,7 @@ fork 裡看板新增的檔案、改到上游檔案的三處例外與 fork 的硬
 - 生命週期的紀錄（[lifecycle](lifecycle.markdown)）：`stall.raised`（看板把「沒人接」或「沒人處理的議題」放到使用者面前，`outcome` 是 `stall` 或 `idle`，`by` 是 `board`）、`stall.settled`（那張卡不需要了）、`lifecycle.answered`（使用者在那張卡上按了先不關、延到或〔請 <aggregator> 處理〕，`outcome` 是 `kept`、`deferred` 或 `asked`）、`lifecycle.settings_changed`（期限設定，帶 `before` 與 `after`，沒有議題），與 `hold.vanished`（待決事項從一次好的讀取消失、沒有關閉的紀錄，帶 `key`：`hold.vanished\t<home>\t<task>\t<hold_set>`，只對回報已關待決事項的 home）。
 - hashtag 的每一個改動都寫一筆系統紀錄（第 3.8 節），帶 `before` 與 `after`。在一個議題上的帶那個議題的 `topic`，`before`、`after` 是那個議題改前改後的 hashtag，用一個空白隔開：`hashtag.added`（貼上；開了新的 hashtag 另帶 `outcome: "created"`）、`hashtag.removed`（撕掉）、`hashtag.carried`（議題合併或拆分時帶過來的）、`hashtag.reverted`（使用者撤回 aggregator 的一筆改動，帶 `ref`）。整個 hashtag 的沒有議題：`hashtag.renamed`、`hashtag.merged`、`hashtag.deleted`（`before` 與 `after` 是名稱，刪掉的 `after` 是空字串）、`hashtag.lock_changed`、`hashtag.color_changed`、`hashtag.settings_changed`（`before` 與 `after` 是設定的 JSON）、`hashtag.view_saved`、`hashtag.view_deleted`（視圖的 JSON），與沒有 `before`、`after` 的 `hashtag.seen`（使用者按了「看過了」）。
   `text` 例：「議題「GPU 叢集」貼上 #AI_INFRA（新開的 hashtag：#AI_INFRA）（first mate 用指令）」、「hashtag #AI_INFA 併入 #AI_INFRA（2 個議題）（你在頁面上）」。
+- 機器的公布跑分（第 3.11 節）兩種紀錄，都沒有議題，帶 `before` 與 `after`（那台改前改後的 JSON 字串，沒有就是空字串）：`machine.score_declared`（填上或換掉）與 `machine.score_cleared`（拿掉）。`text` 例：「機器 PC-1 填上公布的跑分：單核 2140、全部核心 10600（Intel Core i7-13700H，20 執行緒），2026-12-16 查，來源 https://…（first mate 用指令）」。
 - 看板接上 aggregator 的兩種紀錄，都沒有議題，`home` 與 `task` 是 `null`（第 7 節）：`program.confirmed`（使用者在頁面上確認看板可以執行一支程式，`by` 是 `captain`，`text` 寫出完整路徑、角色與 SHA-256，例如「確認看板可以執行 /opt/agg/plain（feed、deliver；SHA-256 …）（你在頁面上）」），與 `writes.released`（等著的寫入交給 deliver 的程式之前，`by` 是 `board`，`text` 寫出依序放行的 id，例如「接上 plain，依序送出等著的 2 筆：w-…、w-…」）。排程的通知過期沒送出時另寫一筆 `writes.expired`，在那個議題底下，`by` 是 `board`，`text` 寫出為什麼沒送與通知的固定句子（不含排程的備註，第 7.1 節），例如「沒送：已過期限 …（期限 11-30（一）10:00）：排程「週會」…」。
 - 待決事項從讀取資料記下的開與關（C59），`by` 是 `board`，在待決事項的議題底下（它自己的標記，沒有就是來源 task 的），帶 `home` 與 `task`：
   - `hold.opened`：一次讀取的 `holds[]` 裡有、上一次讀取沒有的 hold。同一個 `code_commit` 之間以 task 與 `hold_set` 認一個 hold；`code_commit` 換了的那一次只以 task 認，因為不同的讀取程式可能把同一個 hold 寫成不同的樣子（較舊的沒有 `hold_set`），而且只有 `hold_set` 是確切時間、不早於那個 home 的 `seen_at`（第 3.7 節）的才寫開啟：比那更早的 hold 本來就開著，只是新的讀取程式才報出來（例如不再略過主 home 的 `動手：` hold）。`ts` 是它的 `hold_set`；`hold_set` 只有日期或沒有時是這次讀取的時間，`text` 結尾加「（最晚 MM-DD HH:mm）」。`closed_holds[]` 裡一個上一次讀取時還沒開的、帶 `opened_at` 的待決事項，也先寫一筆，`ts` 是 `opened_at`。
@@ -154,7 +156,7 @@ fork 裡看板新增的檔案、改到上游檔案的三處例外與 fork 的硬
   - 兩種都帶 `key`：`hold.opened\t<home>\t<task>\t<hold_set>`（從 `closed_holds[]` 先寫的是 `…\t#<digest>`）與 `hold.closed\t<home>\t<task>\t<digest>`。看板啟動時從這個檔重建 key 的集合，同一個 key 只寫一次。
   - 從什麼時候開始看：看板第一次讀到一個 home 的那一次不寫開啟；那個 home 的回報還沒給過 `closed_cursor`，或看板還沒交給它游標的那一次，不寫關閉。那時已經開著、已經關掉的都不補記。`code_commit` 換了（每一次更新程式都是）不是重新開始：看板接著上一次成功讀取時記下的比，所以更新前最後一次讀取之後、更新後第一次讀取之前開的待決事項有它的開啟，之前就開著的不再寫一次。照舊不寫開啟的情形：同一個 task 在那段空檔裡關掉又重新 hold（新的那一輪只以 task 認，當成已經看過）；`hold_set` 不是確切時間的 hold；看板記下的那一筆是較舊的看板寫的、沒有 `seen_at` 的那一次（換上這一版的那次更新就是）。讀取失敗、回 4、版本不對或不是合法的回報時什麼都不寫，也不當成每個待決事項都關了。
   `text` 例：「待決事項「NAS 兩步驗證」已開：NAS 要不要開兩步驗證？」、「待決事項「NAS 兩步驗證」已回答：要（經聊天）」、「待決事項「X」已回答並放行，工作繼續：好（經聊天）」、「待決事項「X」已對帳結束，不必再答：…」、「待決事項「X」隨 PR 結束而關閉」。
-- 每一個改動都有一個存它的檔：議題的改動是 `topics.json`，要你動手的改動是 `data/myshape/todos.json`，確認程式是 `data/myshape/confirmations.json`，hashtag 的改動是 `data/myshape/hashtags.json`，排程的改動是 `data/myshape/schedules.json`，期限設定與生命週期的改動是 `data/myshape/lifecycle.json`；只存紀錄的改動（例如 `writes.released`）經 `topics.json`。唯一不帶紀錄的是看板對讀到什麼的記憶（`lifecycle.json` 的 `clocks`、`homes`、`stalls`、`idle`，[lifecycle](lifecycle.markdown) 第 6 節）：它只能換掉這四個欄位，不帶紀錄時也不換掉那個檔的 `outbox`。看板先把六個檔 `outbox` 裡 `events.jsonl` 還沒有的紀錄補寫進去（寫不進去就拒絕這次改動，回「看板寫不進紀錄（原因），這次的修改沒有做」），再把改動和它的紀錄一起寫進那個檔的 `outbox`、用同一次改名存下，然後把紀錄追加到這裡並 fsync。追加失敗時改動已經生效，紀錄留在 `outbox`，下一次改動或下一次啟動補寫；啟動時補寫不進去，看板就不啟動。
+- 每一個改動都有一個存它的檔：議題的改動是 `topics.json`，要你動手的改動是 `data/myshape/todos.json`，確認程式是 `data/myshape/confirmations.json`，hashtag 的改動是 `data/myshape/hashtags.json`，排程的改動是 `data/myshape/schedules.json`，期限設定與生命週期的改動是 `data/myshape/lifecycle.json`，機器的公布跑分是 `data/myshape/machine-scores.json`；只存紀錄的改動（例如 `writes.released`）經 `topics.json`。唯一不帶紀錄的是看板對讀到什麼的記憶（`lifecycle.json` 的 `clocks`、`homes`、`stalls`、`idle`，[lifecycle](lifecycle.markdown) 第 6 節）：它只能換掉這四個欄位，不帶紀錄時也不換掉那個檔的 `outbox`。看板先把七個檔 `outbox` 裡 `events.jsonl` 還沒有的紀錄補寫進去（寫不進去就拒絕這次改動，回「看板寫不進紀錄（原因），這次的修改沒有做」），再把改動和它的紀錄一起寫進那個檔的 `outbox`、用同一次改名存下，然後把紀錄追加到這裡並 fsync。追加失敗時改動已經生效，紀錄留在 `outbox`，下一次改動或下一次啟動補寫；啟動時補寫不進去，看板就不啟動。
   建立帶 hashtag 的議題、合併與拆分議題，是一個議題的改動加上它在 `hashtags.json` 的後續：`topics.json`（帶議題的紀錄）先存，`hashtags.json`（帶 hashtag 的紀錄）緊接著存，所以中途當掉時議題的改動已經生效並有紀錄，hashtag 的後續沒做也沒有紀錄：只會有一個少了 hashtag 的議題，不會有貼在不存在的議題上的 hashtag。
   封存一個有排程的議題時，排程那一份先寫進 `schedules.json`（帶它自己的紀錄），再寫議題的檔；中途當掉時排程已暫停、有紀錄，議題還沒封存，再封存一次不會再動排程。
   封存時封存檔先寫、`topics.json` 後寫，重開時反過來，所以中途當掉時議題留在 `topics.json`、沒有紀錄，或兩邊都有、`topics.json` 為準、紀錄由 `outbox` 補寫。要你動手的改動先寫 `topics.json` 的 `todos`，再寫 `todos.json`；看板啟動時從 `todos.json` 重算 `todos`。
@@ -358,6 +360,21 @@ fork 裡看板新增的檔案、改到上游檔案的三處例外與 fork 的硬
 - 每次寫之前先丟掉已經到期的、卡已經不在「待辦」的，和身分變了的（例如同一個 task 換了問題）；只在寫的時候丟，所以一張卡離開「待辦」、在下一次寫之前又以同一個身分回來，延後照舊。沒有這個檔、讀不懂或欄位不合格時當成沒有延後的卡，讀不懂的原因寫進 `service.log`，不當成錯誤；第一次延後時才建立。
 - 延後不改生命週期：計時、提醒與看板自己的狀態照沒延後的算（[lifecycle](lifecycle.markdown)）。
 
+### 3.11 `data/myshape/machine-scores.json`
+
+```json
+{"v": 1, "scores": {"PC-1": {"single": 2140, "multi": 10600, "threads": 20, "cpu": "Intel Core i7-13700H",
+  "source": "https://browser.geekbench.com/…", "date": "2026-12-16"}}, "outbox": []}
+```
+
+- agent 上網查到、用 `myshape.sh machine score <機器 id> -`（`machine-score` 操作，第 6.1 節）填上的公布跑分；怎麼查在 [machines](machines.markdown)「機器的算力」。鍵是機器在回報裡的 `id`（第 4.2 節），看板只用它對上那台機器。
+- 數字照公布的存，執行緒比晶片少的機器也一樣；估計是顯示時才算的，不存。
+- 六個欄位都要有，不收別的欄位：`single` 與 `multi` 是大於 0、最多 10<sup>9</sup> 的數字；`multi` 不能比 `single` 小，只有 1 個執行緒的晶片例外；`threads` 是晶片規格的執行緒數，1 到 4096 的整數；`cpu` 是 1 到 128 碼位的一行字，沒有控制字元或改變文字方向的字元；`source` 是 `https://` 開頭的網址，最多 500 字元，只有頁面會畫成連結的 ASCII 字元，不帶帳號密碼；`date` 是查到的那一天，真的有的日期，`YYYY-MM-DD`。
+- 要求的 JSON 最多 4096 位元組，先量長度再讀。有一處不合格就整筆拒絕（`usage`，exit 2），檔不動。最多 64 台，滿了拒絕新的一台（exit 1），已經有的照樣可以換。
+- 相同的內容再填一次、拿掉本來就沒有的，什麼都不改、不寫紀錄。
+- 回報裡現在沒有的 `id` 也留著，回話寫明，並列出回報裡有的 id；理由在 [machines](machines.markdown) 決定 10。
+- 沒有這個檔就是沒有填過；第一次填才建立。讀檔時不合格的一筆略過；整個檔讀不懂或 `v` 不是 1 時看板不啟動，和其他改動檔一樣。
+
 ## 4. 讀取契約（feed）
 
 看板讀每一個 home 都用同一個程式、同一種形狀（第 7 節）：`<feed> feed <home> <offset> <prefix-sha256> [<closed-offset> <closed-sha256>]`，`<feed>` 是設定檔寫的那支程式。
@@ -470,7 +487,10 @@ first mate 這一側怎麼產生這份回報（`fm-topic-board-read.sh` 讀 back
       "memory": { "linux": { "avail_gb": 9.55, "total_gb": 13.65 },
                   "windows": { "avail_gb": 30.1, "total_gb": 48.9 } },
       "disks": [ { "label": "home", "free_gb": 863.9, "total_gb": 1006.9 } ],
-      "work": { "count": 3, "items": [ { "name": "…", "topic": "…" }, { "name": "…" } ] } },
+      "work": { "count": 3, "items": [
+        { "name": "…", "topic": "…", "status": "running", "since": 1795400420 },
+        { "name": "…", "status": "needs_you", "since": 1795397000, "also_running": true },
+        { "name": "…" } ] } },
     "cpu": { "score": { "single": 0, "multi": 0, "threads": 8, "measured_epoch": 0 } },
     "phones": { "state": "ok", "note": "", "measured_epoch": 1795400590,
       "devices": [ { "serial": "…", "state": "device", "source": "usb", "used_by": [ "…" ] } ] } } ] }
@@ -485,8 +505,23 @@ first mate 這一側怎麼產生這份回報（`fm-topic-board-read.sh` 讀 back
   - `measured_epoch`（選用）：這台的數字是什麼時候讀的，aggregator 那台的時鐘換算成 epoch 秒；沒有時數字一律當成過時。
   - `wsl`（選用，是非）：這台的 Linux 是不是跑在 Windows 的 WSL 裡；`true` 時記憶體一行標「只有 WSL 這一邊」。不是 Windows 的機器不帶或帶 `false`。
   - `resources`（選用）：`load1`（1 分鐘負載）、`threads`（執行緒數）、`usable_threads`（aggregator 的工作可以用的執行緒數，沒有時當成 `threads`）（數字，可以是 `null`）；`memory.linux`、`memory.windows`（各有 `avail_gb`、`total_gb`）；`disks`（最多 16 個，`label`、`free_gb`、`total_gb`）；`work`（`count` 是這台共幾件，`items` 最多 128 筆）。
-  - `work.items` 每一筆是 `{name, topic}`：`name`（必要，1 到 128 碼位的一行字）是 aggregator 給這件工作的名字，看板照抄；`topic`（選用）是它所屬的議題 id。`topic` 不是合格的議題 id、或看板沒有這個議題時，這一筆照樣顯示、只是沒有議題連結，不算不合格；議題被併掉的，連到併進去的議題。同一個名字出現在兩台機器、或同一台列兩次，照給的顯示，看板不去重。
-  - `cpu.score`（選用）：測速分數，`single`、`multi`、`threads`、`measured_epoch`；只和同一份區塊裡的分數比較。`multi` 沒有、是 `null` 或 0 時算還沒測速，不算不合格。
+  - `work.items` 每一筆是 `{name, topic, status, since, also_running}`：`name`（必要，1 到 128 碼位的一行字）是 aggregator 給這件工作的名字，看板照抄；`topic`（選用）是它所屬的議題 id。`topic` 不是合格的議題 id、或看板沒有這個議題時，這一筆照樣顯示、只是沒有議題連結，不算不合格；議題被併掉的，連到併進去的議題。同一個名字出現在兩台機器、或同一台列兩次，照給的顯示，看板不去重。
+  - `status`（選用）：這件工作現在怎樣，下面七個字之一；分頁照這個順序分組；同時符合幾個時算哪一個，由 aggregator 決定。沒有、或不是這七個字的，算 `unknown`；看板不從別的欄位猜。
+
+    | `status` | 分頁上的組 | 意思 | `since` 是什麼時候 |
+    | --- | --- | --- | --- |
+    | `running` | 在跑 | 做這件工作的 agent 現在正在做 | 這一輪開始 |
+    | `needs_you` | 等你 | 有一個決定在等使用者回答，不管 agent 有沒有在做 | 開始等 |
+    | `stuck` | 卡住 | 它自己說做不下去，或失敗了 | 它這樣說的時候 |
+    | `waiting` | 等背景或外部 | 停在它說過的一件事上，那件事不是等使用者 | 它這樣說的時候，或它停下來的時候 |
+    | `idle` | 閒著 | agent 停著，沒有說在等什麼 | 停下來的時候 |
+    | `finished` | 做完還沒收 | 做完了，還沒有收掉 | 它說做完的時候 |
+    | `unknown` | 狀態不明 | aggregator 不確定 | 不顯示 |
+
+  - `since`（選用）：進到這個狀態的時間，epoch 秒，0 以上的數字。沒有、或不是這種數字時，那一列不寫多久。分頁照頁面的時鐘寫「做了」（`running`）、「等了」（`needs_you`、`waiting`）或「停了」（`stuck`、`idle`、`finished`）多久；比頁面的時鐘晚的當成 0 秒。
+  - `also_running`（選用）：`true` 是等使用者的工作，agent 同時也在做，那一列標「也在跑」。只有 `status` 是 `needs_you` 時有意義，其他時候、或不是 `true` 的值，都當成沒有。
+  - `status`、`since`、`also_running` 不合格都不會丟掉這一筆或這台機器。它們只用在這個分頁。
+  - `cpu.score`（選用）：測速分數，`single`、`multi`、`threads`、`measured_epoch`；和同一份區塊裡的分數、填上的公布跑分（第 3.11 節）用同一把尺比較，那些是 Geekbench 6 的分數，所以這裡也要給 Geekbench 6 的。`multi` 沒有、是 `null` 或 0 時算還沒測速，不算不合格；那台有填上的公布跑分時用填上的，有測速分數時一律用測速的。
   - `phones`（選用）：`state` 是 `ok` 或 `fault`，`note` 一行，`measured_epoch`，`devices` 最多 32 支（`serial`、`state`、`source`、`used_by`：正在用這支手機的工作名字，最多 8 個，每個是 1 到 128 碼位的一行字）。沒有這個欄位就是那台本來沒有手機清單，那一段不出現。
 - 一台機器只要有一個欄位不合格就整台不用，分頁上寫丟了哪台、為什麼；其他台照常顯示。不認得的欄位略過。
 - 頁面照自己的時鐘判斷：`state` 是 `unreachable`，或有頁面時 `measured_epoch` 比頁面的時鐘早超過 `stale_after_s`，那台就是問不到；剛打開頁面的 `stale_after_s` 秒內，舊的讀數算「更新中」，不算問不到。測速分數超過 8 天算過時。頁面所在裝置的時鐘比 aggregator 那台快超過 `stale_after_s` 時，每台都會是問不到（[machines](machines.markdown)「已知的限制」）。
@@ -510,14 +545,14 @@ first mate 這一側怎麼產生這份回報（`fm-topic-board-read.sh` 讀 back
 
 `state/myshape/board.sock`，0600，不帶 token。一條連線一個要求：client 送一行 JSON `{"v":1,"op":"<名稱>","args":{…}}`，服務回一行 JSON `{"ok":true,"line":"<要印的那一行>",…}` 或 `{"ok":false,"code":"refused|usage|…","line":"<原因與修法>"}`，然後關閉連線。
 
-`op` 的清單：`health`、`status`、`stop`、`create`、`merge`、`close-propose`、`move`、`rename`、`split`、`goal`、`archive`、`reopen`、`summary`、`which`、`find`、`todo-add`、`todo-done`、`todo-failed`、`todo-obsolete`、`hashtag-add`、`hashtag-remove`、`schedule-add`、`schedule-edit`、`schedule-pause`、`schedule-resume`、`schedule-skip`、`schedule-run`、`schedule-rt`、`schedule-note`、`schedule-delete`、`schedule-take`、`schedule-close`、`schedule-tick`、`reset-token`。`create` 另收 `hashtags` 與 `new_hashtags`（名稱的清單，後者是明說要開新的），`hashtag-add` 另收 `new`（`true` 是明說要開新的，第 3.8 節）。`schedule-close` 另收 `link` 與 `parts`（JSON 文字，第 3.9 節「一場的結果」）。`schedule-note` 收 `topic` 與 `text`（備註）或 `clear: true`（清掉），兩者擇一（第 3.9 節的 `note`）。`schedule-tick` 不在操作表裡：它跑一次排程的時鐘（第 3.9 節），改動記成 `board` 的，不先等讀取，回「ok schedule tick：…」寫這次做了什麼。
+`op` 的清單：`health`、`status`、`stop`、`create`、`merge`、`close-propose`、`move`、`rename`、`split`、`goal`、`archive`、`reopen`、`summary`、`which`、`find`、`todo-add`、`todo-done`、`todo-failed`、`todo-obsolete`、`hashtag-add`、`hashtag-remove`、`schedule-add`、`schedule-edit`、`schedule-pause`、`schedule-resume`、`schedule-skip`、`schedule-run`、`schedule-rt`、`schedule-note`、`schedule-delete`、`schedule-take`、`schedule-close`、`schedule-tick`、`machine-score`、`reset-token`。`create` 另收 `hashtags` 與 `new_hashtags`（名稱的清單，後者是明說要開新的），`hashtag-add` 另收 `new`（`true` 是明說要開新的，第 3.8 節）。`schedule-close` 另收 `link` 與 `parts`（JSON 文字，第 3.9 節「一場的結果」）。`schedule-note` 收 `topic` 與 `text`（備註）或 `clear: true`（清掉），兩者擇一（第 3.9 節的 `note`）。`machine-score` 收 `id`（機器）與 `text`（跑分的 JSON 文字）或 `clear: true`（拿掉），兩者擇一（第 3.11 節）。`schedule-tick` 不在操作表裡：它跑一次排程的時鐘（第 3.9 節），改動記成 `board` 的，不先等讀取，回「ok schedule tick：…」寫這次做了什麼。
 改動看板的操作全部列在一張表裡（`myshape/src/ops.ts` 的 `OPERATIONS`）：哪條通道可以用、經哪個檔存（第 3.3 節）。socket 與頁面都只經這張表改看板，每一個改動都至少寫一筆系統紀錄，沒有紀錄的改動編譯不過；唯一的例外是使用者的延後（`card-snooze`，第 3.10 節），它不是看板的改動，只存在 `snoozes.json`。
 `keep`（頁面的「先不關」）、`todo-claim`（「做完了」）、`todo-drop`（「不做了」）與 `todo-takedown`（「好，撤下」）是使用者自己按的，socket 收到就拒絕，什麼都不改；它們只在頁面的 API 上。hashtag 的 `hashtag-rename`、`hashtag-merge`、`hashtag-delete`、`hashtag-settings`、`hashtag-lock`、`hashtag-color`、`hashtag-revert`、`hashtag-seen`、`view-save`、`view-delete` 也是（第 3.8 節）。
 `card-snooze`（「待辦」的延後與取消延後，第 3.10 節）也是使用者自己按的，socket 收到就拒絕、什麼都不改；它不在操作表裡，只在頁面的 `POST /api/cards/snooze`。
 `lifecycle-settings`（期限設定）與 `lifecycle-answer`（「沒人處理的議題」的先不關、「沒人接」的延到，與帶 `ask: true` 的〔請 <aggregator> 處理〕）也是使用者自己按的，socket 收到就拒絕；`keep` 帶 `days`（1 到 90，沒帶是 14）或 `later: true`。要你動手的操作只能從 [lifecycle](lifecycle.markdown) 第 2.6 節表裡的狀態出發，其他一律拒絕、什麼都不改。
-`schedule-settings`、`schedule-lock`、`schedule-pause-all`、`schedule-revert`、`schedule-seen` 也是使用者自己按的，socket 收到就拒絕，什麼都不改；它們和使用者在頁面上的建立、修改、暫停、恢復、跳過、rt、刪除與結束一場，都在頁面的 API 上（`/api/schedules/…`，[第五段](stage-5-browser.markdown)）。`schedule-take` 是 aggregator 的回報，`schedule-note` 是它寫的備註，都只從 socket 收，頁面沒有它們的路由；`schedule-tick` 也沒有。
+`schedule-settings`、`schedule-lock`、`schedule-pause-all`、`schedule-revert`、`schedule-seen` 也是使用者自己按的，socket 收到就拒絕，什麼都不改；它們和使用者在頁面上的建立、修改、暫停、恢復、跳過、rt、刪除與結束一場，都在頁面的 API 上（`/api/schedules/…`，[第五段](stage-5-browser.markdown)）。`schedule-take` 是 aggregator 的回報，`schedule-note` 是它寫的備註，都只從 socket 收，頁面沒有它們的路由；`schedule-tick` 與 `machine-score` 也沒有。
 aggregator 經 socket 改排程時：上了鎖的排程（rt 另有自己的鎖）不能改、暫停、恢復、跳過、現在跑一次或刪除，只能刪自己建的；`aggregator_may_create`、`max_active`（啟用中的筆數，恢復也算）、`aggregator_may_set_rt` 與 `aggregator_changes_per_hour`（`events.jsonl` 裡一小時內 aggregator 的 `schedule.created`、`edited`、`paused`、`resumed`、`skipped`、`rt_changed`、`deleted`、`run` 紀錄）擋得住就拒絕；建立或改規則、時間、時區、提前分鐘數之後，`first_bell_min_ahead` 分鐘內會響第一則的場次事先跳過，回話寫「最快的一場是 …」；aggregator 建的排程在建立後的這段時間裡，aggregator 也不能要求現在跑一次（第 3.9 節）。接下與結束一場是回報，上鎖的排程也可以；寫備註（`schedule.noted`）也可以，而且不算進每小時的上限。這些是擋 aggregator 一時不小心或被誤導的護欄，不是界線：socket 不驗證身分，擋不住同一個帳號下存心的程式。頁面上的撤回只撤 aggregator 的改動，而且只在那筆排程還是那次改動留下的樣子時；刪掉的排程只在 `removed` 還留著它時（30 天內）撤得回來；撤回過的再撤一次什麼都不改。每小時上限、撤回與「看過」都由 `myshape/src/oversight.ts` 從系統紀錄算，和 hashtag 用的是同一份。
-`todo-*` 的操作不等讀取：aggregator 可能正是在看板讀它的時候送來的。`schedule-*` 和議題的操作一樣，看板還沒讀過根 home 時先等一次讀取，期限和 `summary` 的補讀相同（第 10 節）。
+`todo-*` 的操作不等讀取：aggregator 可能正是在看板讀它的時候送來的。`schedule-*` 與 `machine-score` 和議題的操作一樣，看板還沒讀過根 home 時先等一次讀取，期限和 `summary` 的補讀相同（第 10 節）。
 socket 上改議題的操作寫進議題更新的紀錄都註明「<aggregator 的名稱> 用指令」，頁面做的註明「你在頁面上」；`move`、`rename`、`goal` 也寫紀錄，`move` 與 `goal` 另記進來歷（第 3.1 節）。`open` 與 `restart` 由 client 用 `health` 與 `stop` 組出來。另有只給測試用的 `dump`、`test-write`、`test-resend`、`test-ignore`，只在服務的環境變數 `MYSHAPE_TEST=1` 時註冊，平常送這些 `op` 會得到「不認得的 op」。
 
 `health` 回 `{"ok":true,"pid":…,"port":…,"code_commit":…,"boot_id":…,"started_at":…}`。
@@ -773,7 +808,8 @@ hold 另外替每個選項記了結果時（第 4 節的 `option_results`，fork
 | 一次讀取的輸出 | 最多 4 MiB |
 | 狀態數字（第 4.1 節） | 每個 home 最多 16 個組、64 筆；`stale_after_s` 預設 900 秒，範圍 10 到 86400 秒；量的時間最多可以比看板的時鐘晚 60 秒 |
 | 首頁有狀態數字或機器時重畫 | 每 30 秒，讓「多久以前」、倒數與機器的「問不到」跟著走 |
-| 機器（第 4.2 節） | 最多 16 台；每台最多 16 個磁碟、128 筆工作、32 支手機，每支手機最多 8 件占用；工作與占用的名字 1 到 128 碼位；`stale_after_s` 預設 120 秒，範圍 30 到 3600 秒；測速分數超過 8 天算過時 |
+| 機器（第 4.2 節） | 最多 16 台；每台最多 16 個磁碟、128 筆工作、32 支手機，每支手機最多 8 件占用；工作與占用的名字 1 到 128 碼位；`stale_after_s` 預設 120 秒，範圍 30 到 3600 秒；測速分數超過 8 天算過時，填上的公布跑分不會過時 |
+| 填上的公布跑分（第 3.11 節） | 最多 64 台；一筆的 JSON 最多 4096 位元組，`source` 最多 500 字元，`cpu` 最多 128 碼位 |
 
 ## 11. 看板依賴的框架介面
 

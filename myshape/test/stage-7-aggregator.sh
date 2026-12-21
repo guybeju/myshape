@@ -815,6 +815,37 @@ test_plain_reads_with_nobody_looking() {
   pass "with nobody looking the board still reads every home, slowly (AT6.8)"
 }
 
+# A board that has not read its root home yet, while its first read takes
+# 4 s: a hands-on op does not wait for that read, since the aggregator may be
+# asking from inside one, so its record has the default label. A declared
+# score does wait, so its record names the aggregator and its answer knows
+# the machines of the report.
+test_plain_the_first_read() {
+  local agg=$TMP_ROOT/agg-first stub home out events
+  stub=$(sa_install_stub plain "$agg")
+  home=$(sa_home first)
+  sa_bind "$home" "$stub" plain
+  printf '%s\n' '{"machines": {"v": 1, "machines": [{"id": "PC-1", "label": "PC-1"}]}}' > "$agg/plain/main.json"
+  mkdir -p "$agg/control"
+  printf 'sleep 4\n' > "$agg/control/main"
+  events=$home/data/myshape/events.jsonl
+  sa "$home" open >/dev/null || fail "the board did not start"
+  sa "$home" create "First" --goal "g" --id first >/dev/null || fail "create failed before the program was confirmed"
+  sa_confirm "$home"
+  sa "$home" todo add it1 "Item" --topic first --do "do it" >/dev/null || fail "todo add failed during the first read"
+  assert_absent "$home/data/myshape/aggregator.json" "todo add must answer before the first read is done"
+  assert_equals aggregator "$(jq -r 'select(.kind == "todo.opened") | .label' "$events")" \
+    "a hands-on op must not wait for the first read"
+  out=$(printf '%s' '{"single":2140,"multi":10600,"threads":20,"cpu":"c","source":"https://a.example/","date":"2026-12-16"}' |
+    sa "$home" machine score PC-1 -) || fail "machine score failed during the first read: $out"
+  assert_equals plain "$(jq -r 'select(.kind == "machine.score_declared") | .label' "$events")" \
+    "a declared score must wait for the first read, so its record names the aggregator"
+  assert_equals "ok PC-1 已填上公布的跑分：單核 2140、全部核心 10600（c，20 執行緒）" "$out" \
+    "a declared score's answer must know the machines of the first report"
+  sa "$home" stop >/dev/null
+  pass "during the first read a hands-on op does not wait and a declared score does"
+}
+
 # AT6.6: no text the board emits names Firstmate.
 # An aggregator written only from the contract opens a new hashtag the way
 # the board's reply says: refused without --new, with the board's list and
@@ -1191,6 +1222,7 @@ fm_test_run test_fm_setup test_fm_work_reaches_the_page test_fm_status_metrics \
   test_plain_setup test_plain_work test_plain_ledger test_plain_second_home test_plain_banners \
   test_plain_work_only_under_topics test_plain_topics_and_order test_plain_the_captains_channel test_plain_hands_on \
   test_plain_changes_are_marked test_plain_lifecycle_fields test_plain_reads_with_nobody_looking \
+  test_plain_the_first_read \
   test_plain_new_hashtag test_plain_texts_name_no_firstmate \
   test_bind_setup test_bind_a_tracked_program_needs_no_confirmation \
   test_bind_an_override_keeps_the_exemption_only_for_the_own_location test_bind_paths_only \

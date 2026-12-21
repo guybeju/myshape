@@ -232,7 +232,7 @@ body:has(.usage-spot) #toast{bottom:calc(110px + env(safe-area-inset-bottom))}
 .usage-spot>summary{padding:11px 0}
 }
 /* 機器: one card per machine, two to a row on a wide screen. Bars share one scale per kind across the machines. */
-.mgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:10px}
+.mgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(340px,100%),1fr));gap:10px}
 .mcard{border:1px solid var(--line);border-radius:8px;padding:8px 10px}
 .mcard[data-reading="unreachable"]{border-color:var(--red)}
 .mhead{margin-bottom:4px}.mstate{margin-left:8px;font-size:12px}
@@ -240,4 +240,6 @@ body:has(.usage-spot) #toast{bottom:calc(110px + env(safe-area-inset-bottom))}
 .mrow{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}.mlabel{min-width:5em;color:var(--mute)}
 .mbar{height:6px;margin:2px 0 6px}.mbar-base{height:100%;background:var(--line);border-radius:3px;overflow:hidden}
 .mbar-used{height:100%;background:var(--blue)}
-.mpower{margin-bottom:4px}.mcard ul{margin:2px 0 4px 1.2em;padding:0}.mtask{font-family:monospace}
+.mpower{margin-bottom:4px}.mcard ul{margin:2px 0 4px 1.2em;padding:0}.mtask{font-family:monospace;overflow-wrap:anywhere}
+.malso{padding:0 5px;border:1px solid var(--line);border-radius:8px;font-size:12px;white-space:nowrap}
+.mgroup>summary{color:var(--ink)}

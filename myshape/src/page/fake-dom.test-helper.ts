@@ -79,6 +79,27 @@ export class FakeElement extends FakeNode {
   set className(value: string) {
     this.attributes.set("class", value);
   }
+  private width = "";
+  /**
+   * The inline style as the page's policy leaves it: a width set here is drawn
+   * and shows as a `style` attribute, while a `style` attribute that is set
+   * changes nothing here. Made on use, so the many elements without one cost nothing.
+   */
+  get style(): { width: string } {
+    const read = (): string => this.width;
+    const write = (value: string): void => {
+      this.width = value;
+      this.attributes.set("style", `width: ${value};`);
+    };
+    return {
+      get width(): string {
+        return read();
+      },
+      set width(value: string) {
+        write(value);
+      },
+    };
+  }
   setAttribute(name: string, value: string): void {
     this.attributes.set(name, value);
   }
@@ -90,6 +111,11 @@ export class FakeElement extends FakeNode {
   }
   removeAttribute(name: string): void {
     this.attributes.delete(name);
+    if (name === "style") this.width = "";
+  }
+  toggleAttribute(name: string, force: boolean): void {
+    if (force) this.setAttribute(name, "");
+    else this.removeAttribute(name);
   }
   getAttributeNames(): string[] {
     return [...this.attributes.keys()];

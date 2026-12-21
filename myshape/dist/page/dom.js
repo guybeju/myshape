@@ -189,19 +189,33 @@ function syncValue(old, next) {
         return;
     box.value = value;
 }
-/** An open keyed fold stays as the captain left it; render() reopens the ones a new element replaced. */
+/**
+ * A keyed fold stays open or closed as the captain left it, however it was
+ * rendered; redraw() does the same for the ones a new element replaced.
+ */
 function keepsOwn(element, name) {
     return (name === "open" &&
         element.tagName.toLowerCase() === "details" &&
         element.hasAttribute("data-key"));
 }
+/**
+ * Gives `old` the attribute `name` of `next`. The page's policy blocks setting
+ * a `style` attribute, so the width, the one style a render sets, goes over
+ * through the element's own style.
+ */
+function syncAttribute(old, next, name) {
+    const value = next.getAttribute(name) ?? "";
+    if (old.getAttribute(name) === value || keepsOwn(old, name))
+        return;
+    if (name === "style")
+        old.style.width = next.style.width;
+    else
+        old.setAttribute(name, value);
+}
 /** Gives `old` the attributes of `next`, keeping those the page owns (keepsOwn). */
 function syncAttributes(old, next) {
-    for (const name of next.getAttributeNames()) {
-        const value = next.getAttribute(name) ?? "";
-        if (old.getAttribute(name) !== value)
-            old.setAttribute(name, value);
-    }
+    for (const name of next.getAttributeNames())
+        syncAttribute(old, next, name);
     for (const name of old.getAttributeNames()) {
         if (!next.hasAttribute(name) && !keepsOwn(old, name))
             old.removeAttribute(name);

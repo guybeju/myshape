@@ -375,23 +375,83 @@ async function confirmTheProgram(page) {
 
 /**
  * 機器: one card per machine in the aggregator's order; the current one lists its
- * work by name and links the one with a topic, the one the aggregator cannot
- * reach says 問不到 in its words, and the tab carries a dot.
+ * work by name and status and links the one with a topic, finished work is
+ * folded until its group is opened, the one the aggregator cannot reach says
+ * 問不到 in its words, and the tab carries a dot. A machine without a
+ * measured score shows the published one declared for it, estimated and with a
+ * link to its source, or 還沒測速 when there is none.
  */
 async function machines(page) {
   const card = (id) => `(document.querySelector('.mcard[data-machine="${id}"]')?.innerText ?? "")`;
   await page.waitFor("the 機器 tab's dot", `document.querySelector('.tabs button[data-tab="machines"] .dot') !== null`);
   await showTab(page, "機器");
-  await page.waitFor("the two machine cards", `[...document.querySelectorAll(".mcard")].map((el) => el.dataset.machine).join() === "PC-1,PC-2"`);
-  for (const text of ["本 PC", "算力 100", "j1", "建置", "nightly", "SER-1", "被 j1 占用"]) {
+  await page.waitFor("the machine cards", `[...document.querySelectorAll(".mcard")].map((el) => el.dataset.machine).join() === "PC-1,PC-2,PC-3,PC-4"`);
+  for (const text of ["本 PC", "算力 62", "共 3 件：在跑 1 · 做完還沒收 1 · 狀態不明 1", "j1", "建置", "做了 2 小時", "nightly", "SER-1", "被 j1 占用"]) {
     if (!(await page.evaluate(`${card("PC-1")}.includes(${JSON.stringify(text)})`))) throw new Error(`the PC-1 card must show ${text}:\n${await page.evaluate(card("PC-1"))}`);
   }
   for (const text of ["問不到", "連不上 PC-2。"]) {
     if (!(await page.evaluate(`${card("PC-2")}.includes(${JSON.stringify(text)})`))) throw new Error(`the PC-2 card must show ${text}`);
   }
+  for (const text of ["（估計，最強 = 100）", "公布的跑分，不是這台量的：Intel Core i7-13700H", "估計約 6498"]) {
+    if (!(await page.evaluate(`${card("PC-3")}.includes(${JSON.stringify(text)})`))) throw new Error(`the PC-3 card must show ${text}:\n${await page.evaluate(card("PC-3"))}`);
+  }
+  const source = await page.evaluate(`document.querySelector('.mcard[data-machine="PC-3"] a')?.getAttribute("href")`);
+  if (source !== "https://a.example/cpu") throw new Error(`the declared score must link its source: ${source}`);
+  if (!(await page.evaluate(`${card("PC-4")}.includes("還沒測速")`))) throw new Error("the PC-4 card must say 還沒測速");
   const links = await page.evaluate(`[...document.querySelectorAll('.mcard[data-machine="PC-1"] button')].map((el) => el.textContent).join()`);
   if (links !== "建置") throw new Error(`only the work with a topic links to it: ${links}`);
+  const finished = `.mgroup[data-key="work:PC-1:finished"]`;
+  if (await page.evaluate(`document.querySelector('${finished}').open`)) throw new Error("finished work starts folded");
+  await page.click(`${finished} > summary`, "做完還沒收 1");
+  await page.waitFor("the finished work", `${card("PC-1")}.includes("old-job · 停了 1 天")`);
   await noFirstmate(page, "the 機器 tab");
+}
+
+/** The memory bar of machine `id`: the last bar of a card without disks. */
+const memoryBar = (id) => `[...document.querySelectorAll('.mcard[data-machine="${id}"] .mbar')].at(-1)`;
+
+/** Fails unless `bar`'s two parts are drawn `base` of the track and `used` of the base wide, to a pixel. */
+async function drawnBar(page, where, bar, base, used) {
+  const drawn = JSON.parse(await page.evaluate(`(() => {
+    const track = ${bar};
+    return JSON.stringify([track, track.querySelector(".mbar-base"), track.querySelector(".mbar-used")].map((el) => el.getBoundingClientRect().width));
+  })()`));
+  const [track] = drawn;
+  const wanted = [track, track * base, track * base * used];
+  if (track < 100 || drawn.some((width, at) => Math.abs(width - wanted[at]) > 1))
+    throw new Error(`${where}: the track and the bar's two parts must be ${wanted.join(", ")} px wide, drawn ${drawn.join(", ")}`);
+}
+
+/** Rewrites the free memory of machine `id` in what the stub reports. */
+function reportFreeMemory(id, availGb) {
+  const file = `${process.env.TB_AGG}/plain/main.json`;
+  const report = JSON.parse(fs.readFileSync(file, "utf8"));
+  report.machines.machines.find((machine) => machine.id === id).resources.memory.linux.avail_gb = availGb;
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify(report));
+  fs.renameSync(`${file}.tmp`, file);
+}
+
+/**
+ * The bars on 機器 are drawn as wide as the machines' loads say, and a redraw
+ * with a changed load gives the same bar its new width and leaves the others
+ * theirs, with nothing the page's Content-Security-Policy blocks.
+ */
+async function bars(page) {
+  await drawnBar(page, "PC-1 with half its memory used", memoryBar("PC-1"), 1, 0.5);
+  await drawnBar(page, "PC-4 with a quarter of its memory used", memoryBar("PC-4"), 0.5, 0.25);
+  await page.evaluate(`(() => {
+    window.__bar = ${memoryBar("PC-1")};
+    window.__blocked = [];
+    document.addEventListener("securitypolicyviolation", (event) => window.__blocked.push(event.violatedDirective));
+    return true;
+  })()`);
+  reportFreeMemory("PC-1", 2);
+  await page.waitFor("PC-1's new free memory", `document.querySelector('.mcard[data-machine="PC-1"]').innerText.includes("可用 2 / 16 GB")`, 15000);
+  if (!(await page.evaluate(`window.__bar === ${memoryBar("PC-1")}`))) throw new Error("the redraw must keep PC-1's bar on the page");
+  await drawnBar(page, "PC-1 after the redraw", memoryBar("PC-1"), 1, 0.875);
+  await drawnBar(page, "PC-4 after the redraw", memoryBar("PC-4"), 0.5, 0.25);
+  const blocked = await page.evaluate("window.__blocked.join()");
+  if (blocked !== "") throw new Error(`the redraw must set nothing the page's policy blocks: ${blocked}`);
 }
 
 async function connected(page) {
@@ -431,6 +491,7 @@ async function connected(page) {
   await page.click(".usage-spot > summary", "用量");
   await page.waitFor("the 用量 panel closed", `!${opened}`);
   await machines(page);
+  await bars(page);
   // The drag below is done on the 佇列 tab.
   await showTab(page, "佇列");
 

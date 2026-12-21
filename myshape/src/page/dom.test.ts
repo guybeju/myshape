@@ -91,6 +91,21 @@ describe("a render that patches the page in place", () => {
     expect(card.className).toBe("card");
   });
 
+  it("gives a kept element the new render's width, and takes it away when there is none", () => {
+    const wide = (width: string): HTMLElement => {
+      const element = h("div", { class: "part" });
+      element.style.width = width;
+      return element;
+    };
+    const root = page([wide("50%"), wide("25%")]);
+    const [changed, same] = root.childNodes.map(fake);
+    morph(root as unknown as Element, [wide("80%"), wide("25%")]);
+    expect(root.childNodes[0]).toBe(changed);
+    expect([changed?.style.width, same?.style.width]).toEqual(["80%", "25%"]);
+    morph(root as unknown as Element, [h("div", { class: "part" }), wide("25%")]);
+    expect([changed?.style.width, same?.style.width]).toEqual(["", "25%"]);
+  });
+
   it("runs the newest render's handler on a kept element, never the old one", () => {
     const first = vi.fn();
     const second = vi.fn();
@@ -238,6 +253,14 @@ describe("a render that patches the page in place", () => {
     ]);
     expect(fake(root.childNodes[0]).hasAttribute("open")).toBe(true);
     expect(fake(root.childNodes[1]).hasAttribute("open")).toBe(false);
+  });
+
+  it("keeps a fold with a key closed when the captain closed it and the render opens it", () => {
+    const fold = (): HTMLElement => h("details", { "data-key": "k", open: true });
+    const root = page(fold());
+    fake(root.childNodes[0]).removeAttribute("open");
+    morph(root as unknown as Element, fold());
+    expect(fake(root.childNodes[0]).hasAttribute("open")).toBe(false);
   });
 
   it("builds a fresh element where the key changed, so an open fold never carries over to another", () => {
