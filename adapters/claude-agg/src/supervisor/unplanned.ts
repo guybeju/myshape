@@ -35,7 +35,7 @@ function nextTry(tries: number, nowMs: number): Try {
   return { tries, nextMs: wait === undefined ? null : nowMs + wait.ms };
 }
 
-function entryOf({ tries, nextMs }: Try): UnplannedEntry {
+function entryOf({ tries, nextMs }: Try): { tries: number; next: string | null } {
   return { tries, next: nextMs === null ? null : isoTime(nextMs) };
 }
 
@@ -68,10 +68,41 @@ export class Unplanned {
     return entry !== undefined && "planned" in entry;
   }
 
+  /** Whether the last try of `file` has started, and no end of it is on record. */
+  isRunning(file: string): boolean {
+    const entry = this.entries.get(file);
+    return entry !== undefined && "tries" in entry && entry.running === true;
+  }
+
+  /**
+   * Which try `files` are at together, and when the first of them is due;
+   * undefined when one was never tried, as the count then starts again.
+   */
+  tryOf(files: readonly string[]): Try | undefined {
+    const tried = files
+      .map((file) => this.entries.get(file))
+      .filter((entry) => entry !== undefined && "tries" in entry);
+    if (tried.length < files.length) return undefined;
+    const next = tried.flatMap((entry) => (entry.next === null ? [] : [Date.parse(entry.next)]));
+    return {
+      tries: Math.max(...tried.map((entry) => entry.tries)),
+      nextMs: next.length === 0 ? null : Math.min(...next),
+    };
+  }
+
+  /** Notes that the topic of `files` was told of the try whose end is not on record. */
+  told(files: readonly string[]): void {
+    for (const file of files) {
+      const entry = this.entries.get(file);
+      if (entry !== undefined && "tries" in entry)
+        this.entries.set(file, { tries: entry.tries, next: entry.next });
+    }
+  }
+
   /**
    * Counts a try for `files` before its session starts, so one the supervisor
-   * does not live to see the end of counts too. A new file starts the count
-   * again for all of them.
+   * does not live to see the end of counts too, and notes that it runs. A new
+   * file starts the count again for all of them.
    *
    * Returns:
    *   Which try it is.
@@ -79,7 +110,7 @@ export class Unplanned {
   begin(files: readonly string[], nowMs: number): number {
     const before = files.map((file) => this.triesOf(file));
     const tries = before.includes(0) ? 1 : Math.max(0, ...before) + 1;
-    this.set(files, entryOf(nextTry(tries, nowMs)));
+    this.set(files, { ...entryOf(nextTry(tries, nowMs)), running: true });
     return tries;
   }
 

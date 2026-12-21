@@ -39,6 +39,7 @@ import {
   type RunCommand,
   type SummaryKind,
 } from "./commands.js";
+import { lostTries, tellLostTries } from "./lost-tries.js";
 import { dispatchOrder, followMerges, topicEntry, type OrderEntry } from "./dispatch-order.js";
 import { ensurePushRepo, Forge } from "./forge.js";
 import {
@@ -520,8 +521,27 @@ export class Supervisor {
       if (ended && task.worktree !== undefined) await this.cleanUp(id);
     }
     this.quota = this.openQuotaStop();
+    await this.tellLostTries();
     this.saveTasks();
     this.saveQueued();
+  }
+
+  /** Puts right what the topics say of planners the last supervisor was killed under. */
+  private async tellLostTries(): Promise<void> {
+    try {
+      const board = readBoard(this.settings.home);
+      this.merged = board.topics.merged;
+      const found = lostTries(this.readInboxItems(), this.unplanned, board, this.deps.nowMs());
+      await tellLostTries(found, {
+        unplanned: this.unplanned,
+        words: this.words,
+        log: (line) => this.log(line),
+      });
+    } catch (error) {
+      this.log(
+        `the topics are not told of planners cut off by a kill: ${(error as Error).message}`,
+      );
+    }
   }
 
   /** The quota stop an open quota hold of the last run still says, or null. */
