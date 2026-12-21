@@ -382,6 +382,11 @@ two_step() {
   api "$1" "${2%\}},\"confirm\":\"$code\"}" | jq -e '.ok == true' >/dev/null
 }
 
+declare_score() {
+  printf '{"single":2140,"multi":10600,"threads":20,"cpu":"c","source":"https://a.example/","date":"2026-12-16"}' |
+    t machine score PC-1 -
+}
+
 note_sched() {
   printf 'run digest.sh\ncheck the result\n' | t schedule note sched -
 }
@@ -399,7 +404,7 @@ test_every_change_leaves_a_record() {
   local covered_ops covered_routes ops routes id day
   ops=$(node --input-type=module -e "import('$ROOT/myshape/dist/ops.js').then((m) => console.log(Object.entries(m.OPERATIONS).filter(([, op]) => op.channel !== 'page').map(([name]) => name).sort().join(' ')))")
   routes=$(node --input-type=module -e "import('$ROOT/myshape/dist/api.js').then((m) => console.log(Object.keys(m.ROUTES).sort().join('|')))")
-  covered_ops="archive close-propose create goal hashtag-add hashtag-remove merge move recurring"
+  covered_ops="archive close-propose create goal hashtag-add hashtag-remove machine-score merge move recurring"
   covered_ops="$covered_ops rename reopen schedule-add schedule-close schedule-delete schedule-edit"
   covered_ops="$covered_ops schedule-note schedule-pause schedule-resume schedule-rt schedule-run schedule-skip schedule-take split"
   covered_ops="$covered_ops todo-add todo-done todo-failed todo-obsolete"
@@ -483,6 +488,9 @@ test_every_change_leaves_a_record() {
     "the second step of schedules/delete must delete the schedule"
   assert_equals 409 "$(curl -s -o /dev/null -w '%{http_code}' -H "$AUTH" -H "$ORIGIN" -H "$JSON" -d '{"topic":"sched2"}' "$BASE/api/schedules/delete")" \
     "a topic without a schedule has nothing to delete"
+
+  records_after machine.score_declared "machine score" declare_score
+  records_after machine.score_cleared "machine score --clear" t machine score PC-1 --clear
 
   records_after topic.moved "topics/move" api topics/move '{"id":"rec","queue":"normal"}'
   records_after topic.renamed "topics/rename" api topics/rename '{"id":"rec","value":"Rec three"}'
