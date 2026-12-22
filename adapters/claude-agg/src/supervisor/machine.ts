@@ -28,13 +28,14 @@ const STALE_AFTER_S = 120;
 const GIB = 1024 ** 3;
 const KIB = 1024;
 
-type WorkStatus = "running" | "needs_you" | "stuck" | "waiting" | "finished" | "unknown";
+type WorkStatus = "running" | "needs_you" | "stuck" | "waiting" | "finished";
 
 /** One task on the machine. A field that is undefined is left out of the file. */
 export interface WorkItem {
   name: string;
   topic: string | undefined;
-  status: WorkStatus;
+  /** Undefined for a task state claude-agg does not have: the board takes it as unknown. */
+  status: WorkStatus | undefined;
   /** When it came into that status, in epoch seconds. */
   since: number | undefined;
   also_running: true | undefined;
@@ -67,7 +68,8 @@ export interface MachinesBlock {
 /** What is asked of the machine; each call may throw. */
 export interface MachineSystem {
   platform: string;
-  load1: () => number;
+  /** Over 1, 5 and 15 minutes. */
+  loadavg: () => number[];
   threads: () => number;
   /** In bytes. */
   totalMemory: () => number;
@@ -79,7 +81,7 @@ export interface MachineSystem {
 export function thisMachine(diskPath: string): MachineSystem {
   return {
     platform: process.platform,
-    load1: () => loadavg()[0] ?? Number.NaN,
+    loadavg,
     threads: () => cpus().length,
     totalMemory: totalmem,
     readText: (path) => readFileSync(path, "utf8"),
@@ -181,7 +183,7 @@ function workOf(store: StateStore): Machine["resources"]["work"] {
       const last = stated.get(id);
       return {
         ...named,
-        status: STATUS[task.state] ?? "unknown",
+        status: STATUS[task.state],
         since: last?.state === task.state ? last.ts : undefined,
         also_running: undefined,
       };
@@ -207,7 +209,7 @@ export function machinesBlock(
     measured_epoch: now,
     ...(isWsl(system, say) ? { wsl: true } : {}),
     resources: {
-      load1: rounded(figure("the load", 0, system.load1, say)),
+      load1: rounded(figure("the load", 0, () => system.loadavg()[0] ?? Number.NaN, say)),
       threads: figure("the thread count", 1, system.threads, say),
       memory: {
         linux: {

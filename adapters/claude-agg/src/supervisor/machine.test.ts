@@ -59,7 +59,7 @@ const LINUX_FILES: Record<string, string> = {
 
 const LINUX: MachineSystem = {
   platform: "linux",
-  load1: () => 1.234,
+  loadavg: () => [1.234, 5, 9],
   threads: () => 8,
   totalMemory: () => 16 * GIB,
   readText: (path) => {
@@ -81,7 +81,7 @@ const WSL: MachineSystem = {
 /** macOS has no /proc: a read of it throws. */
 const MACOS: MachineSystem = {
   platform: "darwin",
-  load1: () => 2.5,
+  loadavg: () => [2.5, 5, 9],
   threads: () => 10,
   totalMemory: () => 32 * GIB,
   readText: (path) => {
@@ -151,7 +151,7 @@ describe("the machine", () => {
     };
     const { machine, said } = reading({
       platform: "linux",
-      load1: fail,
+      loadavg: fail,
       threads: fail,
       totalMemory: fail,
       readText: fail,
@@ -181,7 +181,7 @@ describe("the machine", () => {
   it("takes no number that cannot be one: no threads, no memory, no size, not a number", () => {
     const { machine, said } = reading({
       ...LINUX,
-      load1: () => Number.NaN,
+      loadavg: () => [],
       threads: () => 0,
       totalMemory: () => 0,
       readText: (path) => (path === "/proc/meminfo" ? "MemTotal: 1 kB\n" : LINUX.readText(path)),
@@ -195,13 +195,14 @@ describe("the machine", () => {
     });
     expect(said).toContain("the load could not be read: it gave NaN");
     expect(said).toContain("the thread count could not be read: it gave 0");
+    expect(said).toContain("the available memory could not be read: it gave NaN");
     expect(said).toHaveLength(6);
   });
 
   it("keeps a true zero: an idle machine, a full disk, no memory left", () => {
     const { machine, said } = reading({
       ...LINUX,
-      load1: () => 0,
+      loadavg: () => [0, 5, 9],
       readText: (path) =>
         path === "/proc/meminfo" ? "MemAvailable: 0 kB\n" : LINUX.readText(path),
       disk: () => ({ bsize: 4096, blocks: GIB / 4096, bavail: 0 }),
@@ -331,7 +332,7 @@ describe("the work on it", () => {
       { name: "moved-on", status: "running" },
       { name: "no-line", status: "waiting" },
       { name: "bad-hold", status: "needs_you" },
-      { name: "odd", status: "unknown" },
+      { name: "odd" },
     ]);
   });
 
