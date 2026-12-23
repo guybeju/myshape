@@ -52,6 +52,7 @@ import { parseAggregator } from "./report.js";
 import type { Aggregator, HomeReport } from "./report.js";
 import { remoteAccess } from "./remote.js";
 import { linkedReport, readReport } from "./report-file.js";
+import type { Report, ReportProblem } from "./report-file.js";
 import { DecisionStore, decisionStep } from "./decisions.js";
 import type { PageAnswer } from "./decisions.js";
 import { applyOperation, operationOf } from "./ops.js";
@@ -1382,6 +1383,16 @@ function submitAsk(service: Service, ask: AskMessage): void {
   );
 }
 
+/** The report ended occurrence `key` or its part linked, read now, or null without a link. */
+function resultReport(
+  service: Service,
+  key: string,
+  part: number | null,
+): Report | ReportProblem | null {
+  const link = resultLink(service.board.schedules, key, part);
+  return link === null ? null : readReport(service.paths.dataDir, link);
+}
+
 /** Starts answering browser requests on the port this process already holds. */
 function serveBrowser(service: Service): void {
   const dist = path.dirname(fileURLToPath(import.meta.url));
@@ -1410,10 +1421,7 @@ function serveBrowser(service: Service): void {
       hashtagTopics: (name) => hashtagTopics(service, name),
       scheduleOf: (topic) =>
         scheduleOfTopic(service.board.schedules, service.board.topics, topic)?.id ?? null,
-      resultReport: (key, part) => {
-        const link = resultLink(service.board.schedules, key, part);
-        return link === null ? null : readReport(service.paths.dataDir, link);
-      },
+      resultReport: (key, part) => resultReport(service, key, part),
       snoozeCard: (body) => snoozeCard(service, body),
     }),
     // Only the path is recorded: a query string could carry a token someone pasted into the URL.

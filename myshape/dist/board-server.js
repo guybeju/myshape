@@ -1151,6 +1151,11 @@ function submitAsk(service, ask) {
         action: { kind: "message", topic: topicRef(service, ask.topic), text: ask.text },
     }, { id: ask.id });
 }
+/** The report ended occurrence `key` or its part linked, read now, or null without a link. */
+function resultReport(service, key, part) {
+    const link = resultLink(service.board.schedules, key, part);
+    return link === null ? null : readReport(service.paths.dataDir, link);
+}
 /** Starts answering browser requests on the port this process already holds. */
 function serveBrowser(service) {
     const dist = path.dirname(fileURLToPath(import.meta.url));
@@ -1178,10 +1183,7 @@ function serveBrowser(service) {
             programConfirmed: () => programConfirmed(service),
             hashtagTopics: (name) => hashtagTopics(service, name),
             scheduleOf: (topic) => scheduleOfTopic(service.board.schedules, service.board.topics, topic)?.id ?? null,
-            resultReport: (key, part) => {
-                const link = resultLink(service.board.schedules, key, part);
-                return link === null ? null : readReport(service.paths.dataDir, link);
-            },
+            resultReport: (key, part) => resultReport(service, key, part),
             snoozeCard: (body) => snoozeCard(service, body),
         }),
         // Only the path is recorded: a query string could carry a token someone pasted into the URL.
