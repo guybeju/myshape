@@ -39,6 +39,7 @@ import {
   type RunCommand,
   type SummaryKind,
 } from "./commands.js";
+import { lostTries, tellLostTries } from "./lost-tries.js";
 import { dispatchOrder, followMerges, topicEntry, type OrderEntry } from "./dispatch-order.js";
 import { ensurePushRepo, Forge } from "./forge.js";
 import {
@@ -80,6 +81,7 @@ import {
   type WorkRef,
 } from "./occurrences.js";
 import { parsePlannerOutput, type HashtagAsk, type PlannerOutput, type Todo } from "./outputs.js";
+import { couldNotStart, notStarted, WAITS_FOR_USER } from "./not-started.js";
 import {
   failedLog,
   failedWord,
@@ -273,6 +275,22 @@ type PlanEnd =
   | { kind: "failed"; why: PlanWhyNot }
   /** The quota, or the supervisor stopping: no fault of the plan, so no try. */
   | { kind: "cutOff" };
+
+/** What came of a task's worker, for its task. */
+interface TaskEnd {
+  ending: Ending;
+  costUsd: number;
+}
+
+/** What a worker session of a task is started with. */
+interface WorkerJob {
+  text: string;
+  /** The session to go on with; undefined for a new one. */
+  resume?: string | undefined;
+  /** Why the session works again (Resume's `why`). */
+  why?: string | undefined;
+  forge: Forge | null;
+}
 
 /** A resume: what the captain did, and the inbox files it consumes. */
 interface Resume {
@@ -503,8 +521,27 @@ export class Supervisor {
       if (ended && task.worktree !== undefined) await this.cleanUp(id);
     }
     this.quota = this.openQuotaStop();
+    await this.tellLostTries();
     this.saveTasks();
     this.saveQueued();
+  }
+
+  /** Puts right what the topics say of planners the last supervisor was killed under. */
+  private async tellLostTries(): Promise<void> {
+    try {
+      const board = readBoard(this.settings.home);
+      this.merged = board.topics.merged;
+      const found = lostTries(this.readInboxItems(), this.unplanned, board, this.deps.nowMs());
+      await tellLostTries(found, {
+        unplanned: this.unplanned,
+        words: this.words,
+        log: (line) => this.log(line),
+      });
+    } catch (error) {
+      this.log(
+        `the topics are not told of planners cut off by a kill: ${(error as Error).message}`,
+      );
+    }
   }
 
   /** The quota stop an open quota hold of the last run still says, or null. */
@@ -863,8 +900,9 @@ export class Supervisor {
     if ([...this.live.values()].some((slot) => slot.topic === topic)) return NUDGE_WHY.busy;
     const messages = this.sorted.messages.get(topic);
     if (messages !== undefined && !this.mayPlan(messages)) return MESSAGES_WAIT;
-    const open = this.topicTasks(topic).some((task) => !ENDED_STATES.has(task.state));
-    return open ? NUDGE_WHY.openWork : undefined;
+    const tasks = this.topicTasks(topic);
+    if (tasks.some((task) => !ENDED_STATES.has(task.state))) return NUDGE_WHY.openWork;
+    return tasks.some((task) => couldNotStart(task.detail)) ? WAITS_FOR_USER : undefined;
   }
 
   /** Whether a nudge hands `topic` (merges followed) to the planner this pass. */
@@ -1150,12 +1188,12 @@ export class Supervisor {
     if (candidate.id.startsWith(PLAN_PREFIX)) {
       done = this.startPlan(candidate, entry);
     } else if (resume !== undefined) {
-      done = this.resume(candidate.id, resume);
+      done = this.runTask(candidate.id, this.resume(candidate.id, resume));
     } else if (this.tasks.has(candidate.id)) {
       this.log(`${candidate.id} is already a task; not started again`);
       return;
     } else {
-      done = this.dispatch(candidate.id, candidate.topic, entry);
+      done = this.runTask(candidate.id, this.dispatch(candidate.id, candidate.topic, entry));
     }
     const tracked = done
       .catch((error: unknown) => this.log(`${candidate.id}: ${(error as Error).message}`))
@@ -1548,40 +1586,65 @@ export class Supervisor {
     return repo;
   }
 
-  /** Claims a planned task: tasks.json and its tag first, then queued.json, then the worktree. */
-  private async dispatch(id: string, topic: string, entry: OrderEntry): Promise<void> {
+  /**
+   * Waits for `id`'s worker and ends the task with what came of it. Whatever
+   * throws before that came on the way to the session, which did not start;
+   * it is not tried again. A supervisor that is stopping leaves the task as
+   * it is, for its next start.
+   */
+  private async runTask(id: string, worker: Promise<TaskEnd | undefined>): Promise<void> {
+    let end: TaskEnd | undefined;
+    try {
+      end = await worker;
+    } catch (error) {
+      this.log(`task ${id}: its session did not start: ${quoted((error as Error).message)}`);
+      if (!this.stopping) end = endedAs(notStarted(error));
+    }
+    if (end !== undefined) await this.end(id, end.ending, end.costUsd);
+  }
+
+  /**
+   * Claims a planned task: here first, so nothing that fails leaves it queued
+   * too, then its tag, tasks.json and queued.json, then the worktree.
+   */
+  private async dispatch(
+    id: string,
+    topic: string,
+    entry: OrderEntry,
+  ): Promise<TaskEnd | undefined> {
     const planned = this.queued.find((item) => item.id === id);
-    if (planned === undefined) return;
+    if (planned === undefined) return undefined;
     const repo = this.settings.repos[planned.repo];
     if (repo === undefined) {
       this.log(`task ${id}: repo ${planned.repo} is not in the settings; taken off the queue`);
       this.queued = this.queued.filter((item) => item.id !== id);
       this.saveQueued();
-      return;
+      return undefined;
     }
     const worktree = join(this.settings.worktreeRoot, id);
     const branch = `agg/${id}`;
-    this.tasks.set(id, {
+    const task: TaskEntry = {
       kind: planned.kind,
       state: "working",
       detail: DETAIL.preparing,
       unstarted: true,
       title: planned.title,
       repo: planned.repo,
-      worktree,
       branch,
       pr_url: null,
-    });
-    this.saveTasks();
-    this.store.appendTag(id, topic, isoTime(this.deps.nowMs()));
+    };
+    this.tasks.set(id, task);
     this.queued = this.queued.filter((item) => item.id !== id);
+    this.store.appendTag(id, topic, isoTime(this.deps.nowMs()));
+    this.saveTasks();
     this.saveQueued();
     this.store.appendLedger({ event: "task.dispatched", task: id, kind: planned.kind });
+    task.worktree = worktree;
+    this.saveTasks();
     const problem = await this.git.addWorktree(repo.path, worktree, branch, repo.base);
     if (problem !== undefined) {
-      delete this.task(id).worktree;
-      await this.end(id, endingFailed(DETAIL.noWorktree(problem)), 0);
-      return;
+      delete task.worktree;
+      return endedAs(endingFailed(DETAIL.noWorktree(problem)));
     }
     const brief = {
       task: id,
@@ -1590,7 +1653,7 @@ export class Supervisor {
       topic: { id: topic, name: entry.name, goal: entry.goal },
     };
     const ask = planned.ask === undefined ? {} : { ask: planned.ask };
-    await this.work(
+    return this.work(
       id,
       workerPrompt({ ...brief, ...ask, title: planned.title, prompt: planned.prompt }),
     );
@@ -1602,7 +1665,7 @@ export class Supervisor {
    * then the session runs: a crash in between leaves the task paused at the
    * next start, never resumed twice with the same input.
    */
-  private async resume(id: string, resume: Resume): Promise<void> {
+  private async resume(id: string, resume: Resume): Promise<TaskEnd | undefined> {
     const task = this.task(id);
     const session = task.worktree === undefined ? undefined : task.session_id;
     if (session !== undefined) this.setState(id, "working", resume.detail);
@@ -1612,11 +1675,8 @@ export class Supervisor {
       this.retireNudges(this.nudges.settle({ kind: "task", id }));
       this.log(`stall.nudge: main/${id}: its session resumes`);
     }
-    if (session === undefined) {
-      await this.end(id, endingFailed(DETAIL.noSession), 0);
-      return;
-    }
-    await this.work(id, resumePrompt(resume.input), session, resume.why);
+    if (session === undefined) return endedAs(endingFailed(DETAIL.noSession));
+    return this.work(id, resumePrompt(resume.input), session, resume.why);
   }
 
   /**
@@ -1639,52 +1699,72 @@ export class Supervisor {
     });
   }
 
-  private async work(id: string, text: string, resume?: string, why?: string): Promise<void> {
+  /**
+   * Runs one worker session of `id`.
+   *
+   * Returns:
+   *   How the task ends, or undefined when the supervisor's stop cut it off.
+   */
+  private async work(
+    id: string,
+    text: string,
+    resume?: string,
+    why?: string,
+  ): Promise<TaskEnd | undefined> {
     const task = this.task(id);
     const repo = this.repoOf(task);
     const problem =
       projectSandboxProblem(repo.path, readIfThere) ??
       identityPathProblem(join(this.settings.worktreeRoot, IDENTITY_ROOT));
-    if (problem !== undefined) {
-      await this.end(id, endingFailed(problem), 0);
-      return;
-    }
+    if (problem !== undefined) return endedAs(endingFailed(problem));
     const forge = await this.forgeFor(id, task);
-    if (typeof forge === "string") {
-      await this.end(id, endingFailed(DETAIL.noPushRepo(forge)), 0);
-      return;
-    }
+    if (typeof forge === "string") return endedAs(endingFailed(DETAIL.noPushRepo(forge)));
+    const report = await this.runWorker(id, { text, resume, why, forge });
+    this.noteReport(id, task, report);
+    if (this.stopping) return undefined;
+    return { ending: withForge(endingOf(report.end), forge), costUsd: report.costUsd };
+  }
+
+  /** Runs the session in folders of its own, which go when it ends or does not start. */
+  private async runWorker(
+    id: string,
+    { text, resume, why, forge }: WorkerJob,
+  ): Promise<SessionReport> {
+    const task = this.task(id);
+    const repo = this.repoOf(task);
     const abort = this.sessionAbort();
     const prompt = new PromptStream(text);
-    const tmpdir = sessionTmpdir(this.deps.tmpRoot);
-    const identityDir = makeIdentityDir(this.settings.worktreeRoot);
-    const identityFile = writeGitConfig(identityDir, this.deps.gitIdentity);
-    const options = workerOptions(
-      { worktree: task.worktree ?? "", mainCheckout: repo.path, resume, forge, identityFile },
-      this.sessionContext(repo.defaultBranch, abort, tmpdir),
-    );
-    const run = this.deps.query({ prompt, options });
-    this.streams.set(id, prompt);
-    const report = await followSession(run, prompt, abort, {
-      mode: SESSION_MODE,
-      apiKeySource: this.apiKeySource(),
-      plugin: this.plugin,
-      tools: workerTools(forge),
-      onStart: (init) => {
-        task.session_id = init.session_id;
-        if (init.model !== undefined) task.model = init.model;
-        task.unstarted = false;
-        this.setState(id, "working", DETAIL.started(init.model ?? "沒寫", why));
-      },
-    });
-    this.removeDir(tmpdir);
-    this.removeDir(identityDir);
-    this.aborts.delete(abort);
-    this.streams.delete(id);
-    this.releasePushed(id);
-    this.noteReport(id, task, report);
-    if (this.stopping) return;
-    await this.end(id, withForge(endingOf(report.end), forge), report.costUsd);
+    const dirs: string[] = [];
+    try {
+      const tmpdir = sessionTmpdir(this.deps.tmpRoot);
+      dirs.push(tmpdir);
+      const identityDir = makeIdentityDir(this.settings.worktreeRoot);
+      dirs.push(identityDir);
+      const identityFile = writeGitConfig(identityDir, this.deps.gitIdentity);
+      const options = workerOptions(
+        { worktree: task.worktree ?? "", mainCheckout: repo.path, resume, forge, identityFile },
+        this.sessionContext(repo.defaultBranch, abort, tmpdir),
+      );
+      const run = this.deps.query({ prompt, options });
+      this.streams.set(id, prompt);
+      return await followSession(run, prompt, abort, {
+        mode: SESSION_MODE,
+        apiKeySource: this.apiKeySource(),
+        plugin: this.plugin,
+        tools: workerTools(forge),
+        onStart: (init) => {
+          task.session_id = init.session_id;
+          if (init.model !== undefined) task.model = init.model;
+          task.unstarted = false;
+          this.setState(id, "working", DETAIL.started(init.model ?? "沒寫", why));
+        },
+      });
+    } finally {
+      for (const dir of dirs) this.removeDir(dir);
+      this.aborts.delete(abort);
+      this.streams.delete(id);
+      this.releasePushed(id);
+    }
   }
 
   /** Keeps a worker session's id and model, and logs why its start was refused. */
@@ -1994,6 +2074,11 @@ export function withForge(ending: Ending, forge: Forge | null): Ending {
     return { ...ending, prReady: forge.prUrl };
   }
   return ending;
+}
+
+/** The end of a task whose session did not run, so it cost nothing. */
+function endedAs(ending: Ending): TaskEnd {
+  return { ending, costUsd: 0 };
 }
 
 function endingFailed(text: string): Ending {

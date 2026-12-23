@@ -234,8 +234,9 @@ order new work is handed out in (`dispatch-order.ts`), and then:
   checkout's shared `.git` (not its `hooks/` or `config`: the sandbox allows
   that for a linked worktree) and the session's own temporary directory,
   which the supervisor makes for each session alone (`/tmp/cagg-…`, its
-  `TMPDIR` and `CLAUDE_CODE_TMPDIR`) and removes when the session ends (a
-  folder it cannot remove is logged with the error code, and stays). A
+  `TMPDIR` and `CLAUDE_CODE_TMPDIR`) and removes when the session ends or
+  does not start (a folder it cannot remove is logged with the error code, and
+  stays; so does one of a supervisor that was killed, which nothing logs). A
   worker's commands may also read the folder of its git identity file
   (`gitIdentity`, below), which lies outside every path they may write; the
   file is named in `denyWrite` too, and its file tools have deny rules for
@@ -291,7 +292,8 @@ order new work is handed out in (`dispatch-order.ts`), and then:
     board found it stalled (until the task's state next changes, its detail
     reads 「worker 在做（看板提醒後接著做；模型：…）」), and hands each topic it
     names as having no open work to the planner when the topic is
-    dispatchable and nothing plans or works it; any other card (a task in another state, a 要你動手 item, a
+    dispatchable, nothing plans or works it, and no worker of it could not
+    start (see below); any other card (a task in another state, a 要你動手 item, a
     schedule) is only logged. Only the card keys are read from its text, each
     a plain name, and none of the text is passed on; the file stays in the
     inbox until every card it names is settled;
@@ -305,6 +307,21 @@ order new work is handed out in (`dispatch-order.ts`), and then:
   (after the PR merged or closed, for a PR), never with `--force`, and records
   `blocked` with 「worktree 還有沒推的提交」 instead when it holds commits no remote
   has;
+- **ends a task whose worker could not start** (`not-started.ts`). When
+  something fails on the way to the session (the disk is full, a folder may
+  not be written, `git` cannot be run), the task is `failed` at once and the
+  topic gets a `failed` summary: why, that nothing was done this time, and
+  what to do. The error itself is in the log only.
+  - It is not tried again by itself, not after a restart and not when the
+    board's `stall.nudge` names the topic. Once the cause is gone, write a
+    message to the topic that says what you want done; it is planned like any
+    other message. Take the topic out of 暫緩 first if it is there.
+  - A worker that was to go on with an earlier session ends the same way.
+    When that session left commits no remote has, or changes, the worktree
+    stays and the task is `blocked`, as for any other failure.
+  - When the board home itself cannot be written (its disk is full), neither
+    can the state or the summary: the log is then all there is, until the
+    next write works;
 - **keeps what was not planned** (`unplanned.ts`, `plan-word.ts`). When a
   planner is stopped at its start, ends in an error or at its turn limit,
   gives no plan that can be read, or does not start at all, the messages it
@@ -322,10 +339,15 @@ order new work is handed out in (`dispatch-order.ts`), and then:
     instead, and its message is handled. A topic has one such summary at
     most: the next one, a later plan, or a worker that takes the message
     takes it off with `retract`.
-  - When the supervisor is killed while a planner runs, that session counts,
-    but nothing tells the topic. After the third, the topic may still say it
-    is tried again, or say nothing. The message is kept, and a new one to the
-    topic has it planned again; a make-up is not made up any more.
+  - When the supervisor is killed while a planner runs (a crash, a power
+    cut), that session counts too. The next start puts right what the topic
+    says, once (`lost-tries.ts`): that the planner was interrupted, and
+    whether and when it is tried again. When it was the third, the messages
+    wait for your next one, and a make-up is given up and its notice moved to
+    `inbox/handled/`. Until the supervisor is started again, the topic says
+    what it said before. A supervisor from before this was added left no note
+    of it for a message: what that topic says stays as it is, and a new
+    message to it has all of them planned.
   - To have it tried at once, write another message to the topic on the page.
     To take the summary off by hand, on Linux and macOS alike:
     `echo '<why>' | MYSHAPE_HOME=<home> <checkout>/bin/myshape.sh retract <topic>-unplanned failed -`;
@@ -600,8 +622,9 @@ as a repository cannot run it. Clone this repository once more for that.
      (with `GIT_CONFIG_NOSYSTEM=1`), in a folder of its own, mode 0700, under
      `.claude-agg-identity` in `worktreeRoot`, beside the worktrees and
      outside every path a worker may write. The folder is removed when the
-     session ends; one that cannot be removed is logged and stays, and nothing
-     removes it later. The worker cannot change, remove or replace it. Claude
+     session ends or does not start; one that cannot be removed is logged and
+     stays, one of a supervisor that was killed stays too, and nothing removes
+     either later. The worker cannot change, remove or replace it. Claude
      Code leaves `GIT_CONFIG_GLOBAL` out of the environment of a worker's
      commands, so the worker's settings also hold a SessionStart hook that
      writes the two `export` lines to the file Claude Code runs ahead of

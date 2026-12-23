@@ -140,6 +140,12 @@ are still there:
   `next` the UTC time from which the next may start, or `null` when there is
   none: a message then waits for the topic's next message. The supervisor
   writes it before the session starts.
+- `"running": true` beside them says the last of those sessions has started
+  and its end is not written down. It is left out once the session has
+  failed. One the supervisor finds at its start is of a session the last
+  supervisor was killed under: it tells the topic, then leaves the field out.
+  An entry without it, as an earlier version wrote them, says nothing of a
+  kill.
 - `{"planned": true}` says the file's plan is in `queued`, or that it was
   given up, so it only has to be moved to `inbox/handled/`. It is written in
   the same rename as the tasks, so a file is never planned twice.

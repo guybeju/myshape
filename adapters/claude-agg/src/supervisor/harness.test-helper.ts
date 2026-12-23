@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 
 import type { HookJSONOutput, PreToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -397,6 +397,8 @@ export class FakeCommands {
   /** The summaries in effect: each one stored and not retracted. */
   readonly summaries: { task: string; kind: string; text: string }[] = [];
   failAdd = false;
+  /** Called as `git worktree add` runs. */
+  onWorktreeAdd: () => void = () => {};
   summaryStatus = 0;
   /** The exit status of `schedule close` while it is not 0; the board does nothing then. */
   closeStatus = 0;
@@ -554,6 +556,7 @@ export class FakeCommands {
     const listed = this.worktrees.get(dir) ?? new Set<string>();
     this.worktrees.set(dir, listed);
     if (sub.startsWith("worktree add ")) {
+      this.onWorktreeAdd();
       if (this.failAdd) return done(128, "", "fatal: cannot add");
       listed.add(rest[2] ?? "");
       return done(0);
@@ -629,8 +632,15 @@ export function removeScratch(): void {
   removeTrees(takeScratch());
 }
 
-/** Makes the folder `dir` one that cannot be removed: it gets a read-only folder with a file in it. */
+/**
+ * Makes the folder `dir` one that cannot be removed: it gets a read-only folder with a file in it.
+ *
+ * Raises:
+ *   Error: `dir` is not absolute, as when a session's environment lacks the variable that names it;
+ *     the read-only folder would land in the working directory and stay there.
+ */
 export function jam(dir: string): void {
+  if (!isAbsolute(dir)) throw new Error(`cannot jam ${JSON.stringify(dir)}: not an absolute path`);
   const locked = join(dir, "locked");
   mkdirSync(locked);
   writeFileSync(join(locked, "file"), "");

@@ -83,11 +83,14 @@ export interface QueuedFile {
 }
 
 /**
- * An inbox file a planner was given: how many sessions it started and when the
- * next may start (UTC ISO time, null for none), or that its plan is in the
- * queue and the file only has to be moved.
+ * An inbox file a planner was given: how many sessions it started, when the
+ * next may start (UTC ISO time, null for none) and whether the last one has no
+ * end on record, or that its plan is in the queue and the file only has to be
+ * moved.
  */
-export type UnplannedEntry = { tries: number; next: string | null } | { planned: true };
+export type UnplannedEntry =
+  | { tries: number; next: string | null; running?: true }
+  | { planned: true };
 
 /** The events the board knows, one per line of `ledger.jsonl`. */
 export type LedgerEvent =
