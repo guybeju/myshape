@@ -1,6 +1,6 @@
 // The feed's machines block: agg-board.mjs hands over what the supervisor wrote
 // to agg/machine.json, and nothing in that file can cost the board the report.
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
@@ -79,12 +79,13 @@ describe("feed: machines", () => {
   });
 
   it.each([
-    ["not JSON", "{"],
-    ["another version", '{"v":2,"machines":{}}'],
-    ["no block", '{"v":1,"machines":[]}'],
-  ])("says so on the tab when the file is %s, and the report still comes", (_what, text) => {
+    ["not JSON", (path: string) => writeFileSync(path, "{")],
+    ["another version", (path: string) => writeFileSync(path, '{"v":2,"machines":{}}')],
+    ["no block", (path: string) => writeFileSync(path, '{"v":1,"machines":[]}')],
+    ["not a file to read", (path: string) => mkdirSync(path)],
+  ])("says so on the tab when it is %s, and the report still comes", (_what, put) => {
     const { home, agg } = newHome();
-    writeFileSync(join(agg, "machine.json"), text);
+    put(join(agg, "machine.json"));
     const report = feed(home);
     expect(report["machines"]).toEqual({
       v: 1,
