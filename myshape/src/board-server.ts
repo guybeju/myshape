@@ -27,7 +27,7 @@ import {
 import * as actions from "./actions.js";
 import { createApi } from "./api.js";
 import { ConfirmStore } from "./confirm.js";
-import { serveBoard } from "./http.js";
+import { PC_ONLY_ROUTES, serveBoard } from "./http.js";
 import type { ActionContext, ActionResult } from "./actions.js";
 import { ROLES, checkRole, readBinding, roleReason } from "./binding.js";
 import type { CheckInput, Role, RoleCheck } from "./binding.js";
@@ -51,7 +51,7 @@ import type { PollTimings } from "./poller.js";
 import { parseAggregator } from "./report.js";
 import type { Aggregator, HomeReport } from "./report.js";
 import { remoteAccess } from "./remote.js";
-import { linkedReport } from "./report-file.js";
+import { linkedReport, readReport } from "./report-file.js";
 import { DecisionStore, decisionStep } from "./decisions.js";
 import type { PageAnswer } from "./decisions.js";
 import { applyOperation, operationOf } from "./ops.js";
@@ -78,7 +78,7 @@ import type { TaggedTopics } from "./lineage.js";
 import { checkName, hashtagView, nameOfKey, topicsWith } from "./hashtags.js";
 import type { HashtagRecord } from "./hashtags.js";
 import { openKeys, scheduleView } from "./schedule-view.js";
-import { scheduleOfTopic } from "./schedules.js";
+import { resultLink, scheduleOfTopic } from "./schedules.js";
 import { pageSnoozes, pressSnooze, readSnoozes, snoozableCards } from "./snoozes.js";
 import type { Snoozes } from "./snoozes.js";
 import {
@@ -575,6 +575,7 @@ function boardView(service: Service): Record<string, unknown> {
     ),
     boot_id: service.bootId,
     code_commit: service.config.commit,
+    pc_only: PC_ONLY_ROUTES,
     aggregator: aggregatorView(service),
     version: viewVersion(service),
     polling: service.poller.active,
@@ -1409,6 +1410,10 @@ function serveBrowser(service: Service): void {
       hashtagTopics: (name) => hashtagTopics(service, name),
       scheduleOf: (topic) =>
         scheduleOfTopic(service.board.schedules, service.board.topics, topic)?.id ?? null,
+      resultReport: (key, part) => {
+        const link = resultLink(service.board.schedules, key, part);
+        return link === null ? null : readReport(service.paths.dataDir, link);
+      },
       snoozeCard: (body) => snoozeCard(service, body),
     }),
     // Only the path is recorded: a query string could carry a token someone pasted into the URL.

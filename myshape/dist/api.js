@@ -183,9 +183,43 @@ const scheduleDelete = (host, body) => {
         return fail(409, "refused", `議題 ${topic} 沒有排程。`);
     return twoStep(host, body, bindingOf("schedule-delete", topic, id), () => fromTopicOp(host.topicOp("schedule-delete", { topic })));
 };
+/** What the page's 這一場結束 sends; `schedule close` itself takes more. */
+const CLOSE_FIELDS = ["key", "outcome"];
+/**
+ * The captain ending an open occurrence. Only the fields the page sends go
+ * on, and any other refuses the request: a field the command has or gets
+ * (a link, parts) stays closed to a browser.
+ */
+const scheduleClose = (host, body) => {
+    const other = Object.keys(body).find((name) => !CLOSE_FIELDS.includes(name));
+    if (other !== undefined)
+        return fail(400, "usage", `頁面結束一場不收 ${other} 這個欄位。`);
+    const { key, outcome } = body;
+    return fromTopicOp(host.topicOp("schedule-close", { key, outcome }));
+};
+/** A part's number as the page was given it; an occurrence has at most 20 (schedule-result.ts). */
+const PART_NUMBER = /^[1-9]\d?$/;
+/**
+ * A report an ended occurrence linked. The request names the occurrence and,
+ * for a sub-item, its number; the board looks up the link it stored itself.
+ */
+const scheduleResult = (host, _body, query) => {
+    const part = query.get("part");
+    if (part !== null && !PART_NUMBER.test(part))
+        return fail(400, "usage", "part 要是子項目的號碼。");
+    const found = host.resultReport(query.get("key") ?? "", part === null ? null : Number(part));
+    if (found === null)
+        return fail(404, "not-found", "這一場的結果已經不在看板上了。");
+    if ("text" in found)
+        return ok({ report: found });
+    return found.gone
+        ? fail(404, "gone", `${found.problem}。`)
+        : fail(409, "refused", `這個檔案看板不能打開：${found.problem}。`);
+};
 /** Every browser API route, as "<method> <path>". */
 export const ROUTES = {
     "GET state": state,
+    "GET schedules/result": scheduleResult,
     "POST refresh": refresh,
     "POST topics/move": move,
     "POST topics/rename": topicRoute("rename"),
@@ -227,7 +261,7 @@ export const ROUTES = {
     "POST schedules/run": topicRoute("schedule-run"),
     "POST schedules/rt": topicRoute("schedule-rt"),
     "POST schedules/delete": scheduleDelete,
-    "POST schedules/close": topicRoute("schedule-close"),
+    "POST schedules/close": scheduleClose,
     "POST schedules/settings": topicRoute("schedule-settings"),
     "POST schedules/lock": topicRoute("schedule-lock"),
     "POST schedules/pause-all": topicRoute("schedule-pause-all"),

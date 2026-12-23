@@ -59,6 +59,7 @@ export class Navigation {
             return;
         }
         page.panel = null;
+        page.reports.clear();
         if (currentTopicHash() === null) {
             page.filter = urlFilter();
             page.tab = parseTab(location.hash);

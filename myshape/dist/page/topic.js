@@ -187,7 +187,7 @@ export function topicPage(page, view, actions, id) {
     const key = `message:${id}`;
     const send = () => actions.message(id, key);
     return [
-        h("div", { class: "narrow" }, h("p", {}, h("button", { class: "link", onclick: () => actions.open(null) }, "← 回首頁")), header(page, view, actions, id), topicRecurring(view, actions, id), topicSchedule(page, view, actions, id), topicReportedParts(view, actions, id), handsOn(page, view, actions, id), decisions(page, view, actions, id), updates(page, view, actions, id), h("section", {}, h("h2", {}, "關聯 agent"), view.agents
+        h("div", { class: "narrow" }, h("p", {}, h("button", { class: "link", onclick: () => actions.open(null) }, "← 回首頁")), header(page, view, actions, id), topicRecurring(view, actions, id), topicSchedule(page, view, actions, id), topicReportedParts(page, view, actions, id), handsOn(page, view, actions, id), decisions(page, view, actions, id), updates(page, view, actions, id), h("section", {}, h("h2", {}, "關聯 agent"), view.agents
             .filter((agent) => agent.topic === id)
             .map((agent) => agentCard(page, actions, agent))), queued(view, id)),
         h("div", { class: "composer" }, h("div", { class: "inner" }, h("div", { class: "btns" }, draftInput(page, actions, key, `給 ${agentName()} 的訊息（會附上議題「${view.topics[id]?.name ?? id}」）`, send), h("button", { class: "primary", onclick: send }, `送給 ${agentName()}`)), writeRows(page, actions, (write) => (write.kind === "message" || write.kind === "notice") && write.topic === id))),

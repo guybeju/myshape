@@ -588,11 +588,41 @@ describe("the remote name, with a settings file", () => {
     expect((await phonePost("/api/programs/confirm", phoneChange(), second)).status).toBe(403);
     expect((await phonePost("/api/./programs/confirm", phoneChange(), second)).status).toBe(403);
     expect(rejected.map((entry) => entry.reason)).toEqual(
-      Array(3).fill("program confirmation is only on the PC"),
+      Array(3).fill("this route is only on the PC"),
     );
     expect(apiCalls).toEqual([]);
     expect((await post("/api/programs/confirm", '{"role":"feed"}')).status).toBe(200);
     expect(apiCalls.map((call) => call.route)).toEqual(["programs/confirm"]);
+  });
+
+  it("opens a linked report on the PC only: under the remote name it is 403, token or not", async () => {
+    const report = "/api/schedules/result?key=s:20261130T0200Z&part=1";
+    for (const headers of [phone(auth), phone(), phoneChange()])
+      expect((await phoneRequest({ path: report, headers })).status).toBe(403);
+    expect(
+      (await phoneRequest({ path: report.replace("/api/", "/api/x/../"), headers: phone(auth) }))
+        .status,
+    ).toBe(403);
+    expect(rejected.map((entry) => entry.reason)).toEqual(
+      Array(4).fill("this route is only on the PC"),
+    );
+    expect(apiCalls).toEqual([]);
+  });
+
+  it("opens a linked report on the PC with the same checks as every other read", async () => {
+    const report = "/api/schedules/result?key=s:20261130T0200Z&part=1";
+    expect((await request({ path: report })).status).toBe(401);
+    expect((await request({ path: report, headers: auth, host: "evil.example" })).status).toBe(403);
+    expect(apiCalls).toEqual([]);
+    expect((await request({ path: report, headers: auth })).status).toBe(200);
+    expect(apiCalls).toEqual([
+      {
+        method: "GET",
+        route: "schedules/result",
+        query: "key=s%3A20261130T0200Z&part=1",
+        body: {},
+      },
+    ]);
   });
 
   it("leaves the PC's own names as they were", async () => {

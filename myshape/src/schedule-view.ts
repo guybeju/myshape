@@ -7,6 +7,7 @@
 import * as oversight from "./oversight.js";
 import type { RecentChange } from "./oversight.js";
 import type { Frozen } from "./records.js";
+import { isReportName } from "./result-link.js";
 import { rings } from "./schedule-clock.js";
 import { describeRule, localLabel, occurrenceAfter } from "./schedule-time.js";
 import type { Weekday } from "./schedule-time.js";
@@ -77,8 +78,10 @@ export interface StripCell {
   closed_at: number | null;
   /** How many occurrences a missed entry stands for, when more than one. */
   count: number | null;
-  /** The result's URL or path, drawn through the page's links.ts. */
+  /** The result's address or path, drawn through the page's links.ts unless it is a report. */
   link: string | null;
+  /** Whether the link names a report the board may open, by its text: no file is looked at here. */
+  report: boolean;
   /** Whole seconds it was open, from its take (or opening) to its end; null when never opened. */
   duration_s: number | null;
   parts: StripPart[];
@@ -86,10 +89,14 @@ export interface StripCell {
 
 /** One sub-item of an occurrence; `topic` is the topic it reports on now, merges followed. */
 export interface StripPart {
+  /** Its number in the occurrence's list, from 1, by which the page asks for its report. */
+  n: number;
   name: string;
   outcome: PartOutcome;
   note: string | null;
   link: string | null;
+  /** As StripCell's. */
+  report: boolean;
   topic: string | null;
 }
 
@@ -223,12 +230,18 @@ function nowEntries(
   return entries.toSorted(nowOrder);
 }
 
-function stripPart(topics: Frozen<TopicState>, part: Frozen<RecentPart>): StripPart {
+/** A stored link as the page gets it. */
+function shownLink(link: string | undefined): Pick<StripCell, "link" | "report"> {
+  return link === undefined ? { link: null, report: false } : { link, report: isReportName(link) };
+}
+
+function stripPart(topics: Frozen<TopicState>, part: Frozen<RecentPart>, n: number): StripPart {
   return {
+    n,
     name: part.name,
     outcome: part.outcome,
     note: part.note || null,
-    link: part.link || null,
+    ...shownLink(part.link),
     topic: part.topic === undefined ? null : resolveTopicId(topics.doc, part.topic),
   };
 }
@@ -258,11 +271,11 @@ function stripCell(
 function stripResult(
   topics: Frozen<TopicState>,
   entry: Frozen<RecentEntry>,
-): Pick<StripCell, "link" | "duration_s" | "parts"> {
+): Pick<StripCell, "link" | "report" | "duration_s" | "parts"> {
   return {
-    link: entry.link || null,
+    ...shownLink(entry.link),
     duration_s: entry.duration_s ?? null,
-    parts: (entry.parts || []).map((part) => stripPart(topics, part)),
+    parts: (entry.parts || []).map((part, at) => stripPart(topics, part, at + 1)),
   };
 }
 

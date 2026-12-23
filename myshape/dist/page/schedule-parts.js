@@ -318,17 +318,17 @@ function minutesLine(card) {
     return `提前 ${card.lead} 分送「快到了」${whose(card.lead_min)}，時段 ${card.duration} 分${whose(card.duration_min)}`;
 }
 /** One ended occurrence: when, how it ended (marked when it ended by time), its note and result. */
-function stripCell(view, actions, cell) {
+function stripCell(page, view, actions, cell) {
     const flag = standsOut(cell);
     const asked = askedLabel(cell, agentName());
     const classes = ["cell", cell.outcome, flag ? "alert" : "", hasResult(cell) ? "has-result" : ""];
-    return h("div", { class: classes.filter((name) => name !== "").join(" "), title: cell.key }, h("div", { class: "t" }, cell.local), asked === null ? null : h("div", { class: "note" }, asked), h("div", {}, `${flag ? "⚠ " : ""}${outcomeLabel(cell)}`), cell.note === null ? null : h("div", { class: "note" }, cell.note), resultLines(view, actions, cell));
+    return h("div", { class: classes.filter((name) => name !== "").join(" "), title: cell.key }, h("div", { class: "t" }, cell.local), asked === null ? null : h("div", { class: "note" }, asked), h("div", {}, `${flag ? "⚠ " : ""}${outcomeLabel(cell)}`), cell.note === null ? null : h("div", { class: "note" }, cell.note), resultLines(page, view, actions, cell));
 }
 /** The last `keep_runs`, one cell each, newest first. */
-function recordStrip(view, actions, card) {
+function recordStrip(page, view, actions, card) {
     if (card.strip.length === 0)
         return h("p", { class: "note" }, "還沒有結束過的場次。");
-    return h("div", { class: "strip" }, card.strip.map((cell) => stripCell(view, actions, cell)));
+    return h("div", { class: "strip" }, card.strip.map((cell) => stripCell(page, view, actions, cell)));
 }
 function scheduleDetails(page, view, actions, card) {
     const open = view.schedules.now.find((entry) => entry.key === card.open);
@@ -344,7 +344,7 @@ function scheduleDetails(page, view, actions, card) {
             ? scheduleForm(page, view, actions, card.topic)
             : null,
         h("h3", {}, stripHeading(card, view.schedules.settings.keep_runs)),
-        recordStrip(view, actions, card),
+        recordStrip(page, view, actions, card),
     ];
 }
 /** A topic's schedule section: its schedule, or the way to add one to a topic in 暫緩. */

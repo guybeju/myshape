@@ -103,6 +103,7 @@ describe("a topic page's schedule", () => {
       closed_at: null,
       count: null,
       link: null,
+      report: false,
       duration_s: null,
       parts: [],
     };

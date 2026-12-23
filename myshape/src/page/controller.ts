@@ -6,8 +6,9 @@
 //
 // Each part lives in its own module: the reads of the board and the page's
 // view (polling.ts, drawn-changes.ts), the changes sent to it (changes.ts),
-// two-step changes (two-step.ts), the URL (navigation.ts), and the controls
-// that change only this page (page-controls.ts). This module wires them.
+// two-step changes (two-step.ts), the URL (navigation.ts), the linked reports
+// (reports.ts), and the controls that change only this page
+// (page-controls.ts). This module wires them.
 import type { CardOrder } from "#board/hashtags.js";
 import { Changes } from "./changes.js";
 import type { PageContext, Screen } from "./context.js";
@@ -15,6 +16,7 @@ import { parseTab } from "./filter.js";
 import { Navigation, urlFilter } from "./navigation.js";
 import { PageControls } from "./page-controls.js";
 import { Polls } from "./polling.js";
+import { Reports } from "./reports.js";
 import { ORDER_KEY, parseOrder } from "./sort.js";
 import type { Actions, Page } from "./state.js";
 import { TwoSteps } from "./two-step.js";
@@ -61,6 +63,7 @@ function newPage(token: string): Page {
     tagPanel: null,
     schedulePanel: null,
     open: new Set(),
+    reports: new Map(),
     updatesOf: null,
     sending: 0,
   };
@@ -71,10 +74,11 @@ interface Parts {
   controls: PageControls;
   changes: Changes;
   steps: TwoSteps;
+  reports: Reports;
 }
 
 /** The page's controls, each handed to the part that answers it. */
-function pageActions({ navigation, controls, changes, steps }: Parts): Actions {
+function pageActions({ navigation, controls, changes, steps, reports }: Parts): Actions {
   return {
     open: (topic) => navigation.open(topic),
     refresh: () => changes.refresh(),
@@ -100,6 +104,7 @@ function pageActions({ navigation, controls, changes, steps }: Parts): Actions {
     setTagPanel: (panel) => controls.set("tagPanel", panel),
     setSchedulePanel: (panel) => controls.set("schedulePanel", panel),
     toggle: (key) => controls.toggle(key),
+    report: (key, part) => reports.toggle(key, part),
   };
 }
 
@@ -111,9 +116,10 @@ export function createController(token: string, screen: Screen): Controller {
   const changes = new Changes(context, polls);
   const steps = new TwoSteps(context, polls, changes);
   const controls = new PageControls(context);
+  const reports = new Reports(context);
   return {
     page: context.page,
-    actions: pageActions({ navigation, controls, changes, steps }),
+    actions: pageActions({ navigation, controls, changes, steps, reports }),
     poll: () => polls.poll(),
     hashChanged: () => navigation.hashChanged(),
     expirePending: () => steps.expirePending(),

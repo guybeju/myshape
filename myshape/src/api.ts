@@ -9,6 +9,7 @@ import type { ConfirmStore } from "./confirm.js";
 import { textField } from "./files.js";
 import type { ApiHandler, ApiReply } from "./http.js";
 import type { BoardResponse } from "./protocol.js";
+import type { Report, ReportProblem } from "./report-file.js";
 import type { WriteEngine } from "./writes.js";
 
 /** What the API needs from the running service. */
@@ -31,6 +32,11 @@ export interface ApiHost {
   hashtagTopics: (name: string) => string[];
   /** The id of the schedule on `topic` (merges followed), or null when it has none. */
   scheduleOf: (topic: string) => string | null;
+  /**
+   * The report ended occurrence `key` linked, or its part number `part` did
+   * (from 1); why it cannot be opened; null when there is no such link.
+   */
+  resultReport: (key: string, part: number | null) => Report | ReportProblem | null;
   /** The captain's 延後 or 取消延後 on one card of 待辦, kept in its own file and nowhere else (snoozes.ts). */
   snoozeCard: (body: Record<string, unknown>) => BoardResponse;
 }
@@ -263,9 +269,44 @@ const scheduleDelete: Route = (host, body) => {
   );
 };
 
+/** What the page's 這一場結束 sends; `schedule close` itself takes more. */
+const CLOSE_FIELDS = ["key", "outcome"];
+
+/**
+ * The captain ending an open occurrence. Only the fields the page sends go
+ * on, and any other refuses the request: a field the command has or gets
+ * (a link, parts) stays closed to a browser.
+ */
+const scheduleClose: Route = (host, body) => {
+  const other = Object.keys(body).find((name) => !CLOSE_FIELDS.includes(name));
+  if (other !== undefined) return fail(400, "usage", `頁面結束一場不收 ${other} 這個欄位。`);
+  const { key, outcome } = body;
+  return fromTopicOp(host.topicOp("schedule-close", { key, outcome }));
+};
+
+/** A part's number as the page was given it; an occurrence has at most 20 (schedule-result.ts). */
+const PART_NUMBER = /^[1-9]\d?$/;
+
+/**
+ * A report an ended occurrence linked. The request names the occurrence and,
+ * for a sub-item, its number; the board looks up the link it stored itself.
+ */
+const scheduleResult: Route = (host, _body, query) => {
+  const part = query.get("part");
+  if (part !== null && !PART_NUMBER.test(part))
+    return fail(400, "usage", "part 要是子項目的號碼。");
+  const found = host.resultReport(query.get("key") ?? "", part === null ? null : Number(part));
+  if (found === null) return fail(404, "not-found", "這一場的結果已經不在看板上了。");
+  if ("text" in found) return ok({ report: found });
+  return found.gone
+    ? fail(404, "gone", `${found.problem}。`)
+    : fail(409, "refused", `這個檔案看板不能打開：${found.problem}。`);
+};
+
 /** Every browser API route, as "<method> <path>". */
 export const ROUTES: Record<string, Route> = {
   "GET state": state,
+  "GET schedules/result": scheduleResult,
   "POST refresh": refresh,
   "POST topics/move": move,
   "POST topics/rename": topicRoute("rename"),
@@ -329,7 +370,7 @@ export const ROUTES: Record<string, Route> = {
   "POST schedules/run": topicRoute("schedule-run"),
   "POST schedules/rt": topicRoute("schedule-rt"),
   "POST schedules/delete": scheduleDelete,
-  "POST schedules/close": topicRoute("schedule-close"),
+  "POST schedules/close": scheduleClose,
   "POST schedules/settings": topicRoute("schedule-settings"),
   "POST schedules/lock": topicRoute("schedule-lock"),
   "POST schedules/pause-all": topicRoute("schedule-pause-all"),

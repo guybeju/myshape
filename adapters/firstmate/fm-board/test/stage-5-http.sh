@@ -67,6 +67,11 @@ state() {
   curl -s -m 20 -H "$AUTH" "$BASE/api/state" | jq -r "$1"
 }
 
+# linked_report: the page's read of a report for an occurrence the board does not have.
+linked_report() {
+  [ "$(status -H "$AUTH" "$BASE/api/schedules/result?key=none:20260101T0000Z&part=1")" = 404 ]
+}
+
 test_request_checks() {
   local big icon
   assert_equals 200 "$(status "$BASE/")" "the page itself needs no token"
@@ -408,7 +413,7 @@ test_every_change_leaves_a_record() {
   covered_ops="$covered_ops rename reopen schedule-add schedule-close schedule-delete schedule-edit"
   covered_ops="$covered_ops schedule-note schedule-pause schedule-resume schedule-rt schedule-run schedule-skip schedule-take split"
   covered_ops="$covered_ops todo-add todo-done todo-failed todo-obsolete"
-  covered_routes="GET state|POST agents/tag|POST cards/snooze|POST direct|POST hashtags/add|POST hashtags/color|POST hashtags/delete|POST hashtags/lock|POST hashtags/merge|POST hashtags/remove|POST hashtags/rename|POST hashtags/revert|POST hashtags/seen|POST hashtags/settings|POST holds/answer|POST lifecycle/answer|POST lifecycle/settings|POST messages|POST programs/confirm|POST refresh"
+  covered_routes="GET schedules/result|GET state|POST agents/tag|POST cards/snooze|POST direct|POST hashtags/add|POST hashtags/color|POST hashtags/delete|POST hashtags/lock|POST hashtags/merge|POST hashtags/remove|POST hashtags/rename|POST hashtags/revert|POST hashtags/seen|POST hashtags/settings|POST holds/answer|POST lifecycle/answer|POST lifecycle/settings|POST messages|POST programs/confirm|POST refresh"
   covered_routes="$covered_routes|POST schedules/add|POST schedules/close|POST schedules/delete|POST schedules/edit|POST schedules/lock|POST schedules/pause|POST schedules/pause-all|POST schedules/resume|POST schedules/revert|POST schedules/rt|POST schedules/run|POST schedules/seen|POST schedules/settings|POST schedules/skip"
   covered_routes="$covered_routes|POST todos/claim|POST todos/drop|POST todos/takedown|POST topics/archive|POST topics/goal|POST topics/keep|POST topics/merge|POST topics/move|POST topics/rename|POST topics/reopen|POST views/delete|POST views/save|POST writes/ignore|POST writes/resend"
   assert_equals "$covered_ops" "$ops" "every socket operation needs a case here"
@@ -554,6 +559,7 @@ test_every_change_leaves_a_record() {
   tb_bind_home "$MAIN"
   t open >/dev/null
   records_after - "GET state" state '.version'
+  records_after - "GET schedules/result" linked_report
   assert_equals "todo.done todo.claimed todo.rejected todo.claimed todo.opened" \
     "$(state '.closed_todos[] | select(.item == "it1") | .records | map(.event) | join(" ")')" \
     "the closed item must list every step of its life, newest first"
@@ -686,9 +692,12 @@ test_remote_name() {
   assert_equals 403 "$(status -H "Host: $name:8443" -H "Tailscale-User-Login: $login" "$BASE/")" "the remote name with a port is not this board"
   assert_equals 403 "$(status "${phone[@]}" "${change[@]}" "$BASE/api/programs/confirm")" \
     "a program is never confirmed under the remote name"
+  assert_equals 403 "$(status "${phone[@]}" -H "$AUTH" "$BASE/api/schedules/result?key=x")" \
+    "a linked report is never opened under the remote name"
+  assert_equals 404 "$(status -H "$AUTH" "$BASE/api/schedules/result?key=x")" "the PC's own name reaches the linked reports"
   assert_not_equals 403 "$(status -H "$AUTH" -H "$ORIGIN" -H "$JSON" -d '{"role":"feed"}' "$BASE/api/programs/confirm")" \
     "the PC's own name still reaches the program confirmation"
-  grep -q '"rejected":"program confirmation is only on the PC"' "$audit" || fail "the refused confirmation must be recorded"
+  grep -q '"rejected":"this route is only on the PC"' "$audit" || fail "the refused confirmation must be recorded"
   printf '{"host":"https://%s","login":"%s"}\n' "$name" "$login" > "$settings"
   t restart >/dev/null
   grep -q "remote access off: .*/config/myshape-remote.json host" "$log" || fail "the service log must say why a malformed file is off"

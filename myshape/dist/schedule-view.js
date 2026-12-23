@@ -5,6 +5,7 @@
 // Local times are worked out here, since page scripts cannot load the time
 // maths. Pure: the service passes the store, the topics, the records and now.
 import * as oversight from "./oversight.js";
+import { isReportName } from "./result-link.js";
 import { rings } from "./schedule-clock.js";
 import { describeRule, localLabel, occurrenceAfter } from "./schedule-time.js";
 import { DEFAULT_SETTINGS, END_NOTICE_MODES, MISSED_MODES, RANGES, RT_VALUES, WATCHED, activeCount, effective, hasEnded, instantOf, isAdvanceSkip, isNew, isPastEnd, nextOccurrence, ruleOf, } from "./schedules.js";
@@ -61,12 +62,17 @@ function nowEntries(store, topics, nowMs) {
     }
     return entries.toSorted(nowOrder);
 }
-function stripPart(topics, part) {
+/** A stored link as the page gets it. */
+function shownLink(link) {
+    return link === undefined ? { link: null, report: false } : { link, report: isReportName(link) };
+}
+function stripPart(topics, part, n) {
     return {
+        n,
         name: part.name,
         outcome: part.outcome,
         note: part.note || null,
-        link: part.link || null,
+        ...shownLink(part.link),
         topic: part.topic === undefined ? null : resolveTopicId(topics.doc, part.topic),
     };
 }
@@ -89,9 +95,9 @@ function stripCell(topics, series, entry) {
 /** What an entry's close carried besides its outcome, and how long it was open. */
 function stripResult(topics, entry) {
     return {
-        link: entry.link || null,
+        ...shownLink(entry.link),
         duration_s: entry.duration_s ?? null,
-        parts: (entry.parts || []).map((part) => stripPart(topics, part)),
+        parts: (entry.parts || []).map((part, at) => stripPart(topics, part, at + 1)),
     };
 }
 /** The next `NEXT_SHOWN` occurrences the schedule would open, in its zone; none after its end date. */

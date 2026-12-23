@@ -1,7 +1,8 @@
 // What the page gets of the schedules (schedule-view.ts): the 現在 strip's
 // order and its closes_by cut, each schedule's card, and the aggregator's
 // recent changes.
-import { describe, expect, it } from "vitest";
+import fs from "node:fs";
+import { describe, expect, it, vi } from "vitest";
 import { nowOrder, openKeys, scheduleView } from "./schedule-view.js";
 import { emptySchedules } from "./schedules.js";
 import type { Occurrence, ScheduleRecord, ScheduleStore, Series } from "./schedules.js";
@@ -239,6 +240,7 @@ describe("a schedule's card", () => {
         closed_at: T - 3 * 24 * 60 * MINUTE,
         count: null,
         link: null,
+        report: false,
         duration_s: null,
         parts: [],
       },
@@ -253,6 +255,7 @@ describe("a schedule's card", () => {
         closed_at: T - week + 80 * MINUTE,
         count: null,
         link: null,
+        report: false,
         duration_s: null,
         parts: [],
       },
@@ -267,6 +270,7 @@ describe("a schedule's card", () => {
         closed_at: null,
         count: 3,
         link: null,
+        report: false,
         duration_s: null,
         parts: [],
       },
@@ -286,18 +290,40 @@ describe("a schedule's card", () => {
         parts: [
           { name: "週報", outcome: "failed", note: "沒資料", link: "r.md", topic: "old-sync" },
           { name: "整理", outcome: "done" },
+          { name: "備份", outcome: "done", link: "data/job/r.md" },
         ],
       },
     ];
     const cell = scheduleView(store, topics(), [], T).series[0]?.strip[0];
     expect(cell).toMatchObject({
       link: "https://example.test/1",
+      report: false,
       duration_s: 2700,
       parts: [
-        { name: "週報", outcome: "failed", note: "沒資料", link: "r.md", topic: "sync" },
-        { name: "整理", outcome: "done", note: null, link: null, topic: null },
+        { n: 1, name: "週報", link: "r.md", report: false, note: "沒資料", topic: "sync" },
+        { n: 2, name: "整理", link: null, report: false, note: null, topic: null },
+        { n: 3, name: "備份", link: "data/job/r.md", report: true, note: null, topic: null },
       ],
     });
+  });
+
+  it("says which links are reports by their text alone, and looks at no file", () => {
+    const store = emptySchedules();
+    store.series["sync"] = series("sync");
+    const links = ["data/job/r.md", "/home/x/data/job/r.md", "data/myshape/r.md", "data/r.md"];
+    store.recent["sync"] = links.map((link) => ({ key: "k", outcome: "done", by: "a", link }));
+    const looks = [vi.spyOn(fs, "lstatSync"), vi.spyOn(fs, "existsSync"), vi.spyOn(fs, "openSync")];
+    const strip = scheduleView(store, topics(), [], T).series[0]?.strip.toReversed();
+    expect(strip?.map((cell) => [cell.link, cell.report])).toEqual([
+      ["data/job/r.md", true],
+      ["/home/x/data/job/r.md", false],
+      ["data/myshape/r.md", false],
+      ["data/r.md", false],
+    ]);
+    for (const look of looks) {
+      expect(look).not.toHaveBeenCalled();
+      look.mockRestore();
+    }
   });
 
   it("tells an occurrence closed at once (0 seconds) from one with no duration", () => {

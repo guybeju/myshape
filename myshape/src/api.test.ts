@@ -31,6 +31,7 @@ function recordingHost(ops: string[], snoozes: Record<string, unknown>[] = []): 
     programConfirmed: () => undefined,
     hashtagTopics: () => [],
     scheduleOf: () => "s-1",
+    resultReport: () => null,
     snoozeCard: (body) => {
       snoozes.push(body);
       if (body["days"] === 2) return { ok: false, code: "usage", line: "days 不對" };
@@ -124,6 +125,101 @@ describe("the route that puts a card off", () => {
   it("is a POST only, like every change", async () => {
     const api = createApi(recordingHost([]));
     expect((await api("GET", "cards/snooze", new URLSearchParams(), {})).status).toBe(404);
+  });
+});
+
+describe("the captain's close of an occurrence", () => {
+  /** What the route handed to the board operation for `body`, and how it answered. */
+  async function closing(body: Record<string, unknown>) {
+    const handed: [string, unknown][] = [];
+    const host = recordingHost([]);
+    host.topicOp = (op, args) => {
+      handed.push([op, args]);
+      return { ok: true, line: "ok" };
+    };
+    const reply = await createApi(host)("POST", "schedules/close", new URLSearchParams(), body);
+    return { reply, handed };
+  }
+
+  it("passes on the occurrence and how it ended", async () => {
+    const body = { key: "s:20261130T0200Z", outcome: "done" };
+    const { reply, handed } = await closing(body);
+    expect(reply).toEqual({ status: 200, body: { ok: true, line: "ok" } });
+    expect(handed).toEqual([["schedule-close", body]]);
+  });
+
+  it("refuses a body with any other field, before the board operation", async () => {
+    const extras: Record<string, unknown>[] = [
+      { link: "data/job/r.md" },
+      { parts: "[]" },
+      { note: "n" },
+      { later_field: 1 },
+      { link: undefined },
+      JSON.parse('{"__proto__":{"link":"x"}}') as Record<string, unknown>,
+    ];
+    for (const extra of extras) {
+      const body = { key: "s:20261130T0200Z", outcome: "done" };
+      for (const name of Object.keys(extra))
+        Object.defineProperty(body, name, { value: extra[name], enumerable: true });
+      const { reply, handed } = await closing(body);
+      expect(reply).toMatchObject({ status: 400, body: { error: "usage" } });
+      expect(String(reply.body["message"])).toContain(String(Object.keys(extra)[0]));
+      expect(handed).toEqual([]);
+    }
+  });
+});
+
+describe("the route that opens a linked report", () => {
+  const REPORT = { name: "data/job/r.md", text: "# 週報\n", mtime: 1_795_200_000 };
+
+  async function reading(query: string, found: ReturnType<ApiHost["resultReport"]> = REPORT) {
+    const asked: [string, number | null][] = [];
+    const ops: string[] = [];
+    const host = recordingHost(ops);
+    host.resultReport = (key, part) => {
+      asked.push([key, part]);
+      return found;
+    };
+    const reply = await createApi(host)("GET", "schedules/result", new URLSearchParams(query), {});
+    expect(ops).toEqual([]);
+    return { reply, asked };
+  }
+
+  it("asks for an occurrence's own report, or its part's, by key and number alone", async () => {
+    const own = await reading("key=s:20261130T0200Z");
+    expect(own.asked).toEqual([["s:20261130T0200Z", null]]);
+    expect(own.reply).toEqual({ status: 200, body: { ok: true, report: REPORT } });
+    const part = await reading("key=s:20261130T0200Z&part=12&path=/etc/passwd&name=x");
+    expect(part.asked).toEqual([["s:20261130T0200Z", 12]]);
+  });
+
+  it("refuses a part that is no number the page was given", async () => {
+    for (const part of ["", "0", "-1", "1.5", "01", "1e1", "100", "x", " 1", "1\n"]) {
+      const { reply, asked } = await reading(`key=k&part=${encodeURIComponent(part)}`);
+      expect([part, reply.status, asked]).toEqual([part, 400, []]);
+    }
+  });
+
+  it("says when there is no such result, when the file is gone, and when it cannot be opened", async () => {
+    expect((await reading("", null)).asked).toEqual([["", null]]);
+    expect((await reading("key=k", null)).reply).toEqual({
+      status: 404,
+      body: { error: "not-found", message: "這一場的結果已經不在看板上了。" },
+    });
+    expect((await reading("key=k", { gone: true, problem: "檔案已經不在了" })).reply).toEqual({
+      status: 404,
+      body: { error: "gone", message: "檔案已經不在了。" },
+    });
+    expect((await reading("key=k", { gone: false, problem: "要是一般的檔" })).reply).toEqual({
+      status: 409,
+      body: { error: "refused", message: "這個檔案看板不能打開：要是一般的檔。" },
+    });
+  });
+
+  it("is a GET only, and one of the routes the remote name may never reach", async () => {
+    const api = createApi(recordingHost([]));
+    expect((await api("POST", "schedules/result", new URLSearchParams(), {})).status).toBe(404);
+    expect(PC_ONLY_ROUTES).toEqual(["programs/confirm", "schedules/result"]);
   });
 });
 
