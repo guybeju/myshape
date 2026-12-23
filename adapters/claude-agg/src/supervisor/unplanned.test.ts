@@ -28,7 +28,7 @@ describe("the tries of an inbox file", () => {
   it("count from the start of the session, and are kept as queued.json has them", () => {
     const record = empty();
     record.begin(["a", "b"], NOW);
-    const entry = { tries: 1, next: "2026-11-27T02:10:00Z" };
+    const entry = { tries: 1, next: "2026-11-27T02:10:00Z", running: true };
     expect(record.stored()).toEqual(
       new Map([
         ["a", entry],
@@ -60,6 +60,52 @@ describe("the tries of an inbox file", () => {
   it("are none when there is no file", () => {
     expect(empty().due([], NOW)).toBe(false);
     expect(empty().begin([], NOW)).toBe(1);
+  });
+});
+
+describe("a try no end of which is on record", () => {
+  it("is running from its start until it failed, was told, or its file is planned", () => {
+    const record = empty();
+    expect(record.isRunning("a")).toBe(false);
+    record.begin(["a", "b", "c"], NOW);
+    expect(record.isRunning("a")).toBe(true);
+    record.failed(["a"], 1, NOW, null);
+    record.told(["b", "new"]);
+    record.planned(["c"]);
+    record.told(["c"]);
+    expect(["a", "b", "c"].filter((file) => record.isRunning(file))).toEqual([]);
+    const ended = { tries: 1, next: "2026-11-27T02:10:00Z" };
+    expect(record.stored()).toEqual(
+      new Map<string, object>([
+        ["a", ended],
+        ["b", ended],
+        ["c", { planned: true }],
+      ]),
+    );
+  });
+
+  it("is taken back whole when it is not to count", () => {
+    const record = empty();
+    record.begin(["a"], NOW);
+    record.failed(["a"], 1, NOW, null);
+    const undo = record.mark(["a"]);
+    record.begin(["a"], NOW);
+    undo();
+    expect(record.isRunning("a")).toBe(false);
+  });
+});
+
+describe("the try some files are at together", () => {
+  it("is the latest of them, due when the first is, and none once one is new", () => {
+    const record = empty();
+    record.failed(["a"], 2, NOW, null);
+    record.failed(["b"], 1, NOW, null);
+    record.failed(["c"], 3, NOW, null);
+    expect(record.tryOf(["a", "b", "c"])).toEqual({ tries: 3, nextMs: NOW + 10 * MINUTE });
+    expect(record.tryOf(["c"])).toEqual({ tries: 3, nextMs: null });
+    expect(record.tryOf(["a", "new"])).toBeUndefined();
+    record.planned(["b"]);
+    expect(record.tryOf(["a", "b"])).toBeUndefined();
   });
 });
 

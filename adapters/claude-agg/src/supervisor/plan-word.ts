@@ -34,6 +34,7 @@ const WHY = {
   maxTurns: "規劃的 session 用完輪數還沒做完",
   invalid: "規劃的 session 沒有交回看得懂的結果",
   threw: `規劃的 session 沒有開起來，或結果存不下來，${DETAILS}`,
+  lost: "規劃到一半 supervisor 就被中斷了（例如電腦關機）",
 } as const;
 
 /** Why a session that ended without a usable plan gave none. */
@@ -64,16 +65,19 @@ export const NO_WORK =
 const RIDING = `一起帶著的訊息留著，議題可以派工時再規劃；已經試完 ${TRIES_MAX} 次的，要你在這個議題再寫一則訊息。`;
 const OUTDATED = "這一則過時了：這個議題後來有了新的進展。";
 
-function messagesWord({ tries, nextMs }: Try, why: string): string {
+/** Where the wait for the next try is counted from: the word itself, or a try's start before it. */
+type From = "大約 " | "從那一次開始算，滿 ";
+
+function messagesWord({ tries, nextMs }: Try, why: string, from: From): string {
   if (nextMs === null)
     return `你的訊息試了 ${TRIES_MAX} 次都沒有規劃成工作：${why}。訊息留著，但不會自己再試。排除原因後，在這個議題再寫一則訊息（例如「再試一次」），會連同留著的一起規劃。`;
-  return `你的訊息還沒有規劃成工作（第 ${tries} 次，最多 ${TRIES_MAX} 次）：${why}。訊息留著，大約 ${waitText(tries)}後再試。不想等，就在這個議題再寫一則訊息，會連同留著的一起規劃。`;
+  return `你的訊息還沒有規劃成工作（第 ${tries} 次，最多 ${TRIES_MAX} 次）：${why}。訊息留著，${from}${waitText(tries)}後再試。不想等，就在這個議題再寫一則訊息，會連同留著的一起規劃。`;
 }
 
-function makeUpWord(of: PlannedFor & { kind: "makeUp" }, why: string): string {
+function makeUpWord(of: PlannedFor & { kind: "makeUp" }, why: string, from: From): string {
   const { tries, nextMs } = of.attempt;
   if (nextMs !== null)
-    return `錯過的這一場（${of.key}）還沒有補做（第 ${tries} 次，最多 ${TRIES_MAX} 次）：${why}。大約 ${waitText(tries)}後再試，除非下一場先到。`;
+    return `錯過的這一場（${of.key}）還沒有補做（第 ${tries} 次，最多 ${TRIES_MAX} 次）：${why}。${from}${waitText(tries)}後再試，除非下一場先到。`;
   const how = of.later
     ? "把議題移出「暫緩」，再寫一則訊息說明要做什麼。"
     : "在這個議題寫一則訊息說明要做什麼。";
@@ -81,18 +85,28 @@ function makeUpWord(of: PlannedFor & { kind: "makeUp" }, why: string): string {
 }
 
 /** What the topic says after a failed planner; `riding`: it had taken the topic's messages along. */
-export function failedWord(of: PlannedFor, why: string, riding: boolean): string {
+export function failedWord(
+  of: PlannedFor,
+  why: string,
+  riding: boolean,
+  from: From = "大約 ",
+): string {
   const along = riding ? RIDING : "";
   switch (of.kind) {
     case "messages":
-      return messagesWord(of.attempt, why);
+      return messagesWord(of.attempt, why, from);
     case "makeUp":
-      return `${makeUpWord(of, why)}${along}`;
+      return `${makeUpWord(of, why, from)}${along}`;
     case "occurrence":
       return `排程的這一場（${of.key}）沒有規劃成：${why}。在這一場結束前重開 supervisor，會再試一次。${along}`;
     case "topic":
       return `這個議題沒有規劃成：${why}。要再規劃，在這個議題寫一則訊息。`;
   }
+}
+
+/** What the topic says at the start of a supervisor whose last one was killed under the planner. */
+export function lostTryWord(of: PlannedFor, riding: boolean): string {
+  return failedWord(of, WHY.lost, riding, "從那一次開始算，滿 ");
 }
 
 function attemptLog({ nextMs }: Try, what: string, over: string): string {

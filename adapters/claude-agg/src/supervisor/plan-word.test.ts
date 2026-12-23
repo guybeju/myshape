@@ -9,6 +9,7 @@ import { ENV } from "./harness.test-helper.js";
 import {
   failedLog,
   failedWord,
+  lostTryWord,
   PlanWords,
   planWordId,
   whyNoPlan,
@@ -101,6 +102,16 @@ describe("what a failed planner leaves", () => {
     expect(failedWord(what, "原因", true)).toBe(word);
     expect(failedWord(what, "原因", false)).toBe(word.replace(RIDING, ""));
     expect(failedLog(what)).toBe(log);
+  });
+
+  it("counts the wait from the start of a try the supervisor was killed under", () => {
+    const why = "規劃到一半 supervisor 就被中斷了（例如電腦關機）";
+    expect(lostTryWord({ kind: "messages", attempt: again }, false)).toBe(
+      `你的訊息還沒有規劃成工作（第 2 次，最多 3 次）：${why}。訊息留著，從那一次開始算，滿 1 小時後再試。不想等，就在這個議題再寫一則訊息，會連同留著的一起規劃。`,
+    );
+    expect(lostTryWord({ kind: "makeUp", key, attempt: again, later: true }, true)).toBe(
+      `錯過的這一場（${key}）還沒有補做（第 2 次，最多 3 次）：${why}。從那一次開始算，滿 1 小時後再試，除非下一場先到。${RIDING}`,
+    );
   });
 });
 
