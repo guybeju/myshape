@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 
 import type { HookJSONOutput, PreToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -632,8 +632,15 @@ export function removeScratch(): void {
   removeTrees(takeScratch());
 }
 
-/** Makes the folder `dir` one that cannot be removed: it gets a read-only folder with a file in it. */
+/**
+ * Makes the folder `dir` one that cannot be removed: it gets a read-only folder with a file in it.
+ *
+ * Raises:
+ *   Error: `dir` is not absolute, as when a session's environment lacks the variable that names it;
+ *     the read-only folder would land in the working directory and stay there.
+ */
 export function jam(dir: string): void {
+  if (!isAbsolute(dir)) throw new Error(`cannot jam ${JSON.stringify(dir)}: not an absolute path`);
   const locked = join(dir, "locked");
   mkdirSync(locked);
   writeFileSync(join(locked, "file"), "");
