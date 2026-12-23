@@ -266,6 +266,13 @@ describe("a linked report", () => {
     expect(readReport(data, NAME)).toEqual(barred("看板讀不到這個檔（EACCES）"));
   });
 
+  it("throws what is no system error, as that is a bug and says nothing about the file", () => {
+    vi.spyOn(fs, "openSync").mockImplementation(() => {
+      throw new TypeError("a bug");
+    });
+    expect(() => readReport(data, NAME)).toThrow("a bug");
+  });
+
   it("closes the file whatever comes of it", () => {
     const closed = vi.spyOn(fs, "closeSync");
     readReport(data, NAME);
