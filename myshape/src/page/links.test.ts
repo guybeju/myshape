@@ -76,6 +76,17 @@ describe("the web addresses in a card's text", () => {
     ]);
   });
 
+  it("takes no longer than the text is long, however many closing brackets end an address", () => {
+    const tail = ")]".repeat(250_000);
+    const started = performance.now();
+    expect(splitLinks(`https://a.example/(x)${tail}`)).toEqual([
+      { url: "https://a.example/(x)" },
+      { text: tail },
+    ]);
+    // Once for the whole address, not again for each bracket.
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+
   it("keeps the characters an address carries: query, fragment, port, percent and the rest", () => {
     const url = "https://a.example:8443/p/a-b_c~d?x=1&y=%E4%B8%80;z=$*+@!#top";
     expect(splitLinks(url)).toEqual([{ url }]);
