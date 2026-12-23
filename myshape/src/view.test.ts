@@ -19,7 +19,7 @@ import {
   parseTopicAsk,
   placeTask,
 } from "./view.js";
-import type { HomeSnapshot, ViewInput } from "./view.js";
+import type { BoardView, HomeSnapshot, ViewInput } from "./view.js";
 import { NO_MACHINES, parseMachines } from "./machines.js";
 import type { Machines } from "./machines.js";
 import { NO_METRICS, parseMetrics } from "./metrics.js";
@@ -1091,6 +1091,97 @@ describe("what the board remembers of its cards", () => {
     expect(view.holds.map((entry) => `${entry.task}:${entry.live}`)).toEqual([
       "overdue:true",
       "waits:false",
+    ]);
+  });
+
+  /** The queue with these decisions; each `overdue` one waits on unseen work and is past its deadline. */
+  const decisions = (
+    holds: ReportHold[],
+    overdue: string[],
+    tags: Record<string, string>,
+  ): BoardView => {
+    const clocks = Object.fromEntries(
+      overdue.map((id) => [
+        `hold\tmain\t${id}`,
+        { state: "D5" as const, since: LONG_AGO, sig: "" },
+      ]),
+    );
+    const homes = [home("main", { report: report({ holds, topics: tags }) })];
+    return buildView(input({ homes, lifecycle: remembering({ clocks }) }));
+  };
+  const unseen = (id: string, extra: Partial<ReportHold> = {}): ReportHold =>
+    hold(id, { hold_bucket: "blocked", unresolved_blocker_ids: ["unseen"], ...extra });
+  const decisionTurns = (view: BoardView): string[] =>
+    view.turns.filter((turn) => turn.kind === "hold").map((turn) => turn.key.replace("main\t", ""));
+
+  it("places overdue decisions among the live ones by their topic's queue, then its place there", () => {
+    const view = decisions(
+      [
+        hold("a-later"),
+        hold("b-second"),
+        unseen("x-later", { hold_age_days: 9 }),
+        unseen("y-first"),
+        unseen("z-high"),
+      ],
+      ["x-later", "y-first", "z-high"],
+      {
+        "a-later": tag("lt"),
+        "b-second": tag("n2"),
+        "x-later": tag("lt"),
+        "y-first": tag("n1"),
+        "z-high": tag("hi"),
+      },
+    );
+    const order = ["z-high", "y-first", "b-second", "x-later", "a-later"];
+    expect(view.holds.map((entry) => entry.task)).toEqual(order);
+    expect(decisionTurns(view)).toEqual(order);
+  });
+
+  it("orders an overdue decision by age among the live ones of its topic", () => {
+    const view = decisions(
+      [
+        hold("a-young", { hold_age_days: 1 }),
+        hold("b-old", { hold_age_days: 9 }),
+        unseen("c-middle", { hold_age_days: 5 }),
+      ],
+      ["c-middle"],
+      { "a-young": tag("hi"), "b-old": tag("hi"), "c-middle": tag("hi") },
+    );
+    expect(decisionTurns(view)).toEqual(["b-old", "c-middle", "a-young"]);
+  });
+
+  it("puts overdue decisions with no topic or an archived one last, oldest first with the live ones", () => {
+    const view = decisions(
+      [
+        hold("a-none", { hold_age_days: 2 }),
+        hold("b-later", { hold_age_days: 1 }),
+        unseen("c-none", { hold_age_days: 4 }),
+        unseen("d-archived", { hold_age_days: 8 }),
+      ],
+      ["c-none", "d-archived"],
+      { "b-later": tag("lt"), "d-archived": tag("gone") },
+    );
+    expect(decisionTurns(view)).toEqual(["b-later", "d-archived", "c-none", "a-none"]);
+  });
+
+  it("keeps the decisions that still wait after every live one, in their own order", () => {
+    const view = decisions(
+      [
+        unseen("a-later"),
+        unseen("b-high", { hold_age_days: 1 }),
+        unseen("c-high", { hold_age_days: 6 }),
+        unseen("d-overdue"),
+        hold("e-live"),
+      ],
+      ["d-overdue"],
+      { "a-later": tag("lt"), "b-high": tag("hi"), "c-high": tag("hi"), "d-overdue": tag("n2") },
+    );
+    expect(view.holds.map((entry) => `${entry.task}:${entry.live}`)).toEqual([
+      "d-overdue:true",
+      "e-live:true",
+      "c-high:false",
+      "b-high:false",
+      "a-later:false",
     ]);
   });
 
