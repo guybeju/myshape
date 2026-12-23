@@ -31,6 +31,7 @@ import { DispatchNotifier, fileStore } from "./notifier.js";
 import { DEFAULT_TIMINGS, Poller } from "./poller.js";
 import { parseAggregator } from "./report.js";
 import { remoteAccess } from "./remote.js";
+import { linkedReport } from "./report-file.js";
 import { DecisionStore, decisionStep } from "./decisions.js";
 import { applyOperation, operationOf } from "./ops.js";
 import { localLabel, machineTimeZone } from "./schedule-time.js";
@@ -1116,6 +1117,7 @@ function topicOp(service, op, args, fromPage = false) {
         zone: machineTimeZone(),
         stalls: () => evaluateBoard(viewInput(service)).view.stalls,
         machines: () => mainMachines(service.poller.snapshots()),
+        report: (link) => linkedReport(service.paths.dataDir, link),
     };
     const applied = applyOperation(commitTarget(service), before, { op, args, fromPage }, who);
     if (applied.committed !== null) {

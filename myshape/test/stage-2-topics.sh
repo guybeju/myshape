@@ -427,13 +427,24 @@ test_schedules() {
   expect_code 2 "$(code schedule close "$key" "done" --link "")" "closing with an empty --link"
   expect_code 1 "$(code schedule close "$key" "done" --parts '[{"name":"a","outcome":"done","topic":"nope"}]')" \
     "closing with a part on an unknown topic"
+  expect_code 2 "$(code schedule close "$key" "done" --link "https://user@example.test/")" "closing with a login in the address"
+  expect_code 1 "$(code schedule close "$key" "done" --link "data/run/report.md")" "closing with a report that is not there"
+  mkdir -p "$HOME_DIR/data/run"
+  printf '# report\n' > "$HOME_DIR/data/run/report.md"
+  printf 'top\n' > "$HOME_DIR/data/top.md"
+  printf 'raw\n' > "$HOME_DIR/data/run/raw.txt"
+  ln -s report.md "$HOME_DIR/data/run/link.md"
+  for link in data/top.md data/run/raw.txt data/run/link.md data/myshape/schedules.json data/run/../top.md "$HOME_DIR/config/x.md"; do
+    out=$(t schedule close "$key" "done" --link "$link" 2>&1) && fail "a close must refuse --link $link"
+    assert_contains "$out" "不帶連結也能結束" "the refusal must say the close works without --link"
+  done
   assert_equals "$before" "$(cat "$HOME_DIR/data/myshape/schedules.json")" "a refused close must write nothing"
-  parts='[{"name":"週報","outcome":"failed","note":"沒資料","topic":"loose"},{"name":"整理","outcome":"done"}]'
+  parts='[{"name":"週報","outcome":"failed","note":"沒資料","topic":"loose"},{"name":"整理","outcome":"done","link":"'"$HOME_DIR"'/data/run/report.md"}]'
   assert_contains "$(t schedule close "$key" "done" --note "紀錄已整理" --link "https://example.test/pr/1" --parts "$parts")" \
     "ok $key 已結束" "schedule close must end it"
   assert_contains "$(t schedule close "$key" "done")" "本來就已結束" "repeating schedule close must change nothing"
-  assert_equals "done|https://example.test/pr/1|週報 failed loose,整理 done null|number" \
-    "$(jq -r '.recent.wsync[-1] | "\(.outcome)|\(.link)|\([.parts[] | "\(.name) \(.outcome) \(.topic)"] | join(","))|\(.duration_s | type)"' \
+  assert_equals "done|https://example.test/pr/1|週報 failed loose null,整理 done null data/run/report.md|number" \
+    "$(jq -r '.recent.wsync[-1] | "\(.outcome)|\(.link)|\([.parts[] | "\(.name) \(.outcome) \(.topic) \(.link)"] | join(","))|\(.duration_s | type)"' \
       "$HOME_DIR/data/myshape/schedules.json")" \
     "a closed occurrence must go to the last ten with its link, parts and duration"
 

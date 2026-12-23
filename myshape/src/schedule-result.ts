@@ -1,11 +1,13 @@
 // What an occurrence's close carries besides its outcome and note: a link to
-// the result (a URL or a path) and the sub-items done in it, each with its
-// own outcome and, optionally, the topic it reports on (schedule close
-// --link, --parts; contracts section 3.9). A request is checked here, where
-// it enters, and refused whole when any part of it is wrong; a stored entry
-// reads back only the fields that are whole. Pure.
+// the result (a web address, or a report in the home's data/) and the
+// sub-items done in it, each with its own outcome and, optionally, the topic
+// it reports on (schedule close --link, --parts; contracts section 3.9). A
+// request is checked here, where it enters, and refused whole when any part of
+// it is wrong; a stored entry reads back only the fields that are whole. Pure:
+// whether the board can open a report is asked of the caller's ReportCheck.
 import { isRecord } from "./files.js";
 import type { Frozen } from "./records.js";
+import { isWebLink } from "./result-link.js";
 import { GOAL_MAX, NAME_MAX, isValidTopicId, oneLine, resolveTopicId } from "./topics.js";
 import type { TopicState } from "./topics.js";
 
@@ -27,13 +29,19 @@ export interface CloseResult {
   parts?: RecentPart[];
 }
 
-/** Why a request's result fields are refused: malformed (usage) or naming no live topic. */
+/** The data/... name of the report a link leads to, or why the board cannot open it (report-file.ts). */
+export type ReportCheck = (link: string) => { name: string } | { problem: string };
+
+/**
+ * Why a request's result fields are refused: malformed (usage), or naming no
+ * live topic or no report the board can open.
+ */
 export interface ResultProblem {
   code: "usage" | "refused";
   problem: string;
 }
 
-/** The longest link, in code points: a URL or a path, not a document. */
+/** The longest link, in code points: an address or a path, not a document. */
 export const LINK_MAX = 500;
 /** The most parts one occurrence reports. */
 export const PARTS_MAX = 20;
@@ -104,6 +112,19 @@ function requestPart(raw: unknown, label: string): RecentPart | ResultProblem {
   return part;
 }
 
+/** A given link as it is stored, a report by its data/... name, or why it is refused. */
+function openLink(raw: string, label: string, report: ReportCheck): string | ResultProblem {
+  if (isWebLink(raw)) return raw;
+  if (/^https?:/i.test(raw))
+    return usage(
+      `${label}：網址要有主機名稱、不帶帳號密碼，中文與空白要先用 % 編碼。不帶連結也能結束。`,
+    );
+  const found = report(raw);
+  if ("name" in found) return found.name;
+  const fix = "把報告複製到這個 home 的 data/<子目錄>/<名稱>.md，再連那個檔；不帶連結也能結束。";
+  return { code: "refused", problem: `${label}：${found.problem}。${fix}` };
+}
+
 /** The live topic a part names, merges followed, or why there is none. */
 function liveTopic(topics: Frozen<TopicState>, raw: string, label: string): string | ResultProblem {
   const id = resolveTopicId(topics.doc, raw);
@@ -131,8 +152,12 @@ function partsList(raw: unknown): unknown[] | ResultProblem {
   return list as unknown[];
 }
 
-/** The parts --parts gives, each topic a live one, or why they are refused. */
-function requestParts(raw: unknown, topics: Frozen<TopicState>): RecentPart[] | ResultProblem {
+/** The parts --parts gives, each link one that opens and each topic a live one, or why they are refused. */
+function requestParts(
+  raw: unknown,
+  topics: Frozen<TopicState>,
+  report: ReportCheck,
+): RecentPart[] | ResultProblem {
   const list = partsList(raw);
   if (isProblem(list)) return list;
   const parts: RecentPart[] = [];
@@ -140,6 +165,11 @@ function requestParts(raw: unknown, topics: Frozen<TopicState>): RecentPart[] | 
     const label = `第 ${index + 1} 項`;
     const part = requestPart(entry, label);
     if (isProblem(part)) return part;
+    if (part.link !== undefined) {
+      const link = openLink(part.link, `${label}的 link`, report);
+      if (isProblem(link)) return link;
+      part.link = link;
+    }
     if (part.topic !== undefined) {
       const topic = liveTopic(topics, part.topic, label);
       if (isProblem(topic)) return topic;
@@ -157,15 +187,18 @@ function requestParts(raw: unknown, topics: Frozen<TopicState>): RecentPart[] | 
 export function closeResultOf(
   args: Record<string, unknown>,
   topics: Frozen<TopicState>,
+  report: ReportCheck,
 ): CloseResult | ResultProblem {
   const result: CloseResult = {};
   if (args["link"] !== undefined) {
-    const link = linkText(args["link"]);
-    if (link === null) return usage(`--link ${WANTED.link}。`);
+    const given = linkText(args["link"]);
+    if (given === null) return usage(`--link ${WANTED.link}。`);
+    const link = openLink(given, "--link", report);
+    if (isProblem(link)) return link;
     result.link = link;
   }
   if (args["parts"] !== undefined) {
-    const parts = requestParts(args["parts"], topics);
+    const parts = requestParts(args["parts"], topics, report);
     if (isProblem(parts)) return parts;
     result.parts = parts;
   }

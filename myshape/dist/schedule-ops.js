@@ -194,7 +194,7 @@ export const scheduleOperations = {
             const outcome = args["outcome"];
             if (!isOutcome(outcome))
                 return usage("結束要寫 done 或 skipped。");
-            const result = closeResultOf(args, ctx.topics);
+            const result = closeResultOf(args, ctx.topics, ctx.report);
             if ("problem" in result)
                 return { ok: false, code: result.code, line: result.problem };
             return onOccurrence((inner, env, key, note) => schedules.closeOccurrence(inner.schedules, env, key, outcome, note, result))(ctx, args);

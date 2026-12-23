@@ -22,6 +22,7 @@ import type { Machines } from "./machines.js";
 import * as schedules from "./schedules.js";
 import type { ScheduleResult, ScheduleStore } from "./schedules.js";
 import { scheduleEnv, scheduleOperations } from "./schedule-ops.js";
+import type { ReportCheck } from "./schedule-result.js";
 import { closedNotice } from "./schedule-notices.js";
 import type { ScheduleNotice } from "./schedule-notices.js";
 import {
@@ -54,6 +55,8 @@ export interface OpContext {
   stalls: () => readonly StallView[];
   /** The machines of the main home's last report. */
   machines: () => Machines;
+  /** Opens the report a close links, to check it. */
+  report: ReportCheck;
   /** Who asks: the captain on the page or the aggregator over the socket. */
   by: "captain" | "aggregator";
   /** The agent side's label, which its records and texts use. */
@@ -1361,6 +1364,7 @@ export interface Who {
   zone: string;
   stalls: () => readonly StallView[];
   machines: () => Machines;
+  report: ReportCheck;
 }
 
 /**

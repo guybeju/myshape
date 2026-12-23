@@ -51,6 +51,7 @@ import type { PollTimings } from "./poller.js";
 import { parseAggregator } from "./report.js";
 import type { Aggregator, HomeReport } from "./report.js";
 import { remoteAccess } from "./remote.js";
+import { linkedReport } from "./report-file.js";
 import { DecisionStore, decisionStep } from "./decisions.js";
 import type { PageAnswer } from "./decisions.js";
 import { applyOperation, operationOf } from "./ops.js";
@@ -1347,6 +1348,7 @@ function topicOp(
     zone: machineTimeZone(),
     stalls: () => evaluateBoard(viewInput(service)).view.stalls,
     machines: () => mainMachines(service.poller.snapshots()),
+    report: (link: string) => linkedReport(service.paths.dataDir, link),
   };
   const applied = applyOperation(commitTarget(service), before, { op, args, fromPage }, who);
   if (applied.committed !== null) {
