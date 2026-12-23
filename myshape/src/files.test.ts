@@ -248,7 +248,7 @@ describe("a linked report", () => {
       into: Buffer,
       at: number,
       length: number,
-    ) => read(fd, into, at, Math.min(length, 3), null)) as typeof fs.readSync);
+    ) => read(fd, into, at, Math.min(length, 1), null)) as typeof fs.readSync);
     expect(readReport(data, NAME)).toMatchObject({ text: "# 週報\n" });
   });
 
