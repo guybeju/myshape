@@ -128,6 +128,22 @@ describe("a linked report", () => {
     expect(opened).not.toHaveBeenCalled();
   });
 
+  it("is checked again at every read, as the file may change after the close", () => {
+    const { name } = linkedReport(data, file) as { name: string };
+    fs.writeFileSync(file, "改過了");
+    expect(readReport(data, name)).toMatchObject({ text: "改過了" });
+    fs.writeFileSync(path.join(data, "captain.md"), "private");
+    fs.unlinkSync(file);
+    expect(readReport(data, name)).toEqual(GONE);
+    fs.symlinkSync(path.join(data, "captain.md"), file);
+    expect(readReport(data, name)).toEqual(
+      barred("路徑要和磁碟上的寫法完全一樣，不能經過捷徑（symlink）"),
+    );
+    fs.unlinkSync(file);
+    fs.linkSync(path.join(data, "captain.md"), file);
+    expect(readReport(data, name)).toEqual(barred("這個檔還有別的名稱（hard link）"));
+  });
+
   it("is gone when the file or its directory is not there", () => {
     expect(readReport(data, "data/job/other.md")).toEqual(GONE);
     expect(readReport(data, "data/other/r.md")).toEqual(GONE);
