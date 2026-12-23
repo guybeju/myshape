@@ -1,10 +1,11 @@
 /**
  * The formats of claude-agg's state under `$MYSHAPE_HOME/agg/`, as
  * `spec/state-files.markdown` defines them. The supervisor writes `tasks.json`,
- * `holds.json`, `queued.json` and `ledger.jsonl`; `bin/agg-board.mjs` reads
- * them and writes only inbox files, answer files and appended tag lines. When
- * no supervisor runs, `bin/agg-state.mjs` writes the supervisor's files in its
- * place, by hand.
+ * `holds.json`, `queued.json`, `ledger.jsonl` and `machine.json` (its format is
+ * in `spec/machine.markdown`, its types in `supervisor/machine.ts`);
+ * `bin/agg-board.mjs` reads them and writes only inbox files, answer files and
+ * appended tag lines. When no supervisor runs, `bin/agg-state.mjs` writes the
+ * supervisor's files in its place, by hand, all but `machine.json`.
  */
 
 /** The directory under the board home that holds every file below. */

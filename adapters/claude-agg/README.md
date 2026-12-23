@@ -135,7 +135,9 @@ The placeholders below stand for absolute paths and values you choose:
    ```
 
    It logs to that terminal (step 4 of
-   [Running the supervisor](#running-the-supervisor)).
+   [Running the supervisor](#running-the-supervisor)). Within about a minute
+   the page's 機器 tab has a card named 「這台電腦」: the computer the supervisor
+   runs on ([below](#the-機器-tab)).
 8. **Make a first topic.** The page has no button that makes a topic; the
    board's command does, in another terminal:
 
@@ -454,7 +456,7 @@ One self-contained file, run by the board as both its feed and its deliver:
 
 | Call | What it does |
 | --- | --- |
-| `agg-board.mjs feed main <offset> <sha> [<closed-offset> <closed-sha>]` | Prints the home's report (contract section 4): tasks, queued tasks, open holds, topic tags and the ledger from the board's cursor, built from the state files |
+| `agg-board.mjs feed main <offset> <sha> [<closed-offset> <closed-sha>]` | Prints the home's report (contract section 4): tasks, queued tasks, open holds, topic tags, the ledger from the board's cursor and `machines`, the computer the supervisor runs on ([below](#the-機器-tab)), built from the state files |
 | `agg-board.mjs topics main <task>...` | Prints `{"topics": {...}}`, the topic tags of those tasks |
 | `agg-board.mjs deliver` | Reads one action record on stdin and prints one outcome line (contract section 7.1) |
 
@@ -491,6 +493,25 @@ What it does not do:
 The state files and who writes each are in
 [`spec/state-files.markdown`](spec/state-files.markdown); their TypeScript
 types are in `src/state-files.ts`.
+
+### The 機器 tab
+
+The page's 機器 tab has a card, 「這台電腦」, for the computer the supervisor runs
+on: how busy its CPU is, its memory, the free space on the disk that holds the
+workers' worktrees, and which tasks are on it. There is nothing to set up, on
+Linux or on macOS. The card is only for you to look at: claude-agg starts and
+stops nothing because of it.
+
+- **On macOS** the available memory always shows as 「?」, because Node cannot
+  tell it there. The rest is the same as on Linux.
+- **「問不到」 on the card** nearly always means the supervisor does not run.
+  Look at its terminal and start it again.
+- **Only this computer** is on it, not your others and not your phone.
+
+The supervisor reads the computer once a minute and writes `agg/machine.json`;
+`feed` passes that on, so the program the board runs asks the computer nothing
+itself. What each number is and how to fill in the CPU's score:
+[`spec/machine.markdown`](spec/machine.markdown).
 
 ## Wiring it to a board
 
@@ -664,7 +685,8 @@ as a repository cannot run it. Clone this repository once more for that.
    not running, takes the lock `<worktree root>/.claude-agg-supervisor.lock`
    (a second supervisor on the same root does not start), and runs a pass
    whenever the board's files or the agent's inbox change and at least once a
-   minute. It logs to the terminal.
+   minute. Once a minute it also reads the computer it runs on, for
+   [the 機器 tab](#the-機器-tab). It logs to the terminal.
 5. Stop it with Ctrl-C, or `kill <pid>` with the pid it printed (also in the
    lock file). It starts nothing more, aborts the sessions that run, gives
    the lock back and exits 0. A task whose worker was cut off is `paused` at
@@ -856,8 +878,8 @@ still want the question answered. An agent session runs the watcher under a
 tool that wakes it on each line a command prints.
 
 Never do this while the supervisor runs: the supervisor must stay the only
-writer of `tasks.json`, `holds.json`, `queued.json` and `ledger.jsonl`, and the
-only one that moves files into `handled/`. Stop the supervisor first, and stop
+writer of `tasks.json`, `holds.json`, `queued.json`, `ledger.jsonl` and
+`machine.json`, and the only one that moves files into `handled/`. Stop the supervisor first, and stop
 playing it before you start the supervisor again. The supervisor did not start
 the tasks made by hand, and `task` refuses the fields that record its own runs
 (`repo`, `session_id`, `worktree`, `branch`, `pr_url`, `model`,

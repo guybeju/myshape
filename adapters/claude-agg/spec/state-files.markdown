@@ -5,25 +5,29 @@ board's own `data/`, `state/` and `config/` (which it never writes). Two
 programs touch it:
 
 - **the supervisor** (`src/supervisor/`), the only writer of `tasks.json`,
-  `holds.json`, `queued.json` and `ledger.jsonl`, and the only one that moves
-  files into `inbox/handled/` and `answers/handled/`;
+  `holds.json`, `queued.json`, `ledger.jsonl` and `machine.json`, and the only
+  one that moves files into `inbox/handled/` and `answers/handled/`;
 - **`bin/agg-board.mjs`**, the program the board runs. Its `feed` and
-  `topics` only read. Its `deliver` reads the four supervisor files and makes
-  exactly three kinds of write: a new file in `inbox/`, a new file in
-  `answers/`, and one appended line in `tags/<task-id>`.
+  `topics` only read. Of the supervisor's five files its `deliver` reads
+  `tasks.json` and `holds.json`. It makes exactly three kinds of write: a new
+  file in `inbox/`, a new file in `answers/`, and one appended line in
+  `tags/<task-id>`.
 
 So no file is rewritten by both programs. When no supervisor runs, whoever
 plays it by hand takes its place everywhere below that says "supervisor":
-`bin/agg-state.mjs` makes the directories, writes the four files and the
-tag lines, and moves an answer into `answers/handled/` when it closes a hold;
-that person moves files into `inbox/handled/`. Neither runs while the
+`bin/agg-state.mjs` makes the directories, writes those files (all but
+`machine.json`, which nobody writes then) and the tag lines, and moves an
+answer into `answers/handled/` when it closes a hold; that person moves files
+into `inbox/handled/`. Neither runs while the
 supervisor does (README, "Running without the supervisor"). Each
 `agg-state.mjs` run that rewrites a whole file holds `agg/.agg-state.lock`
 (made with `wx`) while it reads and writes, so runs started together take
 turns, and takes a stale lock over while it holds
 `agg/.agg-state.lock.break`; both names start with `.`, so readers skip
 them. The TypeScript
-types for every format below are in `src/state-files.ts`.
+types for every format below are in `src/state-files.ts`; `machine.json` has its
+own page, [`machine.markdown`](machine.markdown), and its types are in
+`src/supervisor/machine.ts`.
 
 ## Layout and permissions
 
@@ -34,6 +38,7 @@ types for every format below are in `src/state-files.ts`.
 | `agg/holds.json` | 0600 | supervisor, whole file | decisions it waits on from the user |
 | `agg/queued.json` | 0600 | supervisor, whole file | planned tasks not started yet |
 | `agg/ledger.jsonl` | 0600 | supervisor, append only | worker lifecycle events |
+| `agg/machine.json` | 0600 | supervisor, whole file, as it starts and once a minute | the computer it runs on, for the page's 機器 tab ([`machine.markdown`](machine.markdown)) |
 | `agg/inbox/` | 0700 | supervisor (setup) | one file per action the board delivered |
 | `agg/inbox/handled/` | 0700 | supervisor | inbox files the supervisor has handled |
 | `agg/answers/` | 0700 | supervisor (setup) | the user's answer to an open hold, one per task |
