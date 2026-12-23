@@ -1082,13 +1082,14 @@ export function buildView(input: ViewInput): BoardView {
 
 /** The view and the lifecycle's look at it, which the service commits (board-server.ts). */
 export function evaluateBoard(input: ViewInput): { view: BoardView; evaluation: Evaluation } {
-  const view = baseView(input);
+  const { view, ranked } = baseView(input);
   const context = input.lifecycle ?? plainContext(input);
   const evaluation = evaluate(view, context);
-  return { view: finishView(view, evaluation, context), evaluation };
+  return { view: finishView(view, ranked, evaluation, context), evaluation };
 }
 
-function baseView(input: ViewInput): BoardView {
+/** The view before the lifecycle's look at it, and its decisions with the ages that order them. */
+function baseView(input: ViewInput): { view: BoardView; ranked: RankedHold[] } {
   const placer = new Placer(input.topics, input.homes);
   const ledger = ledgerEvents(input);
   const last = lastEvents(ledger);
@@ -1158,7 +1159,7 @@ function baseView(input: ViewInput): BoardView {
   view.machines = machinesView(machines, (topic) =>
     heldTopic(view, resolveTopicId(input.topics.doc, topic)),
   );
-  return view;
+  return { view, ranked };
 }
 
 /**
@@ -1166,14 +1167,18 @@ function baseView(input: ViewInput): BoardView {
  * board cannot see is in the queue once overdue (D5), and every card of the
  * one queue shown.
  */
-function finishView(base: BoardView, evaluation: Evaluation, context: LifecycleContext): BoardView {
-  const holds = base.holds.map((hold) => {
-    if (!evaluation.queued.has(`hold\t${hold.home}\t${hold.task}`)) return hold;
+function finishView(
+  base: BoardView,
+  ranked: RankedHold[],
+  evaluation: Evaluation,
+  context: LifecycleContext,
+): BoardView {
+  const decisions = ranked.map(({ view: hold, ageDays }) => {
+    if (!evaluation.queued.has(`hold\t${hold.home}\t${hold.task}`)) return { view: hold, ageDays };
     const note = `它等的 ${hold.blockers.join("、")} 看板找不到`;
-    return { ...hold, live: true, deferred_reason: null, note };
+    return { view: { ...hold, live: true, deferred_reason: null, note }, ageDays };
   });
-  // The base order is the board's (holdRank); a decision now in the queue moves up with the live ones.
-  holds.sort((a, b) => Number(!a.live) - Number(!b.live));
+  const holds = decisions.toSorted(holdOrder(base)).map((entry) => entry.view);
   const topics = { ...base.topics };
   for (const [id, until] of Object.entries(context.store.kept)) {
     const topic = topics[id];

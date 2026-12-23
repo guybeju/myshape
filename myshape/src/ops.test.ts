@@ -1533,6 +1533,16 @@ describe("the lifecycle operations", () => {
     expect(ask("nope")).toMatch(/^使用者請你處理議題「nope」（id nope）/);
   });
 
+  it("延到 records an archived topic by its name", () => {
+    const board = readBoard(paths).board;
+    const stalls = { z: { since: "2026-11-20T00:00:00Z", members: ["queued\tmain\tq"] } };
+    const stalled = { ...board, lifecycle: { ...board.lifecycle, stalls } };
+    const put = apply(stalled, "lifecycle-answer", { card: "stall", key: "z", days: 3 });
+    expect(put.records).toMatchObject([
+      { topic: "z", text: expect.stringMatching(/^「沒人接」議題「Z」：延到 /) },
+    ]);
+  });
+
   it("refuses a hands-on operation from a state it may not start from, and changes nothing", () => {
     const board = readBoard(paths).board;
     const rejected = apply(board, "todo-failed", { task: "claimed", reason: "沒起來" }, false);
