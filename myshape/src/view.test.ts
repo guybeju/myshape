@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { emptyLifecycle } from "./lifecycle.js";
+import type { LifecycleContext, LifecycleStore } from "./lifecycle.js";
 import type { JournalEvent, Summary } from "./journal.js";
 import type { HomeReport, ReportHold, ReportQueued, ReportTask } from "./report.js";
 import { emptyState } from "./topics.js";
@@ -461,6 +463,12 @@ describe("queued", () => {
       },
       { home: "sm1", task: "far", kind: "ship", title: "title far", topic: "hi", waiting: null },
     ]);
+  });
+
+  it("names the one task an item waits for", () => {
+    const queued = [item("next", { blockers: ["first"] })];
+    const view = buildView(input({ homes: [home("main", { report: report({ queued }) })] }));
+    expect(view.queued[0]?.waiting).toBe("等 first 完成");
   });
 
   it("says a hold comes before blockers when an item has both", () => {
@@ -927,6 +935,12 @@ describe("holds and questions", () => {
     });
   });
 
+  it("says what an answer does as its opener recorded it, and that it was recorded", () => {
+    const holds = [hold("ends", { on_answer: "close" })];
+    const view = buildView(input({ homes: [home("main", { report: report({ holds }) })] }));
+    expect(view.holds[0]).toMatchObject({ on_answer: "close", on_answer_recorded: true });
+  });
+
   it("breaks ties between holds of one topic by task id", () => {
     const view = buildView(
       input({
@@ -1009,6 +1023,17 @@ describe("every card waiting on a decision", () => {
     expect(view.turns.map((turn) => turn.key)).toEqual(["lt", "n2", "n1", "hi"]);
   });
 
+  it("orders close proposals by queue first when both queues hold several topics", () => {
+    const state = topics();
+    const ids = ["n-c", "n-b", "n-a", "h-c", "h-b", "h-a"];
+    const proposed = { ...topics().doc.topics["n1"] } as (typeof state.doc.topics)[string];
+    state.doc.topics = Object.fromEntries(ids.map((id) => [id, proposed]));
+    state.doc.queues = { high: ["h-a", "h-b", "h-c"], normal: ["n-a", "n-b", "n-c"], later: [] };
+    state.doc.merged = {};
+    const view = buildView(input({ topics: state }));
+    expect(view.turns.map((turn) => turn.key)).toEqual(["h-a", "h-b", "h-c", "n-a", "n-b", "n-c"]);
+  });
+
   it("shows seven close proposals and a pending decision at the same time", () => {
     const state = topics();
     const ids = ["p1", "p2", "p3", "p4", "p5", "p6", "p7"];
@@ -1035,6 +1060,88 @@ describe("every card waiting on a decision", () => {
       "hold:main\task",
       ...ids.map((id) => `close:${id}`),
     ]);
+  });
+});
+
+describe("what the board remembers of its cards", () => {
+  const remembering = (extra: Partial<LifecycleStore>): LifecycleContext => ({
+    store: { ...emptyLifecycle(), ...extra },
+    schedules: [],
+    allPaused: false,
+    writes: [],
+    fresh: new Set(["main"]),
+    present: new Set(["main"]),
+    questions: new Map(),
+    readFrom: new Map([["main", NOW - 1000]]),
+    label: "plain",
+    nowMs: NOW,
+  });
+  const LONG_AGO = "2026-07-01T00:00:00Z";
+
+  it("moves an overdue decision waiting on unseen work above the ones that still wait", () => {
+    const holds = [
+      hold("waits", { hold_bucket: "dated", hold_until: "2026-12-01" }),
+      hold("overdue", { hold_bucket: "blocked", unresolved_blocker_ids: ["unseen"] }),
+    ];
+    const clocks = {
+      "hold\tmain\toverdue": { state: "D5" as const, since: LONG_AGO, sig: "" },
+    };
+    const homes = [home("main", { report: report({ holds, topics: { waits: tag("hi") } }) })];
+    const view = buildView(input({ homes, lifecycle: remembering({ clocks }) }));
+    expect(view.holds.map((entry) => `${entry.task}:${entry.live}`)).toEqual([
+      "overdue:true",
+      "waits:false",
+    ]);
+  });
+
+  it("says until when a topic is kept while that lies ahead, and for a topic it has", () => {
+    const ahead = new Date(NOW + 1).toISOString();
+    const kept = { hi: ahead, n1: new Date(NOW).toISOString(), n2: LONG_AGO, nowhere: ahead };
+    const view = buildView(input({ lifecycle: remembering({ kept }) }));
+    const until = Object.entries(view.topics).map(([id, topic]) => [id, topic.kept_until]);
+    expect(Object.fromEntries(until)).toEqual({
+      hi: ahead,
+      n1: null,
+      n2: null,
+      lt: null,
+      gone: null,
+    });
+  });
+
+  it("puts cards under an archived or unknown topic after every queue, oldest first", () => {
+    const claimed = (topic: string): TodoItem => ({
+      title: "T",
+      topic,
+      action: "登入",
+      guidance: "",
+      commands: [],
+      state: "claimed",
+      reason: null,
+      at: LONG_AGO,
+      by: "plain",
+      ref: "",
+      captain_closes: false,
+      created_at: LONG_AGO,
+    });
+    const items = { archived: claimed("gone"), known: claimed("lt"), unknown: claimed("nope") };
+    const keys = Object.keys(items).map((id) => `todo\t${id}`);
+    const clocks = Object.fromEntries(
+      keys.map((key) => [key, { state: "O3" as const, since: LONG_AGO, sig: "" }]),
+    );
+    const stalls = {
+      gone: { since: "2026-07-05T00:00:00Z", members: ["todo\tarchived"] },
+      nope: { since: "2026-07-04T00:00:00Z", members: ["todo\tunknown"] },
+      lt: { since: "2026-07-06T00:00:00Z", members: ["todo\tknown"] },
+    };
+    const view = buildView(
+      input({
+        todos: { ...emptyTodos(), items },
+        lifecycle: remembering({ clocks, stalls }),
+      }),
+    );
+    expect(view.todos.map((todo) => todo.task)).toEqual(["known", "archived", "unknown"]);
+    const stalled = view.turns.filter((turn) => turn.kind === "stall");
+    expect(stalled.map((turn) => turn.key)).toEqual(["lt", "nope", "gone"]);
   });
 });
 
@@ -1427,6 +1534,48 @@ describe("updates and summaries", () => {
     });
   });
 
+  describe("a tag line and the records of its task", () => {
+    const tagLines = `${tag("hi", "02")}\n${tag("n2", "03")}`;
+    const record = (extra: Partial<JournalEvent>): JournalEvent =>
+      ({
+        src: "board",
+        ts: day(3) + 30,
+        kind: "agent.tagged",
+        topic: "hi",
+        home: "main",
+        task: "x",
+        text: "",
+        ...extra,
+      }) as JournalEvent;
+    const shown = (event: JournalEvent): (string | null)[] => {
+      const tagged = [home("main", { report: report({ topics: { x: tagLines } }) })];
+      const { updates } = buildView(input({ homes: tagged, events: [event] }));
+      return updates.filter((update) => update.source === "tag").map((update) => update.topic);
+    };
+
+    it("a page tag's record stands for a line of its own topic, not for a later one", () => {
+      expect(shown(record({}))).toEqual(["n2"]);
+    });
+
+    it("a page tag's record with no line of its topic takes no line away", () => {
+      expect(shown(record({ topic: "lt" }))).toEqual(["n2", "hi"]);
+    });
+
+    it("another record of the task takes no line away", () => {
+      expect(shown(record({ kind: "hold.opened" }))).toEqual(["n2", "hi"]);
+    });
+
+    it("a line up to 300 seconds after the record is still the record's", () => {
+      expect(shown(record({ ts: day(2) - 300 }))).toEqual(["n2"]);
+      expect(shown(record({ ts: day(2) - 301 }))).toEqual(["n2", "hi"]);
+    });
+  });
+
+  it("links no PR to a ready summary of a task that has none", () => {
+    const summary: Summary = { ts: day(5), home: "main", task: "t", kind: "ready", text: "r" };
+    expect(buildView(input({ homes, summaries: [summary] })).summaries[0]?.pr).toBeNull();
+  });
+
   it("takes the task's last PR line in ledger order when the ledger is out of time order", () => {
     const events: JournalEvent[] = [
       ledger("t", "task.pr_ready", day(4), { pr: "https://x/pull/3" }),
@@ -1605,6 +1754,15 @@ describe("closed hands-on items", () => {
       "todo.opened",
     ]);
     expect(buildView(input()).closed_todos).toEqual([]);
+  });
+});
+
+describe("a closing record that names no item", () => {
+  it("is listed as no closed item", () => {
+    const events: JournalEvent[] = [
+      { src: "board", ts: T0, kind: "todo.done", topic: "hi", home: null, task: null, text: "?" },
+    ];
+    expect(buildView(input({ events })).closed_todos).toEqual([]);
   });
 });
 
