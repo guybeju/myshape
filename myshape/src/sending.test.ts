@@ -1201,7 +1201,11 @@ describe("api", () => {
     const routes = Object.keys(ROUTES).filter((route) => route.startsWith("POST schedules/"));
     for (const route of routes) {
       if (route === "POST schedules/delete") continue;
-      expect((await call(route, { topic: "sync" })).status).toBe(200);
+      const body =
+        route === "POST schedules/close"
+          ? { key: "sync:20261130T0200Z", outcome: "done" }
+          : { topic: "sync" };
+      expect((await call(route, body)).status).toBe(200);
     }
     const ops = seen.map((entry) => entry.slice(0, entry.indexOf(":")));
     expect(ops).toEqual([
