@@ -35,7 +35,7 @@
 #   myshape.sh schedule note <topic-id> --clear
 #   myshape.sh schedule delete <topic-id>
 #   myshape.sh schedule take <key> [--note <one line>]
-#   myshape.sh schedule close <key> done|skipped [--note <one line>] [--link <url or path>] [--parts <json>]
+#   myshape.sh schedule close <key> done|skipped [--note <one line>] [--link <address or report>] [--parts <json>]
 #   myshape.sh schedule tick
 #   myshape.sh machine score <machine-id> -
 #   myshape.sh machine score <machine-id> --clear
@@ -244,17 +244,23 @@
 # do not ring within the captain's first-ring minutes (60 by default): the
 # reply names the earliest one. take reports that the aggregator took an
 # open occurrence; close reports that it ended, done or skipped. close may
-# also carry the result: --link, one line, a URL or a path (at most 500
-# characters), and --parts, a JSON list of 1 to 20 sub-items (at most 8192
-# bytes), each {"name", "outcome": done|skipped|failed, "note"?, "link"?,
-# "topic"?}, where topic names a live topic the sub-item reports on and the
-# page shows it under that topic too. A malformed one, or an unknown or
-# archived topic, refuses the whole close. The board adds how long the
-# occurrence was open, from its take (or its opening) to its end. Closing an
-# ended occurrence again changes nothing, result included. take and close
-# are allowed on a locked schedule. The settings, the locks, pausing everything,
-# undoing a change and marking a schedule seen are only on the page. These
-# are guard rails against a careless or misled aggregator, not a boundary:
+# also carry the result: --link, one line (at most 500 characters), and
+# --parts, a JSON list of 1 to 20 sub-items (at most 8192 bytes), each
+# {"name", "outcome": done|skipped|failed, "note"?, "link"?, "topic"?}, where
+# topic names a live topic the sub-item reports on and the page shows it
+# under that topic too. A link is an http or https address without a user
+# name or password, or a report: a UTF-8 .md file of at most 512 KiB in a
+# subdirectory of this home's data/ (data/<dir>/<name>.md or its full path;
+# not data/myshape/, no symlink or hard link), which the page opens on the PC.
+# Open a link yourself before you give it: the board opens a report at the
+# close, but asks no web address whether it answers. A malformed field, a
+# link that is neither, a report the board cannot open, or an unknown or
+# archived topic refuses the whole close; it also closes without the link.
+# The board adds how long the occurrence was open, from its take (or its
+# opening) to its end. Closing an ended occurrence again changes nothing,
+# result included. take and close are allowed on a locked schedule. The
+# settings, the locks, pausing everything, undoing a change and marking a
+# schedule seen are only on the page. These are guard rails against a careless or misled aggregator, not a boundary:
 # the socket does not check who is calling.
 #
 # machine score declares the published benchmark of a machine's CPU, which the

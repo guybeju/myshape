@@ -64,7 +64,8 @@
 | `POST /api/schedules/pause`、`/resume`、`/skip`、`/run` | `{topic}` | 暫停、恢復、跳過下一場、現在跑一次（[contracts](contracts.markdown) 第 3.9 節） |
 | `POST /api/schedules/rt` | `{topic, rt}` | 設 rt：`none`、`soft-rt`、`hard-rt` |
 | `POST /api/schedules/delete` | 第一步 `{topic}`；第二步再加 `{confirm}` | 刪掉排程，兩步：碼綁定議題與它現在的排程 id，議題沒有排程時第一步就拒絕 |
-| `POST /api/schedules/close` | `{key, outcome, note?}` | 使用者結束開著的一場，`outcome` 是 `done` 或 `skipped`；已經送過通知的，通知 aggregator 不用準備了 |
+| `GET /api/schedules/result?key=<鍵>[&part=<n>]` | — | 打開一場（或它的第 n 項）連結的報告，回 `report: {name, text, mtime}`；只在 PC 上（[contracts](contracts.markdown) 第 3.9 節「一場的結果」） |
+| `POST /api/schedules/close` | `{key, outcome}`，有別的欄位就拒絕 | 使用者結束開著的一場，`outcome` 是 `done` 或 `skipped`；已經送過通知的，通知 aggregator 不用準備了 |
 | `POST /api/schedules/settings` | 要改的設定，例如 `{lead_min: 20}` | 排程設定；任何一項不合法、或改了會讓某筆排程同時開著兩場，就都不改 |
 | `POST /api/schedules/lock` | `{topic, lock: "schedule" \| "rt", locked}` | 排程或它的 rt 上鎖、解鎖 |
 | `POST /api/schedules/pause-all` | `{paused}` | 全部暫停、全部恢復 |
@@ -261,6 +262,7 @@
    | 對的登入、加 `Tailscale-Funnel-Request: ?1` | 403 |
    | 對的登入、`Origin: http://<n>` 的 `POST /api/refresh` | 403 |
    | 對的登入、`Origin: https://<n>` 的 `POST /api/programs/confirm` | 403；本機名稱的同一個請求照舊交給 API |
+   | 對的登入與 token 的 `GET /api/schedules/result?key=x` | 403；本機名稱的同一個請求照舊交給 API |
    | `Host: <n>:8443` 或 `Host: other.example-tailnet.ts.net` | 403 |
 
    另外確認：每個回應都有 CSP 與 `X-Frame-Options: DENY`；`ss -ltn` 顯示服務只聽 `127.0.0.1`；`index.html` 的原始碼裡沒有 token、沒有任何議題資料；每筆被拒的請求在 `audit.jsonl` 有一行，而且那一行沒有 token。
