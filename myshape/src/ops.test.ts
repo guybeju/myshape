@@ -406,6 +406,12 @@ describe("every operation in the table", () => {
     });
   }
 
+  for (const op of ["hashtag-add", "program-confirm", "lifecycle-settings"] as const)
+    it(`${op} asked again is answered ok`, () => {
+      run(readBoard(paths).board, op);
+      expect(run(readBoard(paths).board, op).response).toMatchObject({ ok: true });
+    });
+
   it("refuses the captain's presses over the socket and the agent's commands from the page", () => {
     const board = readBoard(paths).board;
     const socket = applyOperation(
@@ -1047,6 +1053,19 @@ describe("each operation's arguments", () => {
     expect(journalLines()).toEqual([]);
   });
 
+  it("program-confirm refuses a digest that is not whole, and confirms nothing", () => {
+    usage("program-confirm", { ...FIXTURES["program-confirm"].args, sha256: "b" }, true);
+    expect(readBoard(paths).board.confirmations.entries).toEqual([]);
+  });
+
+  it("a hands-on press on an id every object has a member for finds no item", () => {
+    expect(reply("todo-claim", { task: "constructor" }, true).response).toEqual({
+      ok: false,
+      code: "refused",
+      line: "constructor 不是看板上還開著的「要你動手」項目，沒有改任何東西。",
+    });
+  });
+
   it("todo-add reads every part of the item it is given", () => {
     usage("todo-add", { id: "x", title: "T", action: "a", commands: "c" });
     usage("todo-add", { title: "T", action: "a", commands: [], topic: "a" });
@@ -1300,6 +1319,7 @@ describe("each hashtag operation's arguments", () => {
     usage("view-save", { name: "x", any: "OLD" });
     usage("view-save", { name: "x", none: [1] });
     usage("view-save", { name: "x", text: 3 });
+    usage("view-save", { name: "x", text: 0 });
     usage("view-save", { name: "x", id: 3 });
     usage("view-save", { name: "x", order: "sideways" });
     usage("view-save", { name: "x", order: 1 });
@@ -1356,6 +1376,60 @@ describe("the lifecycle operations", () => {
       expect(apply(board, "keep", { id: "b", days: bad }).response).toMatchObject({
         code: "usage",
       });
+  });
+
+  it("先不關 until a date takes 1 to 90 days and leaves the topic in its queue", () => {
+    const board = readBoard(paths).board;
+    const kept = (days: number) => apply(board, "keep", { id: "b", days }).board;
+    expect(kept(1).lifecycle.kept["b"]).toBe("2026-11-22T00:00:00.000Z");
+    expect(kept(90).lifecycle.kept["b"]).toBe("2027-02-19T00:00:00.000Z");
+    expect(kept(90).topics.doc.queues).toEqual(board.topics.doc.queues);
+  });
+
+  it("先不關 to 暫緩 keeps no date, whatever days come with it", () => {
+    const board = readBoard(paths).board;
+    for (const days of [undefined, 30, 0]) {
+      const later = apply(board, "keep", { id: "b", later: true, days });
+      expect(later.response).toMatchObject({ ok: true });
+      expect(later.board.topics.doc.queues.later.at(-1)).toBe("b");
+      expect(later.board.lifecycle.kept).toEqual({});
+    }
+  });
+
+  it("先不關 to 暫緩 moves no topic without a close proposal", () => {
+    const board = readBoard(paths).board;
+    const later = apply(board, "keep", { id: "a", later: true });
+    expect(later.response).toEqual({ ok: true, line: "ok a 沒有關閉的提議" });
+    expect(later.board).toBe(board);
+  });
+
+  it("先不關 to 暫緩 only ends the proposal of a topic already last there", () => {
+    const proposed = apply(
+      readBoard(paths).board,
+      "close-propose",
+      { id: "h", reason: "做完了" },
+      false,
+    );
+    const later = apply(proposed.board, "keep", { id: "h", later: true });
+    expect(later.response).toEqual({ ok: true, line: "ok h 先不關" });
+    expect(later.records.map((record) => record.kind)).toEqual(["topic.kept"]);
+    expect(later.board.topics.doc.topics["h"]?.close_proposal).toBeUndefined();
+  });
+
+  it("the board's own cards refuse 0 days, and name a topic the board no longer has by its id", () => {
+    const board = readBoard(paths).board;
+    const since = "2026-11-20T00:00:00Z";
+    const lifecycle = {
+      ...board.lifecycle,
+      idle: { nope: since },
+      stalls: { nope: { since, members: ["queued\tmain\tq"] } },
+    };
+    for (const card of ["idle", "stall"]) {
+      const press = (days: number) =>
+        apply({ ...board, lifecycle }, "lifecycle-answer", { card, key: "nope", days });
+      expect(press(0).response).toMatchObject({ ok: false, code: "usage" });
+      expect(press(3).records[0]?.text).toContain("議題「nope」");
+    }
   });
 
   it("先不關 on a 沒人處理的議題 card keeps the topic until then and takes the card away", () => {
@@ -1470,6 +1544,16 @@ describe("the lifecycle operations", () => {
       ).messages[0]?.text;
     expect(ask("z")).toMatch(/^使用者請你處理議題「Z」（id z）/);
     expect(ask("nope")).toMatch(/^使用者請你處理議題「nope」（id nope）/);
+  });
+
+  it("延到 records an archived topic by its name", () => {
+    const board = readBoard(paths).board;
+    const stalls = { z: { since: "2026-11-20T00:00:00Z", members: ["queued\tmain\tq"] } };
+    const stalled = { ...board, lifecycle: { ...board.lifecycle, stalls } };
+    const put = apply(stalled, "lifecycle-answer", { card: "stall", key: "z", days: 3 });
+    expect(put.records).toMatchObject([
+      { topic: "z", text: expect.stringMatching(/^「沒人接」議題「Z」：延到 /) },
+    ]);
   });
 
   it("refuses a hands-on operation from a state it may not start from, and changes nothing", () => {

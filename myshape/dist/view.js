@@ -695,11 +695,12 @@ export function buildView(input) {
 }
 /** The view and the lifecycle's look at it, which the service commits (board-server.ts). */
 export function evaluateBoard(input) {
-    const view = baseView(input);
+    const { view, ranked } = baseView(input);
     const context = input.lifecycle ?? plainContext(input);
     const evaluation = evaluate(view, context);
-    return { view: finishView(view, evaluation, context), evaluation };
+    return { view: finishView(view, ranked, evaluation, context), evaluation };
 }
+/** The view before the lifecycle's look at it, and its decisions with the ages that order them. */
 function baseView(input) {
     const placer = new Placer(input.topics, input.homes);
     const ledger = ledgerEvents(input);
@@ -766,22 +767,21 @@ function baseView(input) {
     view.todos = todoViews(input, view);
     const machines = withDeclared(mainMachines(input.homes), input.scores ?? {});
     view.machines = machinesView(machines, (topic) => heldTopic(view, resolveTopicId(input.topics.doc, topic)));
-    return view;
+    return { view, ranked };
 }
 /**
  * The view with every card's lifecycle in it: a decision waiting on work the
  * board cannot see is in the queue once overdue (D5), and every card of the
  * one queue shown.
  */
-function finishView(base, evaluation, context) {
-    const holds = base.holds.map((hold) => {
+function finishView(base, ranked, evaluation, context) {
+    const decisions = ranked.map(({ view: hold, ageDays }) => {
         if (!evaluation.queued.has(`hold\t${hold.home}\t${hold.task}`))
-            return hold;
+            return { view: hold, ageDays };
         const note = `它等的 ${hold.blockers.join("、")} 看板找不到`;
-        return { ...hold, live: true, deferred_reason: null, note };
+        return { view: { ...hold, live: true, deferred_reason: null, note }, ageDays };
     });
-    // The base order is the board's (holdRank); a decision now in the queue moves up with the live ones.
-    holds.sort((a, b) => Number(!a.live) - Number(!b.live));
+    const holds = decisions.toSorted(holdOrder(base)).map((entry) => entry.view);
     const topics = { ...base.topics };
     for (const [id, until] of Object.entries(context.store.kept)) {
         const topic = topics[id];

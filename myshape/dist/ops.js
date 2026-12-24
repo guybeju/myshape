@@ -421,7 +421,7 @@ function deferAnswer(ctx, args) {
         return { ok: false, code: "usage", line: "card 要是 idle 或 stall。" };
     if (args["ask"] === true)
         return askAnswer(ctx, key);
-    const nameOf = (id) => ctx.topics.doc.topics[id]?.name ?? id;
+    const nameOf = (id) => topicNameOf(ctx.topics, id);
     const nowMs = Date.parse(ctx.now);
     const result = deferStall(ctx.lifecycle.stalls, key, args["days"] ?? KEEP_DEFAULT_DAYS, {
         nameOf,

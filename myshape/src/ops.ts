@@ -582,7 +582,7 @@ function deferAnswer(ctx: OpContext, args: Record<string, unknown>): LifecycleRe
   if (args["card"] !== "stall")
     return { ok: false, code: "usage", line: "card 要是 idle 或 stall。" };
   if (args["ask"] === true) return askAnswer(ctx, key);
-  const nameOf = (id: string): string => ctx.topics.doc.topics[id]?.name ?? id;
+  const nameOf = (id: string): string => topicNameOf(ctx.topics, id);
   const nowMs = Date.parse(ctx.now);
   const result = deferStall(ctx.lifecycle.stalls, key, args["days"] ?? KEEP_DEFAULT_DAYS, {
     nameOf,

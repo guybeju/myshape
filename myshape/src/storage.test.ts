@@ -460,6 +460,39 @@ describe("store", () => {
     expect(loadTopicState(paths).state.doc.history).toEqual([]);
   });
 
+  it("skips a mark that is null and still loads the rest of the file", () => {
+    const mark = { state: "claimed", at: "2026-11-17T00:00:00Z" };
+    const raw = { v: 1, next_seq: 1, queues: {}, topics: {}, todos: { gone: null, kept: mark } };
+    fs.writeFileSync(paths.topics, JSON.stringify(raw));
+    expect(loadTopicState(paths).state.doc.todos).toEqual({ kept: mark });
+  });
+
+  describe("a stored history entry", () => {
+    const entry = { at: "T", kind: "moved", topic: "a", name: "A", queue: "high" };
+    const historyOf = (history: unknown[]) => {
+      const raw = { v: 1, next_seq: 1, topics: {}, queues: {}, history };
+      fs.writeFileSync(paths.topics, JSON.stringify(raw));
+      return loadTopicState(paths).state.doc.history;
+    };
+
+    it("is dropped when it lacks its time, its topic or its name", () => {
+      const without = (field: string) => ({ ...entry, [field]: undefined });
+      expect(historyOf(["at", "topic", "name"].map(without))).toEqual([]);
+    });
+
+    it("keeps its place in the queue only when that is a whole number from 1", () => {
+      const places = [1, 2, 0, -1, 1.5, "3"].map((position) => ({ ...entry, position }));
+      expect(historyOf(places)).toEqual([
+        { ...entry, position: 1 },
+        { ...entry, position: 2 },
+        entry,
+        entry,
+        entry,
+        entry,
+      ]);
+    });
+  });
+
   it("repairs what it can and fills defaults", () => {
     const raw = {
       v: 1,
@@ -672,6 +705,22 @@ describe("store", () => {
       readBoard(paths, platform).board.confirmations.entries.map((stored) => stored.path);
     expect(kept("win32")).toEqual(["C:/agg/feed.mjs"]);
     expect(kept("linux")).toEqual(["/opt/agg/feed"]);
+  });
+
+  it("reads back only the confirmations whose two SHA-256 are whole", () => {
+    const sha = "a".repeat(64);
+    const whole = { path: "/opt/agg/feed", sha256: sha, binding_sha256: sha, at: "T" };
+    const broken = [undefined, "a".repeat(63), "A".repeat(64)].flatMap((bad) => [
+      { ...whole, sha256: bad },
+      { ...whole, binding_sha256: bad },
+    ]);
+    fs.writeFileSync(paths.confirmations, JSON.stringify({ v: 1, entries: [...broken, whole] }));
+    expect(readBoard(paths, "linux").board.confirmations).toEqual({ v: 1, entries: [whole] });
+  });
+
+  it("refuses a confirmations file of another version, naming it", () => {
+    fs.writeFileSync(paths.confirmations, JSON.stringify({ v: 2, entries: [] }));
+    expect(() => readBoard(paths)).toThrow(`${paths.confirmations} 讀不懂`);
   });
 });
 
@@ -1371,6 +1420,13 @@ describe("lifecycle.json", () => {
     expect(lifecycle.idle).toEqual({ a: "s" });
     fs.writeFileSync(paths.lifecycle, JSON.stringify({ v: 2 }));
     expect(() => readBoard(paths)).toThrow(/lifecycle\.json 讀不懂/);
+  });
+
+  it("skips a 沒人接 card that lacks its time or its members", () => {
+    const whole = { since: "s", members: ["m"] };
+    const stalls = { undated: { members: ["m"] }, empty: { since: "s" }, whole };
+    fs.writeFileSync(paths.lifecycle, JSON.stringify({ v: 1, stalls }));
+    expect(readBoard(paths).board.lifecycle.stalls).toEqual({ whole });
   });
 
   it("keeps a hands-on item whose state it does not know, and writes the word back as it was (O6)", () => {
