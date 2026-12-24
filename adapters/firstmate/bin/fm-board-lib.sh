@@ -2,13 +2,16 @@
 # Firstmate's helpers for the topic board: reaching a local secondmate home on
 # the board's behalf (bin/fm-board.sh, bin/fm-topic-board-read.sh), checking
 # that the Firstmate scripts the reader runs can give a true report
-# (bin/fm-topic-board-read.sh), and running the board's own command
-# (bin/fm-board.sh, bin/fm-topic-session-start.sh).
+# (bin/fm-topic-board-read.sh), reading a backlog whose Done archive cannot be
+# read (bin/fm-topic-board-read.sh, bin/fm-dispatch-plan.sh), and running the
+# board's own command (bin/fm-board.sh, bin/fm-topic-session-start.sh).
 # Sourced only; defines functions and has no side effects on source.
 #
 # tb_local_secondmate_home needs fm-secondmate-registry-lib.sh and
-# myshape-lib.sh sourced first; tb_tag_files_json needs jq; tb_capability_gap,
-# tb_snapshot_mode and tb_board_env need nothing.
+# myshape-lib.sh sourced first; tb_tag_files_json needs jq; tb_unreadable_archive
+# uses the fm-backlog-archive-lib.sh of the <bin-dir> it is given when that is
+# there; tb_capability_gap, tb_snapshot_mode, tb_backlog_without_archive and
+# tb_board_env need nothing.
 
 # tb_local_secondmate_home <registry-file> <secondmate-id>: print the home of a
 # LOCAL registered secondmate. Returns 1 after printing the reason to stderr
@@ -82,6 +85,43 @@ tb_snapshot_mode() {
   else
     printf '%s\n' --json
   fi
+}
+
+# tb_unreadable_archive <bin-dir> <data-dir>: print the Done archive of the
+# backlog in <data-dir> (fm_backlog_archive_path) when it is there but cannot be
+# read. Prints nothing for a readable or a missing one, for a backlog that keeps
+# none, and when <bin-dir> has no fm-backlog-archive-lib.sh; never fails. The
+# library loads in a subshell, so none of its globals reach the caller.
+#
+# On such an archive one kind of fm-fleet-snapshot.sh stops, and another treats
+# it as empty. A caller gets the same full list from both by running the
+# snapshot with FM_DATA_OVERRIDE on tb_backlog_without_archive's folder: every
+# blocker that only the archive could know is then unresolved.
+tb_unreadable_archive() {
+  local archive
+  [ -f "$1/fm-backlog-archive-lib.sh" ] || return 0
+  archive=$(
+    exec 2>/dev/null
+    # shellcheck source=/dev/null
+    . "$1/fm-backlog-archive-lib.sh" && fm_backlog_archive_path "$2"
+  ) || return 0
+  [ -e "$archive" ] || return 0
+  if [ -f "$archive" ]; then
+    ! head -c 1 "$archive" >/dev/null 2>&1 || return 0
+  elif [ -r "$archive" ] && [ ! -d "$archive" ]; then
+    return 0
+  fi
+  printf '%s\n' "$archive"
+}
+
+# tb_backlog_without_archive <data-dir> <private-dir>: make the caller's new
+# private folder a backlog root: a copy of <data-dir>/backlog.md, when there is
+# one, as data/backlog.md, and a .tasks.toml naming an archive that does not
+# exist. Those two files and data/ are all it makes; the caller removes them.
+tb_backlog_without_archive() {
+  mkdir -m 700 "$2/data" || return 1
+  printf 'backend = "markdown"\n\n[markdown]\narchive = "data/no-archive.md"\n' > "$2/.tasks.toml" || return 1
+  [ ! -f "$1/backlog.md" ] || cat "$1/backlog.md" > "$2/data/backlog.md"
 }
 
 # tb_tag_files_json <file>...: print {"<task-id>": "<file content>"} for each

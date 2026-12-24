@@ -98,9 +98,16 @@ build 2 已經有的：
 - 不在「可派」「該 hold」「該解除」「停著」任何一段的排隊中項目，照 backlog 的順序列在「停著」後面的「先不派」，每行附原因：被看板以外的 hold 擋著、等使用者決定（captain hold），或它等的項目還沒完成、找不到它等的 id。
   captain hold 以外的 hold 到了它的日期（`hold-until`，當天就算）就結束，項目照沒有 hold 的排；日期照這台機器的本地日期比，和 `tasks-axi ready` 一樣。沒有日期、日期還沒到或讀不懂的照舊擋著。
   captain hold 過了日期仍然要使用者回答，所以留在「先不派」，寫等使用者決定；`tasks-axi ready` 會列出它，`order` 不列為可派。看板自己的 hold 不看日期，照議題所在的佇列列在「該解除」或「停著」。
+  `kind: captain` 的項目 hold 時沒寫 `--kind captain`，過了日期也一樣留在「先不派」：日期到了不等於使用者回答了。
   這一段只是讓每個排隊中的項目都看得到為什麼沒派，不要 first mate 做什麼；前四段的意思與順序不變。
   一個項目等的 id 算完成，照 `bin/fm-fleet-snapshot.sh` 的判斷：backlog 裡那一筆是 Done，或 backlog 裡沒有那個 id、但 Done 的保留把它搬進封存檔時是完成的（封存檔的位置照 tasks-axi 自己的設定，`bin/fm-backlog-archive-lib.sh`）。
   backlog 裡還開著的同一個 id 優先於封存檔裡舊的那一筆；兩邊都找不到的 id 不算完成，所以打錯的 id 不會被當成做完了。
+- 封存檔在、但讀不到時（沒有封存檔是正常的，不算），最前面一行寫「封存檔讀不到：<檔>；等的項目不在 backlog 裡就無法確認做完了沒有，先不派。」（second mate 的 home 在來源那一行後面），其他照列：
+  - 等的 id 不在 backlog 裡的項目寫「封存檔讀不到，無法確認它等的 <id> 做完了沒有」，不寫「找不到」：不算完成，也不列為可派；backlog 裡還開著的照舊寫「等 <id> 完成」。
+  - `--tsv` 不印這一行，也不分兩種原因：在等的項目都不是 `dispatch` 或 `machine-wait`，所以 `machine` 的 `ready[]` 與「放到別台」不會有它。
+  - Firstmate 的 `bin/fm-fleet-snapshot.sh` 有兩種：把這樣的封存檔當成空的，或整個停下。`order` 不靠它是哪一種，也不讀它的 stderr：先用 `bin/fm-backlog-archive-lib.sh` 的 `fm_backlog_archive_path` 找到封存檔、試讀一次，讀不到就用 `FM_DATA_OVERRIDE` 讓 snapshot 改讀一個私人暫存目錄，裡面只有 `backlog.md` 的副本與一份指到不存在的封存檔的 `.tasks.toml`。兩種印出來的一樣。
+  - 結束時照名字刪掉那兩個檔，再移除空的目錄；目錄裡有別的檔時，那個檔與目錄留著。
+  - 找封存檔與做副本是 `bin/fm-board-lib.sh` 的 `tb_unreadable_archive` 與 `tb_backlog_without_archive`，看板的彙整腳本用同一份（[adapter](../../fm-board/spec/adapter.markdown) 第 3.1 節）。Firstmate 沒有 `fm-backlog-archive-lib.sh` 時不檢查，和以前一樣。
 - 「等你驗證」列的是看板 `data/myshape/todos.json` 裡使用者按了做完了的項目（contracts 第 3.6 節），每個附它的議題與佇列；second mate 的 home 不印這一段：那些項目是主 home 看板上的。
 
 `order --hashtag <名稱>` 是只看一組議題的唯讀檢視，派工的順序與意思都不變：
@@ -112,7 +119,7 @@ build 2 已經有的：
 
 - 找不到可用的來源時（主 home 沒有議題檔或讀不懂，遠端沒有副本或副本讀不懂），第一行說明原因，把排隊中、沒被 hold 的項目照 backlog 順序全列為可派，不列「該 hold」與「該解除」；看板之前下的 hold 仍列在「停著」。
 - 只有找不到可用的來源時才這樣：同機的 second mate 不看副本，遠端的不看主 home 的檔。
-- 讀不到 backlog 時印「讀不到 backlog，照平常的方式派工。」。
+- 讀不到 backlog 時印「讀不到 backlog，照平常的方式派工。」；只是封存檔讀不到不算（上面）。
 
 ## 3. 佇列副本 `fm-dispatch-queues.v1`
 
@@ -334,7 +341,7 @@ watcher 每 5 分鐘（`CHECK_INTERVAL`）跑一次，最多 30 秒，丟掉 exi
 
 | 檔 | 測什麼 |
 | --- | --- |
-| `stage-1-order.sh` | 主 home 的各段與「先不派」的原因、hold 的日期（過去、當天、未來、沒有、讀不懂，兩個時區；captain hold 與看板的 hold 不看日期）、`--tsv` 第九欄的 `needs:`（每一種、原因的長度與去掉的格式字元、看不懂的）、封存檔裡已完成的依賴、`topic:` 那一行、壞掉時放行、`--hashtag` 只列那幾行而 second mate 的 home 拒絕、機器先等時的「等機器」（`load1`、`load5` 剛好 0.85 × cores、記憶體、磁碟）與決定留在「可派」、不知道時放行（讀不到記憶體、code root 沒有探測程式）、`--tsv` |
+| `stage-1-order.sh` | 主 home 的各段與「先不派」的原因、hold 的日期（過去、當天、未來、沒有、讀不懂，兩個時區；captain hold、`kind: captain` 的項目與看板的 hold 不看日期）、`--tsv` 第九欄的 `needs:`（每一種、原因的長度與去掉的格式字元、看不懂的）、封存檔裡已完成的依賴、讀不到的封存檔（兩種 snapshot、沒有封存檔、`--tsv`、暫存目錄的內容、權限與清理）、`topic:` 那一行、壞掉時放行、`--hashtag` 只列那幾行而 second mate 的 home 拒絕、機器先等時的「等機器」（`load1`、`load5` 剛好 0.85 × cores、記憶體、磁碟）與決定留在「可派」、不知道時放行（讀不到記憶體、code root 沒有探測程式）、`--tsv` |
 | `stage-2-sources.sh` | 同機與遠端的 second mate 的來源、第一行、一小時的提醒、等你驗證不出現 |
 | `stage-3-queues-in.sh` | 收下、略過較舊的、拒收壞的與太大的、只在 second mate 的 home 跑 |
 | `stage-4-queues-push.sh` | 第一次送時 stderr 沒有 shell 的錯誤、每台只送一次、沒變不送、30 分鐘再送、失敗下一輪再試、拒收的每小時一次、18 秒、通知只一則、`--to` 只送一台、交給遠端之前先送 |

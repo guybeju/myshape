@@ -249,15 +249,170 @@ EOF
     "an item held and blocked must give both reasons"
   assert_equals "$(sed -n 's/^- \[ \] \([^ ]*\) - .*/\1/p' "$home/data/backlog.md" | sort -u)" "$(every_listed "$out")" \
     "every queued item must be listed in some section"
-
-  chmod 000 "$home/data/old-done.md"
-  out=$(HOME="$TMP_ROOT/user-home" FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" "$PLAN" order 2> "$TMP_ROOT/order-archive.err") ||
-    fail "order failed on an unreadable archive"
-  chmod 600 "$home/data/old-done.md"
-  assert_equals "" "$(cat "$TMP_ROOT/order-archive.err")" "an unreadable archive must not write to stderr"
-  assert_equals "open1 " "$(section "$out" "可派：")" "an unreadable archive must resolve nothing extra"
-  assert_contains "$out" "$(printf 'g1\t（未分類）\t-\t← 找不到它等的 fin1')" "an unreadable archive must leave its ids open"
   pass "order resolves archived blockers and lists every queued item with why"
+}
+
+# write_archive_home <name>: a home whose Done archive, data/old-done.md, holds
+# the finished fin1, and whose queued items wait on it, on open work, on a typo
+# and on nothing; prints it.
+write_archive_home() {
+  local home
+  home=$(tb_make_home "$1")
+  tb_write_topics "$home"
+  printf 'backend = "markdown"\n\n[markdown]\npath = "data/backlog.md"\narchive = "data/old-done.md"\n' \
+    > "$home/.tasks.toml"
+  cat > "$home/data/backlog.md" <<'EOF'
+## In flight
+
+## Queued
+- [ ] g1 - Waits on an archived item blocked-by: fin1 (repo: sample) (kind: ship)
+- [ ] w1 - Waits on queued work blocked-by: open1 (repo: sample) (kind: ship)
+- [ ] g2 - Waits on both blocked-by: fin1 blocked-by: open1 (repo: sample) (kind: ship)
+- [ ] k1 - Waits on kept finished work blocked-by: kept (repo: sample) (kind: ship)
+- [ ] c1 - Answered call that waits on an archived item blocked-by: fin1 (repo: sample) (kind: captain)
+- [ ] l1 - Parked topic blocked-by: fin1 (repo: sample) (kind: ship)
+  topic: parked
+- [ ] open1 - Still queued (repo: sample) (kind: ship)
+
+## Done
+- [x] kept - Finished, not archived yet (repo: sample) (kind: ship) (done 2026-10-01)
+EOF
+  printf '\n## Archived 2026-11-01T00:00:00Z\n- [x] fin1 - Finished long ago (repo: sample) (kind: ship) (done 2026-10-01)\n' \
+    > "$home/data/old-done.md"
+  printf '%s\n' "$home"
+}
+
+# order_in <code-root> <home> [<arg>...]: order of <code-root> in <home> on the
+# pinned host, its stderr in $TMP_ROOT/order-in.err and its temporary files in
+# $TMP_ROOT/order-in-tmp.
+order_in() {
+  local root=$1 home=$2
+  shift 2
+  mkdir -p "$TMP_ROOT/order-in-tmp" "$TMP_ROOT/user-home"
+  TMPDIR="$TMP_ROOT/order-in-tmp" HOME="$TMP_ROOT/user-home" FM_HOME="$home" FM_ROOT_OVERRIDE="$root" \
+    dp_on_host "$root/bin/fm-dispatch-plan.sh" order "$@" 2> "$TMP_ROOT/order-in.err"
+}
+
+# lock_archive <file>: make <file> unreadable; returns 1 when this user reads
+# it all the same, as root does.
+lock_archive() {
+  chmod 000 "$1"
+  ! head -c 1 "$1" >/dev/null 2>&1
+}
+
+# A Done archive that is there but cannot be read: order names it, still lists
+# every item, and says of one that waits on an id the backlog does not have
+# that it cannot tell, whether the snapshot treats such an archive as empty
+# (this checkout's) or stops on it (the patched copy). A readable and a
+# missing archive read as before.
+test_names_an_unreadable_archive_and_still_lists() {
+  local home kind root out line
+  dp_code_root "$TMP_ROOT/order-stops"
+  "$ROOT/fm-board/test/stopping-snapshot.sh" "$ROOT/bin/fm-fleet-snapshot.sh" > "$TMP_ROOT/stopping-snapshot" ||
+    fail "the stopping snapshot could not be made"
+  chmod +x "$TMP_ROOT/stopping-snapshot"
+  mv -f "$TMP_ROOT/stopping-snapshot" "$CODE/bin/fm-fleet-snapshot.sh"
+  for kind in empty stops; do
+    root=$ROOT
+    [ "$kind" = empty ] || root=$CODE
+    home=$(write_archive_home "order-locked-$kind")
+    out=$(order_in "$root" "$home") || fail "order failed on a readable archive ($kind)"
+    assert_equals "g1 k1 c1 open1 " "$(section "$out" "可派：")" "a readable archive must resolve its ids ($kind)"
+    assert_not_contains "$out" "封存檔讀不到" "a readable archive must not be reported ($kind)"
+    mv "$home/data/old-done.md" "$home/data/away.md"
+    out=$(order_in "$root" "$home") || fail "order failed on a missing archive ($kind)"
+    assert_not_contains "$out" "封存檔讀不到" "a missing archive is normal ($kind)"
+    assert_contains "$out" "$(printf 'g1\t（未分類）\t-\t← 找不到它等的 fin1（不在 backlog，也不在封存檔）')" \
+      "with no archive an unknown blocker is not found ($kind)"
+    mv "$home/data/away.md" "$home/data/old-done.md"
+
+    lock_archive "$home/data/old-done.md" || {
+      chmod 600 "$home/data/old-done.md"
+      pass "skip: this user (root) reads a file of mode 000, so no archive is unreadable here"
+      return 0
+    }
+    if [ "$kind" = stops ]; then
+      expect_code 1 "$(tb_code "$home" "$root/bin/fm-fleet-snapshot.sh" --json)" "the patched snapshot on this home"
+    fi
+    out=$(order_in "$root" "$home") || fail "order failed on an unreadable archive ($kind)"
+    assert_equals "" "$(cat "$TMP_ROOT/order-in.err")" "an unreadable archive must not write to stderr ($kind)"
+    line="封存檔讀不到：$(cd "$home" && pwd -P)/data/old-done.md；等的項目不在 backlog 裡就無法確認做完了沒有，先不派。"
+    assert_equals "$line" "$(printf '%s\n' "$out" | head -n 1)" "the first line must name the archive ($kind)"
+    assert_equals "$line 可派： 該 hold： 該解除： 停著： 先不派： " "$(printf '%s\n' "$out" | grep -v '^  ' | tr '\n' ' ')" \
+      "the sections must stay as they are ($kind)"
+    assert_equals "k1 open1 " "$(section "$out" "可派：")" \
+      "only an item with no blocker the backlog leaves open or unknown may be dispatched ($kind)"
+    assert_equals "l1 " "$(section "$out" "該 hold：")" "a parked topic's item must still be listed to hold ($kind)"
+    assert_equals "g1 w1 g2 c1 " "$(section "$out" "先不派：")" "every other item must be listed with why ($kind)"
+    assert_contains "$out" "$(printf 'g1\t（未分類）\t-\t← 封存檔讀不到，無法確認它等的 fin1 做完了沒有')" \
+      "an item that waits on an id only the archive may know must say it cannot be confirmed ($kind)"
+    assert_contains "$out" "$(printf 'w1\t（未分類）\t-\t← 等 open1 完成')" \
+      "a blocker open in the backlog must read as before ($kind)"
+    assert_contains "$out" "$(printf 'g2\t（未分類）\t-\t← 等 open1 完成；封存檔讀不到，無法確認它等的 fin1 做完了沒有')" \
+      "an item with both must give both reasons ($kind)"
+    assert_not_contains "$out" "找不到它等的" "nobody could look, so nothing may be called not found ($kind)"
+
+    out=$(order_in "$root" "$home" --tsv) || fail "order --tsv failed on an unreadable archive ($kind)"
+    assert_equals "dispatch:k1 dispatch:open1 hold:l1 not-yet:g1 not-yet:w1 not-yet:g2 not-yet:c1 " \
+      "$(printf '%s\n' "$out" | awk -F'\t' '{ printf "%s:%s ", $1, $2 }')" \
+      "--tsv must list the items and nothing else, none that waits as dispatch ($kind)"
+    assert_equals "9" "$(printf '%s\n' "$out" | awk -F'\t' '{ print NF }' | sort -u)" "--tsv must keep nine columns ($kind)"
+    chmod 600 "$home/data/old-done.md"
+    assert_equals "" "$(ls -A "$TMP_ROOT/order-in-tmp")" "order must leave no temporary file ($kind)"
+  done
+  pass "order names an archive it cannot read, lists every item, and confirms nothing from it"
+}
+
+# What a snapshot is given while the archive cannot be read: a private folder
+# with the backlog's text and a fixed .tasks.toml, no archive, nothing else. A
+# snapshot that fails there is an unreadable backlog as ever, and the folder is
+# gone either way; only a file order did not make stays, with its folder. The
+# backlog may be a symlink, as it may be without this.
+test_gives_the_snapshot_a_private_copy_without_the_archive() {
+  local home out seen="$TMP_ROOT/order-copy-seen"
+  home=$(write_archive_home order-copy)
+  mv "$home/data/backlog.md" "$home/kept-elsewhere.md"
+  ln -s ../kept-elsewhere.md "$home/data/backlog.md"
+  mkdir -p "$home/data/g1"
+  printf 'billing 2026-07-01T00:00:00Z\n' > "$home/data/g1/topic"
+  dp_code_root "$TMP_ROOT/order-copy-root"
+  # Replacing the link, not writing through it.
+  mv "$CODE/bin/fm-fleet-snapshot.sh" "$TMP_ROOT/order-copy-snapshot-link"
+  cat > "$CODE/bin/fm-fleet-snapshot.sh" <<EOF
+#!/usr/bin/env bash
+cd "\$FM_DATA_OVERRIDE/.." || exit 9
+{ ls -ld . | cut -c1-10; find . | LC_ALL=C sort; cat .tasks.toml; } > "$seen"
+[ ! -L data/backlog.md ] && cmp -s data/backlog.md "$home/data/backlog.md" && echo same >> "$seen"
+[ ! -e "$seen-leave" ] || echo mine > data/not-orders
+exit 1
+EOF
+  chmod +x "$CODE/bin/fm-fleet-snapshot.sh"
+  # A directory in the archive's place is there and cannot be read, for root too.
+  mv "$home/data/old-done.md" "$home/data/away.md"
+  mkdir "$home/data/old-done.md"
+  out=$(order_in "$CODE" "$home") || fail "order must exit 0 when the snapshot fails on the copy"
+  assert_equals "讀不到 backlog，照平常的方式派工。" "$out" "a snapshot that fails for another reason must read as before"
+  assert_equals 'drwx------ . ./.tasks.toml ./data ./data/backlog.md backend = "markdown"  [markdown] archive = "data/no-archive.md" same ' \
+    "$(tr '\n' ' ' < "$seen")" "the snapshot must see a private folder with only the backlog's text and its own settings"
+  assert_equals "" "$(ls -A "$TMP_ROOT/order-in-tmp")" "a failed snapshot must leave no temporary file"
+  : > "$TMP_ROOT/no-folder"
+  out=$(TMPDIR="$TMP_ROOT/no-folder" FM_HOME="$home" FM_ROOT_OVERRIDE="$CODE" \
+    dp_on_host "$CODE/bin/fm-dispatch-plan.sh" order) || fail "order must exit 0 without a temporary folder"
+  assert_equals "讀不到 backlog，照平常的方式派工。" "$out" "with no temporary folder a failed snapshot must read as before"
+  : > "$seen-leave"
+  order_in "$CODE" "$home" >/dev/null || fail "order must exit 0 when its folder holds another file"
+  assert_equals ". ./data ./data/not-orders " \
+    "$(cd "$TMP_ROOT/order-in-tmp"/fm-dispatch-order.* && find . | LC_ALL=C sort | tr '\n' ' ')" \
+    "order must remove its own two files and leave one it did not make"
+  out=$(order_in "$ROOT" "$home") || fail "order failed with a symlinked backlog"
+  assert_contains "$out" "$(printf 'g1\t帳務重構\t高\t← 封存檔讀不到，無法確認它等的 fin1 做完了沒有')" \
+    "a symlinked backlog must still be listed, with the home's own topic tags"
+  printf '[markdown]\narchive = "data/odd\033[31m\342\200\256.md"\n' > "$home/.tasks.toml"
+  mkdir "$home/data/$(printf 'odd\033[31m\342\200\256.md')"
+  out=$(order_in "$ROOT" "$home") || fail "order failed on an archive with control characters in its name"
+  assert_contains "$(printf '%s\n' "$out" | head -n 1)" "/data/odd [31m .md；" \
+    "the archive's name must lose its control and format characters"
+  pass "order gives the snapshot a private copy of the backlog, and removes it"
 }
 
 test_falls_open_when_the_snapshot_fails() {
@@ -502,6 +657,7 @@ EOF
 
 # A hold that is not a captain hold ends on its hold-until date, by this
 # machine's local date as tasks-axi ready decides it; a captain hold does not.
+# Nor does any hold on a row of kind captain: nobody has answered it yet.
 # At any moment one of the two zones has another date than UTC: ahead of UTC,
 # item today tells the local date from the UTC one; behind it, item utc does.
 test_a_hold_ends_on_its_date() {
@@ -526,6 +682,7 @@ test_a_hold_ends_on_its_date() {
 - [ ] undated - Undated (repo: sample) (kind: ship) (hold: vendor)
 - [ ] odd - Unreadable (repo: sample) (kind: ship) (hold: vendor) (hold-until: 1 soon)
 - [ ] call - Captain (repo: sample) (kind: captain) (hold: choose) (hold-kind: captain) (hold-until: 2020-01-01)
+- [ ] unkeyed - Captain row held without a hold kind (repo: sample) (kind: captain) (hold: choose) (hold-until: 2020-01-01)
 - [ ] later - Parked topic (repo: sample) (kind: ship) (hold: vendor) (hold-until: 2020-01-01)
 - [ ] board - Board hold (repo: sample) (kind: ship) (hold: 看板佇列：議題 parked 在暫緩) (hold-until: 2020-01-01)
 
@@ -533,14 +690,16 @@ test_a_hold_ends_on_its_date() {
 EOF
     out=$(TZ=$zone tb_run "$home" "$PLAN" order) || fail "order failed on dated holds"
     assert_equals "$ready " "$(section "$out" "可派：")" "a hold whose date has come must not hold ($zone)"
-    assert_equals "$held undated odd call " "$(section "$out" "先不派：")" "every other hold must still hold ($zone)"
+    assert_equals "$held undated odd call unkeyed " "$(section "$out" "先不派：")" "every other hold must still hold ($zone)"
     assert_equals "later " "$(section "$out" "該 hold：")" "an ended hold on a parked topic must be listed to hold"
     assert_equals "board " "$(section "$out" "停著：")" "the board's own hold must not end on a date"
     assert_contains "$out" "$(printf 'call\t（未分類）\t-\t← 等使用者決定（captain hold）')" \
       "a captain hold past its date must still wait on the captain"
+    assert_contains "$out" "$(printf 'unkeyed\t（未分類）\t-\t← 被看板以外的 hold 擋著')" \
+      "a captain row held without a hold kind must say what holds it, not that it was answered"
     out=$(TZ=$zone tb_run "$home" "$PLAN" order --tsv)
     # shellcheck disable=SC2086 # each id in the two lists is one word.
-    assert_equals "$(printf 'dispatch:%s ' $ready)hold:later parked:board $(printf 'not-yet:%s ' $held)not-yet:undated not-yet:odd not-yet:call " \
+    assert_equals "$(printf 'dispatch:%s ' $ready)hold:later parked:board $(printf 'not-yet:%s ' $held)not-yet:undated not-yet:odd not-yet:call not-yet:unkeyed " \
       "$(printf '%s\n' "$out" | awk -F'\t' '{ printf "%s:%s ", $1, $2 }')" "--tsv must place them the same way ($zone)"
   done
   pass "order ends a dated hold on its local date, and never a captain hold"
@@ -549,6 +708,7 @@ EOF
 fm_test_run test_sections test_a_hold_ends_on_its_date test_lists_hands_on_items_waiting_for_a_check test_lists_only_a_hashtag_when_asked \
   test_falls_open_without_a_usable_topic_file test_ranks_an_untagged_item_by_its_topic_line \
   test_resolves_archived_blockers_and_lists_every_item \
+  test_names_an_unreadable_archive_and_still_lists test_gives_the_snapshot_a_private_copy_without_the_archive \
   test_falls_open_when_the_snapshot_fails test_asks_for_board_input_when_the_snapshot_offers_it \
   test_waits_for_the_machine test_falls_open_when_the_machine_is_unknown test_tsv_lists_the_items_for_a_program \
   test_tsv_carries_the_needs_lines

@@ -76,6 +76,12 @@
 # true when that cap cut it short. A failure in this part leaves both keys out
 # rather than failing the read.
 #
+# When the archive is there but cannot be read, both keys are left out and the
+# rest is reported all the same: the snapshot then reads a private copy of the
+# backlog that names no archive (tb_unreadable_archive in bin/fm-board-lib.sh),
+# so queued[].blockers and holds[].unresolved_blocker_ids keep every id that
+# only the archive could know, as they do for an id nobody knows.
+#
 # Before it reads anything, it checks that the Firstmate scripts beside it
 # have what a true report needs beyond upstream's main (tb_capability_gap in
 # bin/fm-board-lib.sh, which only reads their text). When one is missing it
@@ -439,7 +445,7 @@ check_cursor() {  # <offset> <prefix-sha256>
 
 main() {
   local offset prefix home is_secondmate=false ledger_enabled=false code_commit gap
-  local closed_offset='' closed_prefix=-
+  local closed_offset='' closed_prefix=- snapshot_data=$DATA
   if [ "${1:-}" = --in-home ]; then
     [ "$#" -eq 4 ] || [ "$#" -eq 7 ] ||
       usage_error "--in-home needs a secondmate id, an offset, and a prefix hash"
@@ -468,7 +474,13 @@ main() {
   WORK=$(mktemp -d "${TMPDIR:-/tmp}/fm-topic-board-read.XXXXXX")
   trap 'rm -rf "$WORK"' EXIT
 
-  FM_HOME="$FM_HOME" FM_SNAPSHOT_SECONDMATES=1 FM_SNAPSHOT_BUDGET=1 FM_CREW_STATE_NO_FORGE=1 \
+  if [ -n "$(tb_unreadable_archive "$SCRIPT_DIR" "$DATA")" ]; then
+    snapshot_data="$WORK/data"
+    tb_backlog_without_archive "$DATA" "$WORK" ||
+      tb_die 1 "fm-topic-board-read.sh: could not copy the backlog of a home whose Done archive cannot be read"
+  fi
+  FM_HOME="$FM_HOME" FM_DATA_OVERRIDE="$snapshot_data" \
+    FM_SNAPSHOT_SECONDMATES=1 FM_SNAPSHOT_BUDGET=1 FM_CREW_STATE_NO_FORGE=1 \
     "$SCRIPT_DIR/fm-fleet-snapshot.sh" "$(tb_snapshot_mode "$SCRIPT_DIR")" > "$WORK/snapshot" ||
     tb_die 1 "fm-topic-board-read.sh: fm-fleet-snapshot.sh failed"
 

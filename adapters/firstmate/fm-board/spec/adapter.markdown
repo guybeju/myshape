@@ -12,12 +12,12 @@
 | --- | --- |
 | `bin/fm-board.sh` | 轉接指令：看板執行的 `feed` 與 `deliver`（第 3 節），寫看板設定檔的 `bind`（第 3 節），`tag`、`setup`、帶 task 的 `split`、`--in-home`、`install-rules`、`rules` |
 | `bin/fm-board-io-lib.sh` | `feed` 與 `deliver` 的程式；只有 `fm-board.sh` source 它 |
-| `bin/fm-board-lib.sh` | 找同機 secondmate 的 home、在那個 home 執行指令，彙整腳本讀之前的能力檢查 `tb_capability_gap`（第 3.1 節）；`fm-board.sh` 與 `fm-topic-board-read.sh` source 它 |
+| `bin/fm-board-lib.sh` | 找同機 secondmate 的 home、在那個 home 執行指令，彙整腳本讀之前的能力檢查 `tb_capability_gap`，封存檔讀不到時怎麼讀 backlog（`tb_unreadable_archive`、`tb_backlog_without_archive`）（第 3.1 節）；`fm-board.sh`、`fm-topic-board-read.sh` 與 `fm-dispatch-plan.sh` source 它 |
 | `bin/fm-board-vendor.sh` | 把看板與這一側從 guybeju/myshape 的一個 commit 複製進 fork（`vendor <commit>`），或檢查 fork 裡的副本與 `myshape.lock` 記的 commit 相同（`--check`）；不 source 任何檔，用法寫在檔頭 |
 | `bin/fm-queue-source-lib.sh` | second mate 的 home 去哪裡讀主 home 的議題清單、副本能不能用；`fm-dispatch-plan.sh` 與 `fm-board.sh tag`（只在 subshell 裡）source 它 |
 | `bin/fm-dispatch-plan.sh` | `order`：照看板的佇列排出該派、該 hold、該解除的 backlog 項目，其餘的列在「先不派」並附原因，在每個 home；`order --hashtag <名稱>` 只列議題貼著那個 hashtag 的行，只在主 home；`queues-in`、`queues-push`：把佇列副本送到遠端的 second mate（[dispatch-plan](../../dispatch-plan/spec/dispatch-plan.markdown)） |
 | `bin/fm-fleet-capacity.sh` | 這個 home 與每台機器的容量讀數（`--json` 是 `fm-fleet-capacity.v1`）；`fm-board.sh machines-refresh` 用 `--json --timeout 20` 讀它，做主 home 回報裡的 `machines` 區塊（第 3.1 節）。它經 `fm-on.sh` 讀遠端的 secondmate，經 `ssh -o BatchMode=yes` 讀選用、不進 git 的 `config/fleet-capacity-routes` 列的機器，並讀每台自己的 `~/.local/state/fm-host-facts/host-facts.json`（手機清單）；只寫自己的暫存目錄。它讀的 `fm-capacity.sh`、`fm-on.sh`、`fm-tasks-axi.sh`、`fm-timeout-lib.sh`、`fm-secondmate-registry-lib.sh` 是 fork 自己的檔，vendor 不會帶來 |
-| `bin/fm-backlog-archive-lib.sh` | tasks-axi 的 Done 保留把完成的項目搬去的封存檔在哪裡、裡面有哪些完成的 id；上游的 `fm-fleet-snapshot.sh` source 它（見下面）。它是 fork 自己的檔，不在這個 repo、不在 `fm-board/vendor-files`，vendor 不會帶來 |
+| `bin/fm-backlog-archive-lib.sh` | tasks-axi 的 Done 保留把完成的項目搬去的封存檔在哪裡、裡面有哪些完成的 id；上游的 `fm-fleet-snapshot.sh` source 它（見下面），`fm-board-lib.sh` 的 `tb_unreadable_archive` 也用它找封存檔。它是 fork 自己的檔，不在這個 repo、不在 `fm-board/vendor-files`，vendor 不會帶來 |
 | `fm-board/rules/` | 三個規則範本，副檔名 `.md.tmpl`（fork 不能新增追蹤的 `.md`） |
 | `fm-board/vendor-files` | fork 要 vendor 的這一側的檔，一行一個 fork 裡的路徑，來源是 myshape 的 `adapters/firstmate/<那一行>`；看板的檔列在 `myshape/vendor-files` |
 | `fm-board/test/` | `run.sh` 與這一側的測試：`feed`（`stage-1-feed.sh`），「機器」分頁上工作的狀態（`stage-1-agents.sh`），沒有 `state/` 的 home 的容量讀數（`stage-1-capacity.sh`），`deliver`（`stage-2-deliver.sh`），`tag`、`setup`、`bind`、`--in-home`（`stage-1-tag.sh`），帶 task 的 `split`（`stage-3-split.sh`），看板存項目之前的要你動手，與舊版搬上來的項目換到新程式之後（`stage-3-handson-holds.sh`，第 3.3 節），設定檔、session start 與群組能寫的 checkout（`stage-4-binding.sh`），規則（`stage-6-rules.sh`），vendor 腳本（`stage-8-vendor.sh`）；彙整腳本（`stage-1-read.sh`），session start 的檢查（`stage-2-startup.sh`），看板改過的議題接上 `tag`（`stage-2-topics-tag.sh`），看板接上真的 `fm-board.sh` 的第三到五段（`stage-3-data.sh`、`stage-4-writes.sh`、`stage-5-http.sh`、`stage-5-page.sh`），跨 fork 歷史的升級（`stage-7-upgrade.sh`）；建 first mate 的 home 與替身的 `helpers.sh`，它先載入看板的測試套件 `myshape/test/kit/helpers.sh` |
@@ -158,6 +158,8 @@ fork 補上的方法：把 `carry` 的這個修正移植過去，也就是 `bin/
   `opened_at`、`closed_at` 取自 `state/captain-hold-events.jsonl`（第 5 節）裡同一個 task、同一個 `occurrence` 最早的 `held`、`resolved` 那一行；還在舊程式上、沒有這個檔的 home 是 `null`。
   主 home 原因以 `動手：` 開頭的不收（第 3.3 節）。
 - `closed_cursor` 是封存檔的游標，和帳本一樣是位元組與前綴雜湊；沒給游標時是 `start`，停在封存檔的尾端；每次最多讀 256 KiB，切在兩筆之間，還有就 `more: true`。這一段讀不到（檔案讀不了、不是一般檔）時兩個欄位都不出現，整個回報照樣交出，不會被當成沒有已關的待決事項。
+  封存檔在、但讀不到時，有的 `fm-fleet-snapshot.sh` 會整個停下，所以彙整腳本先試讀一次，讀不到就讓 snapshot 改讀自己暫存目錄裡的 backlog 副本，那份副本沒有封存檔（和 `order` 同一份程式，[dispatch-plan](../../dispatch-plan/spec/dispatch-plan.markdown) 第 2 節）。
+  等封存檔裡的 id 的項目，`queued[].blockers`、`holds[].unresolved_blocker_ids` 會列著那個 id，待決事項的 `hold_bucket` 是 `blocked`，和等一個沒有人認得的 id 一樣；回報沒有欄位說封存檔讀不到。測試：`stage-1-read.sh` 的 `test_an_unreadable_archive_does_not_stop_the_report`。
 - `ledger.lines` 從 offset 起、每次最多 256 KiB 的完整行；還有沒讀完的就 `more: true`。offset 超過檔案長度、或前綴雜湊對不上，回 `continuity-broken`。沒有帳本檔回 `absent`。`fm-on.sh` 每個 job 的輸出上限是 1 MiB。
 - `secondmates[]` 只在主 home 的輸出裡有，資料取自上游的 `fm-secondmate-registry-lib.sh` 逐行解析 `data/secondmates.md`。
 - 腳本自己設 `FM_CREW_STATE_NO_FORGE=1`。
@@ -271,6 +273,7 @@ second mate 的 home 讀不到那一份時（沒有檔或副本、讀不懂、�
 | `bin/fm-role.sh report` 的 `fm-role: <role> …` | `machine` 的 `homes[].role` | 第一個字是 role；不連網 | 真的：`stage-6-machines.sh` 的 `test_names_environment_gaps` |
 | 每個 home 的 `state/home-summary.json`（`fm-secondmate-home-summary.v1` 的 `generated_epoch`、`endpoints[].id`、`endpoints[].state`） | `machine` 的 worker 狀態 | 別的 schema 就當成沒有狀態 | `stage-5-machine.sh` 用測試自己寫的摘要，不是框架產生的 |
 | `bin/fm-on.sh <id> <指令> …`（不帶 `--stdin`） | `fm-dispatch-plan.sh machines` | 遠端的 stdout 與 exit code 原樣回來，255 表示連不到 | `stage-6-machines.sh` 用假的 `fm-on.sh`；真的那一條沒有測 |
+| `bin/fm-backlog-archive-lib.sh` 的 `fm_backlog_archive_path <data 目錄>`；沒有這個檔就不檢查 | `fm-board-lib.sh` 的 `tb_unreadable_archive`，在 subshell 裡載入 | 印封存檔的絕對路徑；backend 不是 `markdown` 時非 0 | 真的：`stage-1-order.sh` 的 `test_names_an_unreadable_archive_and_still_lists`、`stage-1-read.sh` 的 `test_an_unreadable_archive_does_not_stop_the_report` |
 | `bin/fm-tasks-axi-lib.sh` 的 `fm_tasks_axi_backend <目錄>` | `fm-topic-board-read.sh` | backlog 根目錄的 backend；不是 `markdown` 就沒有封存檔 | 真的：`stage-1-feed.sh` 的 `test_closed_decisions` |
 
 「真的」是測試執行 checkout 裡真的那支指令；「替身」是測試用自己寫的假指令取代它，只檢查送出去的參數與 stdin，並照劇本回應。替身的那幾列，框架改了輸出或 exit code，測試不會失敗，要靠人對照這兩張表。
@@ -279,7 +282,7 @@ second mate 的 home 讀不到那一份時（沒有檔或副本、讀不懂、�
 
 | 框架的東西 | 誰用 | 這一側靠的是 | 測試 |
 | --- | --- | --- | --- |
-| `bin/fm-fleet-snapshot.sh --board-input`（它的參數解析有這個 case 標籤時），否則 `--json`，環境變數 `FM_SNAPSHOT_SECONDMATES=1`、`FM_SNAPSHOT_BUDGET=1`、`FM_CREW_STATE_NO_FORGE=1`、`FM_HOME` | `fm-topic-board-read.sh` | exit 0 並在 stdout 印一個 JSON 物件；失敗時非 0。用到的欄位見下一張表。執行之前，它的文字裡要有 `fm_backlog_archived_done_ids`（第 3.1 節「能力檢查」） | 真的：`fm-board/test/stage-1-feed.sh`、`stage-1-read.sh` 全部、`stage-3-data.sh` 全部；沒有修正的替身：`stage-1-feed.sh` 的 `test_a_missing_capability_is_exit_4`、`stage-1-read.sh` 的 `test_a_snapshot_without_the_archive_fix_is_exit_4` |
+| `bin/fm-fleet-snapshot.sh --board-input`（它的參數解析有這個 case 標籤時），否則 `--json`，環境變數 `FM_SNAPSHOT_SECONDMATES=1`、`FM_SNAPSHOT_BUDGET=1`、`FM_CREW_STATE_NO_FORGE=1`、`FM_HOME`、`FM_DATA_OVERRIDE`（平常是這個 home 的 `data/`；封存檔讀不到時是只有 `backlog.md` 副本的暫存目錄） | `fm-topic-board-read.sh`、`fm-dispatch-plan.sh order` | exit 0 並在 stdout 印一個 JSON 物件；失敗時非 0。用到的欄位見下一張表。執行之前，它的文字裡要有 `fm_backlog_archived_done_ids`（第 3.1 節「能力檢查」） | 真的：`fm-board/test/stage-1-feed.sh`、`stage-1-read.sh` 全部、`stage-3-data.sh` 全部；沒有修正的替身：`stage-1-feed.sh` 的 `test_a_missing_capability_is_exit_4`、`stage-1-read.sh` 的 `test_a_snapshot_without_the_archive_fix_is_exit_4` |
 | `bin/fm-busy-lib.sh` 的 `fm_busy_record_read <state> <id>`、`fm_busy_source_trusted <harness> <source>`、`fm_busy_record_path <state> <id>`；沒有這個檔也照常回報 | `fm-topic-board-read.sh`，在 subshell 裡載入 | 可信的紀錄印 `<state> <source> <event> <seq>`、exit 0，其他非 0；紀錄檔只由 `bin/fm-busy-event.sh` 寫、每次用 rename 換掉，所以檔案的修改時間是那個事件的時間（這一點 lib 沒有承諾，第 3.1 節）。載入時不做別的事 | 真的：`stage-1-agents.sh` 全部；`test_a_code_root_without_the_busy_library`、`test_a_record_that_changes_while_it_is_read_has_no_time` |
 | `bin/fm-crew-state.sh` 經 snapshot 交出的字（`current_state` 的 `state`、`source`，與 `detail` 裡說 agent 不在、沒有來源、讀取逾時、驗證取消的句子） | `fm-board-io-lib.sh` 的 `FMB_AGENTS_JQ` | 第 3.1 節「工作的狀態」列的那些字；改了字，那件工作會變成 `unknown`，或 agent 不在時還照舊的紀錄算 | 真的：`stage-1-agents.sh` 的 `test_the_real_scripts_words`（agent 不在、視窗不在、沒有來源與各種宣告）；其他的句子是測試照抄的 |
 | `state/fleet-ledger.jsonl` | `fm-topic-board-read.sh` 逐位元組分段讀；服務解析每一行 | 只會從尾端增加的 JSONL。每行是物件，有字串 `event`、字串 `task`、數字 `ts`；另外用到 `kind`、`pr`、`text`、`state`。`event` 認得 `task.dispatched`、`task.status`、`task.pr_ready`、`task.merged`、`task.cleaned_up`，其他的照原樣顯示 | `stage-1-read.sh` 的 `test_ledger_delta_and_continuity`；`stage-3-data.sh` 的 `test_updates_and_topics`、`test_ledger_is_stored_once_and_survives_rewrites`（帳本是測試自己寫的固定內容，不是框架產生的） |
@@ -298,7 +301,7 @@ snapshot 的 JSON 裡用到的欄位（少了哪一個，對應的東西就從�
 | `tasks[].id`、`.kind`、`.current_state.state`、`.current_state.source`、`.current_state.detail` | agent 的燈號。`state` 是 `working` 且 `detail` 剛好是 `harness busy (fm-spawn)` 時當成「還沒開始」（C32） |
 | `tasks[].hints.open_decisions[]` 的 `verb`（只取 `needs-decision`）、`key`、`summary` | worker 提問 |
 | `backlog.records[]` 的 `structured`、`state`（`queued`、`done`）、`id`、`title`、`kind` | 排隊中的項目 |
-| `backlog.records[]` 的 `hold_kind`（`captain`；排隊項目另看 `load`）、`hold_reason`、`hold_bucket`（`live`、`aged`、`dated`、`blocked`）、`hold_until`、`hold_age_days`、`unresolved_blocker_ids` | 待決事項、排隊項目在等什麼；排隊項目的 `hold_until` 與 `turn`（第 3.1 節） |
+| `backlog.records[]` 的 `hold_kind`（`captain`；排隊項目另看 `load`）、`hold_reason`、`hold_bucket`（`live`、`aged`、`dated`、`deferred`、`blocked`）、`hold_until`、`hold_age_days`、`unresolved_blocker_ids` | 待決事項、排隊項目在等什麼；排隊項目的 `hold_until` 與 `turn`（第 3.1 節） |
 | `backlog.records[].body_lines[]` 裡 `Captain hold origin: <id>` 那一行 | 待決事項沒有自己的議題標記時，跟著來源 task 的議題 |
 | `backlog.records[].body_lines[]` 裡 `Captain hold on answer: close\|release` 那一行 | 作答時送 `done` 還是 `release`（第 8 節） |
 | `backlog.records[].body_lines[]` 裡 `Captain hold option results: <JSON 陣列>` 那一行 | 按某個選項作答時送 `done`、`release` 或 `defer`（contracts 第 8 節） |
