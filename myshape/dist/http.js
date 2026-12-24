@@ -43,10 +43,12 @@ function ownHosts(port) {
     return [`127.0.0.1:${port}`, `localhost:${port}`];
 }
 /**
- * The API routes that perform P-008's confirmation that the board may run a
- * program: they stay on the PC, whatever the remote request carries.
+ * The API routes that stay on the PC, whatever the remote request carries:
+ * P-008's confirmation that the board may run a program, and the read of a
+ * report an occurrence linked. The page draws from this list too (its view
+ * carries it), so it is the one switch for both.
  */
-export const PC_ONLY_ROUTES = ["programs/confirm"];
+export const PC_ONLY_ROUTES = ["programs/confirm", "schedules/result"];
 function headerOf(request, name) {
     const value = request.headers[name];
     return value === undefined ? undefined : String(value);
@@ -132,7 +134,7 @@ async function changeBody(request, caller) {
 async function serveApi(request, response, url, options, caller) {
     const apiRoute = url.pathname.slice("/api/".length);
     if (caller.kind === "remote" && PC_ONLY_ROUTES.includes(apiRoute))
-        throw new Rejection(403, "program confirmation is only on the PC");
+        throw new Rejection(403, "this route is only on the PC");
     if (!tokenMatches(options.tokenFile, request.headers.authorization))
         throw new Rejection(401, "missing or wrong token");
     const method = String(request.method);

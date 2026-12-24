@@ -16,7 +16,7 @@ import { appendLine, fileSize, isAlive, isRecord, isWindows, readJsonFile, readP
 import * as actions from "./actions.js";
 import { createApi } from "./api.js";
 import { ConfirmStore } from "./confirm.js";
-import { serveBoard } from "./http.js";
+import { PC_ONLY_ROUTES, serveBoard } from "./http.js";
 import { ROLES, checkRole, readBinding, roleReason } from "./binding.js";
 import { TASK_ID, commandRunner } from "./commands.js";
 import { isConfirmed } from "./confirmations.js";
@@ -31,6 +31,7 @@ import { DispatchNotifier, fileStore } from "./notifier.js";
 import { DEFAULT_TIMINGS, Poller } from "./poller.js";
 import { parseAggregator } from "./report.js";
 import { remoteAccess } from "./remote.js";
+import { linkedReport, readReport } from "./report-file.js";
 import { DecisionStore, decisionStep } from "./decisions.js";
 import { applyOperation, operationOf } from "./ops.js";
 import { localLabel, machineTimeZone } from "./schedule-time.js";
@@ -45,7 +46,7 @@ import { ASK_LABEL, DEFAULT_DEADLINES, STATE_LABEL, TIMED_STATES } from "./lifec
 import { findLines } from "./lineage.js";
 import { checkName, hashtagView, nameOfKey, topicsWith } from "./hashtags.js";
 import { openKeys, scheduleView } from "./schedule-view.js";
-import { scheduleOfTopic } from "./schedules.js";
+import { resultLink, scheduleOfTopic } from "./schedules.js";
 import { pageSnoozes, pressSnooze, readSnoozes, snoozableCards } from "./snoozes.js";
 import { beforeDeadline, findTasks, freshTags, knowHomes, lookupDeadline, reminderPrefix, } from "./lookup.js";
 import { DEFAULT_WRITE_TIMINGS, WriteEngine } from "./writes.js";
@@ -412,6 +413,7 @@ function boardView(service) {
         schedules: scheduleView(service.board.schedules, service.board.topics, boardRecords(service), Date.now()),
         boot_id: service.bootId,
         code_commit: service.config.commit,
+        pc_only: PC_ONLY_ROUTES,
         aggregator: aggregatorView(service),
         version: viewVersion(service),
         polling: service.poller.active,
@@ -1116,6 +1118,7 @@ function topicOp(service, op, args, fromPage = false) {
         zone: machineTimeZone(),
         stalls: () => evaluateBoard(viewInput(service)).view.stalls,
         machines: () => mainMachines(service.poller.snapshots()),
+        report: (link) => linkedReport(service.paths.dataDir, link),
     };
     const applied = applyOperation(commitTarget(service), before, { op, args, fromPage }, who);
     if (applied.committed !== null) {
@@ -1148,6 +1151,11 @@ function submitAsk(service, ask) {
         action: { kind: "message", topic: topicRef(service, ask.topic), text: ask.text },
     }, { id: ask.id });
 }
+/** The report ended occurrence `key` or its part linked, read now, or null without a link. */
+function resultReport(service, key, part) {
+    const link = resultLink(service.board.schedules, key, part);
+    return link === null ? null : readReport(service.paths.dataDir, link);
+}
 /** Starts answering browser requests on the port this process already holds. */
 function serveBrowser(service) {
     const dist = path.dirname(fileURLToPath(import.meta.url));
@@ -1175,6 +1183,7 @@ function serveBrowser(service) {
             programConfirmed: () => programConfirmed(service),
             hashtagTopics: (name) => hashtagTopics(service, name),
             scheduleOf: (topic) => scheduleOfTopic(service.board.schedules, service.board.topics, topic)?.id ?? null,
+            resultReport: (key, part) => resultReport(service, key, part),
             snoozeCard: (body) => snoozeCard(service, body),
         }),
         // Only the path is recorded: a query string could carry a token someone pasted into the URL.

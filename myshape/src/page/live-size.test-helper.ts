@@ -5,6 +5,7 @@
 // decisions, 116 queued items, about 2,850 updates, 94 topics (61 queued).
 import { emptyHashtags, hashtagView } from "#board/hashtags.js";
 import type { JournalEvent, Summary } from "#board/journal.js";
+import { PC_ONLY_ROUTES } from "#board/http.js";
 import { NO_MACHINES } from "#board/machines.js";
 import { NO_METRICS } from "#board/metrics.js";
 import type { HomeReport, ReportHold, ReportQueued, ReportTask } from "#board/report.js";
@@ -241,6 +242,7 @@ export function liveSizeView(round = 0, burst = 0): View {
     snoozes: putOff(board),
     boot_id: "boot",
     code_commit: "c",
+    pc_only: PC_ONLY_ROUTES,
     version: String(round),
     polling: true,
     writes: [],

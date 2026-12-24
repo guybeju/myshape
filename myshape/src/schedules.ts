@@ -127,7 +127,7 @@ export interface RecentEntry {
   closed_at?: string;
   /** Whole seconds it was open for, from its take (or, never taken, its opening) to its end. */
   duration_s?: number;
-  /** The result's URL or path, as the closer gave it. */
+  /** The result's web address, or the data/... name of a report; an old entry may hold any other path. */
   link?: string;
   /** The sub-items done in it, as the closer gave them. */
   parts?: RecentPart[];
@@ -1524,13 +1524,31 @@ export function deleteSchedule(
   );
 }
 
-/** How occurrence `key` ended, when it is no longer open and is among the last ten. */
-function endedAs(store: Frozen<ScheduleStore>, key: string): string | null {
-  if (Object.hasOwn(store.occurrences, key)) return null;
-  const entry = Object.values(store.recent)
+/** The entry occurrence `key` left among its schedule's last `keep_runs`, if any. */
+function recentEntry(store: Frozen<ScheduleStore>, key: string): Frozen<RecentEntry> | undefined {
+  return Object.values(store.recent)
     .flat()
     .find((recent) => recent.key === key);
-  return entry?.outcome ?? null;
+}
+
+/** How occurrence `key` ended, when it is no longer open and is among the last `keep_runs`. */
+function endedAs(store: Frozen<ScheduleStore>, key: string): string | null {
+  if (Object.hasOwn(store.occurrences, key)) return null;
+  return recentEntry(store, key)?.outcome ?? null;
+}
+
+/**
+ * The link stored with ended occurrence `key`, or with its part number `part`
+ * as the page was given it (schedule-view.ts), from 1; null when there is none.
+ */
+export function resultLink(
+  store: Frozen<ScheduleStore>,
+  key: string,
+  part: number | null,
+): string | null {
+  const entry = recentEntry(store, key);
+  const holder = part === null ? entry : entry?.parts?.[part - 1];
+  return holder?.link ?? null;
 }
 
 /**

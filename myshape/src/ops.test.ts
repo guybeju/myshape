@@ -34,6 +34,8 @@ const WHO = {
   zone: "Asia/Taipei",
   stalls: () => [],
   machines: () => NO_MACHINES,
+  report: (link: string) =>
+    link === "data/job/r.md" ? { name: link } : { problem: "檔案已經不在了" },
 };
 /** The record of the aggregator pausing schedule f, which schedule-revert takes back. */
 const PAUSED_F: HashtagRecord[] = [];
@@ -949,8 +951,19 @@ describe("closing an occurrence on the page", () => {
     });
   });
 
-  it("refuses a malformed result or an unknown topic, and changes nothing", () => {
+  it("stores a linked report the board can open", () => {
+    const { applied } = closeWith({ link: "data/job/r.md" });
+    expect(applied.board.schedules.recent["d"]?.at(-1)).toMatchObject({ link: "data/job/r.md" });
+  });
+
+  it("refuses a malformed result, a link nobody can open or an unknown topic, and changes nothing", () => {
     for (const [extra, code] of [
+      [{ link: "data/job/gone.md" }, "refused"],
+      [{ link: "https://user@example.test/" }, "usage"],
+      [
+        { parts: JSON.stringify([{ name: "x", outcome: "done", link: "data/job/gone.md" }]) },
+        "refused",
+      ],
       [{ parts: "[" }, "usage"],
       [{ link: "a\nb" }, "usage"],
       [{ parts: JSON.stringify([{ name: "x", outcome: "done", topic: "nope" }]) }, "refused"],

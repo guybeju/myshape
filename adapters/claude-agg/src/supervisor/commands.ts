@@ -94,10 +94,26 @@ export interface CloseResult {
 /** What the board refuses in a line of text: control characters and the ones that reorder text. */
 const NOT_PLAIN = /[\p{Cc}\u202A-\u202E\u2066-\u2069]/u;
 
-/** A link the board takes: one run of plain characters, no spaces, within its limit. */
+/** An http or https address in the characters the board's page keeps in one link (its page/links.ts). */
+const WEB_ADDRESS = /^https?:\/\/[\w[][\w\-.~:/?#[\]@!$&()*+,;=%]*$/i;
+
+/** Whether the page would leave the address's last character out: a full stop, or a bracket it never opened. */
+function endsOutside(link: string): boolean {
+  if (/[.,;:!?]$/.test(link)) return true;
+  const opener = { ")": "(", "]": "[" }[link.slice(-1)];
+  return opener !== undefined && link.split(link.slice(-1)).length > link.split(opener).length;
+}
+
+/**
+ * A link the board takes from here: a web address its page draws whole, with
+ * no user name or password, within its limit. The board also takes a report
+ * in its home's data/, which this aggregator never links.
+ */
 function boardLink(link: string | undefined): string | undefined {
-  if (link === undefined || link === "" || [...link].length > LINK_MAX) return undefined;
-  return NOT_PLAIN.test(link) || /\s/.test(link) ? undefined : link;
+  if (link === undefined || link.length > LINK_MAX) return undefined;
+  if (!WEB_ADDRESS.test(link) || endsOutside(link) || !URL.canParse(link)) return undefined;
+  const { username, password } = new URL(link);
+  return username === "" && password === "" ? link : undefined;
 }
 
 /**

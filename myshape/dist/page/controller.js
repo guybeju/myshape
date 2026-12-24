@@ -3,6 +3,7 @@ import { parseTab } from "./filter.js";
 import { Navigation, urlFilter } from "./navigation.js";
 import { PageControls } from "./page-controls.js";
 import { Polls } from "./polling.js";
+import { Reports } from "./reports.js";
 import { ORDER_KEY, parseOrder } from "./sort.js";
 import { TwoSteps } from "./two-step.js";
 /** The page's own card order; a browser that will not lend its storage lists by priority. */
@@ -33,12 +34,13 @@ function newPage(token) {
         tagPanel: null,
         schedulePanel: null,
         open: new Set(),
+        reports: new Map(),
         updatesOf: null,
         sending: 0,
     };
 }
 /** The page's controls, each handed to the part that answers it. */
-function pageActions({ navigation, controls, changes, steps }) {
+function pageActions({ navigation, controls, changes, steps, reports }) {
     return {
         open: (topic) => navigation.open(topic),
         refresh: () => changes.refresh(),
@@ -64,6 +66,7 @@ function pageActions({ navigation, controls, changes, steps }) {
         setTagPanel: (panel) => controls.set("tagPanel", panel),
         setSchedulePanel: (panel) => controls.set("schedulePanel", panel),
         toggle: (key) => controls.toggle(key),
+        report: (key, part) => reports.toggle(key, part),
     };
 }
 /** The page's state and its actions, for the board at `token`, drawn on `screen`. */
@@ -74,9 +77,10 @@ export function createController(token, screen) {
     const changes = new Changes(context, polls);
     const steps = new TwoSteps(context, polls, changes);
     const controls = new PageControls(context);
+    const reports = new Reports(context);
     return {
         page: context.page,
-        actions: pageActions({ navigation, controls, changes, steps }),
+        actions: pageActions({ navigation, controls, changes, steps, reports }),
         poll: () => polls.poll(),
         hashChanged: () => navigation.hashChanged(),
         expirePending: () => steps.expirePending(),

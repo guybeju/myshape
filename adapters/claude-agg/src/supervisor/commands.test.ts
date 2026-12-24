@@ -334,9 +334,12 @@ describe("BoardCommand's board writes", () => {
       ...(link === undefined ? {} : { link }),
     });
     const many = Array.from({ length: PARTS_MAX + 3 }, (_, n) => part(n));
-    await b.scheduleCloseDone(key, "n", { link: "x".repeat(LINK_MAX + 1), parts: many });
+    await b.scheduleCloseDone(key, "n", {
+      link: `https://a.test/${"x".repeat(LINK_MAX - 14)}`,
+      parts: many,
+    });
     expect(calls[0]?.args.slice(6)).toEqual(["--parts", JSON.stringify(many.slice(0, PARTS_MAX))]);
-    const long = "y".repeat(LINK_MAX);
+    const long = `https://a.test/${"y".repeat(LINK_MAX - 15)}`;
     const heavy = Array.from({ length: PARTS_MAX }, (_, n) => part(n, long));
     await b.scheduleCloseDone(key, "n", { link: "a\nb", parts: heavy });
     const sent = calls[1]?.args.slice(6) ?? [];
@@ -349,6 +352,51 @@ describe("BoardCommand's board writes", () => {
     expect(calls[2]?.args.slice(6)).toEqual(["--parts", JSON.stringify([part(1)])]);
   });
 
+  it("sends only web addresses the board takes, for the close and for each part", async () => {
+    const key = "s:20261130T0200Z";
+    const sent = async (link: string): Promise<string[]> => {
+      const { run, calls } = scripted(ok());
+      const parts = [{ name: "p", outcome: "done" as const, link }];
+      await board(run).scheduleCloseDone(key, "n", { link, parts });
+      return calls[0]?.args.slice(6) ?? [];
+    };
+    for (const link of [
+      "https://example.test/pull/1",
+      "http://localhost:8080/r?a=1&b=(2)#top",
+      "HTTPS://EXAMPLE.TEST/wiki/A_(b)",
+      "http://[::1]/x[1]",
+      "http://[::1]",
+    ])
+      expect(await sent(link)).toEqual([
+        "--link",
+        link,
+        "--parts",
+        JSON.stringify([{ name: "p", outcome: "done", link }]),
+      ]);
+    for (const link of [
+      "",
+      "out.md",
+      "data/job/r.md",
+      "/srv/home/data/job/r.md",
+      "ftp://example.test/x",
+      "see https://example.test/x",
+      "https://",
+      "https://.",
+      "https://example.test/週報",
+      "https://example.test/a b",
+      "https://example.test/a\n",
+      ...[".", ",", ";", ":", "!", "?", ")", "]", "'"].map((end) => `https://example.test/x${end}`),
+      "https://example.test/A_(b))",
+      "https://example.test:99999/x",
+      "https://user@example.test/x",
+      "https://user:secret@example.test/x",
+    ])
+      expect([link, await sent(link)]).toEqual([
+        link,
+        ["--parts", JSON.stringify([{ name: "p", outcome: "done" }])],
+      ]);
+  });
+
   it("sends parts of exactly the board's most bytes whole, and drops the last one byte over", async () => {
     const { run, calls } = scripted(ok(), ok());
     const b = board(run);
@@ -356,11 +404,11 @@ describe("BoardCommand's board writes", () => {
       const parts = Array.from({ length: PARTS_MAX }, (_, n) => ({
         name: `p${String(n)}`,
         outcome: "done" as const,
-        link: "y",
+        link: "https://a.test/",
       }));
       let left = bytes - Buffer.byteLength(JSON.stringify(parts));
       for (const part of parts) {
-        const more = Math.min(left, LINK_MAX - 1);
+        const more = Math.min(left, LINK_MAX - 15);
         part.link += "y".repeat(more);
         left -= more;
       }

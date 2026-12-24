@@ -1,13 +1,15 @@
 // What an occurrence's close carries besides its outcome and note: a link to
-// the result (a URL or a path) and the sub-items done in it, each with its
-// own outcome and, optionally, the topic it reports on (schedule close
-// --link, --parts; contracts section 3.9). A request is checked here, where
-// it enters, and refused whole when any part of it is wrong; a stored entry
-// reads back only the fields that are whole. Pure.
+// the result (a web address, or a report in the home's data/) and the
+// sub-items done in it, each with its own outcome and, optionally, the topic
+// it reports on (schedule close --link, --parts; contracts section 3.9). A
+// request is checked here, where it enters, and refused whole when any part of
+// it is wrong; a stored entry reads back only the fields that are whole. Pure:
+// whether the board can open a report is asked of the caller's ReportCheck.
 import { isRecord } from "./files.js";
+import { isWebLink } from "./result-link.js";
 import { GOAL_MAX, NAME_MAX, isValidTopicId, oneLine, resolveTopicId } from "./topics.js";
 export const PART_OUTCOMES = ["done", "skipped", "failed"];
-/** The longest link, in code points: a URL or a path, not a document. */
+/** The longest link, in code points: an address or a path, not a document. */
 export const LINK_MAX = 500;
 /** The most parts one occurrence reports. */
 export const PARTS_MAX = 20;
@@ -73,6 +75,18 @@ function requestPart(raw, label) {
     }
     return part;
 }
+/** A given link as it is stored, a report by its data/... name, or why it is refused. */
+function openLink(raw, label, report) {
+    if (isWebLink(raw))
+        return raw;
+    if (/^https?:/i.test(raw))
+        return usage(`${label}：網址要有主機名稱、不帶帳號密碼，中文與空白要先用 % 編碼。不帶連結也能結束。`);
+    const found = report(raw);
+    if ("name" in found)
+        return found.name;
+    const fix = "把報告複製到這個 home 的 data/<子目錄>/<名稱>.md，再連那個檔；不帶連結也能結束。";
+    return { code: "refused", problem: `${label}：${found.problem}。${fix}` };
+}
 /** The live topic a part names, merges followed, or why there is none. */
 function liveTopic(topics, raw, label) {
     const id = resolveTopicId(topics.doc, raw);
@@ -100,8 +114,8 @@ function partsList(raw) {
         return usage(`--parts 要是 1 到 ${PARTS_MAX} 項的清單。`);
     return list;
 }
-/** The parts --parts gives, each topic a live one, or why they are refused. */
-function requestParts(raw, topics) {
+/** The parts --parts gives, each link one that opens and each topic a live one, or why they are refused. */
+function requestParts(raw, topics, report) {
     const list = partsList(raw);
     if (isProblem(list))
         return list;
@@ -111,6 +125,12 @@ function requestParts(raw, topics) {
         const part = requestPart(entry, label);
         if (isProblem(part))
             return part;
+        if (part.link !== undefined) {
+            const link = openLink(part.link, `${label}的 link`, report);
+            if (isProblem(link))
+                return link;
+            part.link = link;
+        }
         if (part.topic !== undefined) {
             const topic = liveTopic(topics, part.topic, label);
             if (isProblem(topic))
@@ -125,16 +145,19 @@ function requestParts(raw, topics) {
  * The result fields of a `schedule-close` request (`link`, `parts`), each
  * left out when not given, or why the request is refused.
  */
-export function closeResultOf(args, topics) {
+export function closeResultOf(args, topics, report) {
     const result = {};
     if (args["link"] !== undefined) {
-        const link = linkText(args["link"]);
-        if (link === null)
+        const given = linkText(args["link"]);
+        if (given === null)
             return usage(`--link ${WANTED.link}。`);
+        const link = openLink(given, "--link", report);
+        if (isProblem(link))
+            return link;
         result.link = link;
     }
     if (args["parts"] !== undefined) {
-        const parts = requestParts(args["parts"], topics);
+        const parts = requestParts(args["parts"], topics, report);
         if (isProblem(parts))
             return parts;
         result.parts = parts;

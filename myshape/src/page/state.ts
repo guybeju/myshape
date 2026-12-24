@@ -44,6 +44,8 @@ export interface AggregatorView {
 
 export type View = BoardView & {
   boot_id: string;
+  /** The API routes the board answers only on the PC (http.ts PC_ONLY_ROUTES). */
+  pc_only: readonly string[];
   /** The service's code; a page loaded with other code reloads itself. */
   code_commit: string;
   aggregator: AggregatorView;
@@ -80,6 +82,12 @@ export interface Pending {
   data: Record<string, unknown>;
 }
 
+/** A report an ended occurrence linked, once its button was pressed: asked for, shown, or refused. */
+export type OpenReport =
+  | { state: "asking" }
+  | { state: "shown"; name: string; text: string; mtime: number }
+  | { state: "refused"; why: string };
+
 export interface Page {
   view: View | null;
   /** The board stopped answering; the view on screen is the last one received. */
@@ -108,6 +116,8 @@ export interface Page {
   schedulePanel: "settings" | "recent" | null;
   /** Small in-page questions and forms that are open, by key, such as "close:<occurrence>". */
   open: Set<string>;
+  /** The reports opened on this topic page, by report-panel.ts reportId. */
+  reports: Map<string, OpenReport>;
   /**
    * The topic whose updates view.updates holds ("" for none, null before the
    * first reply): the board sends the open topic's only (api.ts stateView).
@@ -152,6 +162,8 @@ export interface Actions {
   setSchedulePanel: (panel: Page["schedulePanel"]) => void;
   /** Opens or closes the in-page question or form under `key`. */
   toggle: (key: string) => void;
+  /** Opens or closes the report that ended occurrence `key` linked, or its part number `part` did. */
+  report: (key: string, part: number | null) => void;
 }
 
 /** The queues in display order. Kept here because page scripts cannot load modules outside dist/page. */
@@ -188,6 +200,16 @@ export function setAgentLabel(value: string): void {
 /** The name the page uses for the agent on the other side. */
 export function agentName(): string {
   return label;
+}
+
+/** Whether the page was opened by one of the PC's own names. */
+export function onThePc(): boolean {
+  return location.hostname === "127.0.0.1" || location.hostname === "localhost";
+}
+
+/** Whether the board answers the API route `route` to this page. */
+export function answersHere(view: View, route: string): boolean {
+  return onThePc() || !view.pc_only.includes(route);
 }
 
 export function currentTopic(): string | null {

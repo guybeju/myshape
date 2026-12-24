@@ -65,6 +65,10 @@ api_state() {  # <home> [jq arguments...] [jq filter]
   curl -s -m 20 -H "Authorization: Bearer $(cat "$home/state/myshape/token")" "$(base_url "$home")/api/state" | jq -c -r "$@"
 }
 
+api_get() {  # <home> <route with its query>
+  curl -s -m 20 -H "Authorization: Bearer $(cat "$1/state/myshape/token")" "$(base_url "$1")/api/$2"
+}
+
 api() {  # <home> <route> <json body>
   local base
   base=$(base_url "$1")
@@ -472,6 +476,36 @@ test_a_note_stays_out_of_the_boards_own_lines() {
   pass "a notice's note is in no waiting line on the page and in no record of its expiry"
 }
 
+# A report a close linked, read through the page's API while it is there and
+# after it changed; what the running service hands the page about it.
+test_a_linked_report_opens() {
+  local home key read
+  home=$(sa_home linked)
+  sa "$home" open >/dev/null || fail "open failed"
+  assert_equals "programs/confirm schedules/result" "$(api_state "$home" '.pc_only | join(" ")')" \
+    "the page's data must carry the routes kept on the PC"
+  sa "$home" create "Linked" --goal "g" --id linked --queue later >/dev/null
+  sa "$home" schedule add linked --daily --at 00:00 --tz UTC >/dev/null || fail "schedule add failed"
+  api "$home" schedules/run '{"topic":"linked"}' | jq -e '.ok == true' >/dev/null || fail "running the schedule now failed"
+  key=$(jq -r '.occurrences | keys[0]' "$home/data/myshape/schedules.json")
+  mkdir -p "$home/data/run"
+  printf '# report\n' > "$home/data/run/report.md"
+  assert_equals "usage" "$(api "$home" schedules/close "{\"key\":\"$key\",\"outcome\":\"done\",\"link\":\"data/run/report.md\"}" | jq -r '.error')" \
+    "the page's own close must take no link"
+  sa "$home" schedule close "$key" "done" --parts '[{"name":"a","outcome":"done"},{"name":"b","outcome":"done","link":"data/run/report.md"}]' \
+    >/dev/null || fail "schedule close failed"
+  read="schedules/result?key=$key&part=2"
+  assert_equals "data/run/report.md|# report" "$(api_get "$home" "$read" | jq -r '.report | "\(.name)|\(.text)"')" \
+    "the second part's report must open by its number"
+  assert_equals "not-found" "$(api_get "$home" "schedules/result?key=$key&part=1" | jq -r '.error')" "a part without a link has no report"
+  mv "$home/data/run/report.md" "$home/data/run/moved.md"
+  assert_equals "gone" "$(api_get "$home" "$read" | jq -r '.error')" "a report that is not there any more must say so"
+  ln -s moved.md "$home/data/run/report.md"
+  assert_equals "refused" "$(api_get "$home" "$read" | jq -r '.error')" "a report replaced by a link must not open"
+  sa "$home" stop >/dev/null
+  pass "a report a close linked opens by its occurrence and part, and is checked again at every read"
+}
+
 test_status_and_stop() {
   local out port
   out=$(t status)
@@ -577,5 +611,5 @@ fm_test_run test_the_environment_is_hardened test_help_needs_nothing test_the_to
   test_the_http_side test_old_forms test_page_actions_complete_with_nothing_connected \
   test_nothing_fails_with_nothing_connected test_waiting_survives_a_crash \
   test_an_aggregator_receives_the_waiting_writes test_a_connected_aggregators_failures_show \
-  test_a_note_stays_out_of_the_boards_own_lines test_status_and_stop \
+  test_a_note_stays_out_of_the_boards_own_lines test_a_linked_report_opens test_status_and_stop \
   test_only_the_boards_files test_lifecycle test_nothing_is_left

@@ -6,7 +6,7 @@
 import { h, startRender } from "./dom.js";
 import { hasFilter } from "./filter.js";
 import { home, paneContent } from "./home.js";
-import { currentTopic } from "./state.js";
+import { currentTopic, onThePc } from "./state.js";
 import { FILTER_PANEL } from "./tags.js";
 import { topicPage } from "./topic.js";
 import { usageSpot } from "./usage.js";
@@ -49,10 +49,6 @@ function notConnectedNote(view) {
     return h("p", { class: "note not-connected" }, `沒有接上 aggregator（${view.aggregator.unavailable ?? ""}）。頁面上的動作照常完成；要送出的會等它接上之後依序送出。`);
 }
 const ROLE_WORD = { feed: "讀取", deliver: "送出" };
-/** Whether the page was opened by one of the PC's own names: the board confirms programs only there. */
-function onThePc() {
-    return location.hostname === "127.0.0.1" || location.hostname === "localhost";
-}
 /** The first step's button; under the remote name the board refuses it, so the page says where to go instead. */
 function confirmStart(actions, key, role) {
     if (!onThePc())

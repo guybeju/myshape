@@ -30,6 +30,14 @@ export function setAgentLabel(value) {
 export function agentName() {
     return label;
 }
+/** Whether the page was opened by one of the PC's own names. */
+export function onThePc() {
+    return location.hostname === "127.0.0.1" || location.hostname === "localhost";
+}
+/** Whether the board answers the API route `route` to this page. */
+export function answersHere(view, route) {
+    return onThePc() || !view.pc_only.includes(route);
+}
 export function currentTopic() {
     const match = /^#\/topic\/(.+)$/.exec(location.hash);
     return match === null ? null : decodeURIComponent(match[1]);

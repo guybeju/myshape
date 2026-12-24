@@ -1093,14 +1093,26 @@ export function deleteSchedule(store, env, raw) {
         ...closed,
     ]));
 }
-/** How occurrence `key` ended, when it is no longer open and is among the last ten. */
+/** The entry occurrence `key` left among its schedule's last `keep_runs`, if any. */
+function recentEntry(store, key) {
+    return Object.values(store.recent)
+        .flat()
+        .find((recent) => recent.key === key);
+}
+/** How occurrence `key` ended, when it is no longer open and is among the last `keep_runs`. */
 function endedAs(store, key) {
     if (Object.hasOwn(store.occurrences, key))
         return null;
-    const entry = Object.values(store.recent)
-        .flat()
-        .find((recent) => recent.key === key);
-    return entry?.outcome ?? null;
+    return recentEntry(store, key)?.outcome ?? null;
+}
+/**
+ * The link stored with ended occurrence `key`, or with its part number `part`
+ * as the page was given it (schedule-view.ts), from 1; null when there is none.
+ */
+export function resultLink(store, key, part) {
+    const entry = recentEntry(store, key);
+    const holder = part === null ? entry : entry?.parts?.[part - 1];
+    return holder?.link ?? null;
 }
 /**
  * Whole seconds an occurrence ending at `endMs` was open: from its take, or

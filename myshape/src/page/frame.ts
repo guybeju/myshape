@@ -8,7 +8,7 @@ import type { Child } from "./dom.js";
 import { hasFilter } from "./filter.js";
 import type { Tab } from "./filter.js";
 import { home, paneContent } from "./home.js";
-import { currentTopic } from "./state.js";
+import { currentTopic, onThePc } from "./state.js";
 import type { Actions, Page, ProgramView, View } from "./state.js";
 import { FILTER_PANEL } from "./tags.js";
 import { topicPage } from "./topic.js";
@@ -71,11 +71,6 @@ function notConnectedNote(view: View): Child {
 }
 
 const ROLE_WORD: Record<ProgramView["roles"][number], string> = { feed: "讀取", deliver: "送出" };
-
-/** Whether the page was opened by one of the PC's own names: the board confirms programs only there. */
-function onThePc(): boolean {
-  return location.hostname === "127.0.0.1" || location.hostname === "localhost";
-}
 
 /** The first step's button; under the remote name the board refuses it, so the page says where to go instead. */
 function confirmStart(actions: Actions, key: string, role: ProgramView["roles"][number]): Child {

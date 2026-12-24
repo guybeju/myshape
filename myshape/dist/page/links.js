@@ -16,20 +16,23 @@ const HOST = /^https?:\/\/[\w[]/i;
 const TRAILING = ".,;:!?";
 /** A closing bracket, and the opening one that makes it part of the address. */
 const OPENER = { ")": "(", "]": "[" };
-/** Whether the address's last character belongs to the text around it. */
-function dangling(url) {
-    const last = url.slice(-1);
-    if (TRAILING.includes(last))
-        return true;
-    const opener = OPENER[last];
-    // More closing than opening brackets: each splits the address once more.
-    return opener !== undefined && url.split(last).length > url.split(opener).length;
+/** How many closing brackets of each kind `url` has beyond the ones it opened. */
+function unopened(url) {
+    const count = (char) => url.split(char).length;
+    return new Map(Object.entries(OPENER).map(([closer, opener]) => [closer, count(closer) - count(opener)]));
 }
+/** `url` without the characters at its end that belong to the text around it. */
 function trimTail(url) {
-    let kept = url;
-    while (dangling(kept))
-        kept = kept.slice(0, -1);
-    return kept;
+    const extra = unopened(url);
+    let end = url.length;
+    for (;;) {
+        const last = url.charAt(end - 1);
+        const left = extra.get(last) ?? 0;
+        if (!TRAILING.includes(last) && left <= 0)
+            return url.slice(0, end);
+        extra.set(last, left - 1);
+        end -= 1;
+    }
 }
 /** `text` as runs of text and addresses, in order; nothing for empty text. */
 export function splitLinks(text) {

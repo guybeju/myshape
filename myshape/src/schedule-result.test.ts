@@ -1,7 +1,7 @@
 // What an occurrence's close may carry besides its outcome and note
 // (schedule close --link, --parts): the checks at the board's edge, and how a
 // stored entry reads them back.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   LINK_MAX,
   PARTS_BYTES_MAX,
@@ -10,6 +10,7 @@ import {
   storedLink,
   storedParts,
 } from "./schedule-result.js";
+import type { ReportCheck } from "./schedule-result.js";
 import { emptyState } from "./topics.js";
 import type { TopicState } from "./topics.js";
 
@@ -27,8 +28,15 @@ function topics(): TopicState {
   return state;
 }
 
+/** A home with two reports; data/job/late.md was there and is gone. */
+const REPORTS: ReportCheck = (link) => {
+  const name = link.replace("/home/x/data/", "data/");
+  if (name === "data/job/r.md" || name === "data/job/s.md") return { name };
+  return { problem: name === "data/job/late.md" ? "檔案已經不在了" : "這個路徑不行" };
+};
+
 function check(args: Record<string, unknown>): ReturnType<typeof closeResultOf> {
-  return closeResultOf(args, topics());
+  return closeResultOf(args, topics(), REPORTS);
 }
 
 function problemOf(args: Record<string, unknown>): string {
@@ -44,17 +52,51 @@ describe("a close's link", () => {
     expect(check({})).toEqual({});
   });
 
-  it("keeps a URL or a path, trimmed", () => {
-    expect(check({ link: " https://example.test/pr/1 " })).toEqual({
+  it("keeps a web address, trimmed, without asking for a file", () => {
+    const report = vi.fn(REPORTS);
+    const link = " https://example.test/pr/1 ";
+    expect(closeResultOf({ link }, topics(), report)).toEqual({
       link: "https://example.test/pr/1",
     });
-    expect(check({ link: "reports/2026-12-14.md" })).toEqual({ link: "reports/2026-12-14.md" });
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it("stores a report by its data/... name, never by its full path", () => {
+    expect(check({ link: "data/job/r.md" })).toEqual({ link: "data/job/r.md" });
+    expect(check({ link: "/home/x/data/job/r.md" })).toEqual({ link: "data/job/r.md" });
+  });
+
+  it("refuses an address the page would not draw whole, and says what to do", () => {
+    const report = vi.fn(REPORTS);
+    for (const link of [
+      "https://example.test/週報",
+      "https://user:secret@example.test/",
+      "https://",
+      "HTTP://example.test/a b",
+    ]) {
+      const result = closeResultOf({ link }, topics(), report);
+      expect(result).toEqual({
+        code: "usage",
+        problem:
+          "--link：網址要有主機名稱、不帶帳號密碼，中文與空白要先用 % 編碼。不帶連結也能結束。",
+      });
+    }
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it("refuses anything that is neither, with the reason, the fix and the way without a link", () => {
+    const fix = "把報告複製到這個 home 的 data/<子目錄>/<名稱>.md，再連那個檔；不帶連結也能結束。";
+    expect(problemOf({ link: "data/job/late.md" })).toBe(`refused: --link：檔案已經不在了。${fix}`);
+    for (const link of ["out.md", "javascript:alert(1)", "/etc/passwd"])
+      expect(problemOf({ link })).toBe(`refused: --link：這個路徑不行。${fix}`);
   });
 
   it("refuses an empty, multi-line, non-text or too long link", () => {
     for (const link of ["", "  ", "a\nb", 7, "x".repeat(LINK_MAX + 1)])
       expect(problemOf({ link })).toBe(`usage: --link 要是一行網址或路徑，最多 ${LINK_MAX} 個字。`);
-    expect(check({ link: "x".repeat(LINK_MAX) })).toEqual({ link: "x".repeat(LINK_MAX) });
+    const longest = `https://a.test/${"x".repeat(LINK_MAX - 15)}`;
+    expect(check({ link: longest })).toEqual({ link: longest });
+    expect(problemOf({ link: `${longest}x` })).toContain("最多");
   });
 });
 
@@ -69,10 +111,21 @@ describe("a close's parts", () => {
   });
 
   it("goes with a link", () => {
-    expect(check({ link: "out.md", ...parts([{ name: "a", outcome: "done" }]) })).toEqual({
-      link: "out.md",
+    expect(check({ link: "data/job/r.md", ...parts([{ name: "a", outcome: "done" }]) })).toEqual({
+      link: "data/job/r.md",
       parts: [{ name: "a", outcome: "done" }],
     });
+  });
+
+  it("checks each part's link as the close's own, and names the part it refuses", () => {
+    const item = (link: string) => ({ name: "a", outcome: "done", link });
+    expect(check(parts([item("/home/x/data/job/s.md"), item("https://a.test/1")]))).toEqual({
+      parts: [item("data/job/s.md"), item("https://a.test/1")],
+    });
+    expect(problemOf(parts([item("https://a.test/1"), item("data/job/late.md")]))).toMatch(
+      /^refused: 第 2 項的 link：檔案已經不在了。/,
+    );
+    expect(problemOf(parts([item("https://u@a.test/1")]))).toMatch(/^usage: 第 1 項的 link：網址/);
   });
 
   it("stores a named topic as the topic it is now, merges followed", () => {
@@ -148,7 +201,9 @@ describe("a close's parts", () => {
   });
 
   it("refuses a bad part even when the link is fine, and a bad link before the parts", () => {
-    expect(problemOf({ link: "ok", ...parts([{ name: "a" }]) })).toContain("第 1 項的 outcome");
+    expect(problemOf({ link: "https://a.test/", ...parts([{ name: "a" }]) })).toContain(
+      "第 1 項的 outcome",
+    );
     expect(problemOf({ link: "", ...parts([{ name: "a" }]) })).toContain("--link");
   });
 });

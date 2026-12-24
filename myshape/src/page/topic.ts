@@ -373,7 +373,7 @@ export function topicPage(page: Page, view: View, actions: Actions, id: string):
       header(page, view, actions, id),
       topicRecurring(view, actions, id),
       topicSchedule(page, view, actions, id),
-      topicReportedParts(view, actions, id),
+      topicReportedParts(page, view, actions, id),
       handsOn(page, view, actions, id),
       decisions(page, view, actions, id),
       updates(page, view, actions, id),

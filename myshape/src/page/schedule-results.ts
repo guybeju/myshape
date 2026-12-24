@@ -1,12 +1,14 @@
 // What an ended occurrence shows beyond how it ended: how long it was open,
 // its result's link and its parts (schedule close --link, --parts); and, on a
-// topic's page, the parts other schedules reported on that topic. Links go
-// through links.ts: only an http or https address becomes a link, a path or
-// anything else stays text.
+// topic's page, the parts other schedules reported on that topic. A link to a
+// report the board may open is drawn by report-panel.ts; any other goes
+// through links.ts: only an http or https address becomes a link, another
+// path or anything else stays text.
 import { h } from "./dom.js";
 import type { Child } from "./dom.js";
 import { linked } from "./links.js";
-import type { Actions, View } from "./state.js";
+import { reportLink } from "./report-panel.js";
+import type { Actions, Page, View } from "./state.js";
 import type { StripCell, StripPart } from "#board/schedule-view.js";
 
 const PART_LABEL: Record<StripPart["outcome"], string> = {
@@ -30,13 +32,29 @@ export function standsOut(cell: Pick<StripCell, "outcome">): boolean {
   return cell.outcome === "untaken" || cell.outcome === "timed_out";
 }
 
-/** A part's outcome, name, note and link. */
-function partBody(part: StripPart): Child {
+/** The link of ended occurrence `key`, or of its part number `part`. */
+function resultLink(
+  page: Page,
+  view: View,
+  actions: Actions,
+  { key, part, link, report }: { key: string; part: number | null; link: string; report: boolean },
+): Child {
+  return report ? reportLink(page, view, actions, { key, part, name: link }) : linked(link);
+}
+
+/** The outcome, name, note and link of a part of ended occurrence `key`. */
+function partBody(
+  page: Page,
+  view: View,
+  actions: Actions,
+  { key, part }: { key: string; part: StripPart },
+): Child {
+  const { n, link, report } = part;
   return [
     h("span", { class: "pill" }, PART_LABEL[part.outcome]),
     ` ${part.name}`,
     part.note === null ? null : `：${part.note}`,
-    part.link === null ? null : [" ", linked(part.link)],
+    link === null ? null : [" ", resultLink(page, view, actions, { key, part: n, link, report })],
   ];
 }
 
@@ -49,12 +67,20 @@ function partTopic(view: View, actions: Actions, part: StripPart): Child {
 }
 
 /** Under one ended occurrence: how long it was open, its result's link and its parts. */
-export function resultLines(view: View, actions: Actions, cell: StripCell): Child {
+export function resultLines(page: Page, view: View, actions: Actions, cell: StripCell): Child {
+  const { key, link, report } = cell;
   return [
     cell.duration_s === null
       ? null
       : h("div", { class: "note" }, `時長 ${durationWords(cell.duration_s)}`),
-    cell.link === null ? null : h("div", { class: "result" }, "結果：", linked(cell.link)),
+    link === null
+      ? null
+      : h(
+          "div",
+          { class: "result" },
+          "結果：",
+          resultLink(page, view, actions, { key, part: null, link, report }),
+        ),
     cell.parts.length === 0
       ? null
       : h(
@@ -64,7 +90,7 @@ export function resultLines(view: View, actions: Actions, cell: StripCell): Chil
             h(
               "li",
               { class: `part ${part.outcome}` },
-              partBody(part),
+              partBody(page, view, actions, { key, part }),
               partTopic(view, actions, part),
             ),
           ),
@@ -82,7 +108,7 @@ export function hasResult(cell: StripCell): boolean {
  * (a daily job that writes the weekly report on Mondays): each with the
  * schedule that ran it, when, and its result. Nothing when there are none.
  */
-export function topicReportedParts(view: View, actions: Actions, id: string): Child {
+export function topicReportedParts(page: Page, view: View, actions: Actions, id: string): Child {
   const entries = view.schedules.parts_by_topic[id] || [];
   if (entries.length === 0) return null;
   return h(
@@ -98,7 +124,7 @@ export function topicReportedParts(view: View, actions: Actions, id: string): Ch
           { class: `part ${entry.part.outcome}`, title: entry.key },
           h("button", { class: "link", onclick: () => actions.open(entry.topic) }, entry.title),
           ` ${entry.local}：`,
-          partBody(entry.part),
+          partBody(page, view, actions, entry),
         ),
       ),
     ),

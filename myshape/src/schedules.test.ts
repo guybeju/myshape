@@ -18,6 +18,7 @@ import {
   overlapProblem,
   parseSchedules,
   pauseForArchive,
+  resultLink,
   revertChange,
   setAllPaused,
   setLock,
@@ -724,6 +725,39 @@ describe("an occurrence's result: link, parts and duration", () => {
       { key, outcome: "done", by: "aggregator" },
       { key, outcome: "done", by: "aggregator", duration_s: 0, link: "l", parts },
     ]);
+  });
+
+  it("finds the link of an ended occurrence, or of one of its parts, by the whole parts' numbers", () => {
+    const part = (name: string, link?: string) => ({ name, outcome: "done", link });
+    const store = parseSchedules({
+      v: 1,
+      recent: {
+        mail: [{ key: "mail:20261130T0100Z", outcome: "done", by: "captain" }],
+        sync: [
+          {
+            key,
+            outcome: "done",
+            by: "aggregator",
+            link: "data/a/r.md",
+            // The first has no name, so the page was never given it.
+            parts: [
+              { outcome: "done", link: "data/a/broken.md" },
+              part("一", "data/a/1.md"),
+              part("二"),
+            ],
+          },
+        ],
+      },
+    });
+    expect(resultLink(store, key, null)).toBe("data/a/r.md");
+    expect(resultLink(store, key, 1)).toBe("data/a/1.md");
+    for (const n of [0, 2, 3]) expect(resultLink(store, key, n)).toBeNull();
+    expect(resultLink(store, "mail:20261130T0100Z", null)).toBeNull();
+    expect(resultLink(store, "mail:20261130T0100Z", 1)).toBeNull();
+    for (const other of ["", "sync", "sync:20261207T0200Z", "__proto__"]) {
+      expect(resultLink(store, other, null)).toBeNull();
+      expect(resultLink(store, other, 1)).toBeNull();
+    }
   });
 });
 

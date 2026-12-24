@@ -26,6 +26,8 @@ let open: Request[] = [];
 let sent: string[] = [];
 /** The query of every state request the page sent. */
 let polls: string[] = [];
+/** The query of every report the page asked for. */
+let reportsAsked: string[] = [];
 let toasts: string[] = [];
 /** The countdown each toast had, in the order of `toasts`. */
 let countdowns: (number | undefined)[] = [];
@@ -63,6 +65,7 @@ function stubBrowser(hash: string): void {
   open = [];
   sent = [];
   polls = [];
+  reportsAsked = [];
   toasts = [];
   countdowns = [];
   draws = 0;
@@ -81,6 +84,7 @@ function stubBrowser(hash: string): void {
           const body = init.body === undefined ? {} : (JSON.parse(String(init.body)) as object);
           sent.push(`${method} ${path} ${JSON.stringify(body)}`);
           if (path === "state") polls.push(url.replace(/^[^?]*\?/, ""));
+          if (path === "schedules/result") reportsAsked.push(url.replace(/^[^?]*\?/, ""));
           const request: Request = {
             method,
             path,
@@ -1477,5 +1481,84 @@ describe("a confirmation step the page cannot start", () => {
     control.actions.ask("todo:t9", "todos/drop", { task: "t9" });
     await reply("todos/drop", 401, { message: "token" });
     expect(control.page.tokenBad).toBe(true);
+  });
+});
+
+describe("a report an occurrence linked", () => {
+  const KEY = "daily:20261130T0200Z";
+  const REPORT = { name: "data/job/r.md", text: "# 週報", mtime: 1_795_200_000 };
+  const ROUTE = "schedules/result";
+
+  it("is asked for by the occurrence's key and the part's number, and shown when it comes", async () => {
+    const control = start();
+    control.actions.report(KEY, 2);
+    expect(control.page.reports.get(`${KEY}/2`)).toEqual({ state: "asking" });
+    expect(draws).toBe(1);
+    expect(sent).toEqual([`GET ${ROUTE} {}`]);
+    expect(reportsAsked).toEqual(["key=daily%3A20261130T0200Z&part=2"]);
+    waiting(ROUTE).answer(200, { ok: true, report: REPORT });
+    await settle();
+    expect(control.page.reports.get(`${KEY}/2`)).toEqual({ state: "shown", ...REPORT });
+    expect(draws).toBe(2);
+    control.actions.report(KEY, null);
+    expect(reportsAsked[1]).toBe("key=daily%3A20261130T0200Z");
+  });
+
+  it("closes on the next press, and is read anew when opened again", async () => {
+    const control = start();
+    control.actions.report(KEY, null);
+    waiting(ROUTE).answer(200, { ok: true, report: REPORT });
+    await settle();
+    control.actions.report(KEY, null);
+    expect(control.page.reports.size).toBe(0);
+    expect(draws).toBe(3);
+    expect(reportsAsked).toHaveLength(1);
+    control.actions.report(KEY, null);
+    expect(reportsAsked).toHaveLength(2);
+  });
+
+  it("leaves the board's reason in its place when the board does not open it", async () => {
+    const control = start();
+    control.actions.report(KEY, null);
+    waiting(ROUTE).answer(404, { error: "gone", message: "檔案已經不在了。" });
+    await settle();
+    expect(control.page.reports.get(`${KEY}/`)).toEqual({
+      state: "refused",
+      why: "檔案已經不在了。",
+    });
+    expect(control.page.notice).toBeNull();
+  });
+
+  it("does not come back when it was closed, or the page left, before the board answered", async () => {
+    const control = start();
+    control.actions.report(KEY, null);
+    const early = waiting(ROUTE);
+    control.actions.report(KEY, null);
+    early.answer(200, { ok: true, report: REPORT });
+    await settle();
+    expect(control.page.reports.size).toBe(0);
+    expect(draws).toBe(2);
+    control.actions.report(KEY, null);
+    const late = waiting(ROUTE);
+    control.hashChanged();
+    late.answer(200, { ok: true, report: REPORT });
+    await settle();
+    expect(control.page.reports.size).toBe(0);
+  });
+
+  it("gives its button back when the board cannot be reached, or does not know the token", async () => {
+    const control = start();
+    control.actions.report(KEY, null);
+    waiting(ROUTE).fail();
+    await settle();
+    expect(control.page.reports.size).toBe(0);
+    expect(toasts).toEqual(["連不上看板服務，沒有讀到檔案。"]);
+    expect(control.page.tokenBad).toBe(false);
+    control.actions.report(KEY, null);
+    waiting(ROUTE).answer(401, { error: "rejected", message: "missing or wrong token" });
+    await settle();
+    expect(control.page.reports.size).toBe(0);
+    expect(control.page.tokenBad).toBe(true);
+    expect(toasts).toHaveLength(1);
   });
 });

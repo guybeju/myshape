@@ -33,6 +33,7 @@ describe("a topic page's updates", () => {
     tagPanel: null,
     schedulePanel: null,
     open: new Set(),
+    reports: new Map(),
     updatesOf,
     sending: 0,
   });
@@ -131,7 +132,15 @@ describe("the page of a topic another schedule reports on", () => {
       cadence_text: "每週一",
       at: "T",
     };
-    const part = { name: "週報", outcome: "done" as const, note: null, link: null, topic: id };
+    const part = {
+      n: 1,
+      name: "週報",
+      outcome: "done" as const,
+      note: null,
+      link: null,
+      report: false,
+      topic: id,
+    };
     view.schedules.parts_by_topic = {
       [id]: [
         {

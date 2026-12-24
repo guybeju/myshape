@@ -107,12 +107,27 @@ claude-agg.
   `myshape.sh schedule take <key> --note <one line>` (the key is the notice's
   `occurrence.key`), and do the topic's work at its time. When it is over, run
   `myshape.sh schedule close <key> done|skipped --note <one line>`, adding
-  `--link <url or path>` for where the result is (a PR or a report) and, when
-  the run did several things, `--parts '<json>'` with one
+  `--link <address or report>` for where the result is and, when the run did
+  several things, `--parts '<json>'` with one
   `{"name", "outcome": "done|skipped|failed", "note"?, "link"?, "topic"?}`
   each; give `topic` when a sub-item is another topic's work (for example the
   weekly report a daily run writes on Mondays), so it shows under that topic
   too. The board works out how long the occurrence ran.
+- A link, the occurrence's or a sub-item's, is one of two things. Open it
+  yourself first, with the access you already have; never ask for more access
+  to check one.
+  - An `http` or `https` address, such as a PR, with no user name or password
+    and with Chinese and spaces percent-encoded. The board does not check that
+    it answers.
+  - A report: a UTF-8 `.md` file of at most 512 KiB in a subdirectory of your
+    home's `data/`, written `data/<dir>/<name>.md` or as its full path. Not
+    directly in `data/`, not in `data/myshape/`, no part of the path starting
+    with a dot, no symlink or hard link. The user opens it on the board's page
+    on the PC, as it is at that moment, so leave the file in place.
+  The board opens a report as the occurrence closes and refuses the whole close
+  when it cannot, or when a link is neither. Then copy the report to such a
+  place and link that, or close without the link and say in the note where the
+  result is. Never leave the occurrence open because of a link.
 - On `schedule.missed` (the board was not running through an occurrence,
   so there is nothing to take or close): when its `occurrence.rt` is
   `soft-rt`, do the topic's work once now, unless its `occurrence.expires_at`
