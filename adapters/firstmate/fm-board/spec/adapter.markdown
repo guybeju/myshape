@@ -298,7 +298,7 @@ snapshot 的 JSON 裡用到的欄位（少了哪一個，對應的東西就從�
 | `tasks[].id`、`.kind`、`.current_state.state`、`.current_state.source`、`.current_state.detail` | agent 的燈號。`state` 是 `working` 且 `detail` 剛好是 `harness busy (fm-spawn)` 時當成「還沒開始」（C32） |
 | `tasks[].hints.open_decisions[]` 的 `verb`（只取 `needs-decision`）、`key`、`summary` | worker 提問 |
 | `backlog.records[]` 的 `structured`、`state`（`queued`、`done`）、`id`、`title`、`kind` | 排隊中的項目 |
-| `backlog.records[]` 的 `hold_kind`（`captain`；排隊項目另看 `load`）、`hold_reason`、`hold_bucket`（`live`、`aged`、`dated`、`blocked`）、`hold_until`、`hold_age_days`、`unresolved_blocker_ids` | 待決事項、排隊項目在等什麼；排隊項目的 `hold_until` 與 `turn`（第 3.1 節） |
+| `backlog.records[]` 的 `hold_kind`（`captain`；排隊項目另看 `load`）、`hold_reason`、`hold_bucket`（`live`、`aged`、`dated`、`deferred`、`blocked`）、`hold_until`、`hold_age_days`、`unresolved_blocker_ids` | 待決事項、排隊項目在等什麼；排隊項目的 `hold_until` 與 `turn`（第 3.1 節） |
 | `backlog.records[].body_lines[]` 裡 `Captain hold origin: <id>` 那一行 | 待決事項沒有自己的議題標記時，跟著來源 task 的議題 |
 | `backlog.records[].body_lines[]` 裡 `Captain hold on answer: close\|release` 那一行 | 作答時送 `done` 還是 `release`（第 8 節） |
 | `backlog.records[].body_lines[]` 裡 `Captain hold option results: <JSON 陣列>` 那一行 | 按某個選項作答時送 `done`、`release` 或 `defer`（contracts 第 8 節） |
