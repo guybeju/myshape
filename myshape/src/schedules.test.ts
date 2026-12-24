@@ -754,8 +754,10 @@ describe("an occurrence's result: link, parts and duration", () => {
     for (const n of [0, 2, 3]) expect(resultLink(store, key, n)).toBeNull();
     expect(resultLink(store, "mail:20261130T0100Z", null)).toBeNull();
     expect(resultLink(store, "mail:20261130T0100Z", 1)).toBeNull();
-    for (const other of ["", "sync", "sync:20261207T0200Z", "__proto__"])
+    for (const other of ["", "sync", "sync:20261207T0200Z", "__proto__"]) {
       expect(resultLink(store, other, null)).toBeNull();
+      expect(resultLink(store, other, 1)).toBeNull();
+    }
   });
 });
 
