@@ -22,8 +22,9 @@
 #        held by anything else (a captain hold, another hold), or waiting on a
 #        blocker that is unfinished or that neither the backlog nor its Done
 #        archive knows; upstream's own gates decide those. A hold other than a
-#        captain hold is over once its hold-until date has come (this
-#        machine's local date, as tasks-axi ready decides it).
+#        captain hold, on a row that is not of kind captain, is over once its
+#        hold-until date has come (this machine's local date, as tasks-axi
+#        ready decides it).
 #        An untagged item ranks under the topic its bare "topic: <id>" body
 #        line names; a tag wins.
 #        Where the queues come from:
@@ -398,8 +399,9 @@ ORDER_JQ='
         end;
       def queue_name: {high: "高", normal: "一般", later: "暫緩", archived: "已封存", none: "-"}[.];
       # The rule of tasks-axi ready: a hold is over on its date, compared as text. A
-      # captain hold still needs its answer; any other value counts as undated.
-      def hold_ended: .hold_kind != "captain"
+      # captain hold still needs its answer, and so does a held row of kind captain
+      # whose hold has no kind; any other value counts as undated.
+      def hold_ended: .hold_kind != "captain" and .kind != "captain"
         and ((.hold_until // "") | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$") and . <= $today);
       def needs_of($lines): [ $lines[] | strings | select(startswith("needs:")) | needs_line ];
       [ .backlog.records | to_entries[]

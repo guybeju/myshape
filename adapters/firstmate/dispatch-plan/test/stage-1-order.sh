@@ -502,6 +502,7 @@ EOF
 
 # A hold that is not a captain hold ends on its hold-until date, by this
 # machine's local date as tasks-axi ready decides it; a captain hold does not.
+# Nor does any hold on a row of kind captain: nobody has answered it yet.
 # At any moment one of the two zones has another date than UTC: ahead of UTC,
 # item today tells the local date from the UTC one; behind it, item utc does.
 test_a_hold_ends_on_its_date() {
@@ -526,6 +527,7 @@ test_a_hold_ends_on_its_date() {
 - [ ] undated - Undated (repo: sample) (kind: ship) (hold: vendor)
 - [ ] odd - Unreadable (repo: sample) (kind: ship) (hold: vendor) (hold-until: 1 soon)
 - [ ] call - Captain (repo: sample) (kind: captain) (hold: choose) (hold-kind: captain) (hold-until: 2020-01-01)
+- [ ] unkeyed - Captain row held without a hold kind (repo: sample) (kind: captain) (hold: choose) (hold-until: 2020-01-01)
 - [ ] later - Parked topic (repo: sample) (kind: ship) (hold: vendor) (hold-until: 2020-01-01)
 - [ ] board - Board hold (repo: sample) (kind: ship) (hold: 看板佇列：議題 parked 在暫緩) (hold-until: 2020-01-01)
 
@@ -533,14 +535,16 @@ test_a_hold_ends_on_its_date() {
 EOF
     out=$(TZ=$zone tb_run "$home" "$PLAN" order) || fail "order failed on dated holds"
     assert_equals "$ready " "$(section "$out" "可派：")" "a hold whose date has come must not hold ($zone)"
-    assert_equals "$held undated odd call " "$(section "$out" "先不派：")" "every other hold must still hold ($zone)"
+    assert_equals "$held undated odd call unkeyed " "$(section "$out" "先不派：")" "every other hold must still hold ($zone)"
     assert_equals "later " "$(section "$out" "該 hold：")" "an ended hold on a parked topic must be listed to hold"
     assert_equals "board " "$(section "$out" "停著：")" "the board's own hold must not end on a date"
     assert_contains "$out" "$(printf 'call\t（未分類）\t-\t← 等使用者決定（captain hold）')" \
       "a captain hold past its date must still wait on the captain"
+    assert_contains "$out" "$(printf 'unkeyed\t（未分類）\t-\t← 被看板以外的 hold 擋著')" \
+      "a captain row held without a hold kind must say what holds it, not that it was answered"
     out=$(TZ=$zone tb_run "$home" "$PLAN" order --tsv)
     # shellcheck disable=SC2086 # each id in the two lists is one word.
-    assert_equals "$(printf 'dispatch:%s ' $ready)hold:later parked:board $(printf 'not-yet:%s ' $held)not-yet:undated not-yet:odd not-yet:call " \
+    assert_equals "$(printf 'dispatch:%s ' $ready)hold:later parked:board $(printf 'not-yet:%s ' $held)not-yet:undated not-yet:odd not-yet:call not-yet:unkeyed " \
       "$(printf '%s\n' "$out" | awk -F'\t' '{ printf "%s:%s ", $1, $2 }')" "--tsv must place them the same way ($zone)"
   done
   pass "order ends a dated hold on its local date, and never a captain hold"
