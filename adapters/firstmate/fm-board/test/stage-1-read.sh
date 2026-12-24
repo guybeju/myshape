@@ -299,6 +299,70 @@ test_a_deferred_hold_reaches_the_board_as_deferred() {
   pass "a deferred hold reaches the board as deferred"
 }
 
+# A Done archive that is there but cannot be read, with a snapshot that stops
+# on it (the patched copy): the report still comes, the same as from a snapshot
+# that treats such an archive as empty. An item or a captain hold that waits on
+# an archived id is reported as waiting on it, and the closed decisions are left
+# out. The home's own tags, questions and secondmates are read as ever.
+test_an_unreadable_archive_does_not_stop_the_report() {
+  local home root kind out reports="$TMP_ROOT/locked"
+  home=$(tb_make_home read-locked)
+  write_fleet "$home"
+  tb_write_registry "$home" "$(tb_make_secondmate_home read-locked-sm sm1)"
+  printf '# Report\n' > "$home/data/run-a/report.md"
+  sed 's/^- \[ \] queued - Plain queued /&blocked-by: fin1 /; s/^- \[ \] live-hold - Live call /&blocked-by: fin1 /' \
+    "$home/data/backlog.md" > "$home/data/backlog.new"
+  mv "$home/data/backlog.new" "$home/data/backlog.md"
+  printf 'backend = "markdown"\n[markdown]\narchive = "data/old-done.md"\n' > "$home/.tasks.toml"
+  printf -- '- [x] fin1 - Finished (repo: sample) (kind: ship)\n' > "$home/data/old-done.md"
+  root="$TMP_ROOT/read-locked-root"
+  mkdir -p "$root/bin" "$reports/tmp"
+  for kind in "$ROOT"/bin/*; do ln -s "$kind" "$root/bin/${kind##*/}"; done
+  "$ROOT/fm-board/test/stopping-snapshot.sh" "$ROOT/bin/fm-fleet-snapshot.sh" > "$reports/snapshot" ||
+    fail "the stopping snapshot could not be made"
+  chmod +x "$reports/snapshot"
+  mv -f "$reports/snapshot" "$root/bin/fm-fleet-snapshot.sh"
+
+  chmod 000 "$home/data/old-done.md"
+  if head -c 1 "$home/data/old-done.md" >/dev/null 2>&1; then
+    pass "skip: this user (root) reads a file of mode 000, so no archive is unreadable here"
+    return 0
+  fi
+  expect_code 1 "$(tb_code "$home" "$root/bin/fm-fleet-snapshot.sh" --json)" "the patched snapshot on this home"
+  for kind in empty stops; do
+    BOARD_READ="$ROOT/bin/fm-topic-board-read.sh"
+    [ "$kind" = empty ] || BOARD_READ="$root/bin/fm-topic-board-read.sh"
+    TMPDIR="$reports/tmp" read_board "$home" --closed-since 0 - 0 - > "$reports/$kind" 2> "$reports/$kind.err" ||
+      fail "the read failed on an unreadable archive ($kind): $(cat "$reports/$kind.err")"
+    assert_equals "" "$(cat "$reports/$kind.err")" "an unreadable archive must not write to stderr ($kind)"
+    out=$(cat "$reports/$kind")
+    assert_equals 'live-hold=fin1 dated-hold= plain-hold= queued=fin1 handed= ' \
+      "$(jq -r '.queued[] | "\(.id)=\(.blockers | join(","))"' <<< "$out" | tr '\n' ' ')" \
+      "queued[] must name the archived id an item waits on, as not done ($kind)"
+    assert_equals 'live-hold=blocked:fin1 dated-hold=dated:' \
+      "$(jq -r '[.holds[] | "\(.id)=\(.hold_bucket):\(.unresolved_blocker_ids | join(","))"] | join(" ")' <<< "$out")" \
+      "a captain hold that waits on an archived id must be blocked ($kind)"
+    assert_equals 'false false' "$(jq -r '"\(has("closed_holds")) \(has("closed_cursor"))"' <<< "$out")" \
+      "closed decisions must be left out, never reported as none ($kind)"
+    assert_equals 'run-a|["run-a"]|["live-hold"]|sm1 far1|default' \
+      "$(jq -r '"\([.tasks[].id] | join(" "))|\(.topics | keys | tojson)|\(.topic_asks | keys | tojson)|\([.secondmates[].id] | join(" "))|\([.status_decisions[].key] | join(" "))"' <<< "$out")" \
+      "everything else the home has must be reported ($kind)"
+    assert_equals "" "$(ls -A "$reports/tmp")" "the read must leave no temporary file ($kind)"
+  done
+  BOARD_READ="$ROOT/bin/fm-topic-board-read.sh"
+  chmod 600 "$home/data/old-done.md"
+  assert_equals "$(jq -S . "$reports/empty")" "$(jq -S . "$reports/stops")" "both kinds must give the same report"
+  out=$(read_board "$home" --closed-since 0 - 0 -) || fail "the read failed on a readable archive"
+  assert_equals '0 live delta' \
+    "$(jq -r '"\([.queued[].blockers[]] | length) \(.holds[0].hold_bucket) \(.closed_cursor.status)"' <<< "$out")" \
+    "a readable archive must resolve its ids and give its cursor as before"
+  # What waits on the archive is set aside; the rest must not differ in anything.
+  assert_equals "$(jq -S 'del(.closed_holds, .closed_cursor, .queued[].blockers, .holds[].unresolved_blocker_ids, .holds[].hold_bucket)' <<< "$out")" \
+    "$(jq -S 'del(.queued[].blockers, .holds[].unresolved_blocker_ids, .holds[].hold_bucket)' "$reports/stops")" \
+    "only the blockers, the bucket and the closed decisions may differ from the report with a readable archive"
+  pass "an unreadable Done archive leaves out the closed decisions and nothing else"
+}
+
 # bash 3.2 (the /bin/bash of macOS) reads the bytes of a non-ASCII character
 # that directly follows "$name" as part of the name, and then fails on an
 # unbound variable. Linux cannot show that failure, so the shape is checked.
@@ -317,4 +381,5 @@ fm_test_run test_first_read_reports_the_whole_home test_ledger_delta_and_continu
   test_secondmates_and_in_home test_usage_and_failure \
   test_a_snapshot_without_the_archive_fix_is_exit_4 \
   test_a_spawn_seeded_worker_is_unstarted \
-  test_a_deferred_hold_reaches_the_board_as_deferred test_variables_are_braced_before_wide_characters
+  test_a_deferred_hold_reaches_the_board_as_deferred test_an_unreadable_archive_does_not_stop_the_report \
+  test_variables_are_braced_before_wide_characters

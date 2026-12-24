@@ -21,7 +21,11 @@
 #        Every other queued item is listed under 先不派, after 停著, with why:
 #        held by anything else (a captain hold, another hold), or waiting on a
 #        blocker that is unfinished or that neither the backlog nor its Done
-#        archive knows; upstream's own gates decide those. A hold other than a
+#        archive knows; upstream's own gates decide those. When that archive is
+#        there but cannot be read, a line at the top (after the source line of
+#        a secondmate home) names it, everything is listed all the same, and an
+#        item waiting on an id the backlog does not have says that it cannot
+#        be confirmed: it is neither done nor dispatchable. A hold other than a
 #        captain hold, on a row that is not of kind captain, is over once its
 #        hold-until date has come (this machine's local date, as tasks-axi
 #        ready decides it).
@@ -59,7 +63,9 @@
 #        release, parked, not-yet), id, topic id, topic name, queue (high,
 #        normal, later, archived, none), place in the queue, repo, work or
 #        decision, and the item's needs: body lines as a JSON array (see
-#        machines). The hands-on items under 等你驗證 are not listed there.
+#        machines). An item that waits on another is never dispatch or
+#        machine-wait, whatever it waits on; the reason is not printed. The
+#        hands-on items under 等你驗證 are not listed there.
 #
 # machine [--json]
 #        This machine's record, fm-dispatch-machine.v1, built when asked and
@@ -228,8 +234,15 @@ run_bounded() {
 
 # Print the snapshot JSON, or return non-zero when it cannot be produced. The
 # snapshot gives --board-input when it offers it (tb_snapshot_mode), else --json.
+# With ORDER_WORK set it reads a copy of the backlog there that names no archive.
 order_snapshot() {
-  run_bounded 30 env FM_HOME="$FM_HOME" FM_SNAPSHOT_SECONDMATES=1 FM_SNAPSHOT_BUDGET=1 FM_CREW_STATE_NO_FORGE=1 \
+  local data=$DATA
+  if [ -n "$ORDER_WORK" ]; then
+    data="$ORDER_WORK/data"
+    tb_backlog_without_archive "$DATA" "$ORDER_WORK" 2>/dev/null || return 1
+  fi
+  run_bounded 30 env FM_HOME="$FM_HOME" FM_DATA_OVERRIDE="$data" \
+    FM_SNAPSHOT_SECONDMATES=1 FM_SNAPSHOT_BUDGET=1 FM_CREW_STATE_NO_FORGE=1 \
     "$SCRIPT_DIR/fm-fleet-snapshot.sh" "$(tb_snapshot_mode "$SCRIPT_DIR")" 2>/dev/null
 }
 
@@ -322,8 +335,21 @@ order_args() {
   done
 }
 
+# The private folder order works in while the Done archive cannot be read.
+ORDER_WORK=''
+
+# order_cleanup: remove what tb_backlog_without_archive made in ORDER_WORK, by
+# name, then the folder when it is empty. A file order did not make stays, and
+# its folder with it.
+order_cleanup() {
+  [ -n "$ORDER_WORK" ] || return 0
+  rm -f "$ORDER_WORK/data/backlog.md" "$ORDER_WORK/.tasks.toml" || true
+  rmdir "$ORDER_WORK/data" 2>/dev/null || true
+  rmdir "$ORDER_WORK" 2>/dev/null || true
+}
+
 cmd_order() {
-  local snapshot tags sm=0 todos=/dev/null hashtags=/dev/null filtered=false verdict
+  local snapshot tags sm=0 todos=/dev/null hashtags=/dev/null filtered=false verdict archive
   order_args "$@"
   [ -z "$ORDER_HASHTAG" ] || filtered=true
   require_jq order
@@ -333,6 +359,13 @@ cmd_order() {
   fi
   [ "$filtered" = false ] || [ ! -f "$DATA/myshape/hashtags.json" ] || hashtags=$DATA/myshape/hashtags.json
   order_source
+  archive=$(tb_unreadable_archive "$SCRIPT_DIR" "$DATA")
+  if [ -n "$archive" ]; then
+    # Without a folder order asks the snapshot as ever; one that stops on the
+    # archive then reads as an unreadable backlog.
+    trap order_cleanup EXIT
+    ORDER_WORK=$(mktemp -d "${TMPDIR:-/tmp}/fm-dispatch-order.XXXXXX" 2>/dev/null) || ORDER_WORK=''
+  fi
   if ! snapshot=$(order_snapshot) || [ -z "$snapshot" ]; then
     [ "$ORDER_TSV" = true ] || printf '%s\n' "讀不到 backlog，照平常的方式派工。"
     return 0
@@ -342,8 +375,8 @@ cmd_order() {
     todos=$DATA/myshape/todos.json
   fi
   verdict=$(order_verdict) && [ -n "$verdict" ] || verdict='{"machine":"unknown","reasons":["讀不到這台機器的訊號"]}'
-  printf '%s' "$snapshot" | jq -r --arg note "$ORDER_NOTE" --arg tags "$tags" --arg own "$OWN_HOLD_PREFIX" \
-    --arg today "$(date +%Y-%m-%d)" \
+  printf '%s' "$snapshot" | jq -r --arg note "$ORDER_NOTE" --arg archive "$archive" \
+    --arg tags "$tags" --arg own "$OWN_HOLD_PREFIX" --arg today "$(date +%Y-%m-%d)" \
     --slurpfile live "$ORDER_TOPICS" --slurpfile gone "$ORDER_ARCHIVE" --slurpfile todos "$todos" \
     --slurpfile hashtags "$hashtags" --arg hashtag "$ORDER_HASHTAG" --argjson filtered "$filtered" \
     --argjson verdict "$verdict" --argjson tsv "$ORDER_TSV" "$(tb_hashtag_fold_jq)
@@ -439,7 +472,9 @@ ORDER_JQ='
           (.waits | map(select($known[.] == true))
            | if length > 0 then "等 \(join("、")) 完成" else empty end),
           (.waits | map(select($known[.] != true))
-           | if length > 0 then "找不到它等的 \(join("、"))（不在 backlog，也不在封存檔）" else empty end) ]
+           | if length == 0 then empty
+             elif $archive != "" then "封存檔讀不到，無法確認它等的 \(join("、")) 做完了沒有"
+             else "找不到它等的 \(join("、"))（不在 backlog，也不在封存檔）" end) ]
         | join("；");
       ($verdict.machine // "unknown") as $machine
     | ($ready | map(select($machine != "wait" or .decision))) as $dispatch
@@ -454,6 +489,9 @@ ORDER_JQ='
         ($to_release[] | row("release")), ($parked[] | row("parked")), ($unplaced[] | row("not-yet"))
       else
       (if $note != "" then $note else empty end),
+      (if $archive != "" then
+         "封存檔讀不到：\($archive | gsub("[[:cntrl:]\\p{Cf}]"; " "))；等的項目不在 backlog 裡就無法確認做完了沒有，先不派。"
+       else empty end),
       (if $machine == "wait" then
          "這台機器先等（rule-v1：\($verdict.reasons | join("；"))）；「等機器」的項目先不派，下一輪再看；captain 明講要做的照派。"
        elif $machine == "unknown" then
