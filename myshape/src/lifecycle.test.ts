@@ -1517,6 +1517,33 @@ describe("the deadline settings", () => {
     expect(parseSettings("junk")).toEqual(defaultSettings());
   });
 
+  it("takes a deadline at each end of what is allowed, and refuses one past it", () => {
+    const current = defaultSettings();
+    const longest = 90 * 1440;
+    const accepted = [
+      { A6: { remind: 0, raise: 1 } },
+      { A6: { remind: 7, raise: 7 } },
+      { A6: { remind: longest, raise: longest } },
+      { S6: { remind: 1, raise: 10 } },
+    ];
+    for (const change of accepted) {
+      expect(changeSettings(current, change).ok, JSON.stringify(change)).toBe(true);
+      expect(parseSettings(change)).toEqual({ ...current, ...change });
+    }
+    const refused = [
+      { A6: { remind: -1, raise: 1 } },
+      { A6: { remind: 0, raise: 0 } },
+      { A6: { remind: 8, raise: 7 } },
+      { A6: { remind: 0, raise: longest + 1 } },
+      { S6: { remind: 0, raise: 10 } },
+      { S6: { remind: 1, raise: 11 } },
+    ];
+    for (const change of refused) {
+      expect(changeSettings(current, change).ok, JSON.stringify(change)).toBe(false);
+      expect(parseSettings(change)).toEqual(current);
+    }
+  });
+
   it("reminds of an unreadable agent (A6) after 10 minutes and gives it to the captain after 1 day", () => {
     expect(DEFAULT_DEADLINES.A6).toEqual({ remind: 10, raise: 1440 });
   });
