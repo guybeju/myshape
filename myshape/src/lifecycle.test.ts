@@ -965,19 +965,26 @@ describe("reminders", () => {
     expect(evaluation.memory.clocks["queued\tmain\tparked"]?.reminded).toBeUndefined();
   });
 
-  it("reminds at once of what the board cannot read, and of a schedule nobody takes by occurrences", () => {
-    const { evaluation } = look([
+  it("reminds at once of a card the board cannot read, of an agent 10 minutes later, and of a schedule nobody takes by occurrences", () => {
+    const unreadable = [
       home("main", {
         report: report({
           holds: [hold("weird", { hold_bucket: "unknown", unreadable: '"snoozed"' })],
+          queued: [queued("blurred", { unreadable: "turn: 3" })],
           tasks: [task("odd", "napping")],
           topics: { odd: "hi 2026-01-01T00:00:00Z", weird: "hi 2026-01-01T00:00:00Z" },
         }),
       }),
-    ]);
-    expect(evaluation.nudge?.text).toBe(
+    ];
+    const first = lookAt(unreadable, emptyLifecycle(), NOW);
+    expect(first.evaluation.nudge?.text).toBe(
       "看板提醒：這些卡沒有人接手，期限到了就交給使用者決定：" +
         "議題「High」（id hi）的 main/weird（讀不懂的待決事項，滿 1 天交給使用者）；" +
+        "議題「High」（id hi）的 main/blurred（讀不懂的排隊項目，滿 1 天交給使用者）。",
+    );
+    const later = lookAt(unreadable, first.store, NOW + 11 * MINUTE);
+    expect(later.evaluation.nudge?.text).toBe(
+      "看板提醒：這些卡沒有人接手，期限到了就交給使用者決定：" +
         "議題「High」（id hi）的 main/odd（狀態讀不懂的 agent，滿 1 天交給使用者）。",
     );
     const schedule = look([home("main")], emptyLifecycle(), {
@@ -1010,13 +1017,17 @@ describe("an agent read that comes and goes", () => {
     }),
   ];
 
-  /** Looks a minute apart, each from the memory the one before saved; the reminders they handed over. */
+  /** Past A6's reminder deadline, so the second unreadable read in a row confirms the first. */
+  const STEP = 11 * MINUTE;
+
+  /** Looks STEP apart, each from the memory the one before saved; the reminders of w they handed over. */
   function looks(reads: HomeSnapshot[][], from = emptyLifecycle(), startMs = NOW) {
     let store = from;
     const nudges: string[] = [];
     reads.forEach((homes, index) => {
-      const next = lookAt(homes, store, startMs + index * MINUTE);
-      if (next.evaluation.nudge !== null) nudges.push(next.evaluation.nudge.text);
+      const next = lookAt(homes, store, startMs + index * STEP);
+      const text = next.evaluation.nudge?.text;
+      if (text?.includes("main/w") === true) nudges.push(text);
       store = next.store;
     });
     return { nudges, store };
@@ -1048,7 +1059,14 @@ describe("an agent read that comes and goes", () => {
   });
 
   it("reminds once when what the unreadable read says changes from read to read", () => {
-    const { nudges } = looks([read("unknown", "a"), paused, read("unknown", "b"), paused]);
+    const { nudges } = looks([
+      read("unknown", "a"),
+      read("unknown", "b"),
+      paused,
+      read("unknown", "c"),
+      read("unknown", "d"),
+      paused,
+    ]);
     expect(nudges).toHaveLength(1);
   });
 
@@ -1056,17 +1074,18 @@ describe("an agent read that comes and goes", () => {
     const first = looks([unknown, unknown, unknown, unknown]);
     expect(first.nudges).toHaveLength(1);
     expect(first.store.clocks["agent\tmain\tw"]?.reminded).toBe(true);
-    const restarted = looks([unknown, unknown], first.store, NOW + 10 * MINUTE);
+    const restarted = looks([unknown, unknown], first.store, NOW + 4 * STEP);
     expect(restarted.nudges).toEqual([]);
   });
 
   it("reminds again of a state the card comes back to two hours or more after it left it", () => {
-    const left = looks([unknown, paused]).store;
-    const leftAt = NOW + MINUTE;
+    const left = looks([unknown, unknown, paused]).store;
+    const leftAt = NOW + 2 * STEP;
     expect(left.clocks["agent\tmain\tw"]?.left).toEqual({ A6: new Date(leftAt).toISOString() });
-    const aboutW = (nudges: string[]) => nudges.filter((text) => text.includes("main/w"));
-    expect(aboutW(looks([unknown], left, leftAt + 2 * 60 * MINUTE - 1).nudges)).toEqual([]);
-    expect(aboutW(looks([unknown], left, leftAt + 2 * 60 * MINUTE).nudges)).toHaveLength(1);
+    // Back STEP before the reminder comes due, which is what the two hours count to.
+    const backAt = leftAt + 2 * 60 * MINUTE - STEP;
+    expect(looks([unknown, unknown], left, backAt - 1).nudges).toEqual([]);
+    expect(looks([unknown, unknown], left, backAt).nudges).toHaveLength(1);
   });
 
   it("counts the two hours to when the reminder comes due, not to when the card came back", () => {
@@ -1086,8 +1105,8 @@ describe("an agent read that comes and goes", () => {
   });
 
   it("still reminds of another late state, and forgets a state left two hours ago", () => {
-    const left = looks([unknown, paused]).store;
-    const leftAt = NOW + MINUTE;
+    const left = looks([unknown, unknown, paused]).store;
+    const leftAt = NOW + 2 * STEP;
     const blocked = looks([read("blocked"), read("blocked")], left, leftAt + 2 * 60 * MINUTE);
     expect(blocked.store.clocks["agent\tmain\tw"]?.left).toBeUndefined();
     const soon = looks([read("blocked")], left, leftAt + 60 * MINUTE);
@@ -1096,6 +1115,172 @@ describe("an agent read that comes and goes", () => {
       "看板提醒：這些卡沒有人接手，期限到了就交給使用者決定：" +
         "議題「High」（id hi）的 main/w（卡住的 agent，滿 1 天交給使用者）。",
     ]);
+  });
+});
+
+describe("the reminder of an agent whose state cannot be read", () => {
+  /** One look, `at` minutes in, whose last good read of main began `from` minutes in. */
+  interface Step {
+    at: number;
+    from: number;
+    tasks: ReportTask[];
+    events?: JournalEvent[];
+  }
+
+  const lost = (detail = ""): ReportTask[] => [task("w", "unknown", { detail })];
+  const REMINDER =
+    "看板提醒：這些卡沒有人接手，期限到了就交給使用者決定：" +
+    "議題「High」（id hi）的 main/w（狀態讀不懂的 agent，滿 1 天交給使用者）。";
+
+  /** The steps from one board memory; each look's minute, w's state then, and any reminder of w. */
+  function over(steps: Step[], remind?: number) {
+    let store = emptyLifecycle();
+    if (remind !== undefined) store.settings.A6 = { remind, raise: 1440 };
+    const states: (CardState | undefined)[] = [];
+    const reminders: { at: number; text: string }[] = [];
+    const stalled: number[] = [];
+    for (const { at, from, tasks, events } of steps) {
+      const topicOf = { w: "hi 2026-01-01T00:00:00Z" };
+      const nowMs = NOW + at * MINUTE;
+      const startedMs = NOW + from * MINUTE;
+      const { evaluation, view } = evaluateBoard({
+        topics: topics(),
+        todos: emptyTodos(),
+        homes: [
+          home("main", {
+            report: report({ tasks, topics: topicOf }),
+            lastOkAt: startedMs,
+            staleAfterMs: 30 * MINUTE,
+          }),
+        ],
+        events: events ?? [],
+        summaries: [],
+        nowMs,
+        staleMs: 180_000,
+        label: "plain",
+        lifecycle: context(store, { nowMs, readFrom: new Map([["main", startedMs]]) }),
+      });
+      states.push(stateOf(evaluation.cards, "agent\tmain\tw"));
+      const text = evaluation.nudge?.text;
+      if (text?.includes("main/w") === true) reminders.push({ at, text });
+      if (view.stalls.some((stall) => stall.members.some((member) => member.id === "w")))
+        stalled.push(at);
+      store = { ...store, ...evaluation.memory };
+    }
+    return { states, reminders, stalled };
+  }
+
+  it("does not remind of one unreadable read once the next read no longer has the agent", () => {
+    const { states, reminders } = over([
+      { at: 0, from: 0, tasks: lost() },
+      { at: 5, from: 0, tasks: lost() },
+      { at: 10, from: 0, tasks: lost() },
+      { at: 15, from: 15, tasks: [] },
+      { at: 30, from: 30, tasks: [] },
+    ]);
+    expect(states).toEqual(["A6", "A6", "A6", undefined, undefined]);
+    expect(reminders).toEqual([]);
+  });
+
+  it("reminds once of a lost agent, at the first read after the 10 minutes", () => {
+    const { states, reminders } = over([
+      { at: 0, from: 0, tasks: lost() },
+      { at: 10, from: 0, tasks: lost() },
+      { at: 15, from: 15, tasks: lost() },
+      { at: 30, from: 30, tasks: lost() },
+    ]);
+    expect(states).toEqual(["A6", "A6", "A6", "A6"]);
+    expect(reminders).toEqual([{ at: 15, text: REMINDER }]);
+  });
+
+  it("reminds once of a lost agent whose detail changes every 4 minutes", () => {
+    const steps = [0, 4, 8, 12, 16, 20, 24].map((at) => ({
+      at,
+      from: at,
+      tasks: lost(`seen ${at}`),
+    }));
+    expect(over(steps).reminders).toEqual([{ at: 12, text: REMINDER }]);
+  });
+
+  it("does not count a read that began before the limit, whenever it arrives", () => {
+    const justBefore = 10 - 1 / 60_000;
+    const { reminders } = over([
+      { at: 0, from: 0, tasks: lost() },
+      { at: 12, from: justBefore, tasks: lost() },
+      { at: 13, from: 10, tasks: lost() },
+    ]);
+    expect(reminders).toEqual([{ at: 13, text: REMINDER }]);
+  });
+
+  it("does not count a failed read, which leaves the last good read as it was", () => {
+    const { states, reminders } = over([
+      { at: 0, from: 0, tasks: lost() },
+      { at: 15, from: 0, tasks: lost() },
+      { at: 25, from: 0, tasks: lost() },
+      { at: 30, from: 30, tasks: lost() },
+    ]);
+    expect(states).toEqual(["A6", "A6", "A6", "A6"]);
+    expect(reminders).toEqual([{ at: 30, text: REMINDER }]);
+  });
+
+  it("does not remind while the board has no good read of the home to go by", () => {
+    const store = emptyLifecycle();
+    store.clocks["agent\tmain\tw"] = {
+      state: "A6",
+      since: ago(20 * MINUTE),
+      sig: JSON.stringify(["unknown", "", null]),
+    };
+    const homes = [
+      home("main", {
+        report: report({ tasks: lost(), topics: { w: "hi 2026-01-01T00:00:00Z" } }),
+      }),
+    ];
+    const unread = look(homes, store, { context: { readFrom: new Map() } });
+    expect(unread.evaluation.nudge).toBeNull();
+    expect(look(homes, store).evaluation.nudge?.text).toBe(REMINDER);
+  });
+
+  it("still gives the card to the captain after 1 day, whatever its detail says", () => {
+    const steps = [0, 15, 700, 1439, 1440].map((at) => ({
+      at,
+      from: at,
+      tasks: lost(`seen ${at}`),
+    }));
+    const { reminders, stalled } = over(steps);
+    expect(reminders.map(({ at }) => at)).toEqual([15]);
+    expect(stalled).toEqual([1440]);
+  });
+
+  it("waits for a second good read, and no longer, when its reminder is set to 0", () => {
+    const { reminders } = over(
+      [
+        { at: 0.1, from: 0, tasks: lost() },
+        { at: 5, from: 0, tasks: lost() },
+        { at: 5.1, from: 5, tasks: lost() },
+        { at: 6, from: 6, tasks: lost() },
+      ],
+      0,
+    );
+    expect(reminders).toEqual([{ at: 5.1, text: REMINDER }]);
+  });
+
+  it("starts over when the ledger has something new about the agent", () => {
+    const event: JournalEvent = {
+      src: "ledger",
+      home: "main",
+      ts: NOW / 1000 + 480,
+      event: "task.dispatched",
+      task: "w",
+      fields: { kind: "ship" },
+    };
+    const { states, reminders } = over([
+      { at: 0, from: 0, tasks: lost() },
+      { at: 9, from: 9, tasks: lost(), events: [event] },
+      { at: 12, from: 12, tasks: lost(), events: [event] },
+      { at: 19, from: 19, tasks: lost(), events: [event] },
+    ]);
+    expect(states).toEqual(["A6", "A6", "A6", "A6"]);
+    expect(reminders).toEqual([{ at: 19, text: REMINDER }]);
   });
 });
 
@@ -1330,6 +1515,10 @@ describe("the deadline settings", () => {
     expect(settings.A3).toEqual(DEFAULT_DEADLINES.A3);
     expect(settings.S6).toEqual(DEFAULT_DEADLINES.S6);
     expect(parseSettings("junk")).toEqual(defaultSettings());
+  });
+
+  it("reminds of an unreadable agent (A6) after 10 minutes and gives it to the captain after 1 day", () => {
+    expect(DEFAULT_DEADLINES.A6).toEqual({ remind: 10, raise: 1440 });
   });
 
   it("reminds of a topic with no work (T2) after 60 minutes and gives it to the captain after 3 days", () => {
