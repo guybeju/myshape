@@ -747,6 +747,18 @@ aggregator 可以回報 `hold_bucket: deferred`（船長延後、沒定日期；
 - 不改的：指令表、程式的環境變數、引數的形狀。
 - 防呆：`report.test.ts`、`view.test.ts`、`lifecycle.test.ts`、`api.test.ts`（跨過 UTC 午夜、別的日期、天數改了）、`sending.test.ts`、`page/parts.test.ts`、`page/controller.test.ts`、`fm-board/test/stage-1-read.sh`、`stage-1-feed.sh`、`stage-2-deliver.sh`、`stage-4-writes.sh`。
 
+### C80　agent 短暫讀不懂也馬上提醒
+
+看板第一次讀到 agent「狀態讀不懂」（A6）就提醒 aggregator。agent 在啟動與收掉的那一下本來就會短暫讀不懂，所以提醒常常是假的：下一次讀取它已經讀得懂，或已經不在了。
+
+**做法**（使用者 2026-12-25 定的，[lifecycle](lifecycle.markdown) 第 1、5 節）：
+
+- A6 的提醒預設從立刻改成 10 分鐘，而且要一次在期限之後才開始的好的讀取仍然讀不懂才提醒。只改期限不夠：看板每 30 秒重新判斷一次，沒有新的讀取也會，沒有頁面時同一次舊的讀取放到 10 分鐘就會提醒。
+- A6 的計時不看說明：不見的 agent 說明每次讀都不同時，計時會一直重來，永遠不提醒。最後一筆帳本事件照看：它是事件自己的時間，不是讀取的時間，只有帳本多了那個 task 的一行才變。
+- 真的不見的 agent 照樣提醒，只是晚：頁面開著約 10 分鐘，沒有頁面約 15 分鐘，遠端 home 沒有頁面約 1 小時。頁面上的卡照樣馬上顯示「狀態讀不懂」，1 天後照樣交給使用者。
+- 已經在跑的看板存了自己的期限設定，新的預設碰不到它：使用者要在「期限設定」把這一項改成 10 分鐘一次。改之前存的是 0，也要等計時開始之後才開始的一次好的讀取。
+- 防呆：`lifecycle.test.ts` 的「the reminder of an agent whose state cannot be read」。
+
 ### C28　使用者的 ub-mode 與全域規範裡沒有做到的
 
 - 測試不是每一步都先寫：第一段與之後的修正是測試先行；第二段起多半是程式與測試一起寫，再用測試把問題找出來（找到的都記在上面）。單元測試是全部寫完之後才補的。

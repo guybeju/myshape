@@ -69,9 +69,14 @@ const DAY = 24 * HOUR;
  * Decision 2, option A (the captain's answer): most cards 1 day to the
  * reminder and 3 days to the captain; a worker not started 15 minutes and 2
  * hours; a stuck worker 1 hour and 1 day; ready to run, working without change
- * and a schedule the aggregator paused 3 and 7 days; what the board cannot
- * read at once and 1 day; a schedule nobody takes the 3rd and the 5th
- * occurrence in a row. Minutes, except S6, which counts occurrences.
+ * and a schedule the aggregator paused 3 and 7 days; a decision or queued item
+ * the board cannot read, and an answered decision left open, at once and 1 day;
+ * a schedule nobody takes the 3rd and the 5th occurrence in a row. Minutes,
+ * except S6, which counts occurrences.
+ * An agent the board cannot read (A6) reminds after 10 minutes: the captain set
+ * it on 2026-12-25, as an agent is unreadable for a moment while it is launched
+ * or cleaned up. It is less than the slow read's 15 minutes, so the next slow
+ * read can confirm it.
  * A topic with no open work (T2) reminds after 1 hour: the captain set it on
  * 2026-12-10; it still goes to the captain after 3 days.
  */
@@ -91,7 +96,7 @@ export const DEFAULT_DEADLINES: Frozen<LifecycleSettings> = {
   A3: { remind: 15 * MINUTE, raise: 2 * HOUR },
   A4: { remind: HOUR, raise: DAY },
   A5: { remind: DAY, raise: 3 * DAY },
-  A6: { remind: 0, raise: DAY },
+  A6: { remind: 10 * MINUTE, raise: DAY },
   W1: { remind: DAY, raise: 3 * DAY },
   O3: { remind: DAY, raise: 3 * DAY },
   S3: { remind: 3 * DAY, raise: 7 * DAY },

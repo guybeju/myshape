@@ -315,7 +315,9 @@ function agentCards(view) {
     const holds = holdsByTask(view.holds);
     return view.agents.flatMap((agent) => {
         const state = agentState(agent, holds.get(`${agent.home}\t${agent.task}`));
-        const sig = JSON.stringify([agent.state, agent.detail, agent.updated_at]);
+        // What an unreadable read says may change from read to read: no news of the agent.
+        const detail = state === "A6" ? "" : agent.detail;
+        const sig = JSON.stringify([agent.state, detail, agent.updated_at]);
         const parts = {
             home: agent.home,
             id: agent.task,
@@ -631,6 +633,16 @@ export function evaluate(view, context) {
     };
 }
 /**
+ * Whether a timed card is past its reminder deadline. An unreadable agent (A6)
+ * is only once a good read of its home that began past the deadline still shows
+ * it so: an agent is unreadable for a moment while it is launched or cleaned up,
+ * and an old read looked at again says nothing new.
+ */
+function remindDue(found, clock, context) {
+    const asOf = clock.state === "A6" ? context.readFrom.get(found.home) : context.nowMs;
+    return asOf !== undefined && pastDeadline(clock, context.store.settings, asOf, "remind");
+}
+/**
  * The cards whose reminder is due in this look: past the reminder deadline,
  * not yet past the escalation one (those go to the captain instead), not
  * reminded since their clock started, and, for a read card, of a home read well.
@@ -641,8 +653,7 @@ function dueNow(cards, clocks, context) {
         const clock = isTimed(found.state) ? clocks[found.key] : undefined;
         if (clock === undefined || clock.reminded === true)
             return false;
-        const due = pastDeadline(clock, settings, context.nowMs, "remind");
-        if (!due || overdue(clock, settings, context.nowMs))
+        if (!remindDue(found, clock, context) || overdue(clock, settings, context.nowMs))
             return false;
         return found.home === null || context.fresh.has(found.home);
     });

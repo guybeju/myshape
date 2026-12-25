@@ -122,6 +122,7 @@ trash "$H"                                        # 再把暫時的 home 丟進�
 | C77 | 完成：`hold_bucket` 多一個 `deferred`（延後、沒定日期），卡寫「暫緩：沒有定日期」，不算在等船長、不計時（lifecycle D11）；同步進 `carry` 在下一步 | guybeju/myshape#99 |
 | C78 | 完成：待決事項沒有議題也掛「沒有議題」（NT）；回報可以多給選用的 `topic_asks{}`（contracts C78），有議題提問的待決事項、排隊項目與 agent 不掛 NT，頁面在議題的位置寫「問你要不要開議題：<提議的議題>」；沒有議題的待決事項卡與未分類區沒標議題的排隊項目附「歸到…」；Firstmate adapter 的 feed 讀 `data/<task>/topic-ask` 放進 `topic_asks{}`，共用規則範本升 v7：建立項目、hold 與派工前先標議題；拿不準要不要開新議題時，home 有 `bin/fm-topic-ask.sh` 才用它問，沒有就照平常做；同步進 `carry`、重跑 `install-rules` 在下一步（FORK-SETUP 要改：第 6 步確認的兩處 `captain-shared.md` 版本號 v6 換成 v7） | guybeju/myshape#94 |
 | C79 | 完成：待決事項的每個選項可以有自己的結果（contracts C79）：關掉、放行或 N 天後再問；延後的日期由服務算一次、綁在確認碼裡；延後的作答寫 `hold.deferred`，不算關閉；Firstmate adapter 在 `defer` 那一行多送寫入 id。順序：fork 的 `fm-captain-hold.sh` 那一半先進（port-to-a-fork 第 2.5 節），再同步進 `carry`，每個 home 都跑那一半之後才裝寫了 `--option` 的共用規則 v8（FORK-SETUP 要改：第 0 節 `bin/fm-captain-hold.sh` 接看板的處數加上這一半；第 7 節退版的那幾行加 rollout「退回每個選項有自己結果之前」那一行；第 6 步確認的兩處 `captain-shared.md` 版本號 v7 換成 v8） | guybeju/myshape#98 |
+| C80 | 完成：agent「狀態讀不懂」（A6）的提醒預設改成 10 分鐘，而且要期限之後才開始的一次好的讀取仍然讀不懂才提醒（lifecycle 第 1、5 節）；同步進 `carry` 在下一步，之後使用者在「期限設定」把這一項改成 10 分鐘一次 | 這一條的 PR |
 
 C19 在 2026-11-18 改定：作答時送 `done` 還是 `release`，照開 hold 時記下的處理方式，卡片只剩一個送出鈕（見 C19）。
 
