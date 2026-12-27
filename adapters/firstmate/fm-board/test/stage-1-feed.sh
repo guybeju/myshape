@@ -3,7 +3,9 @@
 # prints one home's report with the aggregator's additions, reads a local
 # secondmate with --in-home and a remote one through fm-on.sh, and turns a
 # remote checkout that has no reader, and a Firstmate that lacks a capability
-# the report needs, into exit 4 with one line. fm-board.sh topics prints some
+# the report needs, into exit 4 with one line. Any other failed remote read
+# keeps its exit code and says one fixed sentence, never the raw text of ssh.
+# fm-board.sh topics prints some
 # tasks' tags of the main home or a local secondmate, and the reader asks the
 # snapshot for --board-input when it offers it. The main report carries the
 # machines block from a background refresh that runs the real
@@ -286,7 +288,7 @@ test_secondmates_are_read_in_their_own_homes() {
   pass "feed reads a local secondmate with --in-home and a remote one through fm-on.sh"
 }
 
-test_remote_failures() {
+test_a_remote_checkout_without_the_reader() {
   local out err rc text
   for text in "command is not tracked by the configured remote root" \
     "command is not a genuine executable in the configured remote root"; do
@@ -298,17 +300,56 @@ test_remote_failures() {
     assert_equals "$NOT_ON_FORK" "$err" "the refusal must become exactly the one not-on-fork line"
     assert_equals '' "$out" "a refused read must print no report"
   done
-  printf '255\nssh: connect to host farbox port 22: Connection refused\n' > "$FEED_ON_FAIL/far1"
-  rc=0
-  out=$(feed "$FAKE" far1 0 - 2>"$TMP_ROOT/err") || rc=$?
-  expect_code 255 "$rc" "feed far1 when ssh fails"
-  assert_equals 'ssh: connect to host farbox port 22: Connection refused' "$(cat "$TMP_ROOT/err")" \
-    "another fm-on.sh failure must pass its stderr through"
-  assert_equals '' "$out" "a failed read must print no report"
-  printf '7\n' > "$FEED_ON_FAIL/far1"
-  expect_code 7 "$(feed_code "$FAKE" far1 0 -)" "feed far1 when fm-on.sh exits 7"
   rm -f "$FEED_ON_FAIL/far1"
-  pass "a remote checkout without the reader is exit 4 with one line; other fm-on.sh failures pass through"
+  pass "a remote checkout without the reader is exit 4 with one line"
+}
+
+# read_failed_line <code>: the fixed sentence for a failed remote read.
+read_failed_line() {
+  printf '%s' "讀取這個遠端的 home 失敗（exit $1）；通常下一次會恢復，一直這樣請告訴 firstmate。"
+}
+
+# assert_remote_failure <what> <code> <text> <line> [<feed-arg>...]: when
+# fm-on.sh writes exactly <text> to stderr and exits <code>, feed far1 exits
+# <code> too, prints no report, its whole stderr is <line> and a newline, and
+# no temporary file with the raw text stays behind.
+assert_remote_failure() {
+  local what=$1 code=$2 text=$3 line=$4 rc=0 tmp
+  shift 4
+  tmp=$(mktemp -d "$TMP_ROOT/feed-tmp.XXXXXX")
+  [ "$#" -gt 0 ] || set -- 0 -
+  printf '%s\n%s' "$code" "$text" > "$FEED_ON_FAIL/far1"
+  TMPDIR=$tmp feed "$FAKE" far1 "$@" > "$TMP_ROOT/out" 2> "$TMP_ROOT/err" || rc=$?
+  rm -f "$FEED_ON_FAIL/far1"
+  expect_code "$code" "$rc" "$what"
+  assert_equals '' "$(cat "$TMP_ROOT/out")" "$what: a failed read must print no report"
+  printf '%s\n' "$line" > "$TMP_ROOT/want"
+  cmp -s "$TMP_ROOT/want" "$TMP_ROOT/err" ||
+    fail "$what: stderr must be exactly: $line"$'\n'"got: $(cat "$TMP_ROOT/err")"
+  assert_equals '' "$(ls -A "$tmp")" "$what: no temporary file may stay behind"
+}
+
+test_a_failed_remote_read_says_a_fixed_sentence() {
+  assert_remote_failure "ssh refused, naming a login and a host" 255 \
+    $'user@host: Permission denied (publickey).\n' "$(read_failed_line 255)"
+  assert_remote_failure "another failure with several lines" 7 \
+    $'first line\nuser@host: second line\nthird line\n' "$(read_failed_line 7)"
+  assert_remote_failure "a failure that says nothing" 7 '' "$(read_failed_line 7)"
+  assert_remote_failure "exit 2 with a closed decisions' cursor" 2 \
+    $'user@host: bad cursor\n' "$(read_failed_line 2)" 0 - 0 -
+  pass "a failed remote read keeps its exit code and says one fixed sentence, none of the raw text"
+}
+
+test_a_remote_reader_that_cannot_report_keeps_its_line() {
+  local line="這個 home 的 first mate 缺少一個修正：先不回報。"
+  local warning="Warning: Permanently added 'host' (ED25519) to the list of known hosts."
+  assert_remote_failure "the reader's exit 4" 4 "$line"$'\n' "$line"
+  assert_remote_failure "the reader's exit 4 after an ssh warning" 4 "$warning"$'\r\n'"$line"$'\n' "$line"
+  assert_remote_failure "the reader's exit 4 before blank lines" 4 \
+    "$warning"$'\n'"$line"$'\n\n \t\n\r\n' "$line"
+  assert_remote_failure "exit 4 with empty stderr" 4 '' "$(read_failed_line 4)"
+  assert_remote_failure "exit 4 with only blank lines" 4 $'\n \t\n\r\n' "$(read_failed_line 4)"
+  pass "a remote reader's exit 4 passes on its own line only, and the fixed sentence when there is none"
 }
 
 # A code root whose fm-fleet-snapshot.sh lacks the fork's archived-blocker fix:
@@ -1180,7 +1221,9 @@ fm_test_run test_main_report_carries_the_backlog test_main_report_has_the_contra
   test_aggregator_block_and_read_hints test_the_main_report_carries_this_machines_claude_usage \
   test_usage_of_several_accounts test_usage_that_cannot_be_read_shows_as_such test_only_the_main_report_carries_usage \
   test_ledger_hint_only_when_the_ledger_is_off \
-  test_secondmates_are_read_in_their_own_homes test_remote_failures test_a_missing_capability_is_exit_4 \
+  test_secondmates_are_read_in_their_own_homes test_a_remote_checkout_without_the_reader \
+  test_a_failed_remote_read_says_a_fixed_sentence test_a_remote_reader_that_cannot_report_keeps_its_line \
+  test_a_missing_capability_is_exit_4 \
   test_closed_decisions test_usage_errors test_topics_reads_the_tag_files_of_the_home \
   test_topics_leaves_a_remote_home_and_bad_arguments_to_the_full_read \
   test_the_reader_asks_for_board_input_when_the_snapshot_offers_it \
