@@ -18,6 +18,7 @@ import {
   workerOptions,
   type SessionContext,
 } from "./session-options.js";
+import { NO_WATCHES } from "./watches.test-helper.js";
 
 const abort = new AbortController();
 const guard = {
@@ -41,13 +42,14 @@ const CTX: SessionContext = {
 };
 /** A runner every command fails in: the forge refuses before it would push. */
 const failing: RunCommand = async () => ({ status: 1, stdout: "", stderr: "no\n" });
-const FORGE = new Forge(new Git(failing, ENV), failing, ENV, {
+const TARGET = {
   task: "t-1",
   branch: "agg/t-1",
   mainCheckout: "/repos/app",
   defaultBranch: "main",
   pushRepo: "/work/.claude-agg-push/app.git",
-});
+};
+const FORGE = new Forge(new Git(failing, ENV), failing, ENV, TARGET, NO_WATCHES);
 const IDENTITY_FILE = "/work/.claude-agg-identity/s-1/.gitconfig";
 const SESSION = {
   worktree: "/work/t-1",

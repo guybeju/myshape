@@ -45,6 +45,7 @@ import { LOCK_NAME, SettingsError } from "./settings.js";
 import { FORGE_TOOLS, PLANNER_TOOLS, WORKER_TOOLS } from "./session-options.js";
 import { identityEnvCommand } from "./git-identity.js";
 import { Supervisor, withForge } from "./supervisor.js";
+import { NO_WATCHES } from "./watches.test-helper.js";
 import { REPO, World } from "./world.test-helper.js";
 
 afterAll(removeScratch);
@@ -715,13 +716,14 @@ describe("a worktree root that a shell command could not name as is", () => {
 describe("withForge", () => {
   const failing: RunCommand = async () => ({ status: 1, stdout: "", stderr: "" });
   function forge(): Forge {
-    return new Forge(new Git(failing, ENV), failing, ENV, {
+    const target = {
       task: "t-1",
       branch: "agg/t-1",
       mainCheckout: "/r",
       defaultBranch: "main",
       pushRepo: "/p",
-    });
+    };
+    return new Forge(new Git(failing, ENV), failing, ENV, target, NO_WATCHES);
   }
   const ready = endingOf({ kind: "output", output: workerOutput("ready", { pr_url: PR }) });
 

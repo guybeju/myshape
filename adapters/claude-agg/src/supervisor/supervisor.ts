@@ -51,6 +51,7 @@ import {
   type HashtagSend,
 } from "./hashtags.js";
 import {
+  askedFirst,
   endingOf,
   TEXT,
   TEXT_PREFIX,
@@ -122,6 +123,7 @@ import { checkSettings, takeLock, type RepoSetting, type Settings } from "./sett
 import { StateStore, type PlannedTask } from "./state-store.js";
 import { boardTodos, todoOps, type TodoOp } from "./todos.js";
 import { Unplanned } from "./unplanned.js";
+import { Watches } from "./watches.js";
 import { AUTH_SOURCE, redactor, type Credential } from "./credential.js";
 import {
   IDENTITY_ROOT,
@@ -354,6 +356,8 @@ export class Supervisor {
   /** The board's schedules as the last pass read them. */
   private schedules: SchedulesFile = NO_SCHEDULES;
   private readonly step: ScheduleStep;
+  /** The standing watches: they stop a push, keep their topics and are never started. */
+  private readonly watches: Watches;
   private readonly words: PlanWords;
   /** Occurrences whose planner planned nothing, or gave no usable plan, this run. */
   private readonly plannedFor = new Map<string, "nothing" | "failed">();
@@ -383,6 +387,12 @@ export class Supervisor {
     this.board = new BoardCommand(deps.run, settings.boardCommand, settings.home, deps.env);
     this.tagger = new Tagger(settings.home, this.board, deps.nowMs);
     this.git = new Git(deps.run, deps.env);
+    this.watches = new Watches({
+      agg: this.store.agg,
+      save: (file) => this.store.writeWatches(file),
+      log: (line) => this.log(line),
+      now: () => isoTime(deps.nowMs()),
+    });
     this.words = new PlanWords({
       home: settings.home,
       board: this.board,
@@ -487,7 +497,7 @@ export class Supervisor {
   }
 
   private saveQueued(): void {
-    this.store.writeQueued(this.queued, this.unplanned.stored());
+    this.store.writeQueued([...this.queued, ...this.watches.queued], this.unplanned.stored());
   }
 
   private task(id: string): TaskEntry {
@@ -509,7 +519,8 @@ export class Supervisor {
   private async reconcile(): Promise<void> {
     this.tasks = this.store.readTasks();
     this.holds = this.store.readHolds();
-    this.queued = this.store.readQueued().filter((entry) => !this.tasks.has(entry.id));
+    const queued = this.watches.load(this.store.readQueued());
+    this.queued = queued.filter((entry) => !this.tasks.has(entry.id));
     const waiting = new Set(this.store.readInbox().map(({ file }) => file));
     this.unplanned = new Unplanned(this.store.readUnplanned(), waiting);
     for (const [id, task] of this.tasks) {
@@ -1669,6 +1680,8 @@ export class Supervisor {
     const task = this.task(id);
     const session = task.worktree === undefined ? undefined : task.session_id;
     if (session !== undefined) this.setState(id, "working", resume.detail);
+    if (resume.input.answer !== undefined)
+      this.watches.settle(this.holds.get(id)?.watch, resume.input.answer.answer);
     if (resume.answerId !== undefined) this.closeHold(id, resume.answerId);
     for (const item of resume.files) this.store.retireInbox(item.file);
     if (resume.input.nudged === true) {
@@ -1690,13 +1703,14 @@ export class Supervisor {
     const pushRepo = join(this.settings.worktreeRoot, PUSH_DIR, `${task.repo ?? ""}.git`);
     const problem = await ensurePushRepo(this.git, pushRepo);
     if (problem !== undefined) return problem;
-    return new Forge(this.git, this.deps.run, this.deps.env, {
+    const target = {
       task: id,
       branch: task.branch ?? `agg/${id}`,
       mainCheckout: repo.path,
       defaultBranch: repo.defaultBranch,
       pushRepo,
-    });
+    };
+    return new Forge(this.git, this.deps.run, this.deps.env, target, this.watches);
   }
 
   /**
@@ -1808,6 +1822,7 @@ export class Supervisor {
       hold_bucket: "live",
       hold_until: null,
       unresolved_blocker_ids: [],
+      ...(request.watch === undefined ? {} : { watch: request.watch }),
     });
     this.store.writeHolds(this.holds);
   }
@@ -1889,7 +1904,9 @@ export class Supervisor {
   /** Whether anything but `id` still runs, is queued or waits for its planner on `topic`. */
   private pendingOn(topic: string, id: string): boolean {
     const others = [...this.live].some(([live, entry]) => live !== id && entry.topic === topic);
-    const queued = this.queued.some((entry) => this.current(entry.topic_hint) === topic);
+    const queued = [...this.queued, ...this.watches.queued].some(
+      (entry) => this.current(entry.topic_hint ?? "") === topic,
+    );
     return others || queued || this.sorted.messages.has(topic);
   }
 
@@ -2057,10 +2074,12 @@ function workerTools(forge: Forge | null): readonly string[] {
 /**
  * The ending with what the session's forge tools did: a refused push is the
  * task's summary, whatever the worker wrote, and no PR is ready; a PR open_pr
- * opened is the one named, from gh's output, over the worker's pr_url.
+ * opened is the one named, from gh's output, over the worker's pr_url. A push a
+ * watch stopped leaves the task waiting for the user's answer instead.
  */
 export function withForge(ending: Ending, forge: Forge | null): Ending {
   if (forge === null) return ending;
+  if (forge.question !== undefined) return askedFirst(ending, forge.question);
   if (forge.refusal !== undefined) {
     const failed = ending.state === "done" ? { state: "failed" as const, text: forge.refusal } : {};
     return {

@@ -15,11 +15,17 @@
 // which checks every object against its name, so a rewritten object in the
 // shared store cannot make the comparison see another tree than the one
 // pushed. The one commit compared is the one pushed.
+//
+// After those checks the standing watches (watches.ts) look at the same commit,
+// in the same repository. One that touches a watched file is refused too, with
+// the question for the user kept in `question`.
 
 import { existsSync, mkdirSync } from "node:fs";
 import { isAbsolute } from "node:path";
 
 import type { CommandResult, Git, PlainEnv, RunCommand } from "./commands.js";
+import type { HoldRequest } from "./ending.js";
+import type { Watches } from "./watches.js";
 
 /** What one worker session's forge tools act on; bound when the session starts. */
 export interface ForgeTarget {
@@ -91,7 +97,7 @@ function refused(text: string): ToolAnswer {
   return { ok: false, text };
 }
 
-type Step<T> = { ok: true; value: T } | { ok: false; why: string };
+type Step<T> = { ok: true; value: T } | { ok: false; why: string; question?: HoldRequest };
 
 function fail<T>(why: string): Step<T> {
   return { ok: false, why };
@@ -109,21 +115,23 @@ export class Forge {
   prUrl: string | undefined;
   /** Why the last push was refused, or undefined. */
   refusal: string | undefined;
+  /** What to ask the user when it was a watch that refused the last push, or undefined. */
+  question: HoldRequest | undefined;
 
   constructor(
     private readonly git: Git,
     private readonly run: RunCommand,
     private readonly env: PlainEnv,
     readonly target: ForgeTarget,
+    private readonly watches: Watches,
   ) {}
 
   /** push_branch: the checks above, then `git push <origin> <sha>:refs/heads/<branch>`. */
   async pushBranch(): Promise<ToolAnswer> {
     const checked = await this.check();
-    if (!checked.ok) {
-      this.refusal = FORGE_TEXT.refused(checked.why);
-      return refused(this.refusal);
-    }
+    this.question = checked.ok ? undefined : checked.question;
+    this.refusal = checked.ok ? undefined : FORGE_TEXT.refused(checked.why);
+    if (!checked.ok) return refused(FORGE_TEXT.refused(checked.why));
     const { url, sha } = checked.value;
     const { branch, pushRepo } = this.target;
     const push = await this.git.git(
@@ -135,7 +143,6 @@ export class Forge {
     );
     if (push.status !== 0) return refused(FORGE_TEXT.pushFailed(lastLine(push)));
     this.pushed = sha;
-    this.refusal = undefined;
     return { ok: true, text: FORGE_TEXT.pushed(sha, branch) };
   }
 
@@ -148,7 +155,11 @@ export class Forge {
     const sha = await this.branchCommit();
     if (!sha.ok) return sha;
     const same = await this.sameGithub(tip.value, sha.value);
-    return same.ok ? { ok: true, value: { url, sha: sha.value } } : same;
+    if (!same.ok) return same;
+    const { defaultBranch, pushRepo } = this.target;
+    const push = { url, defaultBranch, pushRepo, tip: tip.value, sha: sha.value };
+    const look = await this.watches.look(this.git, push);
+    return look.ok ? { ok: true, value: push } : look;
   }
 
   private async originUrl(): Promise<string | undefined> {
