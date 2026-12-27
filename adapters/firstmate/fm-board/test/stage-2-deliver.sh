@@ -45,6 +45,8 @@ done
 # next "<exit code>\t<stderr>" step in $TB_PLAY/fm-board.sh or runs the real one.
 # fm-on.sh --stdin <id> fm-dispatch-plan.sh runs the real one in $TB_REMOTES/<id>,
 # or fails like a lost connection while $TB_PLAY/push-down exists.
+# The other fm-on.sh runs and fm-send.sh first print $TB_PLAY/ssh-stderr, when it
+# exists, on stderr, where ssh writes its own text.
 fronts() {
   local fake=$1
   cat > "$fake/bin/fm-inbox.sh" <<'SH'
@@ -64,12 +66,23 @@ input=$(cat "$TB_RAW/fm-captain-hold.sh")
 tb_fake fm-captain-hold.sh "$input" "$@"
 printf 'closed: %s\n' "${input%%$'\t'*}"
 SH
+  cat > "$fake/bin/fm-send.sh" <<'SH'
+#!/usr/bin/env bash
+set -u
+. "$(dirname "$0")/tb-fake-lib.sh"
+[ ! -e "$TB_PLAY/ssh-stderr" ] || cat "$TB_PLAY/ssh-stderr" >&2
+tb_fake fm-send.sh "$(cat)" "$@"
+exit 0
+SH
   mv "$fake/bin/fm-on.sh" "$fake/bin/tb-fm-on.sh"
   cat > "$fake/bin/fm-on.sh" <<'SH'
 #!/usr/bin/env bash
 set -u
 { printf 'cmd=fm-on.sh\targv='; printf '%s|' "$@"; printf '\thome=%s\n' "${FM_HOME:-}"; } >> "$TB_LOG"
-[ "${1:-}" = --stdin ] || exec "$(dirname "$0")/tb-fm-on.sh" "$@"
+if [ "${1:-}" != --stdin ]; then
+  [ ! -e "$TB_PLAY/ssh-stderr" ] || cat "$TB_PLAY/ssh-stderr" >&2
+  exec "$(dirname "$0")/tb-fm-on.sh" "$@"
+fi
 if [ "${3:-}" = fm-dispatch-plan.sh ]; then
   if [ -e "$TB_PLAY/push-down" ]; then
     cat > /dev/null
@@ -79,6 +92,7 @@ if [ "${3:-}" = fm-dispatch-plan.sh ]; then
   exec env FM_HOME="$TB_REMOTES/$2" "$(dirname "$0")/fm-dispatch-plan.sh" "${@:4}"
 fi
 cat > "$TB_RAW/fm-on.sh"
+[ ! -e "$TB_PLAY/ssh-stderr" ] || cat "$TB_PLAY/ssh-stderr" >&2
 exec "$(dirname "$0")/tb-fm-on.sh" "$@" < "$TB_RAW/fm-on.sh"
 SH
   mv "$fake/bin/fm-board.sh" "$fake/bin/tb-real-fm-board.sh"
@@ -180,6 +194,20 @@ retry() {
   printf '%s exit=0\n' "$(jq -cn --arg e "$1" '{outcome: "retry", error: $e}')"
 }
 
+# unreached <exit code>: the expected result of a write to a remote home that is
+# not confirmed there: a retry with one fixed sentence, none of ssh's own text.
+unreached() {
+  retry "連不到這個遠端的 home，沒有確認送達（exit $1）；一直這樣請告訴 firstmate。"
+}
+
+# What ssh can say when it is refused: it names a login and a host.
+REFUSED='user@host: Permission denied (publickey).'
+
+# ssh_says <text>: what ssh prints on stderr in every run until the next fresh.
+ssh_says() {
+  printf '%s\n' "$1" > "$TB_PLAY/ssh-stderr"
+}
+
 # raw_is <script> <bytes> <msg>: the exact stdin the stand-in was given.
 raw_is() {
   printf '%s' "$2" > "$TMP_ROOT/expected-raw"
@@ -258,7 +286,7 @@ test_direct_outcomes() {
   assert_equals "$(failed 'boom')" "$(deliver "$(record direct '.home = "sm1"')")" "a failed relay to sm1 must fail"
   fresh
   play fm-send.sh $'3\tunconfirmed' $'1\tboom'
-  assert_equals "$(retry 'unconfirmed')" "$(deliver "$(record direct '.home = "far1"')")" \
+  assert_equals "$(unreached 3)" "$(deliver "$(record direct '.home = "far1"')")" \
     "exit 3 to a remote secondmate must be retried"
   assert_equals "$(failed 'boom')" "$(deliver "$(record direct '.home = "far1"')")" "a failed relay to far1 must fail"
   fresh
@@ -272,6 +300,19 @@ test_direct_outcomes() {
     "a direct message to a malformed task id must fail"
   assert_equals '' "$(cat "$TB_LOG")" "a refused direct message must run nothing"
   pass "fm-send.sh results map to delivered, retry only for a remote relay, and failed"
+}
+
+# fm-send.sh lets ssh's stderr through before its own line, so for a remote home
+# its exit 3 shows the fixed sentence.
+test_direct_to_an_unreached_home() {
+  fresh
+  ssh_says "$REFUSED"
+  play fm-send.sh 3 3 3
+  assert_equals "$(unreached 3)" "$(deliver "$(record direct '.home = "far1"')")" \
+    "an unconfirmed message to far1 must show the fixed sentence, not ssh's text"
+  assert_equals "$(failed "$REFUSED")" "$(deliver "$(record direct)")" "exit 3 in main must keep its text"
+  assert_equals "$(failed "$REFUSED")" "$(deliver "$(record direct '.home = "sm1"')")" "exit 3 in sm1 must keep its text"
+  pass "a direct message not confirmed in a remote home shows one fixed sentence"
 }
 
 # The SHA-256 of the question in the contract's answer record.
@@ -334,7 +375,7 @@ test_answer_outcomes() {
   assert_equals "$(failed 'ssh: lost')" "$(deliver "$(record answer '.home = "sm1"')")" "exit 255 in sm1 must fail"
   fresh
   play fm-on.sh.fm-captain-hold.sh $'255\tssh: lost' $'1\tboom' $'0\tskipped: call-1 (already closed)'
-  assert_equals "$(retry 'ssh: lost')" "$(deliver "$(record answer '.home = "far1"')")" "exit 255 in far1 must be retried"
+  assert_equals "$(unreached 255)" "$(deliver "$(record answer '.home = "far1"')")" "exit 255 in far1 must be retried"
   assert_equals "$(failed 'boom')" "$(deliver "$(record answer '.home = "far1"')")" "another failure in far1 must fail"
   assert_equals "$ELSEWHERE" "$(deliver "$(record answer '.home = "far1"')")" "an answered remote hold is handled elsewhere"
   fresh
@@ -351,6 +392,50 @@ test_answer_outcomes() {
     "an answer in an unknown home must fail"
   assert_equals '' "$(cat "$TB_LOG")" "a refused answer must run nothing"
   pass "answers results map to a note, handled_elsewhere, retry only for a remote 255, and failed"
+}
+
+test_answer_to_an_unreached_home() {
+  local far refusal='fm-captain-hold: unknown close mode'
+  far=$(record answer '.home = "far1"')
+  fresh
+  ssh_says "$REFUSED"
+  play fm-on.sh.fm-captain-hold.sh 255 $'255\tskipped: other (already closed)'
+  assert_equals "$(unreached 255)" "$(deliver "$far")" \
+    "an answer far1 did not get must show the fixed sentence, not ssh's text"
+  assert_equals "$(unreached 255)" "$(deliver "$far")" "a line about another task is no verdict on this one"
+  fresh
+  play fm-on.sh.fm-captain-hold.sh 255
+  assert_equals "$(unreached 255)" "$(deliver "$far")" "a silent 255 must show the fixed sentence too"
+  fresh
+  ssh_says "$refusal"
+  play fm-on.sh.fm-captain-hold.sh 1
+  assert_equals "$(failed "$refusal")" "$(deliver "$far")" "far1's own refusal must keep its text"
+  pass "an answer a remote home did not get shows one fixed sentence"
+}
+
+test_deferral_to_an_unreached_home() {
+  fresh
+  ssh_says "$REFUSED"
+  play fm-on.sh.fm-captain-hold.sh 255
+  assert_equals "$(unreached 255)" \
+    "$(deliver "$(record answer '.home = "far1" | .mode = "defer" | .until = "2026-12-30"')")" \
+    "a deferral far1 did not get must show the fixed sentence, not ssh's text"
+  pass "a deferral a remote home did not get shows one fixed sentence"
+}
+
+# The connection can end after the hold tool's line arrived: the line counts.
+test_answer_verdict_wins_over_a_lost_connection() {
+  local far
+  far=$(record answer '.home = "far1"')
+  fresh
+  ssh_says "$REFUSED"
+  play fm-on.sh.fm-captain-hold.sh $'255\tclosed: call-1' $'255\tskipped: call-1 (already closed)' \
+    $'255\trefused: call-1 (away posture)'
+  assert_equals "$DELIVERED" "$(deliver "$far")" "closed: with 255 must be delivered"
+  assert_equals "$ELSEWHERE" "$(deliver "$far")" "already closed with 255 must be handled elsewhere"
+  assert_equals "$(failed 'refused: call-1 (away posture)')" "$(deliver "$far")" \
+    "a refusal with 255 must fail with its own line"
+  pass "a verdict line that arrived counts, whatever the exit code"
 }
 
 # An option the hold records as "later" is sent as a deferral: its day is the
@@ -373,7 +458,7 @@ test_answer_defers_to_a_day() {
   raw_is fm-captain-hold.sh "$deferred"$'\n' "the deferral forwarded to sm1 must keep its day and write id"
   fresh
   play fm-on.sh.fm-captain-hold.sh $'255\tssh: lost' $'0\trecorded: call-1'
-  assert_equals "$(retry 'ssh: lost')" "$(deliver "$(record answer "$put | .home = \"far1\"")")" \
+  assert_equals "$(unreached 255)" "$(deliver "$(record answer "$put | .home = \"far1\"")")" \
     "a deferral far1 did not get must be retried"
   raw_is fm-on.sh "$deferred"$'\n' "the remote deferral must keep its day and write id"
   assert_equals "$DELIVERED" "$(deliver "$(record answer "$put | .home = \"far1\" | .attempt = 1")")" \
@@ -526,7 +611,7 @@ test_tag_outcomes() {
   assert_equals "$(failed 'ssh: odd')" "$(deliver "$(record tag '.home = "sm1"')")" "exit 255 in sm1 must fail"
   fresh
   play fm-on.sh.fm-board.sh $'255\tssh: lost' $'1\tboom'
-  assert_equals "$(retry 'ssh: lost')" "$(deliver "$(record tag '.home = "far1"')")" "exit 255 in far1 must be retried"
+  assert_equals "$(unreached 255)" "$(deliver "$(record tag '.home = "far1"')")" "exit 255 in far1 must be retried"
   assert_equals "$(failed 'boom')" "$(deliver "$(record tag '.home = "far1"')")" "another failure in far1 must fail"
   fresh
   assert_equals "$(failed 'task 或議題 id 格式不對')" "$(deliver "$(record tag '.topic = "bad id"')")" \
@@ -535,6 +620,21 @@ test_tag_outcomes() {
     "a tag in an unknown home must fail"
   assert_equals '' "$(cat "$TB_LOG")" "a refused tag must run nothing"
   pass "tag exit 0 is delivered, a remote 255 retry, anything else failed"
+}
+
+test_tag_to_an_unreached_home() {
+  local far refusal='不認得議題 nope；能用的議題：billing'
+  far=$(record tag '.home = "far1"')
+  fresh
+  ssh_says "$REFUSED"
+  play fm-on.sh.fm-board.sh 255
+  assert_equals "$(unreached 255)" "$(deliver "$far")" \
+    "a tag far1 did not get must show the fixed sentence, not ssh's text"
+  fresh
+  ssh_says "$refusal"
+  play fm-on.sh.fm-board.sh 1
+  assert_equals "$(failed "$refusal")" "$(deliver "$far")" "far1's own refusal must keep its text"
+  pass "a tag a remote home did not get shows one fixed sentence"
 }
 
 # The board made the drag, so the topic exists; a far side whose copy is behind
@@ -808,9 +908,12 @@ test_schedule_notice_with_the_real_inbox() {
 }
 
 fm_test_run test_message_and_notice_become_notes test_note_outcomes test_direct_runs_fm_send \
-  test_direct_outcomes test_answer_runs_the_hold_tool_then_a_note test_answer_outcomes test_answer_defers_to_a_day \
+  test_direct_outcomes test_direct_to_an_unreached_home test_answer_runs_the_hold_tool_then_a_note test_answer_outcomes \
+  test_answer_to_an_unreached_home test_deferral_to_an_unreached_home \
+  test_answer_verdict_wins_over_a_lost_connection test_answer_defers_to_a_day \
   test_answer_deferral_not_recorded test_answer_to_a_changed_question test_answer_without_its_question_is_not_sent \
-  test_tag_runs_fm_board_tag test_tag_outcomes test_remote_tag_sends_the_copy_first test_malformed_records_fail \
+  test_tag_runs_fm_board_tag test_tag_outcomes test_tag_to_an_unreached_home \
+  test_remote_tag_sends_the_copy_first test_malformed_records_fail \
   test_answer_with_the_real_hold_tool test_closed_item_is_only_a_note \
   test_unknown_notice_event_is_a_note test_lifecycle_notices_are_notes \
   test_missing_summary_notice_is_a_note test_schedule_notice_with_the_real_inbox

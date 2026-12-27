@@ -190,6 +190,9 @@ fork 補上的方法：把 `carry` 的這個修正移植過去，也就是 `bin/
 | `answer` | 遠端 | `fm-on.sh --stdin <id> fm-captain-hold.sh answers --source myshape` | 見下；exit 255 是重試 |
 | `tag` | `main`／同機／遠端 | `fm-board.sh tag`／`fm-board.sh --in-home <id> tag`／`fm-on.sh <id> fm-board.sh tag`，參數 `<task> <議題 id>`；遠端的先跑 `fm-dispatch-plan.sh queues-push --to <id>`，不看它的結果 | 0 已送達；遠端 255 重試；其他失敗 |
 
+- 遠端的 home 沒有確認送達時（`answer` 與 `tag` 是 `fm-on.sh` 的 exit 255，`answer` 還要沒有這個 task 的判定行；`direct` 是 `fm-send.sh` 的 exit 3）是重試，頁面寫一個固定的句子：「連不到這個遠端的 home，沒有確認送達（exit <code>）；一直這樣請告訴 firstmate。」ssh 印的字可能有登入名稱與主機名稱，所以不交給看板。
+  要看原來的錯誤，在主 home 的終端機手動讀一次那個 home：`bin/fm-on.sh <id> fm-topic-board-read.sh 0 -`（第 3.1 節），它直接印在終端機。
+  其他的失敗照舊把指令的 stderr（空的時候是 stdout）前 600 個字元寫在頁面上，因為那邊拒絕的原因要讓使用者讀到；主 home 與同機的 secondmate 的 255 與 3 也是。
 - 作答逐行讀 stdout：`closed: <task>` 之後接著送通知 `fm-inbox.sh note --request-id tb-<id>-note -`，內容「［議題：<名稱>］已在看板回答 <home>/<task>：<答案>」（沒有議題是「未分類」），結果照 `message`；`skipped: <task> (already closed)`、`(… records a different captain decision …)`、`(not held for the captain)` 是已由別處處理；`skipped: <task> (the question changed since this answer)` 是失敗，頁面寫「問題在你回答之後改過，這個答案沒有用在新的問題上。請看卡上現在的問題再回答。」；其他的 `skipped:`、`refused:` 是失敗，原因原樣寫在頁面上。同樣的答案重放一次，`answers` 回 `closed:`、什麼都不改，所以作答到一半重來是安全的。
 - 第七欄是作答紀錄的 `question_sha256`：使用者按下時看到的問題全文的 SHA-256（`myshape/src/actions.ts` 的 `answer`）。`answers` 拿著那個 task 的鎖，和現在的問題比，不同就不套用、什麼都不寫，回上一條的那一行。所以問題在使用者回答之後才改過時，答案不會用在新的問題上；看板記成失敗，不送通知，也不記成已由別處處理（那會讓還開著的待決事項列進「已關」），卡照樣等回答。紀錄裡沒有這一欄、不是字串、或不是剛好 64 個小寫十六進位字元時不送，是失敗「作答紀錄沒有問題的 SHA-256（64 個小寫十六進位字元）」。
 - `defer` 的作答照上一條，另外多兩種：`recorded: <task>`（待決事項留著，已延到那天）和 `closed:` 一樣接著送通知；`skipped: <task> (changed since this answer)`（這個答覆記過，之後待決事項又被改過或重新回答）是已由別處處理。兩條都沒列的 `skipped:`、`refused:` 是失敗，原因原樣寫在頁面上，不重試。第六欄是看板的寫入 id（`w-…`）：同一次按下的每次重試與手動重送都相同，再按一次就是新的，`answers` 靠它分辨重送與新的答覆。寫入 id 不是 `w-` 加小寫英數與 `-` 時不送，是失敗。
