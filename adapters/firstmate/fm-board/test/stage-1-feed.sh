@@ -311,19 +311,22 @@ read_failed_line() {
 
 # assert_remote_failure <what> <code> <text> <line> [<feed-arg>...]: when
 # fm-on.sh writes exactly <text> to stderr and exits <code>, feed far1 exits
-# <code> too, prints no report, and its whole stderr is <line> and a newline.
+# <code> too, prints no report, its whole stderr is <line> and a newline, and
+# no temporary file with the raw text stays behind.
 assert_remote_failure() {
-  local what=$1 code=$2 text=$3 line=$4 rc=0
+  local what=$1 code=$2 text=$3 line=$4 rc=0 tmp
   shift 4
+  tmp=$(mktemp -d "$TMP_ROOT/feed-tmp.XXXXXX")
   [ "$#" -gt 0 ] || set -- 0 -
   printf '%s\n%s' "$code" "$text" > "$FEED_ON_FAIL/far1"
-  feed "$FAKE" far1 "$@" > "$TMP_ROOT/out" 2> "$TMP_ROOT/err" || rc=$?
+  TMPDIR=$tmp feed "$FAKE" far1 "$@" > "$TMP_ROOT/out" 2> "$TMP_ROOT/err" || rc=$?
   rm -f "$FEED_ON_FAIL/far1"
   expect_code "$code" "$rc" "$what"
   assert_equals '' "$(cat "$TMP_ROOT/out")" "$what: a failed read must print no report"
   printf '%s\n' "$line" > "$TMP_ROOT/want"
   cmp -s "$TMP_ROOT/want" "$TMP_ROOT/err" ||
     fail "$what: stderr must be exactly: $line"$'\n'"got: $(cat "$TMP_ROOT/err")"
+  assert_equals '' "$(ls -A "$tmp")" "$what: no temporary file may stay behind"
 }
 
 test_a_failed_remote_read_says_a_fixed_sentence() {

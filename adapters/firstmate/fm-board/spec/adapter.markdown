@@ -77,7 +77,7 @@ session start 只要 `bind` 寫了設定檔，就印一次 `看板服務：已�
 - exit 4：最後一個不是空白的行，就是那邊的彙整腳本說缺什麼的那一行；一行都沒有時是下面那個固定的句子。
 - 其他非 0 的 exit code（上表的「還沒換到 fork」除外）：「讀取這個遠端的 home 失敗（exit <code>）；通常下一次會恢復，一直這樣請告訴 firstmate。」
 
-要看原來的錯誤，在主 home 的終端機手動再讀一次：`bin/fm-on.sh <id> fm-topic-board-read.sh 0 -`，它直接印在終端機；`feed` 不把它存成檔，也不寫 log。
+要看原來的錯誤，在主 home 的終端機手動再讀一次：`bin/fm-on.sh <id> fm-topic-board-read.sh 0 -`，它直接印在終端機。`feed` 只在讀取時用一個暫存檔放它，結束前刪掉，也不寫 log。
 
 **能力檢查。** 彙整腳本檢查完參數、讀任何東西之前，先看它要跑的框架指令有沒有這一側要的、上游 `main` 沒有的能力（`bin/fm-board-lib.sh` 的 `tb_capability_gap`）。
 它只讀那些腳本的文字，不執行任何框架指令、不寫任何檔，也不讀事件紀錄的內容，所以看板每次讀都可以跑。
