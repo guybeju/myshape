@@ -72,7 +72,7 @@ function runner(gh: (request: CommandRequest) => string | null, breakOn?: string
     if (request.file === "gh") {
       const out = gh(request);
       return out === null
-        ? { status: 1, stdout: "", stderr: "gh: no\n" }
+        ? { status: 1, stdout: "", stderr: "hint: try again\ngh: no\n" }
         : { status: 0, stdout: out, stderr: "" };
     }
     if (request.file !== "git" || request.args[0] !== "-C" || !inSandbox(request.args[1])) {
@@ -264,6 +264,31 @@ describe("push_branch", () => {
     expect((await tools.pushBranch()).text).toBe(FORGE_TEXT.refused(FORGE_TEXT.noFetch));
   });
 
+  it("refuses when the fetched tip is not in the push repository", async () => {
+    const setup = setUp();
+    commit(setup.worktree, { "src/a.txt": "work\n" });
+    const tools = await forge(
+      setup,
+      runner(() => null, "cat-file"),
+    );
+    expect((await tools.pushBranch()).text).toBe(FORGE_TEXT.refused(FORGE_TEXT.noFetch));
+    expect(remoteBranch(setup.remote, setup.target.branch)).toBe("");
+  });
+
+  it("refuses when git names the branch's commit but fails", async () => {
+    const setup = setUp();
+    const sha = commit(setup.worktree, { "src/a.txt": "work\n" });
+    const tools = await forge(setup);
+    const { run, calls } = runner(() => null);
+    const failing: RunCommand = async (request) =>
+      request.args[2] === "rev-parse"
+        ? { status: 128, stdout: `${sha}\n`, stderr: "fatal: broken\n" }
+        : run(request);
+    const broken = new Forge(new Git(failing, ENV), failing, ENV, tools.target, setup.watches);
+    expect((await broken.pushBranch()).text).toBe(FORGE_TEXT.refused(FORGE_TEXT.noBranch));
+    expect(calls.some((call) => call.args[2] === "push")).toBe(false);
+  });
+
   it.each(["merge-base", "rev-list", "diff"])("refuses when %s itself fails", async (step) => {
     const setup = setUp();
     commit(setup.worktree, { "src/a.txt": "work\n" });
@@ -313,6 +338,14 @@ describe("push_branch", () => {
     const setup = setUp();
     commit(setup.worktree, { "src/a.txt": "work\n" });
     git(setup.main, "remote", "set-url", "origin", "ext::sh -c touch% /tmp/x");
+    const tools = await forge(setup);
+    expect((await tools.pushBranch()).text).toBe(FORGE_TEXT.refused(FORGE_TEXT.remote));
+  });
+
+  it("refuses an origin that is a relative path", async () => {
+    const setup = setUp();
+    commit(setup.worktree, { "src/a.txt": "work\n" });
+    git(setup.main, "remote", "set-url", "origin", "../remote.git");
     const tools = await forge(setup);
     expect((await tools.pushBranch()).text).toBe(FORGE_TEXT.refused(FORGE_TEXT.remote));
   });
@@ -532,7 +565,7 @@ describe("open_pr", () => {
     const tools = await forge(setup, recorded);
     await tools.pushBranch();
     git(setup.main, "remote", "set-url", "origin", "https://github.com/owner/app.git");
-    expect((await tools.openPr("標題", "內文")).text).toBe(FORGE_TEXT.opened(PR));
+    expect(await tools.openPr("標題", "內文")).toEqual({ ok: true, text: FORGE_TEXT.opened(PR) });
     expect(tools.prUrl).toBe(PR);
     const [call] = recorded.calls.filter((each) => each.file === "gh");
     expect(call?.args).toEqual([
@@ -571,6 +604,19 @@ describe("open_pr", () => {
     await tools.pushBranch();
     git(setup.main, "remote", "set-url", "origin", "git@github.com:owner/app.git");
     expect((await tools.openPr("t", "b")).text).toBe(FORGE_TEXT.prFailed("gh: no"));
+    expect(tools.prUrl).toBeUndefined();
+  });
+
+  it("does not count a pull request gh gave no URL for as opened", async () => {
+    const setup = setUp();
+    commit(setup.worktree, { "src/a.txt": "work\n" });
+    const tools = await forge(
+      setup,
+      runner(() => "done\n"),
+    );
+    await tools.pushBranch();
+    git(setup.main, "remote", "set-url", "origin", "git@github.com:owner/app.git");
+    expect((await tools.openPr("t", "b")).text).toBe(FORGE_TEXT.prFailed("exit 0"));
     expect(tools.prUrl).toBeUndefined();
   });
 });

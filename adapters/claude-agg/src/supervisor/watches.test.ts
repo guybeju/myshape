@@ -98,6 +98,12 @@ describe("a watches.json that is not valid", () => {
     ["no next_k", { v: 1, watches: [] }, "next_k"],
     ["a next_k of 0", { ...BASE, next_k: 0 }, "next_k"],
     ["a next_k past the limit", { ...BASE, next_k: 1_000_001 }, "next_k"],
+    ["a watch that is null", { ...BASE, watches: [null] }, "a watch is not an object"],
+    [
+      "a watch whose id is a number",
+      watchesFile({ ...watch(), id: 5 } as never),
+      "a watch has a value for id that is not allowed",
+    ],
     ["watches as an object", { ...BASE, watches: {} }, "watches"],
     ["a watch that is text", { ...BASE, watches: ["x"] }, "a watch is not an object"],
     [
@@ -178,7 +184,9 @@ describe("a watches.json that is not valid", () => {
         watch({ id: "second", triggers: [trigger({ k: 2, repo, paths: paths(second, 1000) })] }),
       );
     expect(problemOf(two(400, 100, "github.com/Owner/App"))).toBeUndefined();
-    expect(problemOf(two(400, 101, "github.com/Owner/App"))).toContain("500 watched paths");
+    expect(problemOf(two(400, 101, "github.com/Owner/App"))).toContain(
+      "500 watched paths in github.com/owner/app",
+    );
     expect(problemOf(two(400, 101, "github.com/owner/other"))).toBeUndefined();
   });
 });
@@ -454,6 +462,8 @@ describe("a push that must not go through", () => {
     const five = await asked(setUp(watchesFile(...many(5))));
     expect(five.question).toContain("（w4）：");
     expect(five.question).not.toContain("另外也碰到");
+    const six = await asked(setUp(watchesFile(...many(6))));
+    expect(six.question).toContain("\n另外也碰到把關：w5\n");
     const seven = await asked(setUp(watchesFile(...many(7))));
     expect(seven.question).toContain("（w4）：");
     expect(seven.question).toContain("\n另外也碰到把關：w5、w6\n");
@@ -484,6 +494,8 @@ describe("a push that must not go through", () => {
     expect(mark.hits[0]?.files).toHaveLength(5);
     expect(mark.hits[0]?.more).toBe(2);
     expect(question).toContain('  "src/4"\n  另外 2 個檔案\n');
+    const six = await asked(setUp(watchesFile(files), names.slice(0, 6)));
+    expect(six.question).toContain('  "src/4"\n  另外 1 個檔案\n');
     const five = await asked(setUp(watchesFile(files), names.slice(0, 5)));
     expect(five.watch.hits[0]?.more).toBe(0);
     expect(five.question).not.toContain("另外");

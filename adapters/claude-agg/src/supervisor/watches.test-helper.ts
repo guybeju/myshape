@@ -122,6 +122,8 @@ export const REFUSED: readonly (readonly [string, keyof Given, string])[] = [
   ["an absolute path", "path", "/src/forge.ts"],
   ["a path with ..", "path", "src/../forge.ts"],
   ["a path with .", "path", "./src"],
+  ["a folder with ..", "path", "src/../"],
+  ["a folder with an empty part", "path", "src//"],
   ["a path with an empty part", "path", "src//forge.ts"],
   ["a path that is only a slash", "path", "/"],
   ["a path with two stars", "path", "src/*/*.ts"],
