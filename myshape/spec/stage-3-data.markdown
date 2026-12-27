@@ -12,7 +12,7 @@
 | --- | --- | --- | --- |
 | 3-1 | parent channel 上的每一行都帶著子 task 的 id，主 first mate 能直接拿來當 `summary --home <id>` 的參數 | 有 secondmate 時，讓它底下的 worker 走到 PR 就緒，看主 home 收到的那一行 | 沒帶 id 的話，主 first mate 無法替 secondmate 的 worker 寫摘要。那些 task 就只有帳本事件，沒有摘要；功能其餘部分不受影響 |
 | 3-2 | 主 first mate 處理 parent channel 的喚醒時，手上的文字夠寫一到三句 | 同上，看那個回合實際寫出的摘要 | 摘要會比較空泛。不影響機制 |
-| 3-3 | 遠端 home 沒有彙整腳本時，`fm-on.sh` 的 stderr 含 `command is not tracked by the configured remote root` 或 `command is not a genuine executable in the configured remote root` | 對一台還沒換到 fork 的遠端跑 `bin/fm-on.sh <id> fm-topic-board-read.sh 0 -; echo $?` | 兩種字串都認；都對不上時把那個 home 標成「讀取失敗」並附 stderr 原文，不標「還沒換到 fork」 |
+| 3-3 | 遠端 home 沒有彙整腳本時，`fm-on.sh` 的 stderr 含 `command is not tracked by the configured remote root` 或 `command is not a genuine executable in the configured remote root` | 對一台還沒換到 fork 的遠端跑 `bin/fm-on.sh <id> fm-topic-board-read.sh 0 -; echo $?` | 兩種字串都認；都對不上時把那個 home 標成「讀取失敗」並附一句固定的話（[adapter](../../fm-board/spec/adapter.markdown) 第 3.1 節），不附 stderr 原文，也不標「還沒換到 fork」 |
 | 3-4 | `events.jsonl` 的大小估計（一千個 task 約 10 MB、一秒內讀完） | 用腳本產生 30 000 行、每行約 300 位元組的假檔，量啟動到 socket 可連的時間 | 超過 5 秒就在這一段加啟動時的進度 log，並在 [open-issues](open-issues.markdown) 開一條整理檔案的後續工作 |
 
 3-1、3-2 需要 secondmate，這台沒有；不擋這一段的 PR。3-3 的兩個字串都來自讀原始碼（`bin/fm-remote-entrypoint.sh:134-145`），實作時兩個都認。3-4 已量（2026-11-16）：30 000 筆、9.9 MB 的 `events.jsonl`，從下指令到服務可連共 0.6 秒。
