@@ -54,6 +54,9 @@
 #                    (remote); then the note tb-<id>-note
 #   tag              fm-board.sh tag, --in-home <id> tag, or fm-on.sh <id> fm-board.sh tag
 #                    after fm-dispatch-plan.sh queues-push --to <id> (remote; its result is ignored)
+# A write to a remote home that is not confirmed there (fm-on.sh's 255 with no
+# verdict line, fm-send.sh's 3) is a retry whose error is one fixed sentence in
+# place of the raw text (fmb_remote_unconfirmed).
 # A repeat of the same id is safe for every kind but direct: notes are keyed
 # by request id, an identical answer is answered "closed:" again, and a tag
 # already in place is rewritten to the same topic.
@@ -782,6 +785,14 @@ fmb_error_text() {
   printf '%s' "${text:0:$FMB_ERROR_MAX}"
 }
 
+# fmb_remote_unconfirmed: the outcome of a last run that did not confirm its
+# write in a remote home. The board shows the error on its page, and ssh's own
+# text can hold a login and a host name, so none of it is passed on. The
+# sentence stays on the card after the last retry, so it promises no other.
+fmb_remote_unconfirmed() {
+  fmb_outcome retry "連不到這個遠端的 home，沒有確認送達（exit ${FMB_CODE}）；一直這樣請告訴 firstmate。"
+}
+
 # fmb_field <record> <jq path>: one string field of the record, "" when absent.
 fmb_field() {
   jq -r "($2)? // \"\" | if type == \"string\" then . else tostring end" <<< "$1" 2>/dev/null || true
@@ -844,7 +855,7 @@ fmb_deliver_direct() {
     fmb_outcome delivered
   elif [ "$FMB_CODE" -eq 3 ] && [ "$remote" = 1 ]; then
     # fm-send.sh retried once and the remote delivery is still unconfirmed.
-    fmb_outcome retry "$(fmb_error_text)"
+    fmb_remote_unconfirmed
   else
     fmb_outcome failed "$(fmb_error_text)"
   fi
@@ -871,7 +882,7 @@ fmb_answer_verdict() {
     ?*) fmb_outcome failed "$verdict" ;;
     *)
       if [ "$remote" = 1 ] && [ "$FMB_CODE" -eq 255 ]; then
-        fmb_outcome retry "$(fmb_error_text)"
+        fmb_remote_unconfirmed
       else
         fmb_outcome failed "$(fmb_error_text)"
       fi
@@ -967,7 +978,7 @@ fmb_deliver_tag() {
   if [ "$FMB_CODE" -eq 0 ]; then
     fmb_outcome delivered
   elif [ "$remote" = 1 ] && [ "$FMB_CODE" -eq 255 ]; then
-    fmb_outcome retry "$(fmb_error_text)"
+    fmb_remote_unconfirmed
   else
     fmb_outcome failed "$(fmb_error_text)"
   fi
