@@ -72,7 +72,7 @@ function runner(gh: (request: CommandRequest) => string | null, breakOn?: string
     if (request.file === "gh") {
       const out = gh(request);
       return out === null
-        ? { status: 1, stdout: "", stderr: "hint: try again\ngh: no\n" }
+        ? { status: 1, stdout: "", stderr: "hint: one\nhint: two\ngh: no\n" }
         : { status: 0, stdout: out, stderr: "" };
     }
     if (request.file !== "git" || request.args[0] !== "-C" || !inSandbox(request.args[1])) {
