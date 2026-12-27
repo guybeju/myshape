@@ -6,7 +6,9 @@ programs touch it:
 
 - **the supervisor** (`src/supervisor/`), the only writer of `tasks.json`,
   `holds.json`, `queued.json`, `ledger.jsonl` and `machine.json`, and the only
-  one that moves files into `inbox/handled/` and `answers/handled/`;
+  one that moves files into `inbox/handled/` and `answers/handled/`. It also
+  writes the user's answers into `watches.json`, whose watches only
+  `bin/agg-state.mjs watch` adds and retires;
 - **`bin/agg-board.mjs`**, the program the board runs. Its `feed` and
   `topics` only read. Of the supervisor's five files its `deliver` reads
   `tasks.json` and `holds.json`. It makes exactly three kinds of write: a new
@@ -37,6 +39,7 @@ own page, [`machine.markdown`](machine.markdown), and its types are in
 | `agg/tasks.json` | 0600 | supervisor, whole file | the tasks it runs |
 | `agg/holds.json` | 0600 | supervisor, whole file | decisions it waits on from the user |
 | `agg/queued.json` | 0600 | supervisor, whole file | planned tasks not started yet |
+| `agg/watches.json` | 0600 | supervisor (answers) and `agg-state.mjs watch` (while no supervisor runs), whole file | the standing watches; there is none until the first is added |
 | `agg/ledger.jsonl` | 0600 | supervisor, append only | worker lifecycle events |
 | `agg/machine.json` | 0600 | supervisor, whole file, as it starts and once a minute | the computer it runs on, for the page's 機器 tab ([`machine.markdown`](machine.markdown)) |
 | `agg/inbox/` | 0700 | supervisor (setup) | one file per action the board delivered |
@@ -112,6 +115,13 @@ name that does.
   `origin` (default `""`), `hold_bucket` (default `live`), `hold_until`
   (default `null`) and `unresolved_blocker_ids` (default `[]`) go to the board
   as they are.
+- `watch` is the supervisor's own and stands only on its question about a
+  watched change (`watches.json`, below): `head`, the full id of the commit,
+  and `hits`, one entry for each watch it touches, with the watch's `id`, the
+  numbers `k` of the triggers that matched, the first five changed `files`
+  (as quoted ASCII, cut after 200 characters) and how many `more` there are.
+  The answer is recorded from this field, never from the text, so a hold
+  without it records nothing. `feed` does not send it.
 - The board shows an open hold until an answer to that very question is in
   `answers/`.
 
@@ -137,6 +147,14 @@ comes, and the supervisor writes it for an entry that waits only for a free
 place (`等空位`), so the board times it as ready to run rather than stopped
 (the board's contracts C14). Other fields are the supervisor's.
 
+Each watch in `watches.json` has one entry here as long as it is there, with
+the id `<watch id>.watch` and the `kind` `watch`: its `topic_hint` is the
+watch's topic, its `hold_until` the watch's review date, and its `hold` says
+that it is no work. The supervisor makes these entries from `watches.json` at
+its start, after the others, never starts one, and does not propose closing a
+topic that has one. While `watches.json` cannot be used it keeps the entries
+of its last run.
+
 `unplanned` is the supervisor's own and may be left out; `feed` does not read
 it. It holds, by file name, the `inbox/` files a planner was given and that
 are still there:
@@ -158,6 +176,55 @@ are still there:
 At its start the supervisor drops the entries of files no longer in `inbox/`.
 One that does not know the field drops it all, and plans each file left in
 `inbox/` once more.
+
+## `watches.json`
+
+```json
+{"v": 1, "next_k": 2, "watches": [
+  {"id": "login-look", "title": "Changes to the login", "then": "Read the whole change",
+   "topic": "billing", "hold_until": "2027-01-31",
+   "triggers": [{"k": 1, "kind": "paths", "repo": "github.com/owner/app", "branch": "main",
+                 "paths": ["src/login.ts", "src/auth/"]}],
+   "clears": [{"head": "<full commit id>", "k": [1], "at": "2026-12-27T04:00:00Z"}],
+   "refusals": []}
+]}
+```
+
+A watch says that a change to certain files must be looked at before a
+worker's branch that makes it is pushed (README, "Watches: 把關"). The board
+does not read this file.
+
+- `id` is `[a-z0-9][a-z0-9-]*`, at most 60 characters, and no two watches have
+  the same. `title` and `then` (what to do on a hit) are one line of at most
+  200 characters, without control, format or line separator characters.
+  `topic` is a topic id of the board, at most 64 characters. `hold_until` is
+  the date to look at the watch itself again.
+- A trigger is hit when the commit to push changes a file under one of `paths`
+  and would go into `branch` of `repo`. `kind` is always `paths`. `repo` is
+  `github.com/<owner>/<repo>`; owner and name are compared with those at the
+  end of the `origin` URL, without regard to capitals or to the host, so an ssh
+  alias for GitHub matches too.
+- A path is an exact file name from the top of the repository; one that ends
+  in `/` is a folder with all in it, and also covers an entry of the folder's
+  own name (a submodule or a link in its place); one `*` stands for any text,
+  `/` included. A path is one line as above, has no empty, `.` or `..` part,
+  and a folder has no `*`.
+- The files are those of `git diff --no-renames --ignore-submodules=none`
+  from the merge base of the default branch's tip and the commit; with several
+  merge bases, the files of all of them. A moved file counts under both names.
+- `k` is a trigger's number. `next_k`, above every number in the file, is the
+  next one to give, and never goes back, so an answer given for a watch that
+  was retired never counts for one added later under the same `id`.
+- `clears` are the commits the user let through and `refusals` the ones not to
+  push: the full id `head`, the triggers `k` the user was asked about, and the
+  UTC ISO time `at`. An answer counts for that commit and those triggers only.
+  The newest 40 of each stay.
+
+The file holds at most 1 MiB, 100 watches, and 500 paths for one repository.
+It must be a regular file with mode 0600 and one name (no link). A file that
+breaks any rule here, has a field not listed, another `kind`, or another `v`
+is not used at all: every push is refused until it is right. No file is no
+watches.
 
 ## `ledger.jsonl`
 
@@ -216,6 +283,8 @@ and no ledger line.
 
 These formats hold while `v` is 1. A reader ignores fields it does not know.
 Changing what a listed field means, or removing one, is a new `v`.
+`watches.json` is the exception: a field its reader does not know may be a
+condition that reader would miss, so it refuses the file.
 
 ## Status metrics
 

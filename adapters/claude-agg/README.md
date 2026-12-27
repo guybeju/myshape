@@ -258,6 +258,10 @@ order new work is handed out in (`dispatch-order.ts`), and then:
   unless the branch shares history with that tip and changes nothing under
   `.github/`, and pushes exactly the compared commit to `agg/<task>`. A refusal
   is the task's summary. A scout worker gets neither tool;
+- **asks you before it pushes a watched change** (`watches.ts`): when the
+  commit changes a file you put under a watch, `push_branch` does not push it,
+  and once the session ends the task waits on a question for you
+  ([Watches](#watches-把關));
 - **writes** the ledger (`task.dispatched`, `task.status`, `task.pr_ready`,
   `task.merged`, `task.cleaned_up`) and summaries through the board's
   `bin/myshape.sh summary`; workers never write the board;
@@ -763,6 +767,120 @@ worker, on code the worker wrote. So list a repository only if:
 - its main checkout's `.git/config` holds no credential (no token in a remote
   URL, no `http.extraheader`): a worker's commands can read that `.git`.
 
+## Watches: 把關
+
+A watch is a note you leave for the supervisor: "when a worker changes one of
+these files, let me look first." It names a repository, the branch the work
+goes into, and the files. When a worker wants to push a commit that changes
+one of them, the supervisor does not push it. The task stops and a question
+shows on the page's 待辦 tab, under 等你決定. You read the change on your own
+computer and answer; only then does the commit go to GitHub, or not.
+
+With no watch, nothing here applies and pushes work as before.
+
+### Add, list and retire a watch
+
+Do this while the supervisor is stopped: press Ctrl-C in its terminal, and
+start it again afterwards (step 7 of the [Quick start](#quick-start)). The
+commands are the same on Linux and macOS, in a terminal in `<checkout>`. They
+need Node 22 or later, and `agg/` in your board home, which the supervisor
+makes at its first start.
+
+```sh
+export MYSHAPE_HOME=<home>
+
+# Once after each update of the checkout: the watch commands run the built program.
+pnpm --dir adapters/claude-agg install --frozen-lockfile
+pnpm --dir adapters/claude-agg run build
+
+# The ids of your topics.
+bin/myshape.sh list
+
+# Add a watch.
+node adapters/claude-agg/bin/agg-state.mjs watch add login-look \
+  --title 'Changes to the login' \
+  --then 'Read the whole change to the login code' \
+  --topic billing \
+  --review 2027-01-31 \
+  --repo github.com/owner/app \
+  --branch main \
+  --path src/login.ts \
+  --path 'src/auth/'
+
+# See all watches, with the commits you answered about.
+node adapters/claude-agg/bin/agg-state.mjs watch list
+
+# Take a watch away.
+node adapters/claude-agg/bin/agg-state.mjs watch retire login-look
+```
+
+| Part | What to write |
+| --- | --- |
+| `login-look` | A short name of your choice: small letters, digits and `-`, at most 60 characters |
+| `--title` | One line that says what the watch is about; it is in the question |
+| `--then` | One line that says what you want to do when it is hit; it is in the question too |
+| `--topic` | The id of the topic the watch belongs to. While the watch is there, the supervisor does not propose closing that topic |
+| `--review` | The day to think again about whether you still need the watch, as year-month-day |
+| `--repo` | `github.com/<owner>/<repo>`, as `git -C <repo's main checkout> remote get-url origin` shows it, without `https://` and `.git` |
+| `--branch` | The branch pull requests of that repository go into: its `defaultBranch` in the settings file |
+| `--path` | A file, from the top of the repository. End it with `/` for a folder and all in it. One `*` stands for any text, also across folders: `'src/*.sql'`. Capitals count. Give `--path` once for each |
+
+To change a watch, retire it and add it again. That also forgets your answers
+under it. One `watch add` names one repository; use a second watch for
+another. There may be at most 100 watches, and 500 paths in one repository.
+
+The page shows each watch as a waiting item of its topic, 「把關：<title>」,
+until its review date. It is not work, and the supervisor never starts it. A
+day after the review date the page counts it as an item nobody takes care of
+and in time asks you about it: retire the watch, or add it again with a later
+date.
+
+### The question
+
+The question on the task reads 「這個分支在版本 <commit> 改了 <file>，看過了嗎？」.
+Below it are the watch's name and your `--then` line, the first five changed
+files under the watch, and one `git` command (up to three when the branch has
+more than one starting point, and then how to list the others). When more than
+five watches are hit, the others are named only. Run the command in a terminal on the computer the
+supervisor runs on: it shows the change, which is not on GitHub yet. File
+names come from the worker, so letters outside plain ASCII show as `\uXXXX`
+and a long name is cut.
+
+| Your answer | What happens |
+| --- | --- |
+| 「看過了，推送」 | That one commit may be pushed. The worker goes on, pushes it and carries on with the task |
+| 「不要推送」 | That commit is not pushed, and you are not asked about it again. The worker goes on knowing your answer. When it changes the work, the new commit gets a new question; when it tries the same commit again, the push is refused |
+| Anything you type yourself | The worker gets your words, for example what to change. Nothing is let through: when it pushes a watched change, you are asked again |
+
+A new commit always gets a new question when the branch still changes a
+watched file, also when you let the commit before it through. Only the
+question the supervisor asks counts: when a worker asks you something that
+looks the same, your answer lets nothing through, and you are asked again. A
+commit that changes anything under `.github/` is still refused, whatever you
+answered.
+
+An open question and your answers are kept when the supervisor restarts. The
+last 40 answers of each kind are kept for each watch.
+
+When `<home>/agg/watches.json` cannot be read (it was changed by hand, made by
+a newer version, or other people may read it), no worker's push goes through
+until it is right again; the task's summary and the log say what is wrong.
+Only you, or a program running as you, can change that file: what a worker
+writes never adds, changes or retires a watch.
+
+### What a watch does not stop
+
+- A push you make yourself, or a merge you make on GitHub or by hand. The
+  supervisor looks only at what a worker pushes through it.
+- A commit that was pushed before the watch was there.
+- A worker's branch that goes into another branch than the watch names: the
+  watch counts only where `--branch` is the repository's `defaultBranch`.
+- A change to a file under its new address when a repository was renamed on
+  GitHub: the watch goes by the owner and name in the main checkout's
+  `origin`. Add the watch again under the new name.
+- A worker that writes the same thing in another file. A watch knows file
+  names, not what is in them.
+
 ## Running without the supervisor
 
 When no supervisor runs, an agent session (or a person) can play the
@@ -814,6 +932,7 @@ node "$bin/agg-state.mjs" task fix-totals state=done
 | `agg-state.mjs hold <task> <title> <question> [release\|close]` | Opens the task's hold in `holds.json`, replacing an earlier one, and prints `question_sha256 <hex>`. The task must be in `tasks.json`, and the title and question must not be blank. Options go on the question's last line as 「選項：A \| B」 (two or more), as the board reads them; other options are refused. Refused while `answers/<task>.json` is there: `close-hold` first |
 | `agg-state.mjs close-hold <task>` | Does what the supervisor does with the task's answer: when there is none, or it answers the question the hold asks now, marks the hold `closed` and moves the answer from `answers/<task>.json` to `answers/handled/<task>.<write-id>.json`; when it answers an earlier question, only moves it there, leaves the hold as it is, and says so. Refuses a task with no hold |
 | `agg-state.mjs show` | Prints `tasks.json`, `holds.json` and `queued.json` |
+| `agg-state.mjs watch add\|list\|retire` | Keeps the watches in `watches.json`: the forms, the values and what they do are in [Watches](#watches-把關). Refuses what the supervisor would refuse. Needs the package built, and says so when it is not |
 | `agg-watch-inbox.mjs [--for <ms>] [--every <ms>] [<inbox>]` | Prints `inbox <file> -> <one-line summary>` for each record file in `agg/inbox/`: those there first, in `received_ms` order, then each new one, checking every 2 seconds; says on stderr while the directory is missing |
 
 In `<field>=<value>`, a field the formats type as text keeps its value as text
@@ -829,8 +948,8 @@ is one or more, `[...]` may be left out); more or fewer are refused.
 way the supervisor does (a new temporary file, synced, then renamed over the
 old one), checks each file it reads as the supervisor does (a `v` 1 object of
 the right shape), and refuses a task or topic id outside the board's grammar.
-`init`, `task`, `drop-task`, `hold` and `close-hold` read and rewrite whole
-files, so each holds the lock file `agg/.agg-state.lock` (made with `wx`,
+`init`, `task`, `drop-task`, `hold`, `close-hold` and `watch` read and rewrite
+whole files, so each holds the lock file `agg/.agg-state.lock` (made with `wx`,
 holding `<pid> <host>/<platform> <nonce>`, and on Linux the PID namespace after
 the platform) while it does and removes it after: runs started together, as an
 agent session's parallel tool calls are, take turns instead of losing each
@@ -878,8 +997,8 @@ still want the question answered. An agent session runs the watcher under a
 tool that wakes it on each line a command prints.
 
 Never do this while the supervisor runs: the supervisor must stay the only
-writer of `tasks.json`, `holds.json`, `queued.json`, `ledger.jsonl` and
-`machine.json`, and the only one that moves files into `handled/`. Stop the supervisor first, and stop
+writer of `tasks.json`, `holds.json`, `queued.json`, `ledger.jsonl`,
+`machine.json` and `watches.json`, and the only one that moves files into `handled/`. Stop the supervisor first, and stop
 playing it before you start the supervisor again. The supervisor did not start
 the tasks made by hand, and `task` refuses the fields that record its own runs
 (`repo`, `session_id`, `worktree`, `branch`, `pr_url`, `model`,
