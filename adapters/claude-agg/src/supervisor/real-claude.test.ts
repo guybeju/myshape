@@ -102,6 +102,7 @@ import {
   type SessionContext,
 } from "./session-options.js";
 import type { InitMessage, QueryOptions } from "./sdk.js";
+import { NO_WATCHES } from "./watches.test-helper.js";
 
 const ON = process.env["AGG_REAL_CLAUDE"] === "1";
 /** The test's model: Haiku 5.5, for every session here. */
@@ -201,13 +202,14 @@ async function forgeFor(repo: Repo): Promise<Forge> {
   const supervisorGit = new Git(spawnCommand, env());
   const pushRepo = join(scratch, "work", ".claude-agg-push", `${repo.task}.git`);
   expect(await ensurePushRepo(supervisorGit, pushRepo)).toBeUndefined();
-  return new Forge(supervisorGit, spawnCommand, env(), {
+  const target = {
     task: repo.task,
     branch: `agg/${repo.task}`,
     mainCheckout: repo.main,
     defaultBranch: "main",
     pushRepo,
-  });
+  };
+  return new Forge(supervisorGit, spawnCommand, env(), target, NO_WATCHES);
 }
 
 /** Each session's own temporary directory, made as the supervisor makes it; removed in afterAll. */

@@ -15,6 +15,11 @@
 //   agg-state.mjs hold <task-id> <title> <question> [release|close]
 //   agg-state.mjs close-hold <task-id>
 //   agg-state.mjs show
+//   agg-state.mjs watch add <id> --title <text> --then <text>
+//     --topic <topic-id> --review <YYYY-MM-DD> --repo github.com/<owner>/<repo>
+//     --branch <branch> --path <path> [--path <path>...]
+//   agg-state.mjs watch list
+//   agg-state.mjs watch retire <id>
 //
 // A value is kept as text for the fields the formats type as text (task:
 // kind, state, detail, title; ledger: kind, state, text, pr); any other value
@@ -41,12 +46,16 @@
 // answers/<task>.json: when it answers the question the hold asks now, it
 // marks the hold closed and moves the answer to
 // answers/handled/<task>.<write-id>.json; when it answers an earlier question,
-// it moves the answer there and leaves the hold as it is, and says so. Whole
-// files are written the way the supervisor's StateStore writes them: a new
+// it moves the answer there and leaves the hold as it is, and says so. watch
+// keeps the standing watches of watches.json, which stop a worker's push until
+// the user has looked at it; it runs the supervisor's own check of that file
+// from dist/, so it needs the package built, and it refuses what the
+// supervisor would refuse. The supervisor reads a new or retired watch into
+// its queue at its next start. Whole files are written the way the supervisor's StateStore writes them: a new
 // temporary file in agg/ (opened with `wx`), synced, then renamed over the old
 // one.
 //
-// init, task, drop-task, hold and close-hold read and rewrite whole files, so
+// init, task, drop-task, hold, close-hold and watch read and rewrite whole files, so
 // each holds the lock file agg/.agg-state.lock (opened with `wx`, holding
 // `<pid> <host>/<platform> <nonce>`, and on Linux the PID namespace after the
 // platform) while it does, and removes it after: runs started together take
@@ -261,15 +270,24 @@ function readEntries(agg, key) {
 }
 
 /**
- * Writes a whole state file as StateStore.writeFile does: a new temporary file in agg/ (opened
- * with `wx`, so it never reuses a name), synced, then renamed over the old one.
+ * Writes a whole v 1 state file that holds `value` under `key`.
  * @param {string} agg
  * @param {string} name
  * @param {string} key
  * @param {Map<string, Fields> | unknown[]} value
  */
 function writeState(agg, name, key, value) {
-  const doc = { v: 1, [key]: value instanceof Map ? Object.fromEntries(value) : value };
+  writeDoc(agg, name, { v: 1, [key]: value instanceof Map ? Object.fromEntries(value) : value });
+}
+
+/**
+ * Writes `doc` as the whole file `name`, the way StateStore.writeFile does: a new temporary file
+ * in agg/ (opened with `wx`, so it never reuses a name), synced, then renamed over the old one.
+ * @param {string} agg
+ * @param {string} name
+ * @param {object} doc
+ */
+function writeDoc(agg, name, doc) {
   const temporary = join(agg, `.tmp-${name}-${process.pid}-${randomBytes(6).toString("hex")}`);
   const fd = openSync(temporary, "wx", 0o600);
   try {
@@ -681,7 +699,17 @@ function answerOf(agg, task) {
   return { id, questionSha256: String(record["question_sha256"] ?? "") };
 }
 
-/** @type {Record<string, (agg: string, args: string[]) => string>} */
+/** The watch command, from the build: the supervisor's own check of watches.json is part of it. */
+async function watchModule() {
+  try {
+    return await import("#agg-built/supervisor/watch-command.js");
+  } catch (error) {
+    if (codeOf(error) !== "ERR_MODULE_NOT_FOUND") throw error;
+    throw usage("watch needs the build: run pnpm --dir adapters/claude-agg run build first");
+  }
+}
+
+/** @type {Record<string, (agg: string, args: string[]) => string | Promise<string>>} */
 const COMMANDS = {
   init(agg, args) {
     arity(args, 0, 0, "init");
@@ -838,22 +866,38 @@ const COMMANDS = {
       })
       .join("");
   },
+
+  async watch(agg, args) {
+    const { readWatches, WATCHES_FILE, watchCommand } = await watchModule();
+    return withLock(agg, () => {
+      const path = join(agg, WATCHES_FILE);
+      const read = readWatches(path);
+      if (!read.ok) throw broken(`${path}: ${read.why}`);
+      const done = watchCommand(args, read.file);
+      if ("refused" in done) throw usage(done.refused);
+      if (done.save !== undefined) writeDoc(agg, WATCHES_FILE, done.save);
+      return done.out;
+    });
+  },
 };
 
-/** @param {string[]} argv */
+/**
+ * @param {string[]} argv
+ * @returns {string | Promise<string>}
+ */
 function main(argv) {
   const agg = aggDir();
   const [command, ...args] = argv;
   const run =
     command !== undefined && Object.hasOwn(COMMANDS, command) ? COMMANDS[command] : undefined;
   if (run === undefined)
-    throw usage("usage: agg-state.mjs init|task|drop-task|tag|ledger|hold|close-hold|show …");
+    throw usage("usage: agg-state.mjs init|task|drop-task|tag|ledger|hold|close-hold|show|watch …");
   if (command !== "init" && !isDir(agg)) throw usage(`no ${agg}: run agg-state.mjs init first`);
   return run(agg, args);
 }
 
 try {
-  process.stdout.write(main(process.argv.slice(2)));
+  process.stdout.write(await main(process.argv.slice(2)));
 } catch (error) {
   const exit = error instanceof Exit ? error : broken(messageOf(error));
   process.stderr.write(`${exit.message}\n`);

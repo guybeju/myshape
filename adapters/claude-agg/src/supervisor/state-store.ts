@@ -33,6 +33,7 @@ import type {
   TasksFile,
   TaskState,
   UnplannedEntry,
+  WatchesFile,
 } from "#agg/state-files.js";
 
 import type { MachinesBlock } from "./machine.js";
@@ -170,7 +171,7 @@ export class StateStore {
 
   /** Writes the queue and what is remembered of the inbox files, in one rename. */
   writeQueued(
-    queued: readonly PlannedTask[],
+    queued: readonly QueuedEntry[],
     unplanned: ReadonlyMap<string, UnplannedEntry>,
   ): void {
     const file: QueuedFile = {
@@ -179,6 +180,11 @@ export class StateStore {
       unplanned: Object.fromEntries(unplanned),
     };
     this.writeFile("queued.json", file);
+  }
+
+  /** Writes the watches with the answers recorded in them (watches.ts). */
+  writeWatches(file: WatchesFile): void {
+    this.writeFile("watches.json", file);
   }
 
   /** Writes the block about the machine the supervisor runs on (machine.ts). */

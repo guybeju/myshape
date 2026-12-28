@@ -148,8 +148,10 @@ describe("agg-state.mjs: the home and exit codes", SPAWNS, () => {
     expect(existsSync(agg())).toBe(false);
   });
 
-  it("refuses an unknown command with exit 2", () => {
-    expect(fails(["frobnicate"], 2)).toMatch(/usage/);
+  it("refuses no command and an unknown command with exit 2", () => {
+    for (const args of [[], ["frobnicate"], ["constructor"]]) {
+      expect(fails(args, 2)).toMatch(/usage: agg-state\.mjs init\|task\|/);
+    }
   });
 
   it("refuses every command but init with exit 2 before init, and writes nothing", () => {

@@ -142,6 +142,28 @@ describe("a worker's question", () => {
     supervisor.close();
   });
 
+  it("proposes closing a landed topic while a task of another topic still runs", async () => {
+    const world = new World({ normal: ["a", "b"] });
+    world.seedQueued([
+      { id: "a-1", topic: "a" },
+      { id: "b-1", topic: "b" },
+    ]);
+    const gate = new Gate();
+    world.query.worker.push({ messages: [init("wa"), result(workerOutput("landed"))] });
+    world.query.worker.push({ messages: [init("wb"), result(workerOutput("landed"))], gate });
+    const supervisor = await world.start();
+    supervisor.tick();
+    const proposed = () =>
+      world.boardWrites().flatMap(([name, topic]) => (name === "close-propose" ? [topic] : []));
+    await until(() => proposed().length > 0);
+    expect(world.query.active.size).toBe(1);
+    expect(proposed()).toEqual(["a"]);
+    gate.open();
+    await supervisor.idle();
+    expect(proposed()).toEqual(["a", "b"]);
+    supervisor.close();
+  });
+
   it("never proposes closing a topic another recurring job runs", async () => {
     const world = oneTask([init("w1"), result(workerOutput("landed", { question: QUESTION }))]);
     world.markRecurring("build", "daily");

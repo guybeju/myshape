@@ -12,6 +12,7 @@ import {
   mkdtempSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -20,8 +21,12 @@ import { join } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
+import type { WatchesFile } from "#agg/state-files.js";
+
 import { Git, spawnCommand, type CommandRequest, type RunCommand } from "./commands.js";
 import { ensurePushRepo, Forge, FORGE_TEXT, githubRepo, tipOf, type ForgeTarget } from "./forge.js";
+import { LOOKED, WATCH_TEXT, Watches } from "./watches.js";
+import { trigger, watch, watchesFile, writeWatches } from "./watches.test-helper.js";
 
 const sandbox = realpathSync(mkdtempSync(join(tmpdir(), "claude-agg-forge-")));
 afterAll(() => rmSync(sandbox, { recursive: true, force: true }));
@@ -67,7 +72,7 @@ function runner(gh: (request: CommandRequest) => string | null, breakOn?: string
     if (request.file === "gh") {
       const out = gh(request);
       return out === null
-        ? { status: 1, stdout: "", stderr: "gh: no\n" }
+        ? { status: 1, stdout: "", stderr: "hint: one\nhint: two\ngh: no\n" }
         : { status: 0, stdout: out, stderr: "" };
     }
     if (request.file !== "git" || request.args[0] !== "-C" || !inSandbox(request.args[1])) {
@@ -84,6 +89,9 @@ function runner(gh: (request: CommandRequest) => string | null, breakOn?: string
 let n = 0;
 
 interface Setup {
+  /** The agent's state directory, where watches.json is when the test writes one. */
+  agg: string;
+  watches: Watches;
   remote: string;
   main: string;
   worktree: string;
@@ -119,7 +127,17 @@ function setUp(): Setup {
     defaultBranch: "main",
     pushRepo: join(root, "push", "app.git"),
   };
-  return { remote, main, worktree, target };
+  const agg = join(root, "agg");
+  mkdirSync(agg);
+  const watches = new Watches({
+    agg,
+    save: (file) => void writeWatches(agg, file),
+    log: (line) => {
+      throw new Error(line);
+    },
+    now: () => "2026-12-27T04:00:00Z",
+  });
+  return { agg, watches, remote, main, worktree, target };
 }
 
 /** The worker's side: one commit in the worktree writing `files`. */
@@ -148,7 +166,7 @@ function remoteBranch(remote: string, branch: string): string {
 async function forge(setup: Setup, recorded = runner(() => null)): Promise<Forge> {
   const supervisorGit = new Git(recorded.run, ENV);
   expect(await ensurePushRepo(supervisorGit, setup.target.pushRepo)).toBeUndefined();
-  return new Forge(supervisorGit, recorded.run, ENV, setup.target);
+  return new Forge(supervisorGit, recorded.run, ENV, setup.target, setup.watches);
 }
 
 describe("push_branch", () => {
@@ -246,6 +264,31 @@ describe("push_branch", () => {
     expect((await tools.pushBranch()).text).toBe(FORGE_TEXT.refused(FORGE_TEXT.noFetch));
   });
 
+  it("refuses when the fetched tip is not in the push repository", async () => {
+    const setup = setUp();
+    commit(setup.worktree, { "src/a.txt": "work\n" });
+    const tools = await forge(
+      setup,
+      runner(() => null, "cat-file"),
+    );
+    expect((await tools.pushBranch()).text).toBe(FORGE_TEXT.refused(FORGE_TEXT.noFetch));
+    expect(remoteBranch(setup.remote, setup.target.branch)).toBe("");
+  });
+
+  it("refuses when git names the branch's commit but fails", async () => {
+    const setup = setUp();
+    const sha = commit(setup.worktree, { "src/a.txt": "work\n" });
+    const tools = await forge(setup);
+    const { run, calls } = runner(() => null);
+    const failing: RunCommand = async (request) =>
+      request.args[2] === "rev-parse"
+        ? { status: 128, stdout: `${sha}\n`, stderr: "fatal: broken\n" }
+        : run(request);
+    const broken = new Forge(new Git(failing, ENV), failing, ENV, tools.target, setup.watches);
+    expect((await broken.pushBranch()).text).toBe(FORGE_TEXT.refused(FORGE_TEXT.noBranch));
+    expect(calls.some((call) => call.args[2] === "push")).toBe(false);
+  });
+
   it.each(["merge-base", "rev-list", "diff"])("refuses when %s itself fails", async (step) => {
     const setup = setUp();
     commit(setup.worktree, { "src/a.txt": "work\n" });
@@ -299,6 +342,14 @@ describe("push_branch", () => {
     expect((await tools.pushBranch()).text).toBe(FORGE_TEXT.refused(FORGE_TEXT.remote));
   });
 
+  it("refuses an origin that is a relative path", async () => {
+    const setup = setUp();
+    commit(setup.worktree, { "src/a.txt": "work\n" });
+    git(setup.main, "remote", "set-url", "origin", "../remote.git");
+    const tools = await forge(setup);
+    expect((await tools.pushBranch()).text).toBe(FORGE_TEXT.refused(FORGE_TEXT.remote));
+  });
+
   it("refuses a branch that does not exist", async () => {
     const setup = setUp();
     git(setup.main, "worktree", "remove", "--force", setup.worktree);
@@ -316,6 +367,183 @@ describe("push_branch", () => {
     const sha = commit(setup.worktree, { "src/a.txt": "work\n" });
     expect((await tools.pushBranch()).text).toBe(FORGE_TEXT.pushed(sha, setup.target.branch));
     expect(tools.refusal).toBeUndefined();
+  });
+});
+
+describe("push_branch and the watches", () => {
+  /** One watch on `paths` of this setup's remote, whose path ends in r<n>/remote.git. */
+  const on = (...paths: string[]): WatchesFile =>
+    watchesFile(watch({ triggers: [trigger({ repo: `github.com/r${n}/remote`, paths })] }));
+
+  /** The files the push was stopped for; a push that was not stopped by a watch fails the test. */
+  async function stoppedFor(setup: Setup, tools: Forge): Promise<string[]> {
+    const answer = await tools.pushBranch();
+    expect(answer.ok).toBe(false);
+    expect(tools.refusal).toBe(answer.text);
+    expect(remoteBranch(setup.remote, setup.target.branch)).toBe("");
+    const mark = tools.question?.watch;
+    expect(mark?.head).toBe(git(setup.worktree, "rev-parse", "HEAD"));
+    return mark?.hits.flatMap((hit) => hit.files) ?? [];
+  }
+
+  it("stops a branch that changes a watched file, with the question to ask", async () => {
+    const setup = setUp();
+    writeWatches(setup.agg, on("README"));
+    commit(setup.worktree, { README: "two\n", "src/a.txt": "work\n" });
+    expect(await stoppedFor(setup, await forge(setup))).toEqual(['"README"']);
+  });
+
+  it("stops a branch that moves a file out of a watched folder, or into it", async () => {
+    const setup = setUp();
+    commit(setup.worktree, { "kept/a.txt": "a long enough text to be found again\n" });
+    git(setup.worktree, "push", "-q", "origin", "HEAD:main");
+    git(setup.worktree, "mv", "kept/a.txt", "moved.txt");
+    git(setup.worktree, "commit", "-q", "-m", "move");
+    writeWatches(setup.agg, on("kept/"));
+    expect(await stoppedFor(setup, await forge(setup))).toEqual(['"kept/a.txt"']);
+    writeWatches(setup.agg, on("moved.txt"));
+    expect(await stoppedFor(setup, await forge(setup))).toEqual(['"moved.txt"']);
+  });
+
+  it("stops a branch that puts a link where a watched folder would be", async () => {
+    const setup = setUp();
+    symlinkSync("elsewhere", join(setup.worktree, "kept"));
+    git(setup.worktree, "add", "kept");
+    git(setup.worktree, "commit", "-q", "-m", "link");
+    writeWatches(setup.agg, on("kept/"));
+    expect(await stoppedFor(setup, await forge(setup))).toEqual(['"kept"']);
+  });
+
+  it("stops a new submodule and its later commit, whatever git's settings ignore", async () => {
+    const setup = setUp();
+    const module = (sha: string) => {
+      git(setup.worktree, "update-index", "--add", "--cacheinfo", `160000,${sha},kept`);
+      git(setup.worktree, "commit", "-q", "-m", "module");
+    };
+    const tools = await forge(setup);
+    git(setup.target.pushRepo, "config", "diff.ignoreSubmodules", "all");
+    writeWatches(setup.agg, on("kept/"));
+    module("1".repeat(40));
+    expect(await stoppedFor(setup, tools)).toEqual(['"kept"']);
+    git(setup.worktree, "push", "-q", "origin", "HEAD:main");
+    module("2".repeat(40));
+    expect(await stoppedFor(setup, tools)).toEqual(['"kept"']);
+  });
+
+  it("joins the changes since every merge base of a crossed history", async () => {
+    const setup = setUp();
+    const first = commit(setup.worktree, { one: "1\n" });
+    git(setup.worktree, "checkout", "-q", "--detach", "origin/main");
+    const second = commit(setup.worktree, { two: "2\n" });
+    git(setup.worktree, "merge", "-q", "-m", "cross", first);
+    git(setup.worktree, "push", "-q", "origin", "HEAD:main");
+    git(setup.worktree, "checkout", "-q", setup.target.branch);
+    git(setup.worktree, "merge", "-q", "-m", "crossed", second);
+    commit(setup.worktree, { three: "3\n" });
+    writeWatches(setup.agg, on("one", "two", "three"));
+    const files = await stoppedFor(setup, await forge(setup));
+    expect(files.toSorted()).toEqual(['"one"', '"three"', '"two"']);
+  });
+
+  it.each([
+    ["a folder", "it's/", "it's/$(touch x)", "other"],
+    ["a file with special characters", "a[1]?.ts", "a[1]?.ts", "a1b.ts"],
+    ["a star, also across folders", "a[1]/*.ts", "a[1]/b/c.ts", "a1/b.ts"],
+  ])("asks with a command that shows the change to %s", async (_what, watched, name, other) => {
+    const setup = setUp();
+    writeWatches(setup.agg, on(watched));
+    commit(setup.worktree, { [name]: "seen\n", [other]: "not watched\n" });
+    const tools = await forge(setup);
+    await stoppedFor(setup, tools);
+    const lines = tools.question?.question.split("\n") ?? [];
+    const command = lines.find((line) => line.startsWith("git ")) ?? "";
+    const shown = spawnSync("sh", ["-c", command], { env: GIT_ENV, encoding: "utf8" });
+    expect(shown.status, shown.stderr).toBe(0);
+    expect(shown.stdout).toContain("+seen");
+    expect(shown.stdout).not.toContain("not watched");
+  });
+
+  it("pushes the commit the user let through, and asks again for the next", async () => {
+    const setup = setUp();
+    writeWatches(setup.agg, on("README"));
+    const sha = commit(setup.worktree, { README: "two\n" });
+    const tools = await forge(setup);
+    await tools.pushBranch();
+    setup.watches.settle(tools.question?.watch, LOOKED);
+    expect((await tools.pushBranch()).text).toBe(FORGE_TEXT.pushed(sha, setup.target.branch));
+    expect(tools.question).toBeUndefined();
+    expect(tools.refusal).toBeUndefined();
+    const next = commit(setup.worktree, { "src/a.txt": "more\n" });
+    expect((await tools.pushBranch()).ok).toBe(false);
+    expect(tools.question?.watch?.head).toBe(next);
+    expect(remoteBranch(setup.remote, setup.target.branch)).toBe(sha);
+  });
+
+  it("refuses .github/ first, and no answer about a watch lifts that", async () => {
+    const setup = setUp();
+    const sha = commit(setup.worktree, { ".github/workflows/x.yml": "on: push\n" });
+    const at = "2026-12-27T04:00:00Z";
+    for (const clears of [[], [{ head: sha, k: [1], at }]]) {
+      const repo = `github.com/r${n}/remote`;
+      const triggers = [trigger({ repo, paths: [".github/"] })];
+      writeWatches(setup.agg, watchesFile(watch({ triggers, clears })));
+      const tools = await forge(setup);
+      expect((await tools.pushBranch()).text).toBe(FORGE_TEXT.refused(FORGE_TEXT.github));
+      expect(tools.question).toBeUndefined();
+      expect(remoteBranch(setup.remote, setup.target.branch)).toBe("");
+    }
+  });
+
+  it("refuses every push while watches.json cannot be used", async () => {
+    const setup = setUp();
+    commit(setup.worktree, { "src/a.txt": "work\n" });
+    const path = writeWatches(setup.agg, "{");
+    const tools = await forge(setup);
+    const why = WATCH_TEXT.unreadable(path, "it is not valid JSON");
+    expect((await tools.pushBranch()).text).toBe(FORGE_TEXT.refused(why));
+    expect(tools.question).toBeUndefined();
+    expect(remoteBranch(setup.remote, setup.target.branch)).toBe("");
+  });
+
+  it("pushes a branch that is only behind a watched change on the default branch", async () => {
+    const setup = setUp();
+    const sha = commit(setup.worktree, { "src/a.txt": "work\n" });
+    git(setup.worktree, "checkout", "-q", "--detach", "origin/main");
+    commit(setup.worktree, { README: "two\n" });
+    git(setup.worktree, "push", "-q", "origin", "HEAD:main");
+    writeWatches(setup.agg, on("README"));
+    const tools = await forge(setup);
+    expect((await tools.pushBranch()).text).toBe(FORGE_TEXT.pushed(sha, setup.target.branch));
+  });
+
+  it("forgets the question once the branch no longer touches what is watched", async () => {
+    const setup = setUp();
+    writeWatches(setup.agg, on("README"));
+    commit(setup.worktree, { README: "two\n" });
+    const tools = await forge(setup);
+    await tools.pushBranch();
+    git(setup.worktree, "reset", "-q", "--hard", "origin/main");
+    const sha = commit(setup.worktree, { "src/a.txt": "work\n" });
+    git(setup.target.pushRepo, "config", "push.recurseSubmodules", "nonsense");
+    expect((await tools.pushBranch()).text).toContain("git push 失敗");
+    expect([tools.question, tools.refusal]).toEqual([undefined, undefined]);
+    git(setup.target.pushRepo, "config", "--unset", "push.recurseSubmodules");
+    expect((await tools.pushBranch()).text).toBe(FORGE_TEXT.pushed(sha, setup.target.branch));
+  });
+
+  it("makes no other git call when no watch is on this repository", async () => {
+    const calls: string[][] = [];
+    for (const content of [undefined, watchesFile(), watchesFile(watch())]) {
+      const setup = setUp();
+      if (content !== undefined) writeWatches(setup.agg, content);
+      commit(setup.worktree, { "src/forge.ts": "work\n" });
+      const recorded = runner(() => null);
+      expect((await (await forge(setup, recorded)).pushBranch()).ok).toBe(true);
+      calls.push(recorded.calls.map((call) => call.args[2] ?? ""));
+    }
+    const today =
+      "init remote ls-remote fetch cat-file fetch rev-parse merge-base rev-list diff push";
+    expect(calls).toEqual(Array.from({ length: 3 }, () => today.split(" ")));
   });
 });
 
@@ -337,7 +565,7 @@ describe("open_pr", () => {
     const tools = await forge(setup, recorded);
     await tools.pushBranch();
     git(setup.main, "remote", "set-url", "origin", "https://github.com/owner/app.git");
-    expect((await tools.openPr("標題", "內文")).text).toBe(FORGE_TEXT.opened(PR));
+    expect(await tools.openPr("標題", "內文")).toEqual({ ok: true, text: FORGE_TEXT.opened(PR) });
     expect(tools.prUrl).toBe(PR);
     const [call] = recorded.calls.filter((each) => each.file === "gh");
     expect(call?.args).toEqual([
@@ -376,6 +604,19 @@ describe("open_pr", () => {
     await tools.pushBranch();
     git(setup.main, "remote", "set-url", "origin", "git@github.com:owner/app.git");
     expect((await tools.openPr("t", "b")).text).toBe(FORGE_TEXT.prFailed("gh: no"));
+    expect(tools.prUrl).toBeUndefined();
+  });
+
+  it("does not count a pull request gh gave no URL for as opened", async () => {
+    const setup = setUp();
+    commit(setup.worktree, { "src/a.txt": "work\n" });
+    const tools = await forge(
+      setup,
+      runner(() => "done\n"),
+    );
+    await tools.pushBranch();
+    git(setup.main, "remote", "set-url", "origin", "git@github.com:owner/app.git");
+    expect((await tools.openPr("t", "b")).text).toBe(FORGE_TEXT.prFailed("exit 0"));
     expect(tools.prUrl).toBeUndefined();
   });
 });

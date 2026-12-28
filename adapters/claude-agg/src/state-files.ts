@@ -2,10 +2,12 @@
  * The formats of claude-agg's state under `$MYSHAPE_HOME/agg/`, as
  * `spec/state-files.markdown` defines them. The supervisor writes `tasks.json`,
  * `holds.json`, `queued.json`, `ledger.jsonl` and `machine.json` (its format is
- * in `spec/machine.markdown`, its types in `supervisor/machine.ts`);
- * `bin/agg-board.mjs` reads them and writes only inbox files, answer files and
- * appended tag lines. When no supervisor runs, `bin/agg-state.mjs` writes the
- * supervisor's files in its place, by hand, all but `machine.json`.
+ * in `spec/machine.markdown`, its types in `supervisor/machine.ts`), and the
+ * answers to a watch's question in `watches.json`; `bin/agg-board.mjs` reads
+ * the first four and `machine.json`, and writes only inbox files, answer files
+ * and appended tag lines. When no supervisor runs, `bin/agg-state.mjs` writes
+ * the supervisor's files in its place, by hand, all but `machine.json`; it alone
+ * adds and retires watches.
  */
 
 /** The directory under the board home that holds every file below. */
@@ -52,6 +54,24 @@ export interface HoldEntry {
   hold_bucket?: "live" | "aged" | "dated" | "blocked";
   hold_until?: string | null;
   unresolved_blocker_ids?: string[];
+  /** Only on the supervisor's own question about a watched change: what its answer is for. */
+  watch?: WatchMark;
+}
+
+/** What a watch's question asks about. An answer is recorded from here, never from its text. */
+export interface WatchMark {
+  /** The full id of the commit the push was stopped at. */
+  head: string;
+  hits: WatchHit[];
+}
+
+/** One watch the commit touches: its triggers that matched, and the changed files. */
+export interface WatchHit {
+  id: string;
+  k: number[];
+  /** Quoted ASCII, the first few only; `more` counts the rest. */
+  files: string[];
+  more: number;
 }
 
 /** `holds.json`. */
@@ -92,6 +112,49 @@ export interface QueuedFile {
 export type UnplannedEntry =
   | { tries: number; next: string | null; running?: true }
   | { planned: true };
+
+/** A changed file under one of `paths`, on `branch` of `repo`, has to be looked at. */
+export interface WatchTrigger {
+  /** Its number, used once in the whole file, also after its watch is retired. */
+  k: number;
+  kind: "paths";
+  /** `github.com/<owner>/<repo>`. */
+  repo: string;
+  branch: string;
+  paths: string[];
+}
+
+/** The user's answer about one commit, for the triggers that matched it. */
+export interface WatchAnswer {
+  head: string;
+  k: number[];
+  /** The UTC ISO time it was recorded. */
+  at: string;
+}
+
+/** One standing watch: a recorded condition that means something must be looked at again. */
+export interface WatchRecord {
+  id: string;
+  title: string;
+  /** What to do on a hit. */
+  then: string;
+  topic: string;
+  /** The date (`YYYY-MM-DD`) to look at the watch itself again. */
+  hold_until: string;
+  triggers: WatchTrigger[];
+  /** The commits the user has read and let through, oldest first. */
+  clears: WatchAnswer[];
+  /** The commits the user said not to push, oldest first. */
+  refusals: WatchAnswer[];
+}
+
+/** `watches.json`. */
+export interface WatchesFile {
+  v: 1;
+  /** The number the next trigger gets. */
+  next_k: number;
+  watches: WatchRecord[];
+}
 
 /** The events the board knows, one per line of `ledger.jsonl`. */
 export type LedgerEvent =

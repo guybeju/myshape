@@ -4,7 +4,7 @@
 // quota stops dispatching, the hold a question opens and what happens to the
 // task's 要你動手 items.
 
-import type { TaskState } from "#agg/state-files.js";
+import type { TaskState, WatchMark } from "#agg/state-files.js";
 
 import type { SummaryKind } from "./commands.js";
 import { parseWorkerOutput, type Question, type Todo, type WorkerOutput } from "./outputs.js";
@@ -18,6 +18,8 @@ export interface HoldRequest {
   /** The question's full text; its last line is 選項：A | B (contract C5). */
   question: string;
   onAnswer: "close" | "release";
+  /** What a watch's question asks about (watches.ts); no worker's question has it. */
+  watch?: WatchMark;
 }
 
 /** What the session's end means for the task's items on the board. */
@@ -77,6 +79,18 @@ function holdFor(question: Question, outcome: WorkerOutput["outcome"]): HoldRequ
     question: `${question.text.trim()}\n選項：${question.options.join(" | ")}`,
     onAnswer: delivered ? "close" : "release",
   };
+}
+
+/**
+ * The ending of a session whose push a watch stopped: the task waits for the
+ * answer to `hold`, however the session ended, and nothing of it is over yet.
+ * A session the quota ended stays paused; the answer resumes that one too.
+ */
+export function askedFirst(ending: Ending, hold: HoldRequest): Ending {
+  const waits = { ...ending, hold, summary: null, prReady: null, cleanUp: false };
+  const todos: EndTodos = ending.todos.kind === "drop" ? { kind: "keep" } : ending.todos;
+  if (ending.quota !== null) return { ...waits, todos };
+  return { ...waits, todos, state: "blocked", text: TEXT.question(hold.title) };
 }
 
 /** The ending a valid output with a question or todos waits in instead. */
